@@ -228,6 +228,7 @@ typedef struct {
 typedef struct {
     int speaking;
     uint32_t ssrc;
+    uint64_t ticket;
 } speak_req;
 
 // Everything below is guarded by mu. The voice thread and the engine both touch libdave.
@@ -269,11 +270,24 @@ static peer peers[MAX_PEERS];
 // our stream: counters never reset, so a key is never reused with a nonce
 static uint16_t seq;
 static uint32_t ts, counter, ka_counter;
-static int64_t last_tx_ms, last_ka_ms, last_self_ms;
+static int64_t last_ka_ms, last_self_ms;
+static int64_t rtp_next_ms;
 static vau_vad vad;
 static int vad_on, audio_ok; // audio_ok: the voice thread sent our SPEAKING start
 static speak_req reqs[REQ_CAP];
 static int req_head, req_count;
+static uint64_t req_ticket, start_ticket;
+static int wake_pipe[2] = {-1, -1}; // process lifetime: never closed under a waiting poll
+static pthread_once_t wake_once = PTHREAD_ONCE_INIT;
+
+// Booskazed's diagnosis in issue #9: gating on SPEAKING dropped the speech onset.
+// Keep PCM, not Opus: pre-roll and pending frames must enter the encoder in order.
+static int16_t pre_roll[VAU_PREROLL_FRAMES][VAU_FRAME];
+static int pre_head, pre_count;
+static int16_t pending_pcm[VAU_PENDING_FRAMES][VAU_FRAME];
+static int pending_head, pending_count, onset_abandoned;
+static int64_t speech_trip_ms, speaking_sent_ms;
+static int onset_log;
 
 // the mic (bytes from the app, 16-bit little endian mono) and playback (stereo, same format)
 static int16_t mic[MIC_CAP];
@@ -303,14 +317,59 @@ static int64_t now_ms(void)
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+static void wake_init(void)
+{
+    int fds[2];
+    if (pipe(fds) != 0)
+        return;
+    for (int i = 0; i < 2; i++) {
+        int flags = fcntl(fds[i], F_GETFL, 0);
+        if (flags < 0 || fcntl(fds[i], F_SETFL, flags | O_NONBLOCK) < 0 ||
+            fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0) {
+            close(fds[0]);
+            close(fds[1]);
+            return;
+        }
+    }
+    wake_pipe[0] = fds[0];
+    wake_pipe[1] = fds[1];
+}
+
+int vau_speaking_fd(void)
+{
+    pthread_once(&wake_once, wake_init);
+    return wake_pipe[0];
+}
+
+void vau_speaking_drain(void)
+{
+    int fd = vau_speaking_fd();
+    char bytes[64];
+    ssize_t n;
+    if (fd >= 0)
+        do {
+            n = read(fd, bytes, sizeof bytes);
+        } while (n > 0 || (n < 0 && errno == EINTR));
+}
+
 static void req_push(int speaking)
 {
+    speak_req r = {speaking, my_ssrc, ++req_ticket};
+    if (speaking)
+        start_ticket = r.ticket;
     if (req_count == REQ_CAP) { // the voice thread is stuck: the newest replaces the last
-        reqs[(req_head + req_count - 1) % REQ_CAP] = (speak_req){speaking, my_ssrc};
-        return;
+        reqs[(req_head + req_count - 1) % REQ_CAP] = r;
+    } else {
+        reqs[(req_head + req_count) % REQ_CAP] = r;
+        req_count++;
     }
-    reqs[(req_head + req_count) % REQ_CAP] = (speak_req){speaking, my_ssrc};
-    req_count++;
+    if (vau_speaking_fd() >= 0) {
+        ssize_t n;
+        do {
+            n = write(wake_pipe[1], "s", 1);
+        } while (n < 0 && errno == EINTR);
+        // EAGAIN means a wake is already pending; never block the audio engine.
+    }
 }
 
 static void peer_free(peer *p)
@@ -572,29 +631,47 @@ static void out_push(const int16_t *stereo)
 }
 
 // Sends one Opus frame as a UDP packet. Nothing goes out while DAVE is up but not ready.
-static void send_opus(const uint8_t *opus, size_t n)
+static int send_opus(const uint8_t *opus, size_t n)
 {
     if (udp < 0 || (dave_version > 0 && (!encryptor || !dave_ready)))
-        return;
-    // The RTP clock runs while we are silent too. Without this a pause looks like late
-    // packets to the listener, whose jitter buffer grows by the pause: seconds of delay.
-    int64_t now = now_ms();
-    if (last_tx_ms && now - last_tx_ms > 100)
-        ts += (uint32_t)((now - last_tx_ms) / 20 - 1) * VAU_FRAME;
+        return 0;
     uint8_t pkt[VAU_MAX_PKT];
     size_t len = vau_build_packet(dave_version > 0 ? encryptor : NULL, key, my_ssrc, seq, ts, counter, opus, n,
                                   pkt, sizeof pkt);
     if (!len) {
         st_seal_fail++;
-        return;
+        return 0;
     }
     counter++;
     seq++;
     ts += VAU_FRAME;
-    st_sent++;
-    if (send(udp, pkt, len, 0) < 0)
+    if (!rtp_next_ms)
+        rtp_next_ms = now_ms();
+    rtp_next_ms += TICK_MS;
+    if (send(udp, pkt, len, 0) < 0) {
         udp_error("send");
-    last_tx_ms = last_self_ms = now_ms();
+        return 0;
+    }
+    st_sent++;
+    last_self_ms = now_ms();
+    return 1;
+}
+
+static void onset_clear(void)
+{
+    pending_head = pending_count = pre_head = pre_count = 0;
+    start_ticket = 0;
+    onset_log = 0;
+}
+
+static void mic_state_reset(void)
+{
+    onset_clear();
+    vad.hang = vad_on = audio_ok = onset_abandoned = 0;
+    req_head = req_count = 0;
+    mic_head = mic_count = 0;
+    mic_carry = -1;
+    vau_speaking_drain();
 }
 
 // Speech over: five silence frames (sent as they are), then SPEAKING off.
@@ -605,7 +682,48 @@ static void speak_stop(void)
     if (audio_ok)
         for (int i = 0; i < 5; i++)
             send_opus(silence, sizeof silence);
+    audio_ok = 0;
+    onset_clear();
     req_push(0);
+}
+
+static void pending_expire(void)
+{
+    if (vad_on && !audio_ok && now_ms() - speech_trip_ms >= VAU_SPEAK_WAIT_MS) {
+        LOG("voice audio: onset abandoned, SPEAKING not sent within %d ms", VAU_SPEAK_WAIT_MS);
+        speak_stop();
+        onset_abandoned = 1; // Wait for this utterance to end; do not log/retry every tick.
+    }
+}
+
+static void pending_push(const int16_t *pcm)
+{
+    // Preserve the onset if the sender stalls; newer frames beyond the bound go.
+    if (pending_count == VAU_PENDING_FRAMES)
+        return;
+    memcpy(pending_pcm[(pending_head + pending_count) % VAU_PENDING_FRAMES], pcm,
+           sizeof pending_pcm[0]);
+    pending_count++;
+}
+
+static void pending_flush(uint8_t *scratch)
+{
+    if (!attached || mute || deaf || !audio_ok || !enc_opus || udp_dead ||
+        (dave_version > 0 && (!encryptor || !dave_ready)))
+        return;
+    while (pending_count) {
+        int n = opus_encode(enc_opus, pending_pcm[pending_head], VAU_FRAME, scratch, VAU_MAX_PKT);
+        pending_head = (pending_head + 1) % VAU_PENDING_FRAMES;
+        pending_count--;
+        if (n > 0 && send_opus(scratch, (size_t)n) && onset_log) {
+            LOG("voice audio: onset VAD->SPEAKING %lld ms, VAD->first audio %lld ms",
+                (long long)(speaking_sent_ms - speech_trip_ms),
+                (long long)(now_ms() - speech_trip_ms));
+            onset_log = 0; // One timing line per speech start, never per packet.
+        }
+        if (udp_dead)
+            break;
+    }
 }
 
 // One 20 ms mic frame. The VAD decides; SPEAKING goes out before the first audio.
@@ -619,22 +737,45 @@ static void mic_frame(const int16_t *in, uint8_t *scratch)
         pcm[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
     int sp = vau_vad_frame(&vad, pcm, VAU_FRAME);
+    pending_expire();
+    if (onset_abandoned) {
+        if (sp)
+            return;
+        onset_abandoned = 0;
+    }
     if (sp && !vad_on) {
         vad_on = 1;
+        audio_ok = 0;
+        speech_trip_ms = now_ms();
+        onset_log = 1;
+        // Advance over the pause once, using capture time, not the delayed send time.
+        // All pre-roll, queued and live frames then get consecutive RTP timestamps.
+        int64_t first_ms = speech_trip_ms - pre_count * TICK_MS;
+        if (!rtp_next_ms)
+            rtp_next_ms = first_ms;
+        else if (first_ms > rtp_next_ms) {
+            uint32_t frames = (uint32_t)((first_ms - rtp_next_ms) / TICK_MS);
+            ts += frames * VAU_FRAME;
+            rtp_next_ms += (int64_t)frames * TICK_MS;
+        }
+        for (int i = 0; i < pre_count; i++)
+            pending_push(pre_roll[(pre_head + i) % VAU_PREROLL_FRAMES]);
+        pre_head = pre_count = 0;
         req_push(1);
-        return;
     }
-    if (!vad_on)
-        return;
     if (!sp) {
-        speak_stop();
+        if (vad_on)
+            speak_stop();
+        if (pre_count == VAU_PREROLL_FRAMES) {
+            pre_head = (pre_head + 1) % VAU_PREROLL_FRAMES;
+            pre_count--;
+        }
+        memcpy(pre_roll[(pre_head + pre_count) % VAU_PREROLL_FRAMES], pcm, sizeof pcm);
+        pre_count++;
         return;
     }
-    if (!audio_ok)
-        return;
-    int n = opus_encode(enc_opus, pcm, VAU_FRAME, scratch, VAU_MAX_PKT);
-    if (n > 0)
-        send_opus(scratch, (size_t)n);
+    pending_push(pcm); // Includes the triggering frame, even while SPEAKING is in flight.
+    pending_flush(scratch);
 }
 
 static void tx(void)
@@ -642,10 +783,14 @@ static void tx(void)
     if (mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
         if (vad_on)
             speak_stop();
+        onset_clear();
+        vad.hang = onset_abandoned = 0;
         mic_count = 0;
         return;
     }
     uint8_t scratch[VAU_MAX_PKT];
+    pending_expire();
+    pending_flush(scratch);
     int16_t f[VAU_FRAME];
     if (mic_count > MIC_LAG_FRAMES * VAU_FRAME) { // fell behind: the oldest audio goes, not the delay
         int drop = mic_count - 2 * VAU_FRAME;
@@ -661,7 +806,7 @@ static void tx(void)
     }
     // The app sends 5 ms grains, so a tick often finds a little under a frame: wait for it.
     // Only a real gap (the app stopped sending) is filled with silence, so the hang time runs out.
-    if (mic_count < VAU_FRAME && vad_on && now_ms() - mic_last_ms > MIC_GAP_MS) {
+    if (mic_count < VAU_FRAME && (vad_on || onset_abandoned) && now_ms() - mic_last_ms > MIC_GAP_MS) {
         memset(f, 0, sizeof f);
         mic_frame(f, scratch);
     }
@@ -897,6 +1042,8 @@ static int listen_loopback(int port)
 
 void vau_init(void)
 {
+    if (vau_speaking_fd() < 0)
+        LOG("voice audio: SPEAKING wake pipe unavailable, using 20 ms polling");
     enc_opus = vau_encoder_new();
     if (!enc_opus)
         LOG("voice audio: Opus encoder failed, no audio");
@@ -953,8 +1100,8 @@ void vau_attach(int fd, const uint8_t k[32], uint32_t ssrc, const char *self, in
     snprintf(self_id, sizeof self_id, "%s", self ? self : "");
     attached = 1;
     dave_dirty = 1;
-    vad_on = audio_ok = 0;
-    req_head = req_count = 0;
+    mic_state_reset();
+    rtp_next_ms = 0;
     last_ka_ms = now_ms();
     pthread_mutex_unlock(&mu);
 }
@@ -970,8 +1117,7 @@ void vau_detach(void)
     if (encryptor)
         daveEncryptorDestroy(encryptor);
     encryptor = NULL;
-    vad_on = audio_ok = 0;
-    req_head = req_count = 0;
+    mic_state_reset();
     pthread_mutex_unlock(&mu);
 }
 
@@ -990,6 +1136,14 @@ void vau_set_flags(int m, int d)
     pthread_mutex_lock(&mu);
     mute = m;
     deaf = d;
+    if (mute || deaf) {
+        if (vad_on)
+            speak_stop();
+        onset_clear();
+        vad.hang = onset_abandoned = 0;
+        mic_count = 0;
+        mic_carry = -1;
+    }
     pthread_mutex_unlock(&mu);
 }
 
@@ -1041,7 +1195,7 @@ void vau_forget_user(const char *user_id)
     pthread_mutex_unlock(&mu);
 }
 
-int vau_take_speaking(int *speaking, uint32_t *ssrc)
+int vau_take_speaking(int *speaking, uint32_t *ssrc, uint64_t *ticket)
 {
     pthread_mutex_lock(&mu);
     int got = req_count > 0;
@@ -1049,12 +1203,27 @@ int vau_take_speaking(int *speaking, uint32_t *ssrc)
         speak_req r = reqs[req_head];
         req_head = (req_head + 1) % REQ_CAP;
         req_count--;
-        audio_ok = r.speaking; // audio follows the SPEAKING op that went out
         *speaking = r.speaking;
         *ssrc = r.ssrc;
+        *ticket = r.ticket;
     }
     pthread_mutex_unlock(&mu);
     return got;
+}
+
+void vau_speaking_sent(uint64_t ticket)
+{
+    int64_t sent_ms = now_ms(); // Capture before waiting for the engine mutex.
+    pthread_mutex_lock(&mu);
+    pending_expire();
+    if (attached && vad_on && ticket && ticket == start_ticket) {
+        speaking_sent_ms = sent_ms;
+        audio_ok = 1;
+        start_ticket = 0;
+        uint8_t scratch[VAU_MAX_PKT];
+        pending_flush(scratch); // Release immediately, without waiting for another mic frame.
+    }
+    pthread_mutex_unlock(&mu);
 }
 
 int vau_speaking_pending(void)

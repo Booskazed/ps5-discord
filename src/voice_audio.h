@@ -16,6 +16,9 @@
 #define VAU_ID 32 // user id buffer, snowflake plus NUL
 #define VAU_FIFO 6 // decoded frames kept per speaker (~120 ms)
 #define VAU_MAX_PKT 1500
+#define VAU_PREROLL_FRAMES 5 // 100 ms of PCM before the VAD opens
+#define VAU_PENDING_FRAMES 15 // at most 300 ms, including pre-roll, awaiting SPEAKING
+#define VAU_SPEAK_WAIT_MS 300 // abandon an onset if its SPEAKING send stalls
 
 // ---- pure pieces --------------------------------------------------------------
 
@@ -93,8 +96,13 @@ void vau_map_ssrc(uint32_t ssrc, const char *user_id);
 void vau_expect_user(const char *user_id);
 void vau_forget_user(const char *user_id);
 // Voice thread, between frames: a SPEAKING op to send (1 start / 0 stop). Returns 0 when none.
-int vau_take_speaking(int *speaking, uint32_t *ssrc);
+int vau_take_speaking(int *speaking, uint32_t *ssrc, uint64_t *ticket);
+// Confirm only after ws_send succeeds; stale connection/utterance tickets are ignored.
+void vau_speaking_sent(uint64_t ticket);
 int vau_speaking_pending(void);
+// Process-lifetime nonblocking pipe; -1 on failure (20 ms polling remains available).
+int vau_speaking_fd(void);
+void vau_speaking_drain(void);
 // Users heard in the last 300 ms, and us while we send. Returns how many were written.
 int vau_speaking(char ids[][VAU_ID], int max);
 

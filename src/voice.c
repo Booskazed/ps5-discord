@@ -909,9 +909,19 @@ static int run_session(vthread *t)
             return 0;
         int speaking;
         uint32_t ssrc;
-        while (vau_take_speaking(&speaking, &ssrc))
+        uint64_t ticket;
+        for (;;) {
+            pthread_mutex_lock(&lock);
+            int got = att_owner == t && !t->stop && vau_take_speaking(&speaking, &ssrc, &ticket);
+            pthread_mutex_unlock(&lock);
+            if (!got)
+                break;
             if (send_json(t, voice_json_speaking(speaking, ssrc)) != 0)
                 return -1;
+            if (t->stop)
+                return 0;
+            vau_speaking_sent(ticket);
+        }
         int64_t now = mono_ms();
         if (t->next_hb && now >= t->next_hb) {
             if (!t->hb_acked) {
@@ -932,12 +942,16 @@ static int run_session(vthread *t)
             t->ready = 0;
             return -1;
         }
-        // 20 ms, the engine's tick: a SPEAKING request raised while we wait goes out within a tick.
-        // With 500 ms the start of speech after a pause was dropped until this thread woke up.
+        // Keep PR #10's 20 ms idle wait as fallback if the wake pipe is unavailable.
         int wait = vau_speaking_pending() ? 5 : 20;
         if (t->next_hb && t->next_hb - now < wait)
             wait = (int)(t->next_hb - now);
-        int m = ws_recv(&t->ws, wait);
+        pthread_mutex_lock(&lock);
+        int wake_fd = att_owner == t ? vau_speaking_fd() : -1;
+        pthread_mutex_unlock(&lock);
+        int m = ws_recv_wake(&t->ws, wait, wake_fd);
+        if (wake_fd >= 0)
+            vau_speaking_drain();
         if (m == 0)
             continue;
         if (m == WS_CLOSE)
