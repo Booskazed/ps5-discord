@@ -448,6 +448,7 @@ static void mic_push(const uint8_t *b, size_t n)
 
 static void client_buffers_reset(void)
 {
+    pre_head = pre_count = 0; // the pre-roll belongs to the previous mic source
     mic_head = mic_count = 0;
     mic_carry = -1;
     mic_skip = audio_clients.resume_skip;
