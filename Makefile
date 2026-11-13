@@ -198,11 +198,12 @@ build/host/%.o: %.c
 
 test: build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test \
 		build/host/pcm-clients-test build/host/pcm-engine-test build/host/controller-prefs-test \
-		build/host/usb-owner-test \
+		build/host/usb-owner-test build/host/resample-test \
 		build/host/ds5-usb-test build/host/web-test build/host/gateway-test build/host/update-test $(HOST_DAVE_TEST) \
 		build/host/golive-opus-test build/host/game-audio-test build/host/game-audio-tsan-test build/host/capture-test build/host/capture-io-test capture-test controller-audio-test
 	./build/host/selftest
 	./build/host/pcm-clients-test
+	./build/host/resample-test
 	./build/host/pcm-engine-test
 	./build/host/usb-owner-test
 	./build/host/controller-prefs-test
@@ -231,6 +232,10 @@ build/host/usb-owner-test: tests/usb_owner.c $(DS5)/ds5_usb_owner.c $(DS5)/ds5_u
 build/host/pcm-clients-test: tests/pcm_clients.c src/pcm_clients.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
+
+build/host/resample-test: tests/resample.c src/resample.c src/resample.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ tests/resample.c src/resample.c -lm
 
 build/host/controller-prefs-test: tests/controller_prefs.c src/prefs.c src/prefs.h $(CJSON)/cJSON.c
 	@mkdir -p $(@D)
