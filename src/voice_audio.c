@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
@@ -13,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "audio_limiter.h"
 #include "core_key.h"
 #include "log.h"
 #include "pcm_stream.h"
@@ -23,7 +25,6 @@
 #include "prefs.h"
 #include "voice_proto.h"
 
-// ponytail: fixed thresholds, tuned by ear. add a knob when a mic needs another level.
 #define RMS_THRESHOLD 150 // speech frame RMS (DualSense mic: ~20-50 in quiet, hundreds+ in speech)
 #define HANG_FRAMES 40    // 800 ms after the last speech frame: no drop-outs between words
 #define MIC_LAG_FRAMES 4  // more mic than this waiting (80 ms): drop the oldest, keep latency low
@@ -69,7 +70,8 @@ int vau_vad_frame(vau_vad *v, const int16_t *mono, int n)
     int64_t e = 0;
     for (int i = 0; i < n; i++)
         e += (int64_t)mono[i] * mono[i];
-    if (n > 0 && e / n > (int64_t)RMS_THRESHOLD * RMS_THRESHOLD)
+    const double threshold = v->threshold > 0 ? v->threshold : RMS_THRESHOLD;
+    if (n > 0 && e / n > threshold * threshold)
         v->hang = HANG_FRAMES;
     else if (v->hang > 0)
         v->hang--;
@@ -202,10 +204,16 @@ void vau_mix_add(int32_t *acc, const int16_t *stereo)
         acc[i] += stereo[i];
 }
 
+static audio_limiter voice_limiter;
+
 void vau_mix_out(const int32_t *acc, int16_t *stereo)
 {
+    float pcm[2 * VAU_FRAME];
     for (int i = 0; i < 2 * VAU_FRAME; i++)
-        stereo[i] = acc[i] > INT16_MAX ? INT16_MAX : acc[i] < INT16_MIN ? INT16_MIN : (int16_t)acc[i];
+        pcm[i] = acc[i] / 32768.0f;
+    audio_limit(&voice_limiter, pcm, VAU_FRAME, 2, VAU_RATE);
+    for (int i = 0; i < 2 * VAU_FRAME; i++)
+        stereo[i] = (int16_t)(pcm[i] * 32768.0f);
 }
 
 int vau_loopback(uint32_t addr_be)
@@ -296,6 +304,13 @@ static int64_t mic_last_ms; // when mic data last arrived from the app
 static unsigned st_rx, st_nopeer, st_nokey, st_open_fail, st_decoded, st_mixed, st_out_bytes, st_mic_bytes,
     st_sent, st_seal_fail;
 static int64_t st_at;
+static struct {
+    double rms_sum, rms_max;
+    unsigned frames, open, peak, clipped;
+    int gain;
+    float threshold;
+    const char *source;
+} st_mic;
 
 static int mic_head, mic_count, mic_carry = -1, mic_skip;
 static uint8_t out_buf[OUT_CAP * OUT_FRAME_BYTES];
@@ -731,15 +746,42 @@ static void pending_flush(uint8_t *scratch)
 
 // One 20 ms mic frame. The VAD decides; SPEAKING goes out before the first audio.
 // The input volume (prefs mic_gain) comes first, so the VAD hears what the call will.
-static void mic_frame(const int16_t *in, uint8_t *scratch)
+static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
 {
     int16_t pcm[VAU_FRAME];
     int gain = prefs_get("mic_gain"); // 5 = as captured
+    int sensitivity = prefs_get("mic_sensitivity");
+    vad.threshold = RMS_THRESHOLD * powf(10.0f, -(sensitivity - 5) * 2.0f / 20.0f);
+    int64_t energy = 0;
+    unsigned peak = 0, clipped = 0;
     for (int i = 0; i < VAU_FRAME; i++) {
-        int v = in[i] * gain / 5;
+        int raw = in[i];
+        energy += (int64_t)raw * raw;
+        unsigned abs_raw = (unsigned)(raw < 0 ? -raw : raw);
+        if (abs_raw > peak)
+            peak = abs_raw;
+        int v = raw * gain / 5;
+        clipped += v > 32767 || v < -32768;
         pcm[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
     int sp = vau_vad_frame(&vad, pcm, VAU_FRAME);
+    if (attached && captured) {
+        double rms = sqrt((double)energy / VAU_FRAME);
+        st_mic.rms_sum += rms;
+        if (rms > st_mic.rms_max)
+            st_mic.rms_max = rms;
+        if (peak > st_mic.peak)
+            st_mic.peak = peak;
+        st_mic.clipped += clipped;
+        st_mic.frames++;
+        st_mic.open += sp != 0;
+        st_mic.gain = gain;
+        st_mic.threshold = vad.threshold;
+        st_mic.source = audio_clients.usb ? "controller_usb"
+                        : (ext_app_mic & (unsigned)ext_owner) ? "app"
+                        : ext_owner == VAU_EXT_BT ? "bt"
+                        : ext_owner == VAU_EXT_REMOTE_PLAY ? "remote_play" : "app";
+    }
     pending_expire();
     if (onset_abandoned) {
         if (sp)
@@ -781,6 +823,11 @@ static void mic_frame(const int16_t *in, uint8_t *scratch)
     pending_flush(scratch);
 }
 
+static void mic_frame(const int16_t *in, uint8_t *scratch)
+{
+    mic_process(in, scratch, 1);
+}
+
 static void tx(void)
 {
     if (mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
@@ -811,7 +858,7 @@ static void tx(void)
     // Only a real gap (the app stopped sending) is filled with silence, so the hang time runs out.
     if (mic_count < VAU_FRAME && (vad_on || onset_abandoned) && now_ms() - mic_last_ms > MIC_GAP_MS) {
         memset(f, 0, sizeof f);
-        mic_frame(f, scratch);
+        mic_process(f, scratch, 0);
     }
 }
 
@@ -826,6 +873,11 @@ static void stats(int64_t now)
             st_out_bytes, st_mic_bytes, st_sent, st_seal_fail);
     st_rx = st_nopeer = st_nokey = st_open_fail = st_decoded = st_mixed = st_out_bytes = st_mic_bytes = st_sent = 0;
     st_seal_fail = 0;
+    if (attached && st_mic.frames)
+        LOG("voice mic: 5 s raw RMS mean %.1f max %.1f peak %u, clipped %u, gate %u/%u, threshold %.1f gain %d source %s",
+            st_mic.rms_sum / st_mic.frames, st_mic.rms_max, st_mic.peak, st_mic.clipped,
+            st_mic.open, st_mic.frames, st_mic.threshold, st_mic.gain, st_mic.source);
+    memset(&st_mic, 0, sizeof st_mic);
     st_at = now;
 }
 
@@ -931,16 +983,15 @@ static void play(void)
     const int volume = prefs_get("call_volume"); // 5 = as received
     if (any && volume != 5)
         for (int i = 0; i < 2 * VAU_FRAME; i++)
-            acc[i] = acc[i] * volume / 5; // vau_mix_out clips
+            acc[i] = acc[i] * volume / 5; // the limiter keeps headroom for the game
+    vau_mix_out(acc, out); // silence also releases the limiter
     if (any && ext_owner && !audio_clients.usb) {
-        vau_mix_out(acc, out);
         pthread_mutex_lock(&ext_mu);
         ds5_pcm_receive(&ext_out, (const uint8_t *)out, sizeof out); // little endian
         pthread_mutex_unlock(&ext_mu);
         st_out_bytes += sizeof out;
         st_mixed++;
     } else if (any && audio_clients.current >= 0) {
-        vau_mix_out(acc, out);
         out_push(out);
         st_mixed++;
     }
@@ -1088,6 +1139,7 @@ void vau_attach(int fd, const uint8_t k[32], uint32_t ssrc, const char *self, in
     dave_ready = 0;
     udp_dead = 0;
     peers_clear();
+    voice_limiter.gain = 0;
     if (encryptor)
         daveEncryptorDestroy(encryptor);
     encryptor = daveEncryptorCreate();
@@ -1102,6 +1154,8 @@ void vau_attach(int fd, const uint8_t k[32], uint32_t ssrc, const char *self, in
     my_ssrc = ssrc;
     snprintf(self_id, sizeof self_id, "%s", self ? self : "");
     attached = 1;
+    memset(&st_mic, 0, sizeof st_mic);
+    st_at = now_ms();
     dave_dirty = 1;
     mic_state_reset();
     rtp_next_ms = 0;

@@ -684,6 +684,8 @@ void HfpVoice::play(const float* mono, int n)
     {
         const int chunk = n < 1024 ? n : 1024;
         const int got = rs_process(&m_down, mono, chunk, out, 2048);
+        // The rate filter can overshoot; limit at the link rate before integer conversion.
+        audio_limit(&m_playLimiter, out, static_cast<std::size_t>(got), 1, m_wide ? 16000 : 8000);
         m_play.insert(m_play.end(), out, out + got);
         mono += chunk;
         n -= chunk;
@@ -707,7 +709,7 @@ void HfpVoice::packet(std::uint8_t* out)
             for (int i = 0; i < have; i++)
             {
                 const float v = m_play[static_cast<std::size_t>(i)];
-                s[i] = static_cast<std::int16_t>(v > 1 ? 32767 : v < -1 ? -32768 : v * 32767);
+                s[i] = static_cast<std::int16_t>(v * 32767);
             }
             m_play.erase(m_play.begin(), m_play.begin() + have);
             std::uint8_t frame[60] = {0x01, kH2[m_seq++ & 3]};
@@ -722,7 +724,7 @@ void HfpVoice::packet(std::uint8_t* out)
     for (int i = 0; i < kPacket; i++)
     {
         const float v = i < static_cast<int>(m_play.size()) ? m_play[static_cast<std::size_t>(i)] : 0;
-        out[i] = static_cast<std::uint8_t>(static_cast<std::int8_t>(v > 1 ? 127 : v < -1 ? -128 : v * 127));
+        out[i] = static_cast<std::uint8_t>(static_cast<std::int8_t>(v * 127));
     }
     m_play.erase(m_play.begin(), m_play.begin() + (m_play.size() < kPacket ? static_cast<long>(m_play.size()) : kPacket));
 }

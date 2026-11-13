@@ -16,8 +16,8 @@
 #define VAU_ID 32 // user id buffer, snowflake plus NUL
 #define VAU_FIFO 6 // decoded frames kept per speaker (~120 ms)
 #define VAU_MAX_PKT 1500
-#define VAU_PREROLL_FRAMES 5 // 100 ms of PCM before the VAD opens
-#define VAU_PENDING_FRAMES 15 // at most 300 ms, including pre-roll, awaiting SPEAKING
+#define VAU_PREROLL_FRAMES 10 // 200 ms of PCM before the VAD opens
+#define VAU_PENDING_FRAMES 30 // at most 600 ms, including pre-roll, awaiting SPEAKING
 #define VAU_SPEAK_WAIT_MS 300 // abandon an onset if its SPEAKING send stalls
 
 // ---- pure pieces --------------------------------------------------------------
@@ -26,9 +26,10 @@
 OpusEncoder *vau_encoder_new(void);
 OpusDecoder *vau_decoder_new(void);
 
-// Energy VAD with hang time. 1 while the frame, or the ~300 ms after speech, is speech.
+// Energy VAD with hang time. 1 while the frame, or the 800 ms after speech, is speech.
 typedef struct {
     int hang;
+    float threshold; // 0 uses RMS 150; the engine sets this from mic_sensitivity
 } vau_vad;
 int vau_vad_frame(vau_vad *v, const int16_t *mono, int n);
 
@@ -61,7 +62,7 @@ typedef struct {
 void vau_fifo_push(vau_fifo *f, const int16_t *stereo);
 int vau_fifo_pop(vau_fifo *f, int16_t *stereo); // 1 when a frame came out
 
-// Mix: sum speakers into acc (2 * VAU_FRAME samples), then clamp to 16 bits.
+// Mix: sum speakers into acc (2 * VAU_FRAME samples), then limit with 1 dB headroom.
 void vau_mix_add(int32_t *acc, const int16_t *stereo);
 void vau_mix_out(const int32_t *acc, int16_t *stereo);
 

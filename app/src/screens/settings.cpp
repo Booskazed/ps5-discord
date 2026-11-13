@@ -106,6 +106,8 @@ Row bitrate_row(int quality, int level)
 constexpr const char *kServerMessages[] = {"Off", "As in Discord", "Every message"};
 // Prefs::bt_handsfree: the headset in calls (overlay/src/app/discord_app.inc says the same).
 constexpr const char *kCallModes[] = {"High quality", "Low latency"};
+// Prefs::call_game_audio: game sound on Bluetooth during calls.
+constexpr const char *kCallGameAudio[] = {"Off", "Lowered", "Full"};
 // Prefs::overlay_glance.
 constexpr const char *kGlance[] = {"Off", "While someone talks", "Always"};
 constexpr const char *kCorners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
@@ -199,6 +201,9 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
         mic.key = "mic_gain";
         mic.percent = 20;
         mic.meter = v.active();
+        Row sensitivity{Kind::slider, "Voice sensitivity", "Higher picks up quieter speech and more background noise.", "",
+                        s.prefs.mic_sensitivity, false, false, Act::pref};
+        sensitivity.key = "mic_sensitivity";
         Row heard{Kind::slider, "Call volume",
                   "How loud the others sound to you.", "",
                   s.prefs.call_volume, false, false, Act::pref};
@@ -226,7 +231,9 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
             else
                 controller_help = "Starts automatically in calls. USB cable required.";
         }
-        return {mic, heard,
+        return {mic, sensitivity, heard,
+                choice_row("Game audio in calls", "Bluetooth headset only. Lowered turns the game down while people talk.",
+                           "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
                 toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio)};
     }
     case 2: {

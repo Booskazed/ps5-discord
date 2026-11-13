@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/bluetooth/bt_stack.hpp"
+#include "audio_limiter.h"
 #include "resample.h"
 #include "sbc.h"
 
@@ -94,6 +95,7 @@ class HfpVoice
     std::uint16_t m_handle;
     sbc_t m_enc{}, m_dec{};
     rs_state m_up{}, m_down{};
+    audio_limiter m_playLimiter{};
     std::vector<std::uint8_t> m_in, m_voice, m_out;
     std::vector<float> m_play; // at the link's rate
     unsigned m_seq = 0;

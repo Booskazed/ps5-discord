@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "audio_limiter.h"
 #include "aacp_mic.hpp"
 #include "hfp_ag.hpp"
 #include "core/audio/a2dp_session.hpp"
@@ -102,6 +103,60 @@ class SharedGame final : public IAudioSource
     int m_id = -1;
 };
 
+// One envelope per output stream; the call buffer is also the duck detector.
+class CallMix
+{
+  public:
+    void reset()
+    {
+        m_gameGain = 1;
+        m_hold = 0;
+        m_started = false;
+        m_limiter = {};
+    }
+    void process(float* game, const std::int16_t* call, std::size_t frames)
+    {
+        const int mode = prefs_get("call_game_audio");
+        bool talking = false;
+        for (std::size_t i = 0; i < frames * 2; i++)
+        {
+            if (call[i] > 104 || call[i] < -104) // about -50 dBFS
+            {
+                talking = true;
+                break;
+            }
+        }
+        if (!m_started)
+        {
+            m_gameGain = mode == 0 ? 0 : 1;
+            m_started = true;
+        }
+        const float attack = 1 - expf(-1.0f / (0.020f * VAU_RATE));
+        const float release = 1 - expf(-1.0f / (0.400f * VAU_RATE));
+        for (std::size_t i = 0; i < frames; i++)
+        {
+            if (talking)
+                m_hold = VAU_RATE * 300 / 1000;
+            else if (m_hold > 0)
+                --m_hold;
+            const float target = mode == 0 ? 0 : mode == 1 && m_hold > 0 ? 0.17782794f : 1; // -15 dB
+            m_gameGain += (target - m_gameGain) * (target < m_gameGain ? attack : release);
+            for (int ch = 0; ch < 2; ch++)
+            {
+                const std::size_t k = 2 * i + ch;
+                game[k] = game[k] * m_gameGain + call[k] / 32768.0f;
+            }
+        }
+        audio_limit(&m_limiter, game, frames, 2, VAU_RATE);
+    }
+
+  private:
+    float m_gameGain = 1;
+    int m_hold = 0;
+    bool m_started = false;
+    audio_limiter m_limiter{};
+};
+
 // The game's sound with the call mixed in, while the headset is the call's device.
 class MixSource final : public IAudioSource
 {
@@ -114,18 +169,19 @@ class MixSource final : public IAudioSource
     int read(float* buffer, std::uint32_t maxBytes) override
     {
         const int n = m_game.read(buffer, maxBytes);
-        if (n <= 0 || !call)
+        if (!call)
+        {
+            m_callMix.reset();
+            return n;
+        }
+        if (n <= 0)
         {
             return n;
         }
         const std::size_t frames = static_cast<std::size_t>(n) / 8;
-        m_pcm.resize(frames * 2);
-        const std::size_t got = vau_ext_playback(VAU_EXT_BT, m_pcm.data(), frames);
-        for (std::size_t i = 0; i < got * 2; i++)
-        {
-            const float v = buffer[i] + m_pcm[i] / 32768.0f;
-            buffer[i] = v > 1 ? 1 : v < -1 ? -1 : v;
-        }
+        m_pcm.assign(frames * 2, 0);
+        vau_ext_playback(VAU_EXT_BT, m_pcm.data(), frames);
+        m_callMix.process(buffer, m_pcm.data(), frames);
         return n;
     }
     bool restart() override
@@ -139,6 +195,7 @@ class MixSource final : public IAudioSource
 
   private:
     IAudioSource& m_game;
+    CallMix m_callMix;
     std::vector<std::int16_t> m_pcm;
 };
 
@@ -538,6 +595,7 @@ class Radio
         vau_ext_app_mic(VAU_EXT_BT, 0);
         route("hands-free", codec == 2 ? "mSBC" : "CVSD");
         HfpVoice voice(codec == 2, m_bt.scoHandle());
+        m_hfpMix.reset();
         std::vector<float> rec(4096), mono;
         std::vector<std::int16_t> call;
         std::uint8_t in[4096];
@@ -559,10 +617,11 @@ class Radio
                 {
                     vau_ext_playback(VAU_EXT_BT, call.data(), frames);
                 }
+                m_hfpMix.process(rec.data(), call.data(), frames);
                 mono.resize(frames);
                 for (std::size_t i = 0; i < frames; i++)
                 {
-                    mono[i] = 0.5f * (rec[2 * i] + rec[2 * i + 1] + (call[2 * i] + call[2 * i + 1]) / 32768.0f);
+                    mono[i] = 0.5f * (rec[2 * i] + rec[2 * i + 1]);
                 }
                 voice.play(mono.data(), static_cast<int>(frames));
             }
@@ -615,10 +674,9 @@ class Radio
         // Availability survives USB/Remote Play overrides until releaseExt().
         const bool want = vau_ext_acquire(VAU_EXT_BT) != 0;
         m_ownExt = want;
-        m_mix.call = want;
-
         updateCall();
         const bool inCall = want && m_callActive;
+        m_mix.call = inCall;
         // Hands-free while in a call when there is no AirPods mic, it failed, or the user
         // chose hands-free (Settings: the AirPods mic does not work for them).
         const bool needSco = inCall && (!m_airpods || m_micFailed || prefs_get("bt_handsfree") == 1);
@@ -682,6 +740,7 @@ class Radio
     Avrcp m_avrcp;
     SharedGame m_game;
     MixSource m_mix;
+    CallMix m_hfpMix;
     A2dpStreamer m_streamer;
     AacpMic m_mic;
     HfpAg m_hfp{m_bt};

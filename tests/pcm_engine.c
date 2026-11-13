@@ -101,7 +101,7 @@ static void speech_onsets(void)
     vau_attach(fds[0], transport_key, 42, "self", 0);
     vau_set_flags(0, 0);
 
-    // Ring wrap keeps the latest five subthreshold frames, oldest first.
+    // Ring wrap keeps the latest subthreshold frames, oldest first.
     for (int i = 1; i <= VAU_PREROLL_FRAMES + 2; i++)
         onset_frame(i);
     assert(pre_count == VAU_PREROLL_FRAMES && !pending_count && !encoded_count);
@@ -141,7 +141,7 @@ static void speech_onsets(void)
     assert(!pre_count && !vad.hang);
     encoded_count = packet_count = 0;
 
-    // No pre-roll yet: preserve the first 15 pending frames; overflow stays bounded.
+    // No pre-roll yet: preserve the first VAU_PENDING_FRAMES pending frames; overflow stays bounded.
     for (int i = 0; i < VAU_PENDING_FRAMES + 4; i++) {
         onset_frame(1000 + i);
         assert(pending_count <= VAU_PENDING_FRAMES);

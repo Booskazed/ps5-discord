@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Bluetooth game audio in calls: Off, Lowered while people talk (default), or Full, with peak limiting.
+- Voice sensitivity setting for quieter speech or noisier microphones.
 - Settings, Voice & audio: opt-in **Controller audio**, saved per console user. Calls
   automatically capture the USB DualSense microphone and speaker while forwarding
   controller input to the console through a virtual controller (no Remote Play session);
@@ -30,6 +32,8 @@ All notable changes to this project are documented here. The format follows
   with the new standalone pill lab (`overlay/`, `make pill-lab`).
 
 ### Fixed
+- Voice keeps 200 ms of speech pre-roll so quieter sentence starts reach the call.
+- Clearer headset call audio with stronger filtering when converting to hands-free sample rates.
 - Controller audio forwards the physical PS button so the console can open its
   control center while USB microphone and speaker capture stays active.
 - Wireless Go Live keeps streaming through a game launch (each HDMI change recovers), attaches
