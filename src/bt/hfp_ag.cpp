@@ -493,9 +493,26 @@ int HfpAg::openAudio(bool allowWide)
     bool wide = allowWide && m_codecs.find('2') != std::string::npos;
     if (wide)
     {
+        // Slow headsets (Noise Master Buds 2: 3 s, right after an A2DP suspend) answer late.
+        // The link must match what the headset agreed, or one side decodes the other's
+        // audio with the wrong codec: wait longer, and with no answer agree CVSD explicitly.
         m_codec = 0;
         reply("+BCS: 2");
-        wide = m_bt.wait([this] { return m_codec != 0; }, 3000) && m_codec == 2;
+        m_bt.wait([this] { return m_codec != 0; }, 8000);
+        if (m_codec == 0)
+        {
+            reply("+BCS: 1");
+            m_bt.wait([this] { return m_codec != 0; }, 3000);
+        }
+        wide = m_codec == 2; // also a late answer to the first offer
+        logLine("hfp: codec agreed %d (%s)", m_codec, wide ? "mSBC" : "CVSD");
+    }
+    else if (!m_codecs.empty() && m_codec != 1)
+    {
+        // Narrowband by choice: a headset that negotiates codecs may still be on mSBC.
+        m_codec = 0;
+        reply("+BCS: 1");
+        m_bt.wait([this] { return m_codec != 0; }, 3000);
     }
     struct Setting
     {
