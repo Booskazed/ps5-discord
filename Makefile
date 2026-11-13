@@ -190,7 +190,7 @@ $(patsubst %.c,build/ps5/%.o,$(SBC_SRC)): PS5_CFLAGS += -include $(BLUEV)/src/co
 host: build/host/ps5-discord
 build/host/ps5-discord: $(HOST_OBJ)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 
 build/host/%.o: %.c
 	@mkdir -p $(@D)
@@ -292,14 +292,14 @@ build/host/browser-storage-test: tests/browser_storage.c src/browser_storage.c \
 build/host/web-test: build/host/tests/web.o $(filter-out build/host/src/main.o build/host/src/web.o,$(HOST_OBJ))
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 build/host/tests/web.o: src/web.c | build/build_config.h
 # gateway.c's session choices over a fake WebSocket (tests/gateway.c stands in for ws.c).
 build/host/gateway-test: build/host/tests/gateway.o \
 		$(filter-out build/host/src/main.o build/host/src/gateway.o build/host/src/ws.o,$(HOST_OBJ))
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 build/host/tests/gateway.o: src/gateway.c | build/build_config.h
 # The updater's checks, swap, watch and restore on temporary folders (tests/update.c); its
 # zips are deflated with zlib's deflate, which the core itself does not need.
@@ -307,7 +307,7 @@ build/host/update-test: build/host/tests/update.o build/host/$(ZLIB)/deflate.o b
 		$(filter-out build/host/src/main.o build/host/src/update.o build/host/src/update_verify.o,$(HOST_OBJ))
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 build/host/tests/update.o: src/update.c src/update_verify.c | build/build_config.h
 # The bridge's checks (tools/ds5-usb-bridge: make test there adds sanitizers).
 build/host/ds5-usb-test: $(DS5)/test_usb.c $(DS5)/pcm_stream.c $(wildcard $(DS5)/*.h)
@@ -321,13 +321,13 @@ SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/png_circle.c s
 build/host/selftest: $(patsubst %.c,build/host/%.o,$(SELFTEST_SRC)) | build/build_config.h
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 
 # pcm_engine.c includes the engine for deterministic routing/partial-write checks.
 build/host/tests/pcm_engine.o: src/voice_audio.c
 build/host/pcm-engine-test: build/host/tests/pcm_engine.o $(filter-out build/host/tests/selftest.o build/host/src/voice_audio.o,$(patsubst %.c,build/host/%.o,$(SELFTEST_SRC))) | build/build_config.h
 	@mkdir -p $(@D)
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 
 # A development core (CORE_LAN=1: make stop can reach it). The console must then run this
 # build: a core that kept the port (a release build answers only the console) makes the new
