@@ -172,6 +172,11 @@ class MixSource final : public IAudioSource
         if (!call)
         {
             m_callMix.reset();
+            if (n > 0) // drop any call tail, so the next call starts without it
+            {
+                m_pcm.resize(static_cast<std::size_t>(n) / 4);
+                vau_ext_playback(VAU_EXT_BT, m_pcm.data(), m_pcm.size() / 2);
+            }
             return n;
         }
         if (n <= 0)
