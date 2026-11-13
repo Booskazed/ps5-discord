@@ -110,6 +110,8 @@ int vau_speaking(char ids[][VAU_ID], int max);
 // takes precedence over BT; the USB PCM client takes precedence over both.
 typedef enum { VAU_EXT_NONE = 0, VAU_EXT_BT = 1, VAU_EXT_REMOTE_PLAY = 2 } vau_ext_owner;
 int vau_ext_acquire(vau_ext_owner owner); // 1 if selected, including USB PCM priority
+// Keep external playback, but use the console/app mic when the device's mic fails.
+void vau_ext_app_mic(vau_ext_owner owner, int on);
 void vau_ext_release(vau_ext_owner owner);
 int vau_ext_get(void); // 1 while an external device has the call's audio
 void vau_ext_mic(vau_ext_owner owner, const int16_t *mono, size_t frames);

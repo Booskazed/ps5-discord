@@ -305,6 +305,7 @@ static size_t out_len;
 // holds mu through Opus and DAVE, so the two meet only in these rings under ext_mu.
 static pthread_mutex_t ext_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned ext_available; // mu: owners remain available while USB overrides them
+static unsigned ext_app_mic; // mu and ext_mu: owners using playback with the app's mic
 static _Atomic int ext_owner;  // changes under mu and ext_mu; getters may read atomically
 static int16_t ext_mic[MIC_CAP];
 static int ext_mic_head, ext_mic_count;
@@ -584,7 +585,8 @@ static void read_mic(void)
     uint8_t buf[4096];
     for (int i = 0; i < 8 && audio_clients.current >= 0; i++) {
         ssize_t r = recv(audio_clients.current, buf, sizeof buf, MSG_DONTWAIT);
-        if (r > 0 && ext_owner && !audio_clients.usb) { // drain app mic, retaining sample alignment
+        if (r > 0 && ext_owner && !(ext_app_mic & (unsigned)ext_owner) && !audio_clients.usb) {
+            // Drain the app mic when the external device supplies it, retaining sample alignment.
             mic_skip = ((mic_carry >= 0 || mic_skip) + (int)(r & 1)) & 1;
             mic_carry = -1;
             continue;
@@ -1276,12 +1278,36 @@ int vau_ext_acquire(vau_ext_owner owner)
     return selected;
 }
 
+void vau_ext_app_mic(vau_ext_owner owner, int on)
+{
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY)
+        return;
+    pthread_mutex_lock(&mu);
+    pthread_mutex_lock(&ext_mu);
+    unsigned next = on ? ext_app_mic | (unsigned)owner : ext_app_mic & ~(unsigned)owner;
+    if (next != ext_app_mic && ext_owner == (int)owner) {
+        ext_mic_head = ext_mic_count = 0;
+        if (!audio_clients.usb) {
+            pre_head = pre_count = 0;
+            mic_head = mic_count = 0;
+            mic_skip = mic_carry >= 0 || mic_skip; // Preserve the app socket's sample boundary.
+            mic_carry = -1;
+        }
+    }
+    ext_app_mic = next;
+    pthread_mutex_unlock(&ext_mu);
+    pthread_mutex_unlock(&mu);
+}
+
 void vau_ext_release(vau_ext_owner owner)
 {
     if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY)
         return;
     pthread_mutex_lock(&mu);
     ext_available &= ~(unsigned)owner;
+    pthread_mutex_lock(&ext_mu);
+    ext_app_mic &= ~(unsigned)owner;
+    pthread_mutex_unlock(&ext_mu);
     external_select();
     pthread_mutex_unlock(&mu);
 }
@@ -1294,7 +1320,7 @@ int vau_ext_get(void)
 void vau_ext_mic(vau_ext_owner owner, const int16_t *mono, size_t frames)
 {
     pthread_mutex_lock(&ext_mu);
-    if (owner == VAU_EXT_NONE || ext_owner != (int)owner || usb_client) {
+    if (owner == VAU_EXT_NONE || ext_owner != (int)owner || (ext_app_mic & (unsigned)owner) || usb_client) {
         pthread_mutex_unlock(&ext_mu);
         return;
     }

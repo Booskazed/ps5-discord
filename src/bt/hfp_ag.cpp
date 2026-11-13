@@ -73,8 +73,11 @@ void HfpAg::reset()
     m_initiator = false;
     std::memset(m_ua, 0, sizeof m_ua);
     m_pnDone = false;
+    m_outAttempted = false;
     m_sdpOut.reset();
     m_sdpReply.clear();
+    m_codecs.clear();
+    m_codec = 0;
 }
 
 void HfpAg::listen()
@@ -198,6 +201,7 @@ void HfpAg::onFrame(const std::uint8_t* d, int n)
         if (dlci == 0 || dlci == m_dlci)
         {
             m_dlciOpen = false;
+            m_slc = false;
         }
         break;
     case kUa:
@@ -430,7 +434,13 @@ int HfpAg::findHandsFreeChannel()
 bool HfpAg::connectOut()
 {
     const int channel = findHandsFreeChannel();
-    if (channel == 0)
+    // The headset may have opened RFCOMM while SDP was being queried. Keep its
+    // channel and let its AT handshake finish instead of resetting it.
+    if (m_ch.theirCid != 0 && !m_ch.closed)
+    {
+        return true;
+    }
+    if (channel <= 0 || channel > 30 || !m_bt.linkUp())
     {
         return false;
     }
@@ -472,19 +482,24 @@ bool HfpAg::connectOut()
 bool HfpAg::connect()
 {
     // a headset that dialled in opens RFCOMM itself; one we called waits for us
-    if (!m_bt.wait([this] { return m_slc || m_ch.up; }, 4000) && m_bt.linkUp() && !m_ch.up)
+    if (!m_outAttempted &&
+        !m_bt.wait([this] { return slcUp() || (m_ch.theirCid != 0 && !m_ch.closed); }, 4000) && m_bt.linkUp())
     {
+        m_outAttempted = true;
         connectOut();
     }
-    m_bt.wait([this] { return m_slc; }, 10000);
-    logLine("hfp: service level connection %s, headset features %#x, codecs %s", m_slc ? "up" : "not up",
+    if (m_ch.theirCid != 0 && !m_ch.closed)
+    {
+        m_bt.wait([this] { return slcUp(); }, 10000);
+    }
+    logLine("hfp: service level connection %s, headset features %#x, codecs %s", slcUp() ? "up" : "not up",
             m_hfFeatures, m_codecs.c_str());
-    return m_slc;
+    return slcUp();
 }
 
-int HfpAg::openAudio(bool allowWide)
+int HfpAg::openAudio(bool allowWide, const std::function<bool()>& beforeSco)
 {
-    if (!m_slc)
+    if (!slcUp())
     {
         return 0;
     }
@@ -504,8 +519,6 @@ int HfpAg::openAudio(bool allowWide)
             reply("+BCS: 1");
             m_bt.wait([this] { return m_codec != 0; }, 3000);
         }
-        wide = m_codec == 2; // also a late answer to the first offer
-        logLine("hfp: codec agreed %d (%s)", m_codec, wide ? "mSBC" : "CVSD");
     }
     else if (!m_codecs.empty() && m_codec != 1)
     {
@@ -513,6 +526,17 @@ int HfpAg::openAudio(bool allowWide)
         m_codec = 0;
         reply("+BCS: 1");
         m_bt.wait([this] { return m_codec != 0; }, 3000);
+    }
+    if ((!m_codecs.empty() && m_codec != 1 && m_codec != 2) || !slcUp())
+    {
+        logLine("hfp: no agreed audio codec or service level connection lost; keeping A2DP");
+        return 0;
+    }
+    wide = m_codec == 2; // also a late answer to the first offer
+    logLine("hfp: codec agreed %d (%s)", wide ? 2 : 1, wide ? "mSBC" : "CVSD");
+    if (!beforeSco() || !slcUp())
+    {
+        return 0;
     }
     struct Setting
     {
