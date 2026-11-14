@@ -209,6 +209,10 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
                   s.prefs.call_volume, false, false, Act::pref};
         heard.key = "call_volume";
         heard.percent = 20;
+        Row headphones{Kind::slider, "Headphone volume",
+                       "Bluetooth, USB and controller headphones. Console sound uses the PS5 volume.", "",
+                       s.prefs.headset_volume, false, false, Act::pref};
+        headphones.key = "headset_volume";
         const char *controller_help = "Use its mic and speaker in calls. USB cable required.";
         if (v.effective_owner == "remote_play")
             controller_help = "Remote Play is using the controller.";
@@ -233,7 +237,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
             else
                 controller_help = "Starts automatically in calls. USB cable required.";
         }
-        return {mic, sensitivity, heard,
+        return {mic, sensitivity, heard, headphones,
                 choice_row("Game audio in calls", "USB and Bluetooth headsets. Lowered turns the game down while people talk.",
                            "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
                 toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio)};

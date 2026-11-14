@@ -14,6 +14,7 @@
 
 #include "core/bluetooth/bt_stack.hpp"
 #include "audio_limiter.h"
+#include "headset_volume.h"
 #include "resample.h"
 #include "sbc.h"
 
@@ -96,8 +97,9 @@ class HfpVoice
     sbc_t m_enc{}, m_dec{};
     rs_state m_up{}, m_down{};
     audio_limiter m_playLimiter{};
+    headset_volume m_volume{};
     std::vector<std::uint8_t> m_in, m_voice, m_out;
-    std::vector<float> m_play; // at the link's rate
+    std::vector<std::int16_t> m_play; // at the link's rate, after limiting and volume
     unsigned m_seq = 0;
     long m_frames = 0;
     std::int64_t m_nextUs = 0;

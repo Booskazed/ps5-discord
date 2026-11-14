@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "call_mix.h"
+#include "headset_volume.h"
 #include "aacp_mic.hpp"
 #include "hfp_ag.hpp"
 #include "core/audio/a2dp_session.hpp"
@@ -123,16 +124,17 @@ class MixSource final : public IAudioSource
                 m_pcm.resize(static_cast<std::size_t>(n) / 4);
                 vau_ext_playback(VAU_EXT_BT, m_pcm.data(), m_pcm.size() / 2);
             }
-            return n;
         }
-        if (n <= 0)
+        else if (n > 0)
         {
-            return n;
+            const std::size_t frames = static_cast<std::size_t>(n) / 8;
+            m_pcm.assign(frames * 2, 0);
+            vau_ext_playback(VAU_EXT_BT, m_pcm.data(), frames);
+            m_callMix.process(buffer, m_pcm.data(), frames);
         }
-        const std::size_t frames = static_cast<std::size_t>(n) / 8;
-        m_pcm.assign(frames * 2, 0);
-        vau_ext_playback(VAU_EXT_BT, m_pcm.data(), frames);
-        m_callMix.process(buffer, m_pcm.data(), frames);
+        if (n > 0)
+            headset_volume_apply_float(&m_volume, buffer, static_cast<std::size_t>(n) / 8, 2,
+                                       prefs_get("headset_volume"));
         return n;
     }
     bool restart() override
@@ -147,6 +149,7 @@ class MixSource final : public IAudioSource
   private:
     IAudioSource& m_game;
     CallMix m_callMix;
+    headset_volume m_volume{};
     std::vector<std::int16_t> m_pcm;
 };
 

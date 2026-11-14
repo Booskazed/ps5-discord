@@ -4,6 +4,7 @@
 #ifdef __PROSPERO__
 #include "usb_headset_audio.h"
 #include "call_mix.h"
+#include "headset_volume.h"
 #include <dev/usb/usb.h>
 #include <dev/usb/usb_ioctl.h>
 #include <algorithm>
@@ -340,6 +341,7 @@ class Stream {
     usb_fs_endpoint endpoints[kSlots]{};
     Slot slots[kSlots];
     CallMix mixer;
+    headset_volume volume{};
     Counters counts;
     int16_t mic_buf[USB_AUDIO_PACKETS * (USB_AUDIO_STRIDE / 2)]{};
     uint64_t last_report = 0;
@@ -514,6 +516,7 @@ class Stream {
             // Discard a previous call's tail while selected, matching Bluetooth.
             if (vau_ext_selected(VAU_EXT_USB)) vau_ext_playback(VAU_EXT_USB, call, frames);
         }
+        headset_volume_apply_float(&volume, game, frames, 2, prefs_get("headset_volume"));
         for (unsigned p = 0; p < s.packets; p++)
             usb_audio_encode(s.buffer[p], game + p * s.geometry.samples * 2, s.geometry.samples, s.format);
     }

@@ -1452,6 +1452,7 @@ void Client::poll_voice()
             prefs.mic_gain = std::clamp(static_cast<int>(num(p, "mic_gain", 5.0)), 0, 10);
             prefs.mic_sensitivity = std::clamp(static_cast<int>(num(p, "mic_sensitivity", 5.0)), 0, 10);
             prefs.call_volume = std::clamp(static_cast<int>(num(p, "call_volume", 5.0)), 0, 10);
+            prefs.headset_volume = std::clamp(static_cast<int>(num(p, "headset_volume", 10.0)), 0, 10);
             prefs.call_game_audio = std::clamp(static_cast<int>(num(p, "call_game_audio", 1.0)), 0, 2);
             prefs.controller_audio = num(p, "controller_audio", 0.0) != 0.0;
             prefs.notify_dm = num(p, "notify_dm", 1.0) != 0.0;

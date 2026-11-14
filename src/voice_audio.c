@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "audio_limiter.h"
+#include "headset_volume.h"
 #include "core_key.h"
 #include "log.h"
 #include "pcm_stream.h"
@@ -315,6 +316,7 @@ static struct {
 static int mic_head, mic_count, mic_carry = -1, mic_skip;
 static uint8_t out_buf[OUT_CAP * OUT_FRAME_BYTES];
 static size_t out_len;
+static headset_volume controller_volume;
 
 // The external device (vau_ext_*). Its thread must never wait on the engine, which
 // holds mu through Opus and DAVE, so the two meet only in these rings under ext_mu.
@@ -469,6 +471,7 @@ static void client_buffers_reset(void)
     mic_carry = -1;
     mic_skip = audio_clients.resume_skip;
     out_len = pcm_clients_playback_padding(&audio_clients);
+    controller_volume = (headset_volume){0};
     memset(out_buf, 0, out_len);
 }
 
@@ -993,6 +996,8 @@ static void play(void)
         st_out_bytes += sizeof out;
         st_mixed++;
     } else if (any && audio_clients.current >= 0) {
+        if (audio_clients.usb) // Only the controller worker; PS5 app output uses system volume.
+            headset_volume_apply(&controller_volume, out, VAU_FRAME, 2, prefs_get("headset_volume"));
         out_push(out);
         st_mixed++;
     }

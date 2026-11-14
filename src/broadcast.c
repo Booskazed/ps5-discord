@@ -28,6 +28,7 @@
 #include "log.h"
 #include "notify.h"
 #include "prefs.h"
+#include "headset_volume.h"
 #include "rp_pair.h"
 #include "stream.h"
 #include "voice.h"
@@ -377,8 +378,9 @@ static void usb_mic(void *user, const int16_t *mono, size_t n, int muted)
 
 static size_t usb_playback(void *user, int16_t *stereo, size_t n)
 {
-    (void)user;
-    return vau_ext_playback(VAU_EXT_REMOTE_PLAY, stereo, n);
+    size_t got = vau_ext_playback(VAU_EXT_REMOTE_PLAY, stereo, n);
+    headset_volume_apply(user, stereo, got, 2, prefs_get("headset_volume"));
+    return got;
 }
 
 static int usb_service(void *user)
@@ -413,7 +415,8 @@ static void *usb_main(void *arg)
     const ds5_usb_callbacks callbacks = {.log = usb_log, .controller = usb_controller, .microphone = usb_mic,
                                          .playback = usb_playback, .service = usb_service};
     ds5_usb_stats stats = {0};
-    int r = ds5_usb_run(&config, &callbacks, NULL, &stats);
+    headset_volume volume = {0};
+    int r = ds5_usb_run(&config, &callbacks, &volume, &stats);
     int verified = ds5_usb_handback_verified();
     if (!verified) {
         LOG("broadcast: handback not verified; recovering before releasing USB lock");

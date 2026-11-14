@@ -21,6 +21,7 @@ static pref prefs[] = {
     {"mic_gain", 0, 10, 5, 5},      // 5 = as captured, 10 = twice
     {"mic_sensitivity", 0, 10, 5, 5}, // 5 = RMS 150, 2 dB more sensitive per step
     {"call_volume", 0, 10, 5, 5},   // the voices heard: 5 = as received, 10 = twice
+    {"headset_volume", 0, 10, 10, 10}, // 0 = mute; 1..10 = (step - 10) * 4 dB, never boost
     {"call_game_audio", 0, 2, 1, 1}, // Bluetooth in calls: off, duck, full
     {"controller_audio", 0, 1, 0, 0}, // opt-in automatic USB mic/speaker capture during calls
     {"notify_dm", 0, 1, 1, 1},      // DMs and mentions (chat.c notify_kind)

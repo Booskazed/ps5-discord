@@ -10,6 +10,9 @@
 #include "core/bytes.hpp"
 #include "core/hfp/iso.hpp"
 #include "core/ports/log.hpp"
+extern "C" {
+#include "prefs.h"
+}
 
 using namespace bluev;
 
@@ -680,13 +683,18 @@ void HfpVoice::receive(const std::uint8_t* bytes, int n, const std::function<voi
 void HfpVoice::play(const float* mono, int n)
 {
     float out[2048];
+    std::int16_t pcm[2048];
+    const int volume = prefs_get("headset_volume");
     while (n > 0)
     {
         const int chunk = n < 1024 ? n : 1024;
         const int got = rs_process(&m_down, mono, chunk, out, 2048);
         // The rate filter can overshoot; limit at the link rate before integer conversion.
         audio_limit(&m_playLimiter, out, static_cast<std::size_t>(got), 1, m_wide ? 16000 : 8000);
-        m_play.insert(m_play.end(), out, out + got);
+        for (int i = 0; i < got; i++)
+            pcm[i] = static_cast<std::int16_t>(out[i] * 32767);
+        headset_volume_apply(&m_volume, pcm, static_cast<std::size_t>(got), 1, volume);
+        m_play.insert(m_play.end(), pcm, pcm + got);
         mono += chunk;
         n -= chunk;
     }
@@ -708,8 +716,7 @@ void HfpVoice::packet(std::uint8_t* out)
             const int have = m_play.size() >= 120 ? 120 : 0;
             for (int i = 0; i < have; i++)
             {
-                const float v = m_play[static_cast<std::size_t>(i)];
-                s[i] = static_cast<std::int16_t>(v * 32767);
+                s[i] = m_play[static_cast<std::size_t>(i)];
             }
             m_play.erase(m_play.begin(), m_play.begin() + have);
             std::uint8_t frame[60] = {0x01, kH2[m_seq++ & 3]};
@@ -723,7 +730,7 @@ void HfpVoice::packet(std::uint8_t* out)
     }
     for (int i = 0; i < kPacket; i++)
     {
-        const float v = i < static_cast<int>(m_play.size()) ? m_play[static_cast<std::size_t>(i)] : 0;
+        const float v = i < static_cast<int>(m_play.size()) ? m_play[static_cast<std::size_t>(i)] / 32767.0f : 0;
         out[i] = static_cast<std::uint8_t>(static_cast<std::int8_t>(v * 127));
     }
     m_play.erase(m_play.begin(), m_play.begin() + (m_play.size() < kPacket ? static_cast<long>(m_play.size()) : kPacket));

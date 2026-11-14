@@ -362,6 +362,7 @@ struct Prefs
     int mic_gain = 5;       // 0..10, 5 = as captured
     int mic_sensitivity = 5; // 0..10, higher picks up quieter speech
     int call_volume = 5;    // 0..10, the voices heard: 5 = as received
+    int headset_volume = 10; // 0 = mute; 1..10 = (step - 10) * 4 dB
     int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
     bool notify_dm = true;
@@ -393,6 +394,8 @@ struct Prefs
             mic_sensitivity = value;
         else if (key == "call_volume")
             call_volume = value;
+        else if (key == "headset_volume")
+            headset_volume = value;
         else if (key == "call_game_audio")
             call_game_audio = value;
         else if (key == "controller_audio")
