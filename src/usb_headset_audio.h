@@ -4,9 +4,11 @@
 #include <math.h>
 #include "uac_desc.h"
 
-#define USB_AUDIO_PACKETS 32u
-#define USB_AUDIO_STRIDE 3072u
-#define USB_AUDIO_FRAMES 192u // 4 ms at 48 kHz, at either bus speed
+#define USB_AUDIO_PACKETS 64u
+#define USB_AUDIO_STRIDE 3072u // maximum bytes per HS service interval (3 x 1024)
+#define USB_AUDIO_FRAMES 384u // 8 ms at 48 kHz, at either bus speed
+#define USB_AUDIO_PRIME_FRAMES 2400u // 50 ms of game audio
+#define USB_AUDIO_FADE_FRAMES 240u // 5 ms after startup or a gap
 
 enum usb_audio_speed { USB_AUDIO_UNKNOWN, USB_AUDIO_FULL, USB_AUDIO_HIGH };
 struct usb_audio_geometry { unsigned packets, samples, bytes; };
@@ -23,11 +25,51 @@ static inline int usb_audio_geometry(const struct uac_format *f, enum usb_audio_
     else
         return 0;
     g->samples = 48000u / per_second;
-    g->packets = per_second / 250u;
+    g->packets = per_second / 125u;
     g->bytes = g->samples * f->channels * f->subslot;
     return f->channels >= 1 && f->channels <= 2 && f->subslot >= 2 && f->subslot <= 4 &&
            f->bits >= 16 && f->bits <= f->subslot * 8 && g->bytes <= f->packet_capacity &&
-           f->packet_capacity <= USB_AUDIO_STRIDE;
+           f->packet_capacity <= USB_AUDIO_STRIDE && g->packets <= USB_AUDIO_PACKETS &&
+           g->samples * g->packets <= USB_AUDIO_FRAMES;
+}
+
+// Filter before scoring, including when bus speed is not measured yet. Capture
+// retains its existing selection; runtime still checks its geometry and clocks.
+static inline int usb_audio_playback_usable(const struct uac_format *f, void *context)
+{
+    enum usb_audio_speed speed = *(const enum usb_audio_speed *)context;
+    struct usb_audio_geometry g;
+    if (f->sync_type == 1 && f->feedback_endpoint) return 0;
+    return speed == USB_AUDIO_UNKNOWN
+        ? usb_audio_geometry(f, USB_AUDIO_FULL, &g) || usb_audio_geometry(f, USB_AUDIO_HIGH, &g)
+        : usb_audio_geometry(f, speed, &g);
+}
+
+static inline int usb_audio_parse(const uint8_t *data, size_t size, struct uac_device *out,
+                                  enum usb_audio_speed speed)
+{
+    return uac_parse_filtered(data, size, out, usb_audio_playback_usable, &speed);
+}
+
+struct usb_audio_game_state { unsigned playing, fade; };
+
+static inline int usb_audio_game_begin(struct usb_audio_game_state *s, unsigned queued, int gap)
+{
+    if (gap) { s->playing = 0; s->fade = 0; }
+    if (!s->playing && queued >= USB_AUDIO_PRIME_FRAMES) s->playing = 1;
+    return s->playing;
+}
+
+static inline void usb_audio_game_end(struct usb_audio_game_state *s, float *game,
+                                      unsigned frames, unsigned got)
+{
+    for (unsigned i = 0; i < got && s->fade < USB_AUDIO_FADE_FRAMES; i++) {
+        float gain = (float)++s->fade / USB_AUDIO_FADE_FRAMES;
+        game[2*i] *= gain;
+        game[2*i+1] *= gain;
+    }
+    memset(game + got * 2, 0, (frames - got) * 2 * sizeof *game);
+    if (got < frames) { s->playing = 0; s->fade = 0; }
 }
 
 // Same bounded, fail-closed timing windows as usb-audio-probe/measure_speed.
@@ -160,7 +202,7 @@ static inline unsigned usb_audio_detach_list(const struct uac_device *d, uint8_t
 }
 
 static inline void usb_audio_encode(uint8_t *out, const float *stereo, size_t frames,
-                                    const struct uac_format *f)
+                                    const struct uac_format *f, uint32_t *random)
 {
     for (size_t i = 0; i < frames; i++)
         for (unsigned ch = 0; ch < f->channels; ch++) {
@@ -169,8 +211,17 @@ static inline void usb_audio_encode(uint8_t *out, const float *stereo, size_t fr
             if (v > 1) v = 1;
             if (v < -1) v = -1;
             int64_t scale = (int64_t)1 << (f->bits - 1);
-            int64_t sample = llround(v * (double)scale);
+            double quantized = v * (double)scale;
+            if (f->subslot == 2) {
+                // Two independent uniforms: TPDF in (-1, 1) int16 LSBs.
+                *random = *random * 1664525u + 1013904223u;
+                double a = (double)(*random >> 8) / 16777216.0;
+                *random = *random * 1664525u + 1013904223u;
+                quantized += a - (double)(*random >> 8) / 16777216.0;
+            }
+            int64_t sample = llround(quantized);
             if (sample >= scale) sample = scale - 1;
+            if (sample < -scale) sample = -scale;
             uint32_t word = (uint32_t)sample << (f->subslot * 8 - f->bits);
             for (unsigned b = 0; b < f->subslot; b++)
                 *out++ = (uint8_t)(word >> (b * 8));

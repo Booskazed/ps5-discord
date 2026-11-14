@@ -153,12 +153,15 @@ static inline int uac_owner(const uint8_t *data, size_t size,
 
 static inline unsigned uac_score(const struct uac_format *f, int input)
 {
-    return (f->bits == 16 && f->subslot == 2 ? 100u : 0u) +
-           (f->channels == (input ? 1 : 2) ? 10u : 0u);
+    if (input)
+        return (f->bits == 16 && f->subslot == 2 ? 100u : 0u) +
+               (f->channels == 1 ? 10u : 0u);
+    return (f->channels == 2 ? 1024u : 0u) + f->bits * 8u + (4u - f->subslot);
 }
 
 static inline void uac_pick(const uint8_t *data, size_t size,
-                            struct uac_device *dev, struct uac_format *f, int pcm)
+                            struct uac_device *dev, struct uac_format *f, int pcm,
+                            int (*usable)(const struct uac_format *, void *), void *context)
 {
     if (!pcm || !f->alt_setting || !f->endpoint || !f->interval ||
         !f->packet_capacity || f->channels < 1 || f->channels > 2 ||
@@ -167,6 +170,8 @@ static inline void uac_pick(const uint8_t *data, size_t size,
         !uac_owner(data, size, dev, f))
         return;
     int input = !!(f->endpoint & 0x80);
+    if (!input && usable && !usable(f, context))
+        return;
     struct uac_format *best = input ? &dev->capture : &dev->playback;
     f->present = 1;
     if (!best->present || uac_score(f, input) > uac_score(best, input))
@@ -176,7 +181,8 @@ static inline void uac_pick(const uint8_t *data, size_t size,
 // Return -1 for malformed/truncated input, 0 for no AudioStreaming interface,
 // 1 for an audio device (possibly with no supported PCM alternate setting).
 // UAC1 rates are checked here; UAC2 clock GET_RANGE is mandatory at runtime.
-static inline int uac_parse(const uint8_t *data, size_t size, struct uac_device *out)
+static inline int uac_parse_filtered(const uint8_t *data, size_t size, struct uac_device *out,
+                                     int (*usable)(const struct uac_format *, void *), void *context)
 {
     if (!data || !out || size < 9 || size > 65535 || data[0] != 9 ||
         data[1] != 2 || uac_le16(data + 2) != size)
@@ -231,7 +237,7 @@ static inline int uac_parse(const uint8_t *data, size_t size, struct uac_device 
         const uint8_t *d = data + off;
         if (off == size || d[1] == 4) {
             if (streaming)
-                uac_pick(data, size, out, &f, pcm && rate && format);
+                uac_pick(data, size, out, &f, pcm && rate && format, usable, context);
             if (off == size)
                 break;
             memset(&f, 0, sizeof f);
@@ -312,5 +318,10 @@ static inline int uac_parse(const uint8_t *data, size_t size, struct uac_device 
         out->version = first->version;
     }
     return has_streaming;
+}
+
+static inline int uac_parse(const uint8_t *data, size_t size, struct uac_device *out)
+{
+    return uac_parse_filtered(data, size, out, NULL, NULL);
 }
 #endif

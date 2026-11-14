@@ -27,6 +27,8 @@ int ga_read(int id, float *pcm, unsigned max_bytes);
 // the sound returned now does not follow the sound returned before it (records dropped or discarded,
 // or the capture was opened again): start a clean frame, never join the two inside one.
 int ga_read2(int id, float *pcm, unsigned max_bytes, unsigned stale_ms, int *discontinuity);
+// Snapshot of unread frames and pending discontinuity (not consumed by this call).
+unsigned ga_queued_frames(int id, int *discontinuity);
 // 1 while the capture is open.
 int ga_live(void);
 

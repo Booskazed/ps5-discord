@@ -260,7 +260,7 @@ build/host/call-mix-test: tests/call_mix.cpp src/call_mix.h src/audio_limiter.h 
 	@mkdir -p $(@D)
 	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -I$(CJSON) -o $@ $< -lm
 
-build/host/uac-desc-test: tools/usb-audio-probe/uac_desc_test.c tools/usb-audio-probe/uac_desc.h src/uac_desc.h
+build/host/uac-desc-test: tools/usb-audio-probe/uac_desc_test.c tools/usb-audio-probe/uac_desc.h src/uac_desc.h src/usb_headset_audio.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
 

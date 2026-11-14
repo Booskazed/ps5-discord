@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "uac_desc.h"
+#include "../../src/usb_headset_audio.h"
 
 #define IFACE(n, alt, eps, sub, proto) 9, 4, n, alt, eps, 1, sub, proto, 0
 #define AS2(n, alt, ep, ch, sub, bits, lo, hi) \
@@ -94,8 +95,54 @@ static void malformed(const uint8_t *source, size_t size)
     }
 }
 
+static size_t playback_desc(uint8_t *b, size_t size, unsigned alt, unsigned type)
+{
+    int active = 0;
+    for (size_t off = 9; off < size; off += b[off]) {
+        if (b[off + 1] == 4) active = b[off + 2] == 1 && b[off + 3] == alt;
+        else if (active && b[off + 1] == type && (type != 0x24 || b[off + 2] == 2)) return off;
+    }
+    assert(0);
+    return 0;
+}
+
+static void playback_selection(void)
+{
+    uint8_t b[sizeof dac];
+    struct uac_device d;
+    memcpy(b, dac, sizeof b);
+    total(b, sizeof b);
+    assert(usb_audio_parse(b, sizeof b, &d, USB_AUDIO_HIGH) == 1);
+    assert(d.playback.alt_setting == 3 && d.playback.bits == 32);
+    size_t ep32 = playback_desc(b, sizeof b, 3, 5);
+    size_t ep24 = playback_desc(b, sizeof b, 2, 5);
+    size_t fmt32 = playback_desc(b, sizeof b, 3, 0x24);
+    b[fmt32 + 5] = 24; // equal valid bits: packed S24 beats 24-in-32
+    assert(usb_audio_parse(b, sizeof b, &d, USB_AUDIO_HIGH) == 1);
+    assert(d.playback.alt_setting == 2 && d.playback.subslot == 3);
+    b[fmt32 + 5] = 32;
+    b[ep32 + 4] = 47; b[ep32 + 5] = 0; // S32 needs 48 bytes per microframe
+    assert(usb_audio_parse(b, sizeof b, &d, USB_AUDIO_HIGH) == 1);
+    assert(d.playback.alt_setting == 2 && d.playback.bits == 24);
+    b[ep24 + 4] = 35; b[ep24 + 5] = 0; // S24 needs 36: fall back to S16
+    assert(usb_audio_parse(b, sizeof b, &d, USB_AUDIO_HIGH) == 1);
+    assert(d.playback.alt_setting == 1 && d.playback.bits == 16);
+    b[ep24 + 4] = 40; // usable at HS, too small at FS
+    assert(usb_audio_parse(b, sizeof b, &d, USB_AUDIO_UNKNOWN) == 1 && d.playback.bits == 24);
+    assert(usb_audio_parse(b, sizeof b, &d, USB_AUDIO_FULL) == 1 && d.playback.bits == 16);
+    b[ep24 + 6] = 5; // unsupported interval must also fall back
+    assert(usb_audio_parse(b, sizeof b, &d, USB_AUDIO_HIGH) == 1 && d.playback.bits == 16);
+    // Stereo outranks valid bits; capture scoring is unchanged.
+    struct uac_format stereo = {.channels = 2, .bits = 16, .subslot = 2};
+    struct uac_format mono = {.channels = 1, .bits = 32, .subslot = 4};
+    assert(uac_score(&stereo, 0) > uac_score(&mono, 0));
+    mono.bits = 16; mono.subslot = 2;
+    assert(uac_score(&mono, 1) > uac_score(&stereo, 1));
+}
+
 int main(void)
 {
+    playback_selection();
     uint8_t b[1024];
     struct uac_device d;
     memcpy(b, dac, sizeof dac);
@@ -105,10 +152,10 @@ int main(void)
     assert(d.interface_count == 4 && d.interface_kind[3] == 0);
     assert(d.playback.present && d.capture.present);
     assert(d.playback.interface_number == 1 && d.playback.interface_index == 1);
-    assert(d.playback.alt_setting == 1 && d.playback.alt_index == 1);
-    assert(d.playback.endpoint == 1 && d.playback.max_packet_size == 192);
-    assert(d.playback.packet_capacity == 192 && d.playback.interval == 1);
-    assert(d.playback.channels == 2 && d.playback.subslot == 2 && d.playback.bits == 16);
+    assert(d.playback.alt_setting == 3 && d.playback.alt_index == 3);
+    assert(d.playback.endpoint == 1 && d.playback.max_packet_size == 384);
+    assert(d.playback.packet_capacity == 384 && d.playback.interval == 1);
+    assert(d.playback.channels == 2 && d.playback.subslot == 4 && d.playback.bits == 32);
     assert(d.playback.clock_source == 10 && d.playback.clock_selector == 0);
     assert((d.playback.clock_controls & 3) == 3);
     assert(d.playback.sync_type == 3 && !d.playback.feedback_endpoint);
@@ -119,7 +166,7 @@ int main(void)
     assert(d.capture.clock_source == 11 && d.capture.sync_type == 3);
 
     // An explicit feedback endpoint may follow the data endpoint in the alt.
-    size_t ep = find(b, sizeof dac, 5, 1, 0x0d);
+    size_t ep = playback_desc(b, sizeof dac, 3, 5);
     size_t next = ep + b[ep];
     const uint8_t feedback[] = {7, 5, 0x83, 0x11, 4, 0, 4};
     memmove(b + next + sizeof feedback, b + next, sizeof dac - next);
@@ -132,10 +179,10 @@ int main(void)
     // High-bandwidth bits preserved raw and decoded into service-interval bytes.
     memcpy(b, dac, sizeof dac);
     total(b, sizeof dac);
-    ep = find(b, sizeof dac, 5, 1, 0x0d);
-    b[ep + 5] = 0x10;
+    ep = playback_desc(b, sizeof dac, 3, 5);
+    b[ep + 5] |= 0x10;
     assert(uac_parse(b, sizeof dac, &d) == 1);
-    assert(d.playback.max_packet_size == 0x10c0 && d.playback.packet_capacity == 576);
+    assert(d.playback.max_packet_size == 0x1180 && d.playback.packet_capacity == 1152);
 
     // Insert a selector and multiplier before AS; terminal links through both.
     memcpy(b, dac, sizeof dac);

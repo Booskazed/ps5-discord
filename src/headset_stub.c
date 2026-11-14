@@ -83,3 +83,11 @@ int ga_live(void)
 {
     return 0;
 }
+
+unsigned ga_queued_frames(int id, int *discontinuity)
+{
+    (void)id;
+    if (discontinuity)
+        *discontinuity = 0;
+    return 0;
+}

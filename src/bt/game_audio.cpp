@@ -157,6 +157,14 @@ class GameAudio
         return static_cast<int>(take * 4);
     }
 
+    unsigned queued(int id, int* discontinuity = nullptr)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const bool valid = id >= 0 && id < kSlots && m_slot[id].used;
+        if (discontinuity) *discontinuity = valid && m_slot[id].gap;
+        return valid ? static_cast<unsigned>(m_slot[id].frames) : 0;
+    }
+
     bool live()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -400,6 +408,10 @@ int ga_read2(int id, float* pcm, unsigned max_bytes, unsigned stale_ms, int* dis
 int ga_live(void)
 {
     return owner().live() ? 1 : 0;
+}
+unsigned ga_queued_frames(int id, int* discontinuity)
+{
+    return owner().queued(id, discontinuity);
 }
 }
 #endif

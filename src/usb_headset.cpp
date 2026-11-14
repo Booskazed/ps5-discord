@@ -63,6 +63,7 @@ struct Device {
     char serial[128]{};
     usb_device_port_path port{};
     bool port_known = false;
+    std::vector<uint8_t> descriptors;
 };
 
 // Ownership includes AC parents, not incidental HID/MIDI interfaces.
@@ -129,7 +130,9 @@ bool read_device(int fd, const std::string& node, Device& d)
         desc.ugd_data = bytes.data();
         desc.ugd_maxlen = (uint16_t)bytes.size();
         desc.ugd_config_index = (uint8_t)config;
-        if (ioctl(fd, USB_GET_FULL_DESC, &desc) || uac_parse(bytes.data(), desc.ugd_actlen, &d.desc) <= 0) break;
+        d.speed = UGETW(ident.bcdUSB) < 0x0200 ? USB_AUDIO_FULL : USB_AUDIO_UNKNOWN;
+        if (ioctl(fd, USB_GET_FULL_DESC, &desc) || usb_audio_parse(bytes.data(), desc.ugd_actlen, &d.desc, d.speed) <= 0) break;
+        d.descriptors.assign(bytes.begin(), bytes.begin() + desc.ugd_actlen);
         audio = true;
         d.status.uac_version = d.desc.version;
         // Unsupported alternates still belong in the stage-B inventory.
@@ -155,7 +158,6 @@ bool read_device(int fd, const std::string& node, Device& d)
         d.status.kernel_driver_attached = d.kernel > 0;
         d.status.can_play = usb_audio_can_play(&d.desc);
         d.status.can_record = usb_audio_can_record(&d.desc);
-        d.speed = UGETW(ident.bcdUSB) < 0x0200 ? USB_AUDIO_FULL : USB_AUDIO_UNKNOWN;
     } while (false);
     return audio;
 }
@@ -203,13 +205,16 @@ struct Slot {
     void *pointers[USB_AUDIO_PACKETS]{};
     uint32_t lengths[USB_AUDIO_PACKETS]{};
     unsigned packets = 0, packet_bytes = 0, errors = 0;
-    uint64_t submitted = 0;
+    uint64_t submitted = 0, refill_due = 0;
     bool busy = false;
 };
 struct Counters {
     uint64_t ok[2]{}, errors[2]{}, underruns = 0, call = 0, mic_samples = 0;
     double squares = 0;
     unsigned peak = 0;
+    uint64_t primed = 0, clipped = 0, refill_us = 0;
+    unsigned queue_min = UINT32_MAX, queue_max = 0;
+    double output_peak = 0;
 };
 
 class Stream {
@@ -256,48 +261,83 @@ class Stream {
         if (lease_action(d, prefs_get("usb_headset"), prefs_get("usb_headset_vid"),
                          prefs_get("usb_headset_pid")) == USB_AUDIO_RELEASE) return false;
         call_scoped = d.kernel > 0;
+        // When possible, time an alternate that fits both speeds. An HS-only
+        // best format must not prevent measuring an FS device's S16 fallback.
+        struct usb_audio_geometry probe_geometry{};
+        if (speed == USB_AUDIO_UNKNOWN && formats.playback.present &&
+            !usb_audio_geometry(&formats.playback, USB_AUDIO_FULL, &probe_geometry)) {
+            uac_device probe{};
+            if (usb_audio_parse(fresh.descriptors.data(), fresh.descriptors.size(), &probe, USB_AUDIO_FULL) <= 0) return false;
+            probe.capture.present = device.can_record;
+            if (probe.playback.present && !*usb_audio_reason(&probe)) formats = probe;
+        }
         if (call_scoped && !takeover()) return false;
-        for (unsigned i = 0; i < kSlots; i++) {
-            const uac_format *f = i < 2 ? &formats.playback : &formats.capture;
-            if (f->present) slots[i].format = f;
+        // Measure first, then reselect with the actual bus geometry if necessary.
+        for (unsigned attempt = 0; attempt < 2; attempt++) {
+            for (unsigned i = 0; i < kSlots; i++) {
+                const uac_format *f = i < 2 ? &formats.playback : &formats.capture;
+                slots[i].format = f->present ? f : nullptr;
+            }
+            const uac_format *directions[] = {&formats.playback, &formats.capture};
+            for (const uac_format *f : directions) {
+                if (!f->present) continue;
+                touched[f->interface_index] = true;
+                if (!alt(f->interface_index, formats.zero_alt[f->interface_index])) return false;
+            }
+            for (const uac_format *f : directions)
+                if (f->present && f->version == 0x200 && !clock_rate(*f)) return false;
+            // UAC1 endpoint frequency control is available after choosing the alternate.
+            for (const uac_format *f : directions)
+                if (f->present && (!alt(f->interface_index, f->alt_index) ||
+                                  (f->version < 0x200 && !endpoint_rate(*f)))) return false;
+            usb_fs_init init{};
+            init.pEndpoints = endpoints;
+            init.ep_index_max = kSlots;
+            if (!io(USB_FS_INIT, &init)) return false;
+            initialized = true;
+            for (unsigned i = 0; i < kSlots; i++) {
+                Slot& s = slots[i];
+                if (!s.format) continue;
+                usb_fs_open op{};
+                op.ep_index = (uint8_t)i;
+                op.ep_no = s.format->endpoint;
+                op.max_frames = USB_AUDIO_PACKETS; // literal packet count; never PRE_SCALE
+                op.max_bufsize = USB_AUDIO_PACKETS * s.format->packet_capacity;
+                if (!io(USB_FS_OPEN, &op)) return false;
+                opened |= 1u << i;
+                if (op.max_frames < USB_AUDIO_PACKETS || op.max_packet_length < s.format->packet_capacity ||
+                    op.max_bufsize < USB_AUDIO_PACKETS * s.format->packet_capacity) return false;
+            }
+            if (speed == USB_AUDIO_UNKNOWN && !measure_speed()) return false;
+            uac_device selected{};
+            if (usb_audio_parse(fresh.descriptors.data(), fresh.descriptors.size(), &selected, speed) <= 0) return false;
+            selected.capture.present = device.can_record;
+            if (memcmp(&selected.playback, &formats.playback, sizeof selected.playback)) {
+                if (attempt || !selected.playback.present || *usb_audio_reason(&selected)) return false;
+                for (unsigned i = 0; i < kSlots; i++)
+                    if (opened & (1u << i)) {
+                        usb_fs_close c{}; c.ep_index = (uint8_t)i;
+                        if (!io(USB_FS_CLOSE, &c)) return false;
+                    }
+                opened = 0;
+                usb_fs_uninit u{};
+                if (!io(USB_FS_UNINIT, &u)) return false;
+                initialized = false;
+                if (formats.playback.present && !alt(formats.playback.interface_index,
+                                                    formats.zero_alt[formats.playback.interface_index])) return false;
+                formats = selected;
+                if (call_scoped && !takeover()) return false;
+                continue;
+            }
+            for (Slot& s : slots) {
+                if (!s.format) continue;
+                if (!usb_audio_geometry(s.format, speed, &s.geometry)) return false;
+                s.packets = s.geometry.packets;
+                s.packet_bytes = (s.format->endpoint & 0x80) ? s.format->packet_capacity : s.geometry.bytes;
+            }
+            break;
         }
-        const uac_format *directions[] = {&formats.playback, &formats.capture};
-        for (const uac_format *f : directions) {
-            if (!f->present) continue;
-            touched[f->interface_index] = true;
-            if (!alt(f->interface_index, formats.zero_alt[f->interface_index])) return false;
-        }
-        for (const uac_format *f : directions)
-            if (f->present && f->version == 0x200 && !clock_rate(*f)) return false;
-        // UAC1 endpoint frequency control is available after choosing the alternate.
-        for (const uac_format *f : directions)
-            if (f->present && (!alt(f->interface_index, f->alt_index) ||
-                              (f->version < 0x200 && !endpoint_rate(*f)))) return false;
-        usb_fs_init init{};
-        init.pEndpoints = endpoints;
-        init.ep_index_max = kSlots;
-        if (!io(USB_FS_INIT, &init)) return false;
-        initialized = true;
-        for (unsigned i = 0; i < kSlots; i++) {
-            Slot& s = slots[i];
-            if (!s.format) continue;
-            usb_fs_open op{};
-            op.ep_index = (uint8_t)i;
-            op.ep_no = s.format->endpoint;
-            op.max_frames = USB_AUDIO_PACKETS; // literal packet count; never PRE_SCALE
-            op.max_bufsize = USB_AUDIO_PACKETS * s.format->packet_capacity;
-            if (!io(USB_FS_OPEN, &op)) return false;
-            opened |= 1u << i;
-            if (op.max_frames < USB_AUDIO_PACKETS || op.max_packet_length < s.format->packet_capacity ||
-                op.max_bufsize < USB_AUDIO_PACKETS * s.format->packet_capacity) return false;
-        }
-        if (speed == USB_AUDIO_UNKNOWN && !measure_speed()) return false;
-        for (Slot& s : slots) {
-            if (!s.format) continue;
-            if (!usb_audio_geometry(s.format, speed, &s.geometry)) return false;
-            s.packets = s.geometry.packets;
-            s.packet_bytes = (s.format->endpoint & 0x80) ? s.format->packet_capacity : s.geometry.bytes;
-        }
+        scheduled[0] = scheduled[1] = 0;
         if (formats.playback.present) {
             game_id = ga_acquire(); // no game capture for a mic-only device
             if (game_id < 0) LOG("USB audio %s: no game capture reader available; continuing with call audio", device.name);
@@ -307,7 +347,7 @@ class Stream {
         vau_ext_acquire(VAU_EXT_USB);
         acquired = true;
         mixer.reset();
-        LOG("USB audio %s: open %04x:%04x UAC %04x measured speed %s; OUT EP %02x %uch %ubit/%ubyte interval %u %u packets/4ms; IN EP %02x %uch %ubit/%ubyte interval %u %u packets/4ms; recoveries %u",
+        LOG("USB audio %s: open %04x:%04x UAC %04x measured speed %s; OUT EP %02x %uch %ubit/%ubyte interval %u %u packets/8ms; IN EP %02x %uch %ubit/%ubyte interval %u %u packets/8ms; recoveries %u",
             device.name, device.vid, device.pid, device.uac_version, speed_name(speed),
             formats.playback.endpoint, formats.playback.channels, formats.playback.bits, formats.playback.subslot,
             formats.playback.interval, slots[0].packets, formats.capture.endpoint, formats.capture.channels,
@@ -316,9 +356,9 @@ class Stream {
         // must not delay the first IN start after OUT has already started.
         for (unsigned i = 0; i < kSlots; i++)
             if (slots[i].format) prepare(i, false);
+        last_report = now_us();
         for (unsigned i : {0u, 2u, 1u, 3u})
             if (slots[i].format && !start(i)) return false;
-        last_report = now_ms();
         return true;
     }
 
@@ -362,14 +402,21 @@ class Stream {
             }
             if (!submit(i, false)) return false;
         }
-        if (now - last_report >= 5000) {
-            LOG("USB audio %s: speed %s packets ok OUT/IN %llu/%llu err %llu/%llu game underruns %llu frames call %llu frames mic RMS %.1f peak %u recoveries %u",
-                device.name, speed_name(speed), (unsigned long long)counts.ok[0], (unsigned long long)counts.ok[1],
+        uint64_t report_now = now_us(), elapsed = report_now - last_report;
+        if (elapsed >= 5000000) {
+            uint64_t expected = formats.playback.present ? elapsed * slots[0].geometry.packets / 8000 : 0;
+            LOG("USB audio %s: speed %s window %.1f ms OUT expected/delivered %llu/%llu IN %llu err %llu/%llu refill max %.2f ms game queue min/max %.1f/%.1f ms primed/zero-filled %llu/%llu frames call %llu frames pre-encode %.2f dBFS clipped %llu volume %d mic RMS %.1f peak %u recoveries %u",
+                device.name, speed_name(speed), elapsed / 1000.0, (unsigned long long)expected,
+                (unsigned long long)counts.ok[0], (unsigned long long)counts.ok[1],
                 (unsigned long long)counts.errors[0], (unsigned long long)counts.errors[1],
+                counts.refill_us / 1000.0, counts.queue_min == UINT32_MAX ? 0 : counts.queue_min / 48.0,
+                counts.queue_max / 48.0, (unsigned long long)counts.primed,
                 (unsigned long long)counts.underruns, (unsigned long long)counts.call,
+                counts.output_peak > 0 ? 20 * log10(counts.output_peak) : -INFINITY,
+                (unsigned long long)counts.clipped, prefs_get("headset_volume"),
                 counts.mic_samples ? sqrt(counts.squares / counts.mic_samples) : 0, counts.peak, recoveries);
             counts = {};
-            last_report = now;
+            last_report = report_now;
         }
         return true;
     }
@@ -446,9 +493,14 @@ class Stream {
     Slot slots[kSlots];
     CallMix mixer;
     headset_volume volume{};
+    usb_audio_game_state game_state{};
+    uint32_t random = 0x75ac1234u;
     Counters counts;
+    float game_buf[USB_AUDIO_FRAMES * 2]{};
+    int16_t call_buf[USB_AUDIO_FRAMES * 2]{};
     int16_t mic_buf[USB_AUDIO_PACKETS * (USB_AUDIO_STRIDE / 2)]{};
     uint64_t last_report = 0;
+    uint64_t scheduled[2]{};
 
     bool takeover()
     {
@@ -576,13 +628,21 @@ class Stream {
         usb_fs_start request{}; request.ep_index = (uint8_t)i;
         s.submitted = now_ms();
         if (!io(USB_FS_START, &request)) return false;
+        unsigned input = i >= 2;
+        scheduled[input] = std::max(scheduled[input], now_us()) + 8000;
+        s.refill_due = scheduled[input];
         s.busy = true;
         return true;
     }
     bool submit(unsigned i, bool silence)
     {
+        uint64_t due = slots[i].refill_due;
         prepare(i, silence);
-        return start(i);
+        if (!start(i)) return false;
+        uint64_t now = now_us();
+        if (i < 2 && now > due)
+            counts.refill_us = std::max(counts.refill_us, now - due);
+        return true;
     }
     bool measure_speed()
     {
@@ -630,32 +690,62 @@ class Stream {
     }
     void fill_output(Slot& s)
     {
-        float game[USB_AUDIO_FRAMES * 2]{};
-        int16_t call[USB_AUDIO_FRAMES * 2]{};
+        float *game = game_buf;
+        int16_t *call = call_buf;
         const unsigned frames = s.geometry.samples * s.packets;
+        memset(game, 0, frames * 2 * sizeof *game);
+        memset(call, 0, frames * 2 * sizeof *call);
+        int gap = 0;
+        unsigned queued = ga_queued_frames(game_id, &gap);
+        counts.queue_min = std::min(counts.queue_min, queued);
+        counts.queue_max = std::max(counts.queue_max, queued);
         unsigned got = 0;
-        while (got < frames) {
-            int n = game_id >= 0 ? ga_read(game_id, game + got * 2, (frames-got) * 8) : 0;
+        bool ready = usb_audio_game_begin(&game_state, queued, gap);
+        if (!ready) counts.primed += frames;
+        while (ready && got < frames) {
+            int discontinuity = 0;
+            int n = game_id >= 0 ? ga_read2(game_id, game + got * 2, (frames-got) * 8, 0, &discontinuity) : 0;
             if (n <= 0) break; // zero-filled game must never block or silence the call
+            if (discontinuity) {
+                game_state = {};
+                if (got || !usb_audio_game_begin(&game_state, ga_queued_frames(game_id, nullptr) + (unsigned)n / 8, 0)) {
+                    got = 0;
+                    break;
+                }
+            }
             got += (unsigned)n / 8;
         }
+        usb_audio_game_end(&game_state, game, frames, got);
+        queued = ga_queued_frames(game_id, nullptr);
+        counts.queue_min = std::min(counts.queue_min, queued);
+        counts.queue_max = std::max(counts.queue_max, queued);
         counts.underruns += frames-got;
         if (vau_ext_selected_out(VAU_EXT_USB) && voice_wanted()) {
-            counts.call += vau_ext_playback(VAU_EXT_USB, call, frames);
-            mixer.process(game, call, frames);
+            size_t call_frames = vau_ext_playback(VAU_EXT_USB, call, frames);
+            counts.call += call_frames;
+            mixer.process(game, call, frames, !call_frames);
         } else {
             mixer.reset();
             // Discard a previous call's tail while selected, matching Bluetooth.
             if (vau_ext_selected_out(VAU_EXT_USB)) vau_ext_playback(VAU_EXT_USB, call, frames);
         }
         headset_volume_apply_float(&volume, game, frames, 2, prefs_get("headset_volume"));
+        for (unsigned n = 0; n < frames; n++)
+            for (unsigned ch = 0; ch < s.format->channels; ch++) {
+                double sample = s.format->channels == 1 ? ((double)game[2*n] + game[2*n+1]) * 0.5 : game[2*n+ch];
+                double peak = fabs(sample);
+                if (isfinite(peak)) {
+                    counts.output_peak = std::max(counts.output_peak, peak);
+                    if (peak > 1) counts.clipped++;
+                }
+            }
         for (unsigned p = 0; p < s.packets; p++)
-            usb_audio_encode(s.buffer[p], game + p * s.geometry.samples * 2, s.geometry.samples, s.format);
+            usb_audio_encode(s.buffer[p], game + p * s.geometry.samples * 2, s.geometry.samples, s.format, &random);
     }
     void receive(Slot& s)
     {
-        // One hand-off per transfer (~4 ms), not per 125 us packet: vau_ext_mic takes a lock.
-        int16_t *mono = mic_buf; // worst case 96 KB: kept off the worker's stack
+        // One hand-off per transfer (~8 ms), not per 125 us packet: vau_ext_mic takes a lock.
+        int16_t *mono = mic_buf; // worst case 192 KB: kept off the worker's stack
         size_t total = 0;
         for (unsigned p = 0; p < s.packets; p++) {
             size_t frames = usb_audio_decode(mono + total, s.buffer[p], s.lengths[p], s.format);

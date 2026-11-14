@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "../src/usb_headset_audio.h"
 
 static void lease_actions(void)
@@ -100,6 +101,72 @@ static void jabra_detach_list(void)
     assert(usb_audio_detach_list(&d, list) == 2 && list[0] == 0 && list[1] == 1);
 }
 
+static void dither(void)
+{
+    struct uac_format f = {.channels = 2, .subslot = 2, .bits = 16};
+    uint32_t random = 123;
+    float stereo[2] = {0, 0};
+    uint8_t bytes[8];
+    long sum = 0;
+    unsigned nonzero = 0;
+    for (unsigned i = 0; i < 100000; i++) {
+        usb_audio_encode(bytes, stereo, 1, &f, &random);
+        for (unsigned ch = 0; ch < 2; ch++) {
+            int sample = (int16_t)uac_le16(bytes + ch * 2);
+            assert(sample >= -1 && sample <= 1);
+            sum += sample;
+            nonzero += sample != 0;
+        }
+    }
+    assert(fabs((double)sum / 200000) < .01);
+    assert(nonzero > 45000 && nonzero < 55000); // TPDF rounded noise: ~25% nonzero
+    stereo[0] = 2; stereo[1] = -2;
+    for (unsigned i = 0; i < 1000; i++) {
+        usb_audio_encode(bytes, stereo, 1, &f, &random);
+        assert(uac_le16(bytes) == 32767);
+        assert((int16_t)uac_le16(bytes + 2) <= -32767);
+    }
+    for (unsigned subslot = 3; subslot <= 4; subslot++) {
+        for (unsigned bits = 16; bits <= subslot * 8; bits++) {
+            f.subslot = subslot; f.bits = bits;
+            stereo[0] = stereo[1] = 0;
+            uint32_t before = random;
+            usb_audio_encode(bytes, stereo, 1, &f, &random);
+            assert(random == before);
+            for (unsigned n = 0; n < 2 * subslot; n++) assert(bytes[n] == 0);
+        }
+    }
+}
+
+static void priming(void)
+{
+    struct usb_audio_game_state s = {0};
+    float game[USB_AUDIO_FRAMES * 2];
+    assert(!usb_audio_game_begin(&s, USB_AUDIO_PRIME_FRAMES - 1, 0));
+    for (unsigned i = 0; i < USB_AUDIO_FRAMES * 2; i++) game[i] = 1;
+    usb_audio_game_end(&s, game, USB_AUDIO_FRAMES, 0);
+    for (unsigned i = 0; i < USB_AUDIO_FRAMES * 2; i++) assert(game[i] == 0);
+    assert(usb_audio_game_begin(&s, USB_AUDIO_PRIME_FRAMES, 0));
+    for (unsigned i = 0; i < USB_AUDIO_FRAMES * 2; i++) game[i] = 1;
+    usb_audio_game_end(&s, game, USB_AUDIO_FRAMES, USB_AUDIO_FRAMES);
+    for (unsigned i = 0; i < USB_AUDIO_FADE_FRAMES; i++) {
+        assert(fabsf(game[2*i] - (float)(i+1) / USB_AUDIO_FADE_FRAMES) < .00001f);
+        assert(game[2*i] == game[2*i+1]);
+    }
+    assert(game[USB_AUDIO_FRAMES * 2 - 1] == 1);
+    assert(usb_audio_game_begin(&s, 12, 0)); // steady playback needs no new threshold
+    usb_audio_game_end(&s, game, USB_AUDIO_FRAMES, 12);
+    assert(!s.playing && !s.fade);
+    for (unsigned i = 24; i < USB_AUDIO_FRAMES * 2; i++) assert(game[i] == 0);
+    assert(!usb_audio_game_begin(&s, USB_AUDIO_PRIME_FRAMES - 1, 0));
+    assert(usb_audio_game_begin(&s, USB_AUDIO_PRIME_FRAMES, 0));
+    assert(!usb_audio_game_begin(&s, 100, 1)); // descriptor queue drop/capture reopen
+    assert(usb_audio_game_begin(&s, USB_AUDIO_PRIME_FRAMES, 1));
+    for (unsigned i = 0; i < USB_AUDIO_FRAMES * 2; i++) game[i] = 1;
+    usb_audio_game_end(&s, game, USB_AUDIO_FRAMES, USB_AUDIO_FRAMES);
+    assert(game[0] > 0 && game[0] < .005f && game[478] == 1);
+}
+
 int main(void)
 {
     lease_actions();
@@ -120,18 +187,21 @@ int main(void)
     assert(usb_audio_pick(USB_AUDIO_MANUAL, 0x1234, 0x5678, devices, 3) == 3); // Manual never falls back.
     assert(usb_audio_pick(USB_AUDIO_OFF, 0x1234, 0x5678, devices, 3) == 3);
     jabra_detach_list();
+    dither();
+    priming();
     struct uac_format f = {.present = 1, .interval = 1, .sync_type = 3,
         .channels = 2, .subslot = 2, .bits = 16, .max_packet_size = 192, .packet_capacity = 192};
     struct usb_audio_geometry g;
     assert(usb_audio_geometry(&f, USB_AUDIO_HIGH, &g));
-    assert(g.samples == 6 && g.packets == 32 && g.bytes == 24);
+    assert(g.samples == 6 && g.packets == 64 && g.bytes == 24);
     assert(usb_audio_geometry(&f, USB_AUDIO_FULL, &g));
-    assert(g.samples == 48 && g.packets == 4 && g.bytes == 192);
+    assert(g.samples == 48 && g.packets == 8 && g.bytes == 192);
     for (unsigned interval = 1; interval <= 4; interval++) {
         f.interval = interval;
         assert(usb_audio_geometry(&f, USB_AUDIO_HIGH, &g));
-        assert(g.samples * g.packets == 192);
-        assert(g.packets == (32u >> (interval-1)));
+        assert(g.samples * g.packets == USB_AUDIO_FRAMES);
+        assert(g.packets == (64u >> (interval-1)));
+        assert(g.packets <= USB_AUDIO_PACKETS && g.bytes <= USB_AUDIO_STRIDE);
     }
     assert(!usb_audio_geometry(&f, USB_AUDIO_FULL, &g));
     f.interval = 5;
@@ -141,6 +211,10 @@ int main(void)
     f.packet_capacity = 192; f.max_packet_size |= 0x800;
     assert(!usb_audio_geometry(&f, USB_AUDIO_FULL, &g));
     f.max_packet_size = 192;
+    f.subslot = 4; f.bits = 32; f.packet_capacity = f.max_packet_size = 384;
+    assert(usb_audio_geometry(&f, USB_AUDIO_FULL, &g) && g.bytes == 384 && g.packets == 8);
+    assert(usb_audio_geometry(&f, USB_AUDIO_HIGH, &g) && g.bytes == 48 && g.packets == 64);
+    f.subslot = 2; f.bits = 16; f.packet_capacity = f.max_packet_size = 192;
 
     assert(usb_audio_measured_speed(1, 4000, 32) == USB_AUDIO_HIGH);
     assert(usb_audio_measured_speed(1, 9000, 32) == USB_AUDIO_HIGH);
@@ -190,20 +264,23 @@ int main(void)
     const float stereo[] = {1, 1, -1, -1, .5f, .5f, -.5f, -.5f, .75f, -.75f, NAN, INFINITY};
     uint8_t bytes[6 * 2 * 4];
     int16_t mono[6];
+    uint32_t random = 456;
     for (unsigned subslot = 2; subslot <= 4; subslot++) {
         for (unsigned bits = 16; bits <= subslot * 8; bits++) {
             f.subslot = subslot; f.bits = bits;
             for (unsigned channels = 1; channels <= 2; channels++) {
                 f.channels = channels;
                 memset(bytes, 0x55, sizeof bytes);
-                usb_audio_encode(bytes, stereo, 6, &f);
+                usb_audio_encode(bytes, stereo, 6, &f, &random);
                 assert(usb_audio_decode(mono, bytes, 6 * channels * subslot, &f) == 6);
-                assert(mono[0] == 32767 && mono[1] == -32768);
-                assert(mono[2] == 16384 && mono[3] == -16384 && mono[4] == 0 && mono[5] == 0);
+                int tolerance = subslot == 2 ? 1 : 0;
+                assert(mono[0] == 32767 && abs(mono[1] + 32768) <= tolerance);
+                assert(abs(mono[2] - 16384) <= tolerance && abs(mono[3] + 16384) <= tolerance);
+                assert(abs(mono[4]) <= tolerance && abs(mono[5]) <= tolerance);
                 assert(bytes[subslot-1] == 0x7f); // little endian, left justified
                 for (unsigned b = 0; b < (subslot * 8 - bits) / 8; b++) assert(bytes[b] == 0);
             }
         }
     }
-    puts("PASS: USB headset geometry, speed classification, four modes, mic/playback-only, call leases, AC/AS detach order, DualSense exclusion, S16/S24/S32 conversion");
+    puts("PASS: USB headset 8ms FS/HS geometry, TPDF bounds/mean/S16-only, priming/fade, policy, PCM conversion");
 }

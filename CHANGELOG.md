@@ -42,6 +42,7 @@ All notable changes to this project are documented here. The format follows
   with the new standalone pill lab (`overlay/`, `make pill-lab`).
 
 ### Fixed
+- USB DAC playback prefers the highest usable valid-bit precision, dithers S16, queues 16 ms of USB audio, primes/fades game audio after gaps, preserves game-only dynamics, and reports playback quality telemetry.
 - Voice keeps 200 ms of speech pre-roll so quieter sentence starts reach the call.
 - Clearer headset call audio with stronger filtering when converting to hands-free sample rates.
 - Controller audio forwards the physical PS button so the console can open its
