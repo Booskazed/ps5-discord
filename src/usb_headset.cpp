@@ -193,7 +193,7 @@ enum usb_audio_lease_action lease_action(const Device& d, int mode, int vid, int
 {
     return usb_audio_lease_action(mode, d.status.vid == vid && d.status.pid == pid,
         d.kernel, voice_wanted(), d.handback_failed,
-        usb_audio_is_dualsense(d.status.vid, d.status.pid));
+        d.status.vid == 0x054c); // never lease any Sony device
 }
 
 struct Slot {
@@ -730,7 +730,9 @@ void *worker(void *)
         if (now >= next_scan) {
             next_scan = now + 1000;
             std::vector<std::string> names;
-            if (ugen_names(names)) {
+            // Only when the node set changes (a handback clears `previous`): opening a
+            // ugen node is exclusive, so idle PS5-held headsets are not reopened every second.
+            if (ugen_names(names) && names != previous) {
                 if (stream && !std::binary_search(names.begin(), names.end(), std::string(stream->device.node))) {
                     for (Device& d : devices)
                         if (!strcmp(d.status.node, stream->device.node)) { close_stream(d, true); break; }
