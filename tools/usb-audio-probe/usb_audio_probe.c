@@ -24,7 +24,7 @@
 #define WAV_PATH PROBE_DIR "/usb-audio-probe.wav"
 #define RATE 48000u
 #define TONE_SAMPLES (RATE * 4u)
-#define MIC_SAMPLES (RATE * 6u)
+#define MIC_SAMPLES (RATE * 10u)
 #define WATCHDOG_MS 15000u
 #define SLOTS 4u
 #define FRAMES 32u
@@ -41,7 +41,7 @@ static int16_t g_tone[48];
 
 struct stream_slot {
     const struct uac_format *format;
-    unsigned frames, packet, samples, tone_samples, busy, errors;
+    unsigned frames, packet, samples, tone_samples, busy, errors, completed;
     uint64_t submitted;
 };
 
@@ -481,7 +481,7 @@ static int run_probe(void)
     }
     signal(SIGTERM, stop_signal);
     signal(SIGINT, stop_signal);
-    notify("USB audio probe: 4s tone, then 6s microphone recording.");
+    notify("USB audio probe: 4s tone, microphone recorded for 10s from the start. Talk after the beep.");
     log_line("start: 48000 Hz, 1 kHz -12 dBFS tone; watchdog 15s; HID interfaces excluded");
     if (unlink(WAV_PATH) && errno != ENOENT) {
         log_line("remove old WAV errno %d", errno);
@@ -594,13 +594,13 @@ static int run_probe(void)
     uint64_t queued = 0, tone_done = 0, tone_ok = 0, output_bytes = 0, input_bytes = 0;
     unsigned transfer_errors = 0;
     uint64_t start = now_ms(), last_log = start, capture_start = 0;
-    int capturing = !device.playback.present;
+    int capturing = 1; // mic runs with the tone, as the real headset path will
     if (capturing)
         capture_start = start;
     for (unsigned slot = 0; slot < SLOTS; slot++)
         if (slots[slot].format && (slot < 2 || capturing) && submit(fd, slot, &slots[slot], &queued))
             goto cleanup;
-    while (!g_stop && now_ms() - start < 12000) {
+    while (!g_stop && now_ms() - start < 11000) {
         uint64_t now = now_ms();
         if (!capturing && tone_done >= TONE_SAMPLES) {
             if (!device.capture.present)
@@ -612,10 +612,10 @@ static int run_probe(void)
                 if (submit(fd, slot, &slots[slot], &queued))
                     goto cleanup;
         }
-        if (capturing && (now - capture_start >= 6000 || mic_bytes == MIC_SAMPLES * 2))
+        if (capturing && (now - capture_start >= 10000 || mic_bytes == MIC_SAMPLES * 2))
             break;
         for (unsigned slot = 0; slot < SLOTS; slot++)
-            if (slots[slot].busy && now - slots[slot].submitted > 1000) {
+            if (slots[slot].busy && now - slots[slot].submitted > (slots[slot].completed ? 1000u : 3000u)) {
                 log_line("stream stalled slot %u", slot);
                 goto cleanup;
             }
@@ -637,6 +637,9 @@ static int run_probe(void)
             const struct uac_format *f = s->format;
             unsigned input = slot >= 2;
             s->busy = 0;
+            if (!s->completed++)
+                log_line("slot %u first completion %llu ms after submit", slot,
+                         (unsigned long long)(now_ms() - s->submitted));
             if (g_eps[slot].status) {
                 counts.errors[input] += s->frames;
                 transfer_errors++;
