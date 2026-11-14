@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - Separate Speaker and Microphone choices, mic-driven Bluetooth profiles, and USB headset
-  modes with a Manual device picker and mic-only support. PS5-owned USB devices stay with PS5.
+  modes with a Manual device picker and mic-only support.
+- Experimental call-scoped takeover of PS5-supported USB audio in Always/Manual, with verified handback and replug lockout on failure.
 - Headphone volume for Bluetooth, USB headsets/DACs and app-driven controller audio, with mute and smooth attenuation.
 - Experimental USB headset/DAC support for devices the PS5 cannot use itself.
 - Bluetooth game audio in calls: Off, Lowered while people talk (default), or Full, with peak limiting.

@@ -58,11 +58,14 @@ struct Device {
     int kernel = -1;
     unsigned retries = 0;
     uint64_t retry_at = 0;
-    bool exhausted = false;
+    bool exhausted = false, handback_failed = false;
+    uint32_t plugtime = 0;
+    char serial[128]{};
+    usb_device_port_path port{};
+    bool port_known = false;
 };
 
-// All audio control/streaming interfaces must be rejected by the kernel. Never detach any interface,
-// including incidental HID and AudioControl interfaces.
+// Ownership includes AC parents, not incidental HID/MIDI interfaces.
 int kernel_state(int fd, const uac_device& d)
 {
     bool unknown = false, attached = false, found = false;
@@ -109,18 +112,17 @@ void product_name(int fd, uint8_t index, char *out, size_t cap)
     out[n] = 0;
 }
 
-// busy: the node could not be opened (another owner, e.g. the DualSense search, holds it).
-bool inspect(const std::string& node, Device& d, bool& busy)
+bool read_device(int fd, const std::string& node, Device& d)
 {
-    int fd = open(node.c_str(), O_RDWR | O_NONBLOCK);
-    busy = fd < 0;
-    if (fd < 0) return false;
     usb_device_descriptor ident{};
     int config = -1;
     bool audio = false;
     do {
         // USB_GET_DEVICEINFO is ENOTTY on PS5; identity comes from this descriptor.
         if (ioctl(fd, USB_GET_DEVICE_DESC, &ident)) break;
+        d.status.vid = UGETW(ident.idVendor);
+        d.status.pid = UGETW(ident.idProduct);
+        if (!usb_audio_inventory_visible(d.status.vid, d.status.pid)) break;
         if (ioctl(fd, USB_GET_CONFIG, &config) || config < 0 || config >= 255) break;
         std::vector<uint8_t> bytes(65535);
         usb_gen_descriptor desc{};
@@ -129,8 +131,6 @@ bool inspect(const std::string& node, Device& d, bool& busy)
         desc.ugd_config_index = (uint8_t)config;
         if (ioctl(fd, USB_GET_FULL_DESC, &desc) || uac_parse(bytes.data(), desc.ugd_actlen, &d.desc) <= 0) break;
         audio = true;
-        d.status.vid = UGETW(ident.idVendor);
-        d.status.pid = UGETW(ident.idProduct);
         d.status.uac_version = d.desc.version;
         // Unsupported alternates still belong in the stage-B inventory.
         if (!d.status.uac_version) {
@@ -147,16 +147,53 @@ bool inspect(const std::string& node, Device& d, bool& busy)
         snprintf(d.status.node, sizeof d.status.node, "%s", node.c_str());
         snprintf(d.status.name, sizeof d.status.name, "USB audio %04x:%04x", d.status.vid, d.status.pid);
         product_name(fd, ident.iProduct, d.status.name, sizeof d.status.name);
+        product_name(fd, ident.iSerialNumber, d.serial, sizeof d.serial);
+        d.port_known = !ioctl(fd, USB_GET_DEV_PORT_PATH, &d.port) &&
+            d.port.udp_port_level > 0 && d.port.udp_port_level <= USB_DEVICE_PORT_PATH_MAX;
+        if (ioctl(fd, USB_GET_PLUGTIME, &d.plugtime)) d.plugtime = 0;
         d.kernel = kernel_state(fd, d.desc);
         d.status.kernel_driver_attached = d.kernel > 0;
         d.status.can_play = usb_audio_can_play(&d.desc);
         d.status.can_record = usb_audio_can_record(&d.desc);
-        if (d.desc.playback.present && d.desc.playback.sync_type == 1 && d.desc.playback.feedback_endpoint)
-            LOG("USB audio %s: asynchronous output with feedback not supported yet", d.status.name);
         d.speed = UGETW(ident.bcdUSB) < 0x0200 ? USB_AUDIO_FULL : USB_AUDIO_UNKNOWN;
     } while (false);
+    return audio;
+}
+
+// busy: another opener (e.g. the Bluetooth/DualSense search) holds the node.
+bool inspect(const std::string& node, Device& d, bool& busy)
+{
+    int fd = open(node.c_str(), O_RDWR | O_NONBLOCK);
+    busy = fd < 0;
+    if (fd < 0) return false;
+    bool audio = read_device(fd, node, d);
     close(fd);
     return audio;
+}
+
+bool same_identity(const Device& a, const Device& b)
+{
+    return a.status.vid == b.status.vid && a.status.pid == b.status.pid &&
+           (!a.serial[0] || !strcmp(a.serial, b.serial)) &&
+           (!a.port_known || (b.port_known && a.port.udp_bus == b.port.udp_bus &&
+            a.port.udp_port_level == b.port.udp_port_level &&
+            !memcmp(a.port.udp_port_no, b.port.udp_port_no, a.port.udp_port_level)));
+}
+bool possibly_same_identity(const Device& a, const Device& b)
+{
+    // A failed optional identity query must not bypass the replug lockout.
+    Device candidate = b;
+    if (!candidate.serial[0]) snprintf(candidate.serial, sizeof candidate.serial, "%s", a.serial);
+    if (!candidate.port_known) { candidate.port = a.port; candidate.port_known = a.port_known; }
+    return same_identity(a, candidate);
+}
+bool ugen_names(std::vector<std::string>& names);
+
+enum usb_audio_lease_action lease_action(const Device& d, int mode, int vid, int pid)
+{
+    return usb_audio_lease_action(mode, d.status.vid == vid && d.status.pid == pid,
+        d.kernel, voice_wanted(), d.handback_failed,
+        usb_audio_is_dualsense(d.status.vid, d.status.pid));
 }
 
 struct Slot {
@@ -181,9 +218,13 @@ class Stream {
     bool dead = false;
     usb_audio_speed speed = USB_AUDIO_UNKNOWN;
     unsigned recoveries = 0;
+    bool leased = false, call_scoped = false;
+    Device identity{}; // Updated by handback rediscovery, including a changed ugen name.
+    bool handback_seen = false;
 
     bool open_device(Device& d)
     {
+        identity = d;
         device = d.status;
         formats = d.desc;
         formats.playback.present = device.can_play;
@@ -192,8 +233,17 @@ class Stream {
         recoveries = d.retries;
         fd = ::open(device.node, O_RDWR | O_NONBLOCK);
         if (fd < 0) { dead = unplug_error(errno); return false; }
-        // Recheck immediately before changing alternates; cached inventory is not a lease.
-        d.kernel = kernel_state(fd, d.desc);
+        // Re-read identity, connection generation and descriptors on this exact fd.
+        Device fresh;
+        if (!read_device(fd, device.node, fresh) || !same_identity(d, fresh) ||
+            (d.plugtime && fresh.plugtime && d.plugtime != fresh.plugtime) ||
+            memcmp(&d.desc, &fresh.desc, sizeof d.desc)) {
+            LOG("USB audio %s: reopen identity/descriptors changed", device.name);
+            dead = true;
+            return false;
+        }
+        identity = fresh;
+        d.kernel = fresh.kernel;
         d.status.kernel_driver_attached = d.kernel > 0;
         const char *reason = usb_audio_policy_reason(prefs_get("usb_headset"), prefs_get("usb_headset_vid"),
                                                      prefs_get("usb_headset_pid"), device.vid, device.pid,
@@ -203,6 +253,10 @@ class Stream {
             snprintf(d.status.reason, sizeof d.status.reason, "%s", reason);
             return false;
         }
+        if (lease_action(d, prefs_get("usb_headset"), prefs_get("usb_headset_vid"),
+                         prefs_get("usb_headset_pid")) == USB_AUDIO_RELEASE) return false;
+        call_scoped = d.kernel > 0;
+        if (call_scoped && !takeover()) return false;
         for (unsigned i = 0; i < kSlots; i++) {
             const uac_format *f = i < 2 ? &formats.playback : &formats.capture;
             if (f->present) slots[i].format = f;
@@ -325,27 +379,68 @@ class Stream {
         // Release the call first, even if cleanup fails. Only this worker touches fd.
         if (acquired) { vau_ext_release(VAU_EXT_USB); acquired = false; }
         dead |= unplugged;
-        for (unsigned i = 0; i < kSlots && !dead; i++)
+        // EIO is also a control/transfer error. A recorded detach must never lose
+        // its handback obligation, even when unplug_error() classified it as dead.
+        const bool cleanup = fd >= 0 && (!dead || leased);
+        for (unsigned i = 0; i < kSlots && cleanup; i++)
             if (opened & (1u << i)) {
                 usb_fs_stop stop{}; stop.ep_index = (uint8_t)i;
                 io(USB_FS_STOP, &stop);
             }
-        for (unsigned i = 0; i < kSlots && !dead; i++)
+        for (unsigned i = 0; i < kSlots && cleanup; i++)
             if (opened & (1u << i)) {
                 usb_fs_close c{}; c.ep_index = (uint8_t)i;
                 io(USB_FS_CLOSE, &c);
             }
-        if (initialized && !dead) { usb_fs_uninit u{}; io(USB_FS_UNINIT, &u); }
-        for (unsigned i = 0; i < formats.interface_count && !dead; i++)
+        if (initialized && cleanup) { usb_fs_uninit u{}; io(USB_FS_UNINIT, &u); }
+        for (unsigned i = 0; i < formats.interface_count && cleanup; i++)
             if (touched[i]) alt(i, formats.zero_alt[i]);
+        uint64_t began = now_ms();
+        if (leased && fd >= 0) {
+            int zero = 0;
+            int rc = ioctl(fd, USB_DEVICEENUMERATE, &zero), error = rc ? errno : 0;
+            LOG("USB audio %s: re-enumerate rc %d errno %d (%llu ms)", device.name, rc, error,
+                (unsigned long long)(now_ms() - began));
+        }
         if (fd >= 0) { ::close(fd); fd = -1; }
         if (game_id >= 0) { ga_release(game_id); game_id = -1; }
+        if (leased) {
+            bool verified = false;
+            do {
+                usleep(100000);
+                handback_seen = false; // Baseline only a device present at the end of verification.
+                std::vector<std::string> names;
+                if (!ugen_names(names)) continue;
+                for (const auto& node : names) {
+                    // Read the descriptor first: leave unrelated devices alone.
+                    int probe = ::open(node.c_str(), O_RDWR | O_NONBLOCK);
+                    if (probe < 0) continue;
+                    usb_device_descriptor id{};
+                    Device found;
+                    bool match = !ioctl(probe, USB_GET_DEVICE_DESC, &id) &&
+                        UGETW(id.idVendor) == device.vid && UGETW(id.idProduct) == device.pid &&
+                        read_device(probe, node, found) && same_identity(identity, found);
+                    ::close(probe);
+                    if (!match) continue;
+                    identity = found;
+                    handback_seen = true;
+                    verified = found.kernel > 0;
+                    if (verified) break;
+                }
+            } while (!verified && now_ms() - began < 6000);
+            identity.handback_failed = !verified;
+            identity.exhausted = !verified;
+            LOG("USB audio %s: re-enumeration %s after %llu ms", device.name,
+                verified ? "verified" : "timed out", (unsigned long long)(now_ms() - began));
+            LOG("USB audio %s: %s", device.name,
+                verified ? "handed back to PS5" : "handback not verified");
+        }
     }
 
   private:
     int fd = -1, game_id = -1;
     uac_device formats{};
-    bool touched[256]{}, initialized = false, acquired = false;
+    bool touched[256]{}, detached[256]{}, initialized = false, acquired = false;
     unsigned opened = 0;
     usb_fs_endpoint endpoints[kSlots]{};
     Slot slots[kSlots];
@@ -354,6 +449,34 @@ class Stream {
     Counters counts;
     int16_t mic_buf[USB_AUDIO_PACKETS * (USB_AUDIO_STRIDE / 2)]{};
     uint64_t last_report = 0;
+
+    bool takeover()
+    {
+        uint8_t indices[256];
+        unsigned count = usb_audio_detach_list(&formats, indices);
+        if (!count) return false;
+        for (unsigned n = 0; n < count; n++) {
+            if (g_stop || lease_action(identity, prefs_get("usb_headset"), prefs_get("usb_headset_vid"),
+                                      prefs_get("usb_headset_pid")) != USB_AUDIO_TAKE) return false;
+            int index = indices[n];
+            // Query immediately before each detach, especially after AC has
+            // released child AS drivers. These are indices, not interface numbers.
+            int rc = ioctl(fd, USB_IFACE_DRIVER_ACTIVE, &index), error = rc ? errno : 0;
+            LOG("USB audio %s: takeover iface %u active rc %d errno %d", device.name, indices[n], rc, error);
+            if (rc) {
+                if (error == ENXIO) continue;
+                failed_ioctl("takeover ACTIVE", error);
+                return false;
+            }
+            index = indices[n];
+            rc = ioctl(fd, USB_IFACE_DRIVER_DETACH, &index);
+            error = rc ? errno : 0;
+            if (!rc) { detached[indices[n]] = true; leased = true; }
+            LOG("USB audio %s: detached iface %u %s errno %d", device.name, indices[n], rc ? "failed" : "ok", error);
+            if (rc) { failed_ioctl("takeover DETACH", error); return false; }
+        }
+        return true;
+    }
 
     void failed_ioctl(const char *what, int error)
     {
@@ -552,7 +675,8 @@ void publish(const std::vector<Device>& devices)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_status.clear();
-    for (const Device& d : devices) g_status.push_back(d.status);
+    for (const Device& d : devices)
+        if (usb_audio_inventory_visible(d.status.vid, d.status.pid)) g_status.push_back(d.status);
 }
 bool ugen_names(std::vector<std::string>& names)
 {
@@ -571,44 +695,107 @@ void *worker(void *)
 {
     std::vector<std::string> previous;
     std::vector<Device> devices;
-    std::vector<std::pair<std::string, unsigned>> busy_tries; // ugen nodes another opener held
-    std::vector<std::pair<std::string, uint64_t>> first_seen;   // new nodes wait before we open them
+    struct Blocked { Device identity; bool observed, absent = false; };
+    std::vector<Blocked> blocked; // Survives our reset's node removal/rename.
+    std::vector<std::pair<std::string, unsigned>> busy_tries;
+    std::vector<std::pair<std::string, uint64_t>> first_seen;
     std::unique_ptr<Stream> stream;
-    // ugen opens are exclusive: let the Bluetooth adapter and DualSense searches at core start
-    // (and after a re-enumeration) open their devices first.
     uint64_t next_scan = now_ms() + 5000, next_policy = 0;
     int mode = -1, saved_vid = -1, saved_pid = -1;
+    auto close_stream = [&](Device& d, bool unplugged) {
+        d.status.active = 0;
+        if (stream->leased) {
+            snprintf(d.status.reason, sizeof d.status.reason, "Returning to PS5");
+            publish(devices);
+        }
+        unsigned retries = d.retries;
+        stream->close_device(unplugged);
+        if (stream->leased) {
+            d = stream->identity;
+            d.retries = retries;
+            d.status.eligible = !*usb_audio_policy_reason(prefs_get("usb_headset"),
+                prefs_get("usb_headset_vid"), prefs_get("usb_headset_pid"),
+                d.status.vid, d.status.pid, &d.desc, d.kernel) && !d.handback_failed;
+            if (d.handback_failed) {
+                snprintf(d.status.reason, sizeof d.status.reason, "Replug to use again");
+                blocked.push_back({d, stream->handback_seen});
+            }
+            // A reset may change ugen names. Reconcile discovery immediately.
+            previous.clear();
+            next_scan = 0;
+        }
+    };
     while (!g_stop) {
         uint64_t now = now_ms();
         if (now >= next_scan) {
             next_scan = now + 1000;
             std::vector<std::string> names;
-            if (ugen_names(names) && names != previous) {
+            if (ugen_names(names)) {
                 if (stream && !std::binary_search(names.begin(), names.end(), std::string(stream->device.node))) {
-                    stream->close_device(true); // vanished: no cleanup ioctls
+                    for (Device& d : devices)
+                        if (!strcmp(d.status.node, stream->device.node)) { close_stream(d, true); break; }
                     stream.reset();
+                    names.clear();
+                    ugen_names(names);
                 }
+                for (auto& b : blocked)
+                    if (b.observed && !std::binary_search(names.begin(), names.end(), std::string(b.identity.status.node)))
+                        b.absent = true;
                 devices.erase(std::remove_if(devices.begin(), devices.end(), [&](const Device& d) {
                     return !std::binary_search(names.begin(), names.end(), std::string(d.status.node));
                 }), devices.end());
                 std::vector<std::string> retry;
                 for (const std::string& name : names) {
-                    if (std::binary_search(previous.begin(), previous.end(), name)) continue;
-                    auto seen = std::find_if(first_seen.begin(), first_seen.end(),
-                                             [&](const auto& f) { return f.first == name; });
-                    if (seen == first_seen.end()) seen = first_seen.insert(first_seen.end(), {name, now});
-                    if (now - seen->second < 2000) { retry.push_back(name); continue; }
+                    if (stream && name == stream->device.node) continue;
+                    auto existing = std::find_if(devices.begin(), devices.end(),
+                        [&](const Device& d) { return name == d.status.node; });
+                    if (existing == devices.end()) {
+                        if (std::binary_search(previous.begin(), previous.end(), name)) continue;
+                        auto seen = std::find_if(first_seen.begin(), first_seen.end(),
+                                                 [&](const auto& f) { return f.first == name; });
+                        if (seen == first_seen.end()) seen = first_seen.insert(first_seen.end(), {name, now});
+                        if (now - seen->second < 2000) { retry.push_back(name); continue; }
+                    }
                     Device d;
                     bool busy = false;
-                    if (inspect(name, d, busy)) devices.push_back(d);
-                    else if (busy) {
-                        // Opens are exclusive: retry a held node for ~5 s, then leave it alone
-                        // (the Bluetooth adapter is held for good) until the node set changes.
+                    if (inspect(name, d, busy)) {
+                        // Refresh idle audio nodes too: same-name replug otherwise goes unseen.
+                        if (existing != devices.end() && same_identity(*existing, d) &&
+                            (!existing->plugtime || !d.plugtime || existing->plugtime == d.plugtime)) {
+                            d.retries = existing->retries;
+                            d.retry_at = existing->retry_at;
+                            d.exhausted = existing->exhausted;
+                            snprintf(d.status.reason, sizeof d.status.reason, "%s", existing->status.reason);
+                        }
+                        auto block = std::find_if(blocked.begin(), blocked.end(),
+                            [&](const Blocked& b) { return possibly_same_identity(b.identity, d); });
+                        if (block != blocked.end()) {
+                            if (block->observed && ((block->identity.plugtime && d.plugtime &&
+                                block->identity.plugtime != d.plugtime) ||
+                                (!block->identity.plugtime && block->absent))) {
+                                blocked.erase(block); // Observed a new connection after handback settled.
+                                d.exhausted = false;
+                                d.retries = 0;
+                                d.retry_at = 0;
+                            } else {
+                                // If reset never returned within 6 s, its first late return is
+                                // still blocked. Require a subsequent unplug/replug.
+                                snprintf(block->identity.status.node, sizeof block->identity.status.node, "%s", d.status.node);
+                                if (d.plugtime) block->identity.plugtime = d.plugtime;
+                                block->observed = true;
+                                d.handback_failed = d.exhausted = true;
+                                snprintf(d.status.reason, sizeof d.status.reason, "Replug to use again");
+                            }
+                        }
+                        if (existing == devices.end()) devices.push_back(d);
+                        else *existing = d;
+                        next_policy = 0;
+                    } else if (busy && existing == devices.end()) {
                         auto it = std::find_if(busy_tries.begin(), busy_tries.end(),
                                                [&](const auto& b) { return b.first == name; });
                         if (it == busy_tries.end()) it = busy_tries.insert(busy_tries.end(), {name, 0u});
                         if (++it->second < 5) retry.push_back(name);
-                    }
+                    } else if (!busy && existing != devices.end()) devices.erase(existing);
                 }
                 busy_tries.erase(std::remove_if(busy_tries.begin(), busy_tries.end(), [&](const auto& b) {
                     return !std::binary_search(names.begin(), names.end(), b.first);
@@ -617,7 +804,6 @@ void *worker(void *)
                     return !std::binary_search(names.begin(), names.end(), f.first);
                 }), first_seen.end());
                 previous = std::move(names);
-                // Leaving a held node out of `previous` makes the next scan look at it again.
                 for (const std::string& name : retry)
                     previous.erase(std::remove(previous.begin(), previous.end(), name), previous.end());
                 publish(devices);
@@ -632,29 +818,35 @@ void *worker(void *)
             for (Device& d : devices) {
                 const char *reason = usb_audio_policy_reason(mode, saved_vid, saved_pid,
                                                              d.status.vid, d.status.pid, &d.desc, d.kernel);
-                d.status.eligible = !*reason;
-                if (changed) { d.retries = 0; d.retry_at = 0; d.exhausted = false; }
+                d.status.eligible = !*reason && !d.handback_failed;
+                if (changed && !d.handback_failed) { d.retries = 0; d.retry_at = 0; d.exhausted = false; }
+                if (d.status.active && stream && (!d.status.eligible ||
+                    (stream->call_scoped && lease_action(d, mode, saved_vid, saved_pid) == USB_AUDIO_RELEASE))) {
+                    close_stream(d, false);
+                    stream.reset();
+                    reason = usb_audio_policy_reason(mode, saved_vid, saved_pid,
+                                                    d.status.vid, d.status.pid, &d.desc, d.kernel);
+                    d.status.eligible = !*reason && !d.handback_failed;
+                }
+                if (d.handback_failed) reason = "Replug to use again";
+                else if (d.status.active) reason = "In use";
+                else if (d.status.eligible && d.kernel > 0 && !d.exhausted && !d.retry_at)
+                    reason = "PS5 is using it; taken during calls";
                 if (*reason || changed || (!d.exhausted && !d.retry_at))
                     snprintf(d.status.reason, sizeof d.status.reason, "%s", reason);
-                if (d.status.active && !d.status.eligible && stream) {
-                    stream->close_device(false);
-                    stream.reset();
-                    d.status.active = 0;
-                }
             }
             publish(devices);
         }
         if (!stream) {
             for (Device& d : devices) {
-                if (!d.status.eligible || d.exhausted || now < d.retry_at) continue;
+                if (!d.status.eligible || d.exhausted || now < d.retry_at ||
+                    lease_action(d, mode, saved_vid, saved_pid) == USB_AUDIO_RELEASE) continue;
                 stream = std::make_unique<Stream>();
                 if (stream->open_device(d)) {
                     d.status.active = 1;
-                    d.status.reason[0] = 0;
+                    snprintf(d.status.reason, sizeof d.status.reason, "In use");
                     publish(devices);
-                    break;
                 }
-                // Use the same bounded recovery for open failures and streaming stalls.
                 break;
             }
         }
@@ -663,30 +855,34 @@ void *worker(void *)
             for (const Device& d : devices)
                 if (!strcmp(d.status.node, stream->device.node)) running = d.status.active;
             if (!running || !stream->pump()) {
-                bool dead = stream->dead;
-                stream->close_device(dead);
-                dead |= stream->dead;
+                bool dead = stream->dead, leased = stream->leased;
                 for (Device& d : devices) {
                     if (strcmp(d.status.node, stream->device.node)) continue;
-                    d.status.active = 0;
-                    if (dead || d.retries >= 3 || !d.status.eligible) {
+                    close_stream(d, dead);
+                    dead |= stream->dead;
+                    if (d.handback_failed) {
+                        d.status.eligible = 0;
+                    } else if ((!leased && dead) || d.retries >= 3 || !d.status.eligible) {
                         d.exhausted = true;
                         if (d.status.eligible)
                             snprintf(d.status.reason, sizeof d.status.reason, "%s", dead ? "disconnected; waiting for replug" : "recovery exhausted; waiting for replug");
-                        LOG("USB audio %s: %s", d.status.name, d.status.reason);
                     } else {
                         d.retries++;
                         d.retry_at = now_ms() + 1000;
                         snprintf(d.status.reason, sizeof d.status.reason, "reopening (retry %u/3)", d.retries);
-                        LOG("USB audio %s: %s", d.status.name, d.status.reason);
                     }
+                    LOG("USB audio %s: %s", d.status.name, d.status.reason);
+                    break;
                 }
                 stream.reset();
                 publish(devices);
             }
         } else usleep(10000);
     }
-    if (stream) stream->close_device(false);
+    if (stream) {
+        for (Device& d : devices)
+            if (!strcmp(d.status.node, stream->device.node)) { close_stream(d, false); break; }
+    }
     for (Device& d : devices) d.status.active = 0;
     publish(devices);
     {
@@ -696,6 +892,7 @@ void *worker(void *)
     g_finished.notify_all();
     return nullptr;
 }
+
 } // namespace
 
 extern "C" void usb_headset_init(void)
@@ -712,8 +909,8 @@ extern "C" void usb_headset_shutdown(void)
 {
     g_stop = true;
     std::unique_lock<std::mutex> lock(g_mutex);
-    if (g_started && !g_finished.wait_for(lock, std::chrono::seconds(3), [] { return g_done; }))
-        LOG("USB audio: worker still stopping after 3 s");
+    if (g_started && !g_finished.wait_for(lock, std::chrono::seconds(8), [] { return g_done; }))
+        LOG("USB audio: worker still stopping after 8 s");
 }
 extern "C" size_t usb_headset_devices(usb_headset_device *out, size_t capacity)
 {

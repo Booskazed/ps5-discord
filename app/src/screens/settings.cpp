@@ -111,8 +111,8 @@ constexpr const char *kCallModes[] = {"High quality", "Low latency"};
 // Integer route and USB mode preferences.
 constexpr const char *kAudioRoutes[] = {"Automatic", "Console", "USB controller", "Bluetooth headset", "USB audio"};
 constexpr const char *kUsbModes[] = {"Automatic", "Always", "Manual", "Off"};
-constexpr const char *kUsbHelp[] = {"Uses devices the PS5 can't.", "PS5-owned devices stay with PS5.",
-                                    "Uses your saved device. PS5-owned devices stay with PS5.", "USB audio is off; devices stay listed."};
+constexpr const char *kUsbHelp[] = {"Uses devices the PS5 can't.", "Takes PS5-supported devices during calls. Experimental.",
+                                    "Uses saved device; takes PS5-supported devices during calls. Experimental.", "USB audio is off; devices stay listed."};
 // Prefs::call_game_audio: game sound on external headsets during calls.
 constexpr const char *kCallGameAudio[] = {"Off", "Lowered", "Full"};
 // Prefs::overlay_glance.
@@ -1297,7 +1297,7 @@ void SettingsScreen::draw_usb(const discord::Snapshot &s, DrawList &list) const
     list.rounded_rect(card, 28.0f, kRaised);
     const float left = card.x + 56.0f;
     ui::text(list, ink_.fonts.display, "USB device", left, card.y + 92.0f, 50.0f, kText);
-    ui::text(list, ink_.fonts.regular, "Select a device for Manual mode. PS5-owned devices stay with PS5.",
+    ui::text(list, ink_.fonts.regular, "Manual takes PS5-supported devices during calls. Experimental.",
              left, card.y + 146.0f, 25.0f, kDim);
     const auto devices = usb_choices(s);
     const int n = static_cast<int>(devices.size()), at = std::clamp(usb_at_, 0, std::max(0, n - 1));

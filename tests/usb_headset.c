@@ -3,8 +3,107 @@
 #include <stdio.h>
 #include "../src/usb_headset_audio.h"
 
+static void lease_actions(void)
+{
+    static const struct {
+        int mode, match, kernel, call, failed, dualsense;
+        enum usb_audio_lease_action action;
+    } cases[] = {
+        {0, 0, 1, 0, 0, 0, USB_AUDIO_RELEASE},
+        {0, 1, 1, 1, 0, 0, USB_AUDIO_RELEASE},
+        {0, 0, 0, 0, 0, 0, USB_AUDIO_LEAVE},
+        {0, 1, 0, 1, 0, 0, USB_AUDIO_LEAVE},
+        {1, 0, 1, 0, 0, 0, USB_AUDIO_RELEASE},
+        {1, 0, 1, 1, 0, 0, USB_AUDIO_TAKE},
+        {1, 1, 1, 1, 0, 0, USB_AUDIO_TAKE},
+        {1, 0, 0, 0, 0, 0, USB_AUDIO_LEAVE},
+        {1, 0, 0, 1, 0, 0, USB_AUDIO_LEAVE},
+        {2, 0, 1, 1, 0, 0, USB_AUDIO_RELEASE},
+        {2, 1, 1, 0, 0, 0, USB_AUDIO_RELEASE},
+        {2, 1, 1, 1, 0, 0, USB_AUDIO_TAKE},
+        {2, 1, 0, 0, 0, 0, USB_AUDIO_LEAVE},
+        {2, 1, 0, 1, 0, 0, USB_AUDIO_LEAVE},
+        {2, 0, 0, 1, 0, 0, USB_AUDIO_RELEASE},
+        {3, 1, 0, 1, 0, 0, USB_AUDIO_RELEASE},
+        {3, 1, 1, 1, 0, 0, USB_AUDIO_RELEASE},
+        {1, 1, -1, 1, 0, 0, USB_AUDIO_RELEASE},
+        {2, 1, -1, 1, 0, 0, USB_AUDIO_RELEASE},
+        {1, 1, 1, 1, 1, 0, USB_AUDIO_RELEASE},
+        {2, 1, 1, 1, 1, 0, USB_AUDIO_RELEASE},
+        {1, 1, 0, 1, 1, 0, USB_AUDIO_RELEASE},
+        {1, 1, 1, 1, 0, 1, USB_AUDIO_RELEASE},
+        {2, 1, 0, 1, 0, 1, USB_AUDIO_RELEASE},
+        {-1, 1, 1, 1, 0, 0, USB_AUDIO_RELEASE},
+        {4, 1, 1, 1, 0, 0, USB_AUDIO_RELEASE},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
+        assert(usb_audio_lease_action(cases[i].mode, cases[i].match, cases[i].kernel,
+            cases[i].call, cases[i].failed, cases[i].dualsense) == cases[i].action);
+    }
+    for (int kernel = -1; kernel <= 1; kernel++) {
+        struct uac_device d = {0};
+        const uint16_t ids[] = {0x0ce6, 0x0df2};
+        for (unsigned i = 0; i < 2; i++) {
+            assert(!strcmp(usb_audio_policy_reason(USB_AUDIO_ALWAYS, 0, 0,
+                0x054c, ids[i], &d, kernel), "Use Controller audio for this device"));
+            assert(!usb_audio_inventory_visible(0x054c, ids[i]));
+        }
+    }
+    assert(usb_audio_inventory_visible(0x0b0e, 0x0e37));
+    assert(usb_audio_inventory_visible(0x054c, 0x1234));
+}
+
+static void jabra_detach_list(void)
+{
+    // Jabra Evolve2 30 SE, UAC1: AC 0, capture 1, playback 2, HID 3.
+    uint8_t bytes[] = {
+        9, 2, 0, 0, 4, 1, 0, 0x80, 50,
+        9, 4, 0, 0, 0, 1, 1, 0, 0,
+        10, 0x24, 1, 0, 1, 10, 0, 2, 1, 2,
+        9, 4, 1, 0, 0, 1, 2, 0, 0,
+        9, 4, 1, 1, 1, 1, 2, 0, 0,
+        7, 0x24, 1, 1, 1, 1, 0,
+        20, 0x24, 2, 1, 1, 2, 16, 4,
+        0x40, 0x1f, 0, 0x80, 0x3e, 0, 0x44, 0xac, 0, 0x80, 0xbb, 0,
+        9, 5, 0x82, 0x05, 98, 0, 1, 0, 0,
+        7, 0x25, 1, 1, 0, 0, 0,
+        9, 4, 2, 0, 0, 1, 2, 0, 0,
+        9, 4, 2, 1, 1, 1, 2, 0, 0,
+        7, 0x24, 1, 2, 1, 1, 0,
+        23, 0x24, 2, 1, 2, 2, 16, 5,
+        0x40, 0x1f, 0, 0x80, 0x3e, 0, 0, 0x7d, 0, 0x44, 0xac, 0, 0x80, 0xbb, 0,
+        9, 5, 0x02, 0x09, 196, 0, 1, 0, 0,
+        7, 0x25, 1, 1, 0, 0, 0,
+        9, 4, 3, 0, 1, 3, 0, 0, 0,
+        7, 5, 0x81, 3, 16, 0, 10,
+    };
+    bytes[2] = sizeof bytes & 255;
+    bytes[3] = sizeof bytes >> 8;
+    struct uac_device d;
+    assert(uac_parse(bytes, sizeof bytes, &d) == 1);
+    assert(d.capture.present && d.capture.channels == 1 && d.capture.bits == 16);
+    assert(d.capture.endpoint == 0x82 && d.capture.packet_capacity == 98);
+    assert(d.playback.present && d.playback.channels == 2 && d.playback.bits == 16);
+    assert(d.playback.endpoint == 0x02 && d.playback.packet_capacity == 196);
+    uint8_t list[256];
+    assert(usb_audio_detach_list(&d, list) == 3);
+    assert(list[0] == 0); // AC always first; parent deduplicated.
+    assert(list[1] == 1 && list[2] == 2);
+    assert(d.interface_kind[3] == 0); // HID never selected.
+    // Sparse bInterfaceNumbers must not leak into the ioctl indices.
+    d.interface_number[0] = 4; d.interface_number[1] = 7; d.interface_number[2] = 9;
+    d.capture.control_interface = d.playback.control_interface = 4;
+    d.capture.interface_number = 7; d.playback.interface_number = 9;
+    assert(usb_audio_detach_list(&d, list) == 3 && list[0] == 0 && list[1] < 3 && list[2] < 3);
+    // An unsupported output must not detach its AS or any unrelated function.
+    d.playback.present = 0;
+    assert(usb_audio_detach_list(&d, list) == 2 && list[0] == 0 && list[1] == 1);
+}
+
 int main(void)
 {
+    lease_actions();
+    jabra_detach_list();
     struct uac_format f = {.present = 1, .interval = 1, .sync_type = 3,
         .channels = 2, .subslot = 2, .bits = 16, .max_packet_size = 192, .packet_capacity = 192};
     struct usb_audio_geometry g;
@@ -59,11 +158,11 @@ int main(void)
                         d.capture = f; d.capture.interface_index = 2; d.capture.present = record;
                         const char *reason = usb_audio_policy_reason(mode, 0x06cb, match ? 0x1234 : 0xffff,
                                                                     0x06cb, 0x1234, &d, kernel);
-                        int eligible = kernel == 0 && mode != USB_AUDIO_OFF && (play || record) &&
+                        int eligible = kernel >= 0 && (kernel == 0 || mode != USB_AUDIO_AUTOMATIC) &&
+                                       mode != USB_AUDIO_OFF && (play || record) &&
                                        (mode != USB_AUDIO_MANUAL || match);
                         assert((!*reason) == eligible);
                         assert(usb_audio_can_play(&d) == play && usb_audio_can_record(&d) == record);
-                        if (kernel == 1) assert(!strcmp(reason, "PS5 is using it"));
                     }
     // A bad output alternate must not hide a usable microphone.
     d.playback = f; d.playback.sync_type = 1; d.playback.feedback_endpoint = 0x83;
@@ -90,5 +189,5 @@ int main(void)
             }
         }
     }
-    puts("PASS: USB headset geometry, speed classification, four modes, mic/playback-only, kernel-held never taken, S16/S24/S32 conversion");
+    puts("PASS: USB headset geometry, speed classification, four modes, mic/playback-only, call leases, AC/AS detach order, DualSense exclusion, S16/S24/S32 conversion");
 }

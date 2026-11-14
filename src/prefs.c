@@ -26,7 +26,7 @@ static pref prefs[] = {
     {"controller_audio", 0, 1, 0, 0}, // opt-in automatic USB mic/speaker capture during calls
     {"speaker", 0, 4, 0, 0},       // Automatic, console/app, USB controller, Bluetooth, USB audio
     {"microphone", 0, 4, 0, 0},
-    {"usb_headset", 0, 3, 0, 0},   // Automatic, Always, Manual, Off; no kernel takeover yet
+    {"usb_headset", 0, 3, 0, 0},   // Automatic, Always, Manual, Off; Always/Manual lease during calls
     {"usb_headset_vid", 0, 65535, 0, 0},
     {"usb_headset_pid", 0, 65535, 0, 0},
     {"notify_dm", 0, 1, 1, 1},      // DMs and mentions (chat.c notify_kind)

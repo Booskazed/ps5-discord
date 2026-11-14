@@ -36,11 +36,15 @@ int main()
     assert(rows[3].value == "USB audio 1234:5678" && rows[3].desc == "Not connected");
     auto choices = screens::usb_choices(s);
     assert(choices.size() == 1 && choices[0].vid == 0x1234 && choices[0].pid == 0x5678);
-    s.voice.usb_devices.push_back({0x1234, 0x5678, "Desk headset", true, true, true, false, "PS5 is using it"});
+    s.voice.usb_devices.push_back({0x1234, 0x5678, "Desk headset", true, true, true, false,
+                                 "PS5 is using it; taken during calls"});
     choices = screens::usb_choices(s);
     assert(choices.size() == 1); // Connected saved device appears once, even when PS5-owned.
     rows = screens::rows_for(1, s, app, "test");
-    assert(rows[3].value == "Desk headset" && rows[3].desc == "PS5 is using it");
+    assert(rows[3].value == "Desk headset" && rows[3].desc == "PS5 is using it; taken during calls");
+    s.voice.usb_devices[0].reason = "Replug to use again";
+    rows = screens::rows_for(1, s, app, "test");
+    assert(rows[3].desc == "Replug to use again");
     s.voice.usb_devices[0].ps5 = false;
     s.voice.usb_devices[0].active = true;
     s.voice.usb_devices[0].reason.clear();

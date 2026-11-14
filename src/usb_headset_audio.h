@@ -44,6 +44,30 @@ static inline enum usb_audio_speed usb_audio_measured_speed(unsigned interval, u
 
 enum usb_audio_mode { USB_AUDIO_AUTOMATIC, USB_AUDIO_ALWAYS, USB_AUDIO_MANUAL, USB_AUDIO_OFF };
 
+static inline int usb_audio_is_dualsense(uint16_t vid, uint16_t pid)
+{
+    return vid == 0x054c && (pid == 0x0ce6 || pid == 0x0df2);
+}
+
+static inline int usb_audio_inventory_visible(uint16_t vid, uint16_t pid)
+{
+    return !usb_audio_is_dualsense(vid, pid);
+}
+
+enum usb_audio_lease_action { USB_AUDIO_LEAVE, USB_AUDIO_TAKE, USB_AUDIO_RELEASE };
+// kernel_state is the ownership observed before opening, retained during a lease.
+// TAKE permits an open/detach; LEAVE preserves the kernel-free always-open path.
+static inline enum usb_audio_lease_action usb_audio_lease_action(int mode, int matches_saved,
+    int kernel_state, int in_call, int handback_failed, int is_dualsense)
+{
+    if (is_dualsense || handback_failed || mode < USB_AUDIO_AUTOMATIC || mode >= USB_AUDIO_OFF ||
+        (mode == USB_AUDIO_MANUAL && !matches_saved) || kernel_state < 0)
+        return USB_AUDIO_RELEASE;
+    if (!kernel_state) return USB_AUDIO_LEAVE;
+    return in_call && (mode == USB_AUDIO_ALWAYS || mode == USB_AUDIO_MANUAL)
+        ? USB_AUDIO_TAKE : USB_AUDIO_RELEASE;
+}
+
 static inline const char *usb_audio_format_reason(const struct uac_format *f, int output)
 {
     struct usb_audio_geometry g;
@@ -77,21 +101,39 @@ static inline const char *usb_audio_reason(const struct uac_device *d)
 }
 
 // kernel: 0 = audio interfaces rejected, 1 = attached, -1 = uncertain.
-// Always/Manual do not detach a kernel driver in this slice.
 static inline const char *usb_audio_policy_reason(int mode, uint16_t saved_vid, uint16_t saved_pid,
                                                   uint16_t vid, uint16_t pid,
                                                   const struct uac_device *d, int kernel)
 {
-    if (kernel > 0) return "PS5 is using it";
+    if (usb_audio_is_dualsense(vid, pid)) return "Use Controller audio for this device";
     if (kernel < 0) return "Cannot check PS5 ownership";
-    if (vid == 0x054c && (pid == 0x0ce6 || pid == 0x0df2)) return "Use Controller audio for this device";
     const char *reason = usb_audio_reason(d);
     if (*reason) return reason;
     if (mode == USB_AUDIO_OFF) return "USB headset is Off";
     if (mode == USB_AUDIO_MANUAL && (vid != saved_vid || pid != saved_pid))
         return "Not the selected USB device";
     if (mode < USB_AUDIO_AUTOMATIC || mode > USB_AUDIO_OFF) return "Invalid USB headset mode";
+    if (kernel > 0 && mode == USB_AUDIO_AUTOMATIC) return "PS5 is using it";
     return "";
+}
+
+// Only the selected, supported audio functions: AC parents first, then AS indices.
+// Never use bInterfaceNumber for FreeBSD ioctls or include incidental HID/MIDI.
+static inline unsigned usb_audio_detach_list(const struct uac_device *d, uint8_t indices[256])
+{
+    const struct uac_format *formats[] = {&d->playback, &d->capture};
+    uint8_t selected[256] = {0};
+    unsigned count = 0;
+    for (unsigned n = 0; n < 2; n++) {
+        const struct uac_format *f = formats[n];
+        if (!(n ? usb_audio_can_record(d) : usb_audio_can_play(d))) continue;
+        if (d->interface_kind[f->control_index] == 1) selected[f->control_index] = 1;
+        if (d->interface_kind[f->interface_index] == 2) selected[f->interface_index] = 1;
+    }
+    for (unsigned kind = 1; kind <= 2; kind++)
+        for (unsigned i = 0; i < d->interface_count; i++)
+            if (selected[i] && d->interface_kind[i] == kind) indices[count++] = (uint8_t)i;
+    return count;
 }
 
 static inline void usb_audio_encode(uint8_t *out, const float *stereo, size_t frames,

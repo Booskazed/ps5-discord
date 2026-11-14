@@ -20,10 +20,11 @@ void web_routes(vau_route_status *speaker, vau_route_status *microphone)
 }
 
 static usb_headset_device usb_fixture[] = {
-    {.vid = 0x1234, .pid = 0x5678, .name = "Desk mic", .can_record = 1, .eligible = 1, .active = 1},
+    {.vid = 0x1234, .pid = 0x5678, .name = "Desk mic", .can_record = 1, .eligible = 1, .active = 1,
+     .reason = "In use"},
     {.vid = 0xffff, .pid = 1, .name = "PS5 headset", .can_play = 1, .can_record = 1,
-     .kernel_driver_attached = 1, .reason = "PS5 is using it"},
-    {.vid = 2, .pid = 3, .name = "USB DAC", .can_play = 1, .eligible = 1},
+     .kernel_driver_attached = 1, .reason = "PS5 is using it; taken during calls"},
+    {.vid = 2, .pid = 3, .name = "USB DAC", .can_play = 1, .reason = "Replug to use again"},
 };
 static size_t usb_count;
 size_t web_usb_devices(usb_headset_device *out, size_t capacity)
