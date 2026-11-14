@@ -74,6 +74,20 @@ int main(){
     assert(parsed.set[kHeadsetVolume]==10&&parsed.set[2]==5&&parsed.bt_on);
     assert(parse("3|c|o|1||0|Call||720p|0.5.5.1.0.3.1.1.1.0.0.1.1.4.999|1~~|",parsed));
     assert(parsed.set[kHeadsetVolume]==4&&parsed.set[2]==5&&parsed.bt_on);
+    assert(parsed.audio[0].count==1&&parsed.audio[1].count==2&&!parsed.audio_wire);
+    assert(parse("3|c|o|1||0|Call||720p||1~~|11~~Mira~t|4660.22136;in:2:0.0.0~Default,3.0.0~AirPods,4.4660.22136~Desk%7C%2C%3B%3A%7E%25;out:1:0.0.0~Default,1.0.0~TV / console|future",parsed));
+    assert(parsed.count==1&&!std::strcmp(parsed.people[0].name,"Mira"));
+    assert(parsed.audio_wire&&parsed.audio_vid==4660&&parsed.audio_pid==22136);
+    assert(parsed.audio[0].count==3&&parsed.audio[0].selected==2);
+    assert(!std::strcmp(parsed.audio[0].options[2].name,"Desk|,;:~%"));
+    assert(parsed.audio[1].selected==1&&parsed.audio[1].options[1].choice==1);
+    assert(parse("3|c|o|0||0|||||0~~||0.0;in:99:0.0.0~Default,1.0.0~Invalid;out:0:0.0.0~Default",parsed));
+    assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+    assert(parse("3|c|o|0||0|||||0~~||0.0;in:5:0.0.0~Default,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six;out:0:0.0.0~Default",parsed));
+    assert(parsed.audio[0].count==kOptions&&parsed.audio[0].selected==5);
+    assert(!std::strcmp(parsed.audio[0].options[5].name,"Five"));
+    char decoded[40];audio_name("Mic%20%C3%A9%7C",decoded,sizeof decoded);
+    assert(!std::strcmp(decoded,"Mic é|"));
     oui::Builder b{&vt,nullptr};
     char temp_dir[]="/tmp/discord-pill-XXXXXX";assert(mkdtemp(temp_dir));
     std::snprintf(pill_test_dir,sizeof pill_test_dir,"%s",temp_dir);
@@ -157,10 +171,8 @@ int main(){
     assert(!std::strcmp(sent,"set golive_quality 1")&&!w(drop_bg)->visible&&shows("720p \xc2\xb7 60 fps"));
     assert(!w(nitro_note[0])->visible);
     on_pad(0x800,0,0,b); // R1: Voice
-    assert(shows("Mic gain")&&shows("Call volume")&&shows("Headphone volume")&&w(slider_knob[2])->visible&&shows("100%"));
-    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x1,0,0,b);
-    assert(!std::strcmp(sent,"set headset_volume 9")&&shows("90%"));
-    on_pad(0x2,0,0,b);on_pad(0x2,0,0,b); // back to Mic gain
+    assert(shows("Mic gain")&&shows("Call volume")&&shows("Input")&&shows("Output"));
+    assert(!shows("Headphone volume")&&!w(slider_knob[2])->visible);
     const float knob=w(slider_knob[0])->r.x;
     on_pad(0x4,0,0,b);assert(!std::strcmp(sent,"set mic_gain 6")&&w(slider_knob[0])->r.x>knob&&shows("120%"));
     // Fast presses: a line from before them does not pull the slider back.
@@ -169,6 +181,21 @@ int main(){
     assert(shows("140%"));
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     assert(shows("140%")); // confirmed
+    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-|0.0;in:1:0.0.0~Default,3.0.0~AirPods,4.4660.22136~USB mic;out:0:0.0.0~Default,1.0.0~TV / console",b);
+    row=2;on_pad(0x80,0,0,b);
+    assert(shows("USB mic")&&w(drop_check)->r.y==w(drop_bg)->r.y+6+48+10);
+    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);
+    assert(!std::strcmp(sent,"set usb_headset_vid 4660")&&audio_pick.active);
+    on_tick(30,b);assert(!std::strcmp(sent,"set usb_headset_vid 4660")); // Not echoed: retry, no overwrite.
+    st.audio_vid=4660;on_tick(60,b);assert(!std::strcmp(sent,"set usb_headset_pid 22136"));
+    st.audio_pid=22136;on_tick(90,b);assert(!std::strcmp(sent,"set microphone 4")&&!audio_pick.active);
+    row=3;on_pad(0x80,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);
+    assert(!std::strcmp(sent,"set speaker 1"));
+    row=2;on_pad(0x80,0,0,b);option=2;
+    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-",b);
+    assert(expanded&&option==0&&shows("Default")&&!shows("USB mic")); // Hot unplug / old core.
+    on_pad(0x40,0,0,b);
+    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     on_pad(0x800,0,0,b); // Card: Show, Pill corner, Card corner, Hold Options
     assert(shows("Pill corner")&&shows("Card corner")&&shows("Hold Options"));
     on_pad(0x8,0,0,b);on_pad(0x80,0,0,b); // Pill corner: four choices, TR checked
@@ -185,9 +212,13 @@ int main(){
     on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"set notify_dm 0")&&ends(w(set_toggle[0])->path,"toggle_off.png"));
     on_pad(0x80,0,0,b); // and back on
     on_pad(0x800,0,0,b); // Headset: Bluetooth, the paired ones and Disconnect, Call mode
-    assert(shows("Bluetooth")&&shows("AirPods")&&!shows("Call mode")); // not AirPods' own mic: no Call mode
+    assert(shows("Bluetooth")&&shows("AirPods")&&!shows("Call mode")&&shows("Headphone volume"));
+    assert(rows_in(kTabs[4])==3&&setting_at(kTabs[4],2)==kHeadsetVolume); // not AirPods' own mic: no Call mode
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|2~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
-    assert(shows("Call mode")&&shows("High quality")); // AirPods connected (2)
+    assert(shows("Call mode")&&shows("High quality")&&rows_in(kTabs[4])==4);
+    row=3;on_pad(0x1,0,0,b);
+    assert(!std::strcmp(sent,"set headset_volume 9")&&shows("90%")&&w(slider_knob[0])->visible);
+    row=0;render(b); // AirPods connected (2)
     on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);assert(w(set_focus)->r.y==kItemY+kItemStep*2); // on Call mode
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     assert(!shows("Call mode")&&w(set_focus)->r.y==kItemY+kItemStep); // AirPods went: focus moves up a row

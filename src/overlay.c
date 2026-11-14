@@ -17,6 +17,7 @@
 #endif
 
 #include "broadcast.h"
+#include "controller_voice.h"
 #include "chat.h"
 #include "headset.h"
 #include "prefs.h"
@@ -134,6 +135,54 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
             at += n;
             first = 0;
         }
+    return at;
+}
+
+// Trailing audio field: vid.pid;in:selected:choice.vid.pid~name,...;out:selected:...
+// Names are UTF-8 bytes percent-escaped into ASCII; six options per direction.
+int overlay_audio_field(char *out, int cap, int controller, const char *bt_name, int bt_mic,
+                        const usb_headset_device *usb, int count, int speaker, int microphone, int vid, int pid)
+{
+    if (cap < 32) { if (cap > 0) out[0] = 0; return 0; }
+    int at = snprintf(out, (size_t)cap, "%d.%d", vid, pid);
+    for (int input = 1; input >= 0; input--) {
+        struct { int choice, vid, pid; const char *name; } options[6] = {{0, 0, 0, "Default"}};
+        int n = 1, selected = 0;
+        if (!input) { options[n].choice = 1; options[n++].name = "TV / console"; }
+        if (bt_name && *bt_name && (!input || bt_mic)) {
+            options[n].choice = 3; options[n++].name = bt_name;
+        }
+        if (controller) { options[n].choice = 2; options[n++].name = "USB controller"; }
+        for (int pass = 0; pass < 2; pass++) // Keep the saved device visible within the six-option limit.
+            for (int i = 0; i < count && n < 6; i++)
+                if ((usb[i].vid == vid && usb[i].pid == pid) == (pass == 0) &&
+                    (input ? usb[i].can_record : usb[i].can_play)) {
+                    options[n].choice = 4; options[n].vid = usb[i].vid; options[n].pid = usb[i].pid;
+                    options[n++].name = usb[i].name[0] ? usb[i].name : "USB audio";
+                }
+        for (int i = 0; i < n; i++)
+            if (options[i].choice == (input ? microphone : speaker) &&
+                (options[i].choice != 4 || (options[i].vid == vid && options[i].pid == pid))) selected = i;
+        char direction[720];
+        int len = snprintf(direction, sizeof direction, ";%s:%d:", input ? "in" : "out", selected);
+        for (int i = 0; i < n; i++) {
+            len += snprintf(direction + len, sizeof direction - (size_t)len, "%s%d.%d.%d~",
+                            i ? "," : "", options[i].choice, options[i].vid, options[i].pid);
+            const unsigned char *name = (const unsigned char *)options[i].name;
+            int bytes = (int)strlen(options[i].name);
+            if (bytes > 28) bytes = 28;
+            while (bytes && (name[bytes] & 0xc0) == 0x80) bytes--;
+            for (int j = 0; j < bytes; j++) {
+                const unsigned char c = name[j];
+                if (c >= 0x20 && c < 0x7f && !strchr("%|;:,~", c)) direction[len++] = (char)c;
+                else len += snprintf(direction + len, sizeof direction - (size_t)len, "%%%02X", c);
+            }
+            direction[len] = 0;
+        }
+        if (at + len >= cap) { out[0] = 0; return 0; }
+        memcpy(out + at, direction, (size_t)len + 1);
+        at += len;
+    }
     return at;
 }
 
@@ -553,9 +602,23 @@ static void compose(char *line, int cap, time_t *live_since)
             snprintf(bt.name[bt.count], sizeof bt.name[0], "%s", nm && nm[0] ? nm : "Headset");
             bt.count++;
         }
+    char audio[1440];
+    usb_headset_device usb[32];
+    const size_t usb_total = usb_headset_devices(usb, 32);
+    const int usb_count = usb_total < 32 ? (int)usb_total : 32;
+    cJSON *headset = cJSON_GetObjectItem(hs, "headset");
+    const char *bt_name = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "name"));
+    const char *mic = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "mic"));
+    const int audio_len = overlay_audio_field(audio, sizeof audio, cv_available(), bt_name,
+        mic && strcmp(mic, "failed") && strcmp(mic, "console"), usb, usb_count,
+        prefs_get("speaker"), prefs_get("microphone"), prefs_get("usb_headset_vid"), prefs_get("usb_headset_pid"));
     cJSON_Delete(hs);
-    overlay_line(line, cap, state, me, glance, live, live[0] ? stream_viewers() : 0, call, timer, quality, settings,
+    overlay_line(line, cap - audio_len - 2, state, me, glance, live, live[0] ? stream_viewers() : 0, call, timer, quality, settings,
                  &bt, shown, count);
+    if (audio_len) {
+        const size_t used = strlen(line);
+        snprintf(line + used, (size_t)cap - used, "|%s", audio);
+    }
     // The beat: a digit after the state ("3|c7|...") that changes every second, so the line is
     // rewritten while the core lives; the overlay goes inert when it stops (crash, kill).
     const size_t len = strlen(line);
@@ -931,7 +994,8 @@ static void run_command(const char *what)
         static const char *const allowed[] = {"golive_quality", "mic_gain",     "call_volume",   "overlay_glance",
                                               "overlay_pos",    "overlay_hold", "notify_dm",     "notify_server",
                                               "notify_system",  "quiet_hours",  "bt_handsfree",
-                                              "overlay_pill_corner", "overlay_card_corner", "headset_volume"};
+                                              "overlay_pill_corner", "overlay_card_corner", "headset_volume",
+                                              "speaker", "microphone", "usb_headset_vid", "usb_headset_pid"};
         char key[32];
         int value = 0, known = 0;
         if (sscanf(what + 4, "%31s %d", key, &value) == 2)
