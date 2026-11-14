@@ -58,6 +58,13 @@ static uint64_t now_ms(void)
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+static uint64_t now_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
 static void log_line(const char *fmt, ...)
 {
     char line[512];
@@ -123,12 +130,19 @@ static int scan(struct uac_device *device, unsigned *speed)
         if (fd < 0)
             continue;
         struct usb_device_info info = {0};
-        if (checked_ioctl(fd, USB_GET_DEVICEINFO, &info, "USB_GET_DEVICEINFO")) {
+        int info_rc = ioctl(fd, USB_GET_DEVICEINFO, &info);
+        int info_errno = info_rc ? errno : 0;
+        log_line("%s USB_GET_DEVICEINFO rc %d errno %d%s", path, info_rc, info_errno,
+                 info_rc ? "; non-fatal, using speed fallback" : "");
+        struct usb_device_descriptor descriptor = {0};
+        if (checked_ioctl(fd, USB_GET_DEVICE_DESC, &descriptor, "USB_GET_DEVICE_DESC")) {
             close(fd);
             continue;
         }
-        if (info.udi_vendorNo == 0x054c) {
-            log_line("skip Sony %s VID:PID %04x:%04x", path, info.udi_vendorNo, info.udi_productNo);
+        unsigned vid = UGETW(descriptor.idVendor), pid = UGETW(descriptor.idProduct);
+        unsigned usb_version = UGETW(descriptor.bcdUSB);
+        if (vid == 0x054c) {
+            log_line("skip Sony %s VID:PID %04x:%04x", path, vid, pid);
             close(fd);
             continue;
         }
@@ -146,14 +160,19 @@ static int scan(struct uac_device *device, unsigned *speed)
         int rc = uac_parse(g_descriptors, desc.ugd_actlen, device);
         if (rc <= 0) {
             log_line("%s VID:PID %04x:%04x config bytes %u parser %d", path,
-                     info.udi_vendorNo, info.udi_productNo, desc.ugd_actlen, rc);
+                     vid, pid, desc.ugd_actlen, rc);
             close(fd);
             continue;
         }
-        log_line("selected %s VID:PID %04x:%04x speed %u (%s) product %.127s config index %d",
-                 path, info.udi_vendorNo, info.udi_productNo, info.udi_speed,
-                 info.udi_speed == USB_SPEED_HIGH ? "high" :
-                 info.udi_speed == USB_SPEED_FULL ? "full" : "unsupported", info.udi_product, config);
+        *speed = info_rc ? USB_SPEED_VARIABLE : info.udi_speed;
+        if (*speed == USB_SPEED_VARIABLE && usb_version < 0x0200) {
+            *speed = USB_SPEED_FULL;
+            log_line("bcdUSB %04x < 0200: assuming full speed", usb_version);
+        }
+        log_line("selected %s VID:PID %04x:%04x bcdUSB %04x speed %u (%s) config index %d",
+                 path, vid, pid, usb_version, *speed,
+                 *speed == USB_SPEED_HIGH ? "high" : *speed == USB_SPEED_FULL ? "full" :
+                 *speed == USB_SPEED_VARIABLE ? "measurement pending" : "unsupported", config);
         log_line("USB_GET_FULL_DESC: complete %u-byte configuration follows", desc.ugd_actlen);
         for (unsigned off = 0; off < desc.ugd_actlen; off += 16) {
             char line[80];
@@ -162,7 +181,6 @@ static int scan(struct uac_device *device, unsigned *speed)
                 n += snprintf(line + n, sizeof line - (size_t)n, " %02x", g_descriptors[j]);
             log_line("%s", line);
         }
-        *speed = info.udi_speed;
         selected = fd;
         break;
     }
@@ -312,6 +330,75 @@ static int geometry(const struct uac_format *f, unsigned speed, unsigned *sample
     return 0;
 }
 
+static int measure_speed(int fd, unsigned slot, const struct stream_slot *s, unsigned *speed)
+{
+    const struct uac_format *f = s->format;
+    // A long enough transfer amortizes scheduling/startup and polling jitter.
+    // No other slot is running, so its completion cannot contaminate the timing.
+    if (s->frames < 16 || f->interval < 1 || f->interval > 4) {
+        log_line("speed measurement unsupported: slot %u frames %u bInterval %u",
+                 slot, s->frames, f->interval);
+        return -1;
+    }
+    for (unsigned n = 0; n < s->frames; n++) {
+        memset(g_buffer[slot][n], 0, s->packet);
+        g_pointers[slot][n] = g_buffer[slot][n];
+        g_lengths[slot][n] = s->packet;
+    }
+    g_eps[slot] = (struct usb_fs_endpoint){.ppBuffer = g_pointers[slot],
+        .pLength = g_lengths[slot], .nFrames = s->frames, .timeout = 250,
+        .flags = USB_FS_FLAG_SINGLE_SHORT_OK | USB_FS_FLAG_MULTI_SHORT_OK};
+    struct usb_fs_start start = {.ep_index = (uint8_t)slot};
+    uint64_t began = now_us();
+    if (ioctl(fd, USB_FS_START, &start)) {
+        log_line("speed measurement USB_FS_START slot %u errno %d", slot, errno);
+        return -1;
+    }
+    while (!g_stop && now_us() - began < 1000000u) {
+        struct usb_fs_complete complete = {0};
+        if (ioctl(fd, USB_FS_COMPLETE, &complete)) {
+            int saved = errno;
+            if (saved != EBUSY && saved != EINTR) {
+                log_line("speed measurement USB_FS_COMPLETE errno %d", saved);
+                return -1;
+            }
+            usleep(100);
+            continue;
+        }
+        uint64_t elapsed = now_us() - began;
+        if (complete.ep_index != slot || g_eps[slot].status || g_eps[slot].aFrames != s->frames) {
+            log_line("speed measurement invalid completion: slot %u expected %u status %d frames %u/%u",
+                     complete.ep_index, slot, g_eps[slot].status, g_eps[slot].aFrames, s->frames);
+            return -1;
+        }
+        for (unsigned n = 0; n < s->frames; n++)
+            if (g_lengths[slot][n] > s->packet ||
+                (!(f->endpoint & 0x80) && g_lengths[slot][n] != s->packet)) {
+                log_line("speed measurement invalid packet %u length %u/%u",
+                         n, g_lengths[slot][n], s->packet);
+                return -1;
+            }
+        double average = (double)elapsed / s->frames;
+        unsigned hs_us = 125u << (f->interval - 1);
+        // At bInterval=1: <=350 us means HS, >=600 us means FS.
+        // Scale the HS expectation for other intervals. Overlap (notably HS
+        // bInterval=4 versus FS) cannot identify speed and must fail closed.
+        int high = average >= hs_us * 0.6 && average <= hs_us + 225u;
+        int full = average >= 600.0 && average <= 1400.0;
+        log_line("speed measurement EP %02x: %u frames %llu us total, %.1f us/frame, bInterval %u (HS expected %u us, FS 1000 us)",
+                 f->endpoint, s->frames, (unsigned long long)elapsed, average, f->interval, hs_us);
+        if (high == full) {
+            log_line("speed measurement ambiguous/out of range; refusing geometry (HS match %d FS match %d)", high, full);
+            return -1;
+        }
+        *speed = high ? USB_SPEED_HIGH : USB_SPEED_FULL;
+        log_line("measured speed %u (%s)", *speed, high ? "high" : "full");
+        return 0;
+    }
+    log_line("speed measurement %s", g_stop ? "interrupted" : "timed out after 1s");
+    return -1;
+}
+
 static int submit(int fd, unsigned slot, struct stream_slot *s, uint64_t *queued)
 {
     const struct uac_format *f = s->format;
@@ -416,14 +503,16 @@ static int run_probe(void)
         goto cleanup;
     for (unsigned i = 0; i < 48; i++)
         g_tone[i] = (int16_t)(8230.0 * sin(6.283185307179586 * i / 48));
-    // Validate timing before taking ownership. GET_RANGE follows after detach.
+    // Speed may be unknown until an opened endpoint's timing is measured.
     for (unsigned slot = 0; slot < SLOTS; slot++) {
         const struct uac_format *f = slot < 2 ? &device.playback : &device.capture;
         if (!f->present)
             continue;
         slots[slot].format = f;
-        if (geometry(f, speed, &slots[slot].samples))
+        if (!f->packet_capacity || f->packet_capacity > STRIDE) {
+            log_line("EP %02x invalid packet capacity %u", f->endpoint, f->packet_capacity);
             goto cleanup;
+        }
     }
     for (unsigned i = 0; i < device.interface_count; i++) {
         if (!device.interface_kind[i])
@@ -485,11 +574,22 @@ static int run_probe(void)
         log_line("slot %u EP %02x USB_FS_OPEN max_frames %u max_packet_length %u max_bufsize %u",
                  slot, op.ep_no, op.max_frames, op.max_packet_length, op.max_bufsize);
         s->frames = op.max_frames;
-        s->packet = slot < 2 ? s->samples * s->format->channels * s->format->subslot :
-                              s->format->packet_capacity;
+        s->packet = s->format->packet_capacity;
         if (!s->frames || s->frames > FRAMES || op.max_packet_length < s->format->packet_capacity ||
             op.max_bufsize < s->frames * s->packet)
             goto cleanup;
+    }
+    unsigned timing_slot = device.playback.present ? 0 : 2;
+    if (speed == USB_SPEED_VARIABLE && measure_speed(fd, timing_slot, &slots[timing_slot], &speed))
+        goto cleanup;
+    for (unsigned slot = 0; slot < SLOTS; slot++) {
+        struct stream_slot *s = &slots[slot];
+        if (!s->format)
+            continue;
+        if (geometry(s->format, speed, &s->samples))
+            goto cleanup;
+        s->packet = slot < 2 ? s->samples * s->format->channels * s->format->subslot :
+                              s->format->packet_capacity;
     }
     uint64_t queued = 0, tone_done = 0, tone_ok = 0, output_bytes = 0, input_bytes = 0;
     unsigned transfer_errors = 0;
