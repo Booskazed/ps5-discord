@@ -575,6 +575,22 @@ static void route_fallbacks(void)
     route_status(3, "bluetooth", 0, 4, "app", 1); // Legacy Automatic mic, not BT.
     vau_ext_app_mic(VAU_EXT_USB, 0);
     route_status(3, "bluetooth", 0, 4, "usb_headset", 0);
+    // A capture-only USB device supplies the mic without stealing any speaker.
+    vau_ext_app_speaker(VAU_EXT_USB, 1);
+    route_picks(0, 0);
+    route_status(0, "bluetooth", 0, 0, "usb_headset", 0);
+    route_picks(4, 4);
+    route_status(4, "bluetooth", 1, 4, "usb_headset", 0);
+    vau_ext_release(VAU_EXT_BT);
+    route_status(4, "app", 1, 4, "usb_headset", 0);
+    vau_ext_mic(VAU_EXT_USB, pcm, 2);
+    assert(ext_mic_count == 2);
+    vau_ext_release(VAU_EXT_USB);
+    route_status(4, "app", 1, 4, "app", 1);
+    assert(!ext_no_speaker);
+    (void)vau_ext_acquire(VAU_EXT_BT);
+    vau_ext_app_speaker(VAU_EXT_USB, 0);
+    (void)vau_ext_acquire(VAU_EXT_USB);
 
     route_picks(4, 3);
     vau_ext_mic(VAU_EXT_BT, pcm, 2);

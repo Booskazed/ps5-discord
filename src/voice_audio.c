@@ -323,6 +323,7 @@ static headset_volume controller_volume;
 static pthread_mutex_t ext_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned ext_available; // mu: owners remain available while USB overrides them
 static unsigned ext_no_mic; // mu: playback-only or failed external inputs
+static unsigned ext_no_speaker; // mu: capture-only external devices
 enum { ROUTE_APP = 0, ROUTE_CONTROLLER = 8 }; // External owner classes keep their existing values.
 static _Atomic int output_owner, input_owner; // effective output/input, changed under mu then ext_mu
 static int speaker_choice, microphone_choice, speaker_fallback, microphone_fallback;
@@ -1336,12 +1337,13 @@ int vau_speaking(char ids[][VAU_ID], int max)
 
 // mu held. Automatic input deliberately follows the legacy output winner,
 // including app mic behind a playback-only USB headset (even when BT is ready).
-static int automatic_owner(void)
+static int automatic_owner(unsigned unavailable)
 {
+    unsigned available = ext_available & ~unavailable;
     return audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER
-           : (ext_available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
-           : (ext_available & VAU_EXT_USB) ? VAU_EXT_USB
-           : (ext_available & VAU_EXT_BT) ? VAU_EXT_BT : ROUTE_APP;
+           : (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
+           : (available & VAU_EXT_USB) ? VAU_EXT_USB
+           : (available & VAU_EXT_BT) ? VAU_EXT_BT : ROUTE_APP;
 }
 
 static int picked_owner(int choice, int input, int automatic, int *fallback)
@@ -1352,7 +1354,7 @@ static int picked_owner(int choice, int input, int automatic, int *fallback)
     int available = owner == ROUTE_APP ? app_client
                     : owner == ROUTE_CONTROLLER ? audio_clients.controller.fd >= 0
                     : (ext_available & (unsigned)owner) != 0;
-    if (input && (ext_no_mic & (unsigned)owner))
+    if ((input ? ext_no_mic : ext_no_speaker) & (unsigned)owner)
         available = 0;
     *fallback = choice != 0 && !available;
     return choice && available ? owner : automatic;
@@ -1366,8 +1368,9 @@ static void external_select(void)
     int output, input, next_output_fd, next_input_fd;
     pcm_client *next_input;
     for (;;) {
-        int automatic = automatic_owner();
-        int automatic_input = (ext_no_mic & (unsigned)automatic) ? ROUTE_APP : automatic;
+        int automatic = automatic_owner(ext_no_speaker);
+        int mic_owner = automatic_owner(0);
+        int automatic_input = (ext_no_mic & (unsigned)mic_owner) ? ROUTE_APP : mic_owner;
         output = picked_owner(speaker_choice, 0, automatic, &speaker_fallback);
         input = picked_owner(microphone_choice, 1, automatic_input, &microphone_fallback);
         next_input = route_client(input);
@@ -1424,6 +1427,16 @@ void vau_ext_app_mic(vau_ext_owner owner, int on)
     pthread_mutex_unlock(&mu);
 }
 
+void vau_ext_app_speaker(vau_ext_owner owner, int on)
+{
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
+        return;
+    pthread_mutex_lock(&mu);
+    ext_no_speaker = on ? ext_no_speaker | (unsigned)owner : ext_no_speaker & ~(unsigned)owner;
+    external_select();
+    pthread_mutex_unlock(&mu);
+}
+
 void vau_ext_release(vau_ext_owner owner)
 {
     if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
@@ -1431,6 +1444,7 @@ void vau_ext_release(vau_ext_owner owner)
     pthread_mutex_lock(&mu);
     ext_available &= ~(unsigned)owner;
     ext_no_mic &= ~(unsigned)owner;
+    ext_no_speaker &= ~(unsigned)owner;
     external_select();
     pthread_mutex_unlock(&mu);
 }

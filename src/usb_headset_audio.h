@@ -42,28 +42,55 @@ static inline enum usb_audio_speed usb_audio_measured_speed(unsigned interval, u
     return high == full ? USB_AUDIO_UNKNOWN : high ? USB_AUDIO_HIGH : USB_AUDIO_FULL;
 }
 
-// kernel: 0 = every AS interface returned ENXIO, 1 = attached, -1 = uncertain.
-static inline const char *usb_audio_reason(uint16_t vid, const struct uac_device *d, int kernel)
+enum usb_audio_mode { USB_AUDIO_AUTOMATIC, USB_AUDIO_ALWAYS, USB_AUDIO_MANUAL, USB_AUDIO_OFF };
+
+static inline const char *usb_audio_format_reason(const struct uac_format *f, int output)
 {
     struct usb_audio_geometry g;
-    if (vid == 0x054c)
-        return "Sony devices excluded";
-    if (kernel > 0)
-        return "PS5 kernel audio driver attached";
-    if (kernel < 0)
-        return "cannot establish kernel audio ownership";
-    if (!d->playback.present)
-        return "no 48 kHz mono/stereo PCM playback";
-    if (d->playback.sync_type == 1 && d->playback.feedback_endpoint)
+    if (!f->present) return "no 48 kHz mono/stereo PCM";
+    if (output && f->sync_type == 1 && f->feedback_endpoint)
         return "asynchronous output with feedback not supported yet";
-    if (d->capture.present && d->capture.interface_index == d->playback.interface_index)
+    if (!usb_audio_geometry(f, USB_AUDIO_FULL, &g) && !usb_audio_geometry(f, USB_AUDIO_HIGH, &g))
+        return "unsupported packet geometry";
+    return "";
+}
+
+static inline int usb_audio_can_play(const struct uac_device *d)
+{
+    return !*usb_audio_format_reason(&d->playback, 1);
+}
+static inline int usb_audio_can_record(const struct uac_device *d)
+{
+    return !*usb_audio_format_reason(&d->capture, 0);
+}
+
+// Hardware support is independent of kernel ownership and the saved policy.
+static inline const char *usb_audio_reason(const struct uac_device *d)
+{
+    int play = usb_audio_can_play(d), record = usb_audio_can_record(d);
+    if (!play && !record)
+        return d->playback.present ? usb_audio_format_reason(&d->playback, 1)
+                                  : usb_audio_format_reason(&d->capture, 0);
+    if (play && record && d->capture.interface_index == d->playback.interface_index)
         return "shared playback/capture streaming interface unsupported";
-    const struct uac_format *formats[2] = {&d->playback, &d->capture};
-    for (unsigned n = 0; n < 2; n++)
-        if (formats[n]->present &&
-            !usb_audio_geometry(formats[n], USB_AUDIO_FULL, &g) &&
-            !usb_audio_geometry(formats[n], USB_AUDIO_HIGH, &g))
-            return "unsupported packet geometry";
+    return "";
+}
+
+// kernel: 0 = audio interfaces rejected, 1 = attached, -1 = uncertain.
+// Always/Manual do not detach a kernel driver in this slice.
+static inline const char *usb_audio_policy_reason(int mode, uint16_t saved_vid, uint16_t saved_pid,
+                                                  uint16_t vid, uint16_t pid,
+                                                  const struct uac_device *d, int kernel)
+{
+    if (kernel > 0) return "PS5 is using it";
+    if (kernel < 0) return "Cannot check PS5 ownership";
+    if (vid == 0x054c && (pid == 0x0ce6 || pid == 0x0df2)) return "Use Controller audio for this device";
+    const char *reason = usb_audio_reason(d);
+    if (*reason) return reason;
+    if (mode == USB_AUDIO_OFF) return "USB headset is Off";
+    if (mode == USB_AUDIO_MANUAL && (vid != saved_vid || pid != saved_pid))
+        return "Not the selected USB device";
+    if (mode < USB_AUDIO_AUTOMATIC || mode > USB_AUDIO_OFF) return "Invalid USB headset mode";
     return "";
 }
 

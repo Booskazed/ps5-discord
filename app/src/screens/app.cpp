@@ -63,8 +63,25 @@ constexpr app::TourStep kTour[] = {
     {0.4f, 0, Direction::right},
     {0.4f, 0, Direction::right},
     {0.6f, 0, Direction::none, "settings-voice"},
+    {0.4f, 0, Direction::down}, // Microphone
+    {0.4f, 0, Direction::right},
+    {0.4f, 0, Direction::down}, // USB headset: Automatic -> Always -> Manual
+    {0.4f, 0, Direction::right},
+    {0.4f, 0, Direction::right},
+    {0.6f, 0, Direction::none, "settings-usb-manual"},
+    {0.4f, 0, Direction::down},
+    {0.4f, action_bit(Action::confirm)},
+    {0.6f, 0, Direction::none, "settings-usb-devices"},
+    {0.4f, action_bit(Action::back)},
+    {0.4f, 0, Direction::up}, // USB headset: Manual -> Always -> Automatic
+    {0.4f, 0, Direction::left},
+    {0.4f, 0, Direction::left},
+    {0.4f, 0, Direction::down}, // Mic gain
     {0.4f, 0, Direction::down},
     {0.4f, 0, Direction::down},
+    {0.4f, 0, Direction::down},
+    {0.4f, 0, Direction::down},
+    {0.4f, 0, Direction::down}, // Controller audio
     {0.4f, action_bit(Action::confirm)},
     {0.6f, 0, Direction::none, "settings-controller-audio-on"},
     {0.4f, action_bit(Action::confirm)},

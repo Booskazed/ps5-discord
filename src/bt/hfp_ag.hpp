@@ -83,7 +83,7 @@ class HfpVoice
     // 48 kHz mono samples for the headset (the game and the call, mixed).
     void play(const float* mono, int n);
     // Queues packets on the endpoint, about 30 ms ahead of the clock.
-    void pump();
+    void pump(bool output = true);
     long frames() const
     {
         return m_frames;
@@ -93,6 +93,7 @@ class HfpVoice
     void packet(std::uint8_t* out); // the next 24 bytes to send
 
     bool m_wide;
+    bool m_output = true;
     std::uint16_t m_handle;
     sbc_t m_enc{}, m_dec{};
     rs_state m_up{}, m_down{};

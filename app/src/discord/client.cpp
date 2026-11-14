@@ -1421,6 +1421,23 @@ void Client::poll_voice()
         voice.controller = text(v, "controller");
         voice.output_tv = text(v, "output") != "controller";
         voice.effective_owner = text(v, "effective_owner");
+        AudioRoute *routes[] = {&voice.speaker, &voice.microphone};
+        const char *route_names[] = {"speaker", "microphone"};
+        for (int i = 0; i < 2; ++i)
+            if (v.contains(route_names[i]) && v[route_names[i]].is_object())
+            {
+                const json &route = v[route_names[i]];
+                routes[i]->choice = std::clamp(static_cast<int>(num(route, "choice", 0.0)), 0, 4);
+                routes[i]->effective = text(route, "effective");
+                routes[i]->fallback = flag(route, "fallback", false);
+            }
+        if (v.contains("usb_devices") && v["usb_devices"].is_array())
+            for (const json &d : v["usb_devices"])
+                if (d.is_object())
+                    voice.usb_devices.push_back({std::clamp(static_cast<int>(num(d, "vid", 0.0)), 0, 65535),
+                                                 std::clamp(static_cast<int>(num(d, "pid", 0.0)), 0, 65535),
+                                                 text(d, "name"), flag(d, "play", false), flag(d, "record", false),
+                                                 flag(d, "ps5", false), flag(d, "active", false), text(d, "reason")});
         if (v.contains("broadcast") && v["broadcast"].is_object())
         {
             voice.broadcast = text(v["broadcast"], "state");
@@ -1455,6 +1472,11 @@ void Client::poll_voice()
             prefs.headset_volume = std::clamp(static_cast<int>(num(p, "headset_volume", 10.0)), 0, 10);
             prefs.call_game_audio = std::clamp(static_cast<int>(num(p, "call_game_audio", 1.0)), 0, 2);
             prefs.controller_audio = num(p, "controller_audio", 0.0) != 0.0;
+            prefs.speaker = std::clamp(static_cast<int>(num(p, "speaker", 0.0)), 0, 4);
+            prefs.microphone = std::clamp(static_cast<int>(num(p, "microphone", 0.0)), 0, 4);
+            prefs.usb_headset = std::clamp(static_cast<int>(num(p, "usb_headset", 0.0)), 0, 3);
+            prefs.usb_headset_vid = std::clamp(static_cast<int>(num(p, "usb_headset_vid", 0.0)), 0, 65535);
+            prefs.usb_headset_pid = std::clamp(static_cast<int>(num(p, "usb_headset_pid", 0.0)), 0, 65535);
             prefs.notify_dm = num(p, "notify_dm", 1.0) != 0.0;
             prefs.notify_server = std::clamp(static_cast<int>(num(p, "notify_server", 1.0)), 0, 2);
             prefs.notify_system = num(p, "notify_system", 1.0) != 0.0;

@@ -26,6 +26,9 @@ static pref prefs[] = {
     {"controller_audio", 0, 1, 0, 0}, // opt-in automatic USB mic/speaker capture during calls
     {"speaker", 0, 4, 0, 0},       // Automatic, console/app, USB controller, Bluetooth, USB audio
     {"microphone", 0, 4, 0, 0},
+    {"usb_headset", 0, 3, 0, 0},   // Automatic, Always, Manual, Off; no kernel takeover yet
+    {"usb_headset_vid", 0, 65535, 0, 0},
+    {"usb_headset_pid", 0, 65535, 0, 0},
     {"notify_dm", 0, 1, 1, 1},      // DMs and mentions (chat.c notify_kind)
     {"notify_server", 0, 2, 1, 1},  // server messages: 0 off, 1 as set in Discord, 2 every one
     {"notify_system", 0, 1, 1, 1},  // PS5 alerts while the app is not on screen

@@ -248,6 +248,21 @@ struct RemotePlayUser
     std::int64_t since = 0; // when it was paired, unix seconds
 };
 
+struct AudioRoute
+{
+    int choice = 0;
+    std::string effective = "app";
+    bool fallback = false;
+};
+
+struct UsbAudioDevice
+{
+    int vid = 0, pid = 0;
+    std::string name;
+    bool play = false, record = false, ps5 = false, active = false;
+    std::string reason;
+};
+
 struct Voice
 {
     VoiceState state = VoiceState::idle;
@@ -267,6 +282,8 @@ struct Voice
     std::string controller;       // the USB controller as the call's audio: "off", "on", "missing"
     bool output_tv = true;        // legacy TV/controller route flag; saved pick is in prefs
     std::string effective_owner = "app"; // app, bluetooth, usb_headset, controller, remote_play
+    AudioRoute speaker, microphone;
+    std::vector<UsbAudioDevice> usb_devices;
     std::string broadcast;        // Go Live: "off", "starting", "live", "error"
     std::string broadcast_error;  // why it stopped, when it did
     std::string replug;           // before Go Live: "ok", "replug" or "unknown" (bc_controller)
@@ -365,6 +382,9 @@ struct Prefs
     int headset_volume = 10; // 0 = mute; 1..10 = (step - 10) * 4 dB
     int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
+    int speaker = 0, microphone = 0; // Automatic, Console, USB controller, Bluetooth, USB audio
+    int usb_headset = 0; // Automatic, Always, Manual, Off
+    int usb_headset_vid = 0, usb_headset_pid = 0; // Manual device
     bool notify_dm = true;
     int notify_server = 1;     // 0 off, 1 as set in Discord, 2 every message
     bool notify_system = true; // PS5 alerts while the app is not on screen
@@ -400,6 +420,16 @@ struct Prefs
             call_game_audio = value;
         else if (key == "controller_audio")
             controller_audio = value != 0;
+        else if (key == "speaker")
+            speaker = value;
+        else if (key == "microphone")
+            microphone = value;
+        else if (key == "usb_headset")
+            usb_headset = value;
+        else if (key == "usb_headset_vid")
+            usb_headset_vid = value;
+        else if (key == "usb_headset_pid")
+            usb_headset_pid = value;
         else if (key == "notify_dm")
             notify_dm = value != 0;
         else if (key == "notify_server")

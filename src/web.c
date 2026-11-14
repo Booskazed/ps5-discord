@@ -28,6 +28,7 @@
 #include "controller_voice.h"
 #include "broadcast.h"
 #include "prefs.h"
+#include "usb_headset.h"
 #include "build_config.h"
 #include "headset.h"
 #include "overlay.h"
@@ -580,7 +581,7 @@ static void api_prefs(int c, const char *body)
     cJSON *in = cJSON_Parse(body ? body : "");
     int ok = cJSON_IsObject(in) && in->child;
     for (cJSON *k = in ? in->child : NULL; ok && k; k = k->next)
-        ok = cJSON_IsNumber(k) && prefs_set(k->string, k->valueint) == 0;
+        ok = cJSON_IsNumber(k) && k->valuedouble == k->valueint && prefs_set(k->string, k->valueint) == 0;
     cJSON_Delete(in);
     if (ok)
         reply_ok(c);
@@ -656,6 +657,25 @@ static char *voice_json(void)
     cJSON_AddStringToObject(bc, "controller", bc_controller());
     cJSON_AddItemToObject(o, "prefs", prefs_json());
     cJSON_AddItemToObject(o, "bt", hs_state_json());
+    cJSON *usb = cJSON_AddArrayToObject(o, "usb_devices");
+    size_t capacity = usb_headset_devices(NULL, 0);
+    usb_headset_device *devices = capacity ? calloc(capacity, sizeof *devices) : NULL;
+    if (devices) {
+        size_t count = usb_headset_devices(devices, capacity);
+        for (size_t i = 0; i < count && i < capacity; i++) {
+            cJSON *d = cJSON_CreateObject();
+            cJSON_AddNumberToObject(d, "vid", devices[i].vid);
+            cJSON_AddNumberToObject(d, "pid", devices[i].pid);
+            cJSON_AddStringToObject(d, "name", devices[i].name);
+            cJSON_AddBoolToObject(d, "play", devices[i].can_play);
+            cJSON_AddBoolToObject(d, "record", devices[i].can_record);
+            cJSON_AddBoolToObject(d, "ps5", devices[i].kernel_driver_attached);
+            cJSON_AddBoolToObject(d, "active", devices[i].active);
+            cJSON_AddStringToObject(d, "reason", devices[i].reason);
+            cJSON_AddItemToArray(usb, d);
+        }
+        free(devices);
+    }
     cJSON_AddStringToObject(cJSON_AddObjectToObject(o, "overlay"), "state", overlay_state());
     s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);

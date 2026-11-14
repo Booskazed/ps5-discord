@@ -17,6 +17,7 @@
 
 #include "call_mix.h"
 #include "headset_volume.h"
+#include "profile.h"
 #include "aacp_mic.hpp"
 #include "hfp_ag.hpp"
 #include "core/audio/a2dp_session.hpp"
@@ -406,12 +407,16 @@ class Radio
         if (ok)
         {
             parseAddress(m_bt.peerAddress().c_str(), peer);
-            // This can poll for seconds: do it in the session thread before the
-            // first media packets, never in tick() or during an A2DP stream.
-            // connect() gives inbound RFCOMM a grace period, then queries SDP
-            // for 0x111e and opens it only when advertised, independently of AVDTP.
-            const bool slc = m_hfp.slcUp() || m_hfp.connect();
-            LOG("bt: early hands-free service level connection %s (A2DP unchanged)", slc ? "up" : "not up");
+            // Preserve early SLC setup for the input owner (including Automatic).
+            // Output-only connections must never initiate HFP. A later mic selection
+            // can still set it up in handsFree(), outside the A2DP streaming loop.
+            vau_ext_acquire(VAU_EXT_BT);
+            updateCall();
+            if (vau_ext_selected_in(VAU_EXT_BT))
+            {
+                const bool slc = m_hfp.slcUp() || m_hfp.connect();
+                LOG("bt: early hands-free service level connection %s (A2DP unchanged)", slc ? "up" : "not up");
+            }
             m_avrcp.start();
             m_game.acquire();
             const bool capturing = m_game.live();
@@ -562,15 +567,13 @@ class Radio
         while (m_bt.linkUp() && m_wantSco && !m_stopSession)
         {
             m_bt.poll(2);
-            const int got = m_game.read(rec.data(), static_cast<std::uint32_t>(rec.size() * sizeof(float)));
+            const bool output = vau_ext_selected_out(VAU_EXT_BT) != 0;
+            const int got = output ? m_game.read(rec.data(), static_cast<std::uint32_t>(rec.size() * sizeof(float))) : 0;
             const std::size_t frames = got > 0 ? static_cast<std::size_t>(got) / 8 : 0;
             if (frames > 0)
             {
                 call.assign(frames * 2, 0);
-                if (vau_ext_selected_out(VAU_EXT_BT))
-                {
-                    vau_ext_playback(VAU_EXT_BT, call.data(), frames);
-                }
+                vau_ext_playback(VAU_EXT_BT, call.data(), frames);
                 m_hfpMix.process(rec.data(), call.data(), frames);
                 mono.resize(frames);
                 for (std::size_t i = 0; i < frames; i++)
@@ -579,7 +582,8 @@ class Radio
                 }
                 voice.play(mono.data(), static_cast<int>(frames));
             }
-            voice.pump();
+            // Clocked silence keeps SCO and the mic alive without output/game capture.
+            voice.pump(output);
             const int n = g_iso.read(in, sizeof in);
             if (n > 0)
             {
@@ -623,15 +627,14 @@ class Radio
                 m_a2dp.requestStop();
             }
         }
-        // Go Live with the USB controller has the call's audio; otherwise the headset.
-        // Availability survives USB/Remote Play overrides until releaseExt().
-        const bool want = vau_ext_acquire(VAU_EXT_BT) != 0;
+        // Availability survives directional overrides until releaseExt().
+        vau_ext_acquire(VAU_EXT_BT);
         updateCall();
-        const bool inCall = want && m_callActive;
-        m_mix.call = inCall;
-        // Hands-free while in a call when there is no AirPods mic, it failed, or the user
-        // chose hands-free (Settings: the AirPods mic does not work for them).
-        const bool needSco = inCall && (!m_airpods || m_micFailed || prefs_get("bt_handsfree") == 1);
+        const auto profile = bt_profile_decide(vau_ext_selected_out(VAU_EXT_BT),
+                                               vau_ext_selected_in(VAU_EXT_BT), m_airpods,
+                                               prefs_get("bt_handsfree") == 1, m_micFailed, m_callActive);
+        m_mix.call = profile.call_playback;
+        const bool needSco = profile.sco;
         if (needSco && !m_wantSco && !m_hfpFailed && m_hfpAttempts >= 2)
         {
             LOG("bt: hands-free retry limit reached for this call; A2DP playback with console/app mic");
@@ -657,12 +660,12 @@ class Radio
             m_resetA2dp = true;
             m_a2dp.requestStop();
         }
-        if (m_airpods && inCall && !m_mic.running() && !m_micFailed && !m_hfpFailed)
+        if (profile.aacp && !m_mic.running() && !m_micFailed && !m_hfpFailed)
         {
             m_mic.start();
             m_resetIn = 1;
         }
-        else if (m_mic.running() && !inCall)
+        else if (m_mic.running() && !profile.aacp)
         {
             m_mic.stop();
             m_resetIn = 1;

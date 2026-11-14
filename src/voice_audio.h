@@ -113,6 +113,8 @@ typedef enum { VAU_EXT_NONE = 0, VAU_EXT_BT = 1, VAU_EXT_REMOTE_PLAY = 2, VAU_EX
 int vau_ext_acquire(vau_ext_owner owner); // 1 if selected for either direction
 // Mark an external input unavailable/available. Automatic retains the legacy app-mic fallback.
 void vau_ext_app_mic(vau_ext_owner owner, int on);
+// Mark an external output unavailable/available (e.g. a capture-only USB device).
+void vau_ext_app_speaker(vau_ext_owner owner, int on);
 void vau_ext_release(vau_ext_owner owner);
 int vau_ext_selected(vau_ext_owner owner); // output OR input; lock-free, I/O rechecks under ext_mu
 int vau_ext_selected_out(vau_ext_owner owner);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Automatic USB audio: one worker owns discovery, controls, streaming and teardown.
+// USB audio: one worker owns discovery, controls, streaming and teardown.
 #include "usb_headset.h"
 #ifdef __PROSPERO__
 #include "usb_headset_audio.h"
@@ -28,6 +28,7 @@
 extern "C" {
 #include "game_audio.h"
 #include "log.h"
+#include "prefs.h"
 #include "voice.h"
 #include "voice_audio.h"
 }
@@ -54,18 +55,19 @@ struct Device {
     usb_headset_device status{};
     uac_device desc{};
     usb_audio_speed speed = USB_AUDIO_UNKNOWN;
+    int kernel = -1;
     unsigned retries = 0;
     uint64_t retry_at = 0;
     bool exhausted = false;
 };
 
-// All AS interfaces must be rejected by the kernel. Never detach any interface,
+// All audio control/streaming interfaces must be rejected by the kernel. Never detach any interface,
 // including incidental HID and AudioControl interfaces.
 int kernel_state(int fd, const uac_device& d)
 {
     bool unknown = false, attached = false, found = false;
     for (unsigned i = 0; i < d.interface_count; i++) {
-        if (d.interface_kind[i] != 2) continue;
+        if (d.interface_kind[i] != 1 && d.interface_kind[i] != 2) continue;
         found = true;
         int index = (int)i;
         if (!ioctl(fd, USB_IFACE_DRIVER_ACTIVE, &index)) attached = true;
@@ -118,7 +120,7 @@ bool inspect(const std::string& node, Device& d, bool& busy)
     bool audio = false;
     do {
         // USB_GET_DEVICEINFO is ENOTTY on PS5; identity comes from this descriptor.
-        if (ioctl(fd, USB_GET_DEVICE_DESC, &ident) || UGETW(ident.idVendor) == 0x054c) break;
+        if (ioctl(fd, USB_GET_DEVICE_DESC, &ident)) break;
         if (ioctl(fd, USB_GET_CONFIG, &config) || config < 0 || config >= 255) break;
         std::vector<uint8_t> bytes(65535);
         usb_gen_descriptor desc{};
@@ -145,11 +147,10 @@ bool inspect(const std::string& node, Device& d, bool& busy)
         snprintf(d.status.node, sizeof d.status.node, "%s", node.c_str());
         snprintf(d.status.name, sizeof d.status.name, "USB audio %04x:%04x", d.status.vid, d.status.pid);
         product_name(fd, ident.iProduct, d.status.name, sizeof d.status.name);
-        int kernel = kernel_state(fd, d.desc);
-        d.status.kernel_driver_attached = kernel > 0;
-        const char *reason = usb_audio_reason(d.status.vid, &d.desc, kernel);
-        d.status.supported = !*reason;
-        snprintf(d.status.reason, sizeof d.status.reason, "%s", reason);
+        d.kernel = kernel_state(fd, d.desc);
+        d.status.kernel_driver_attached = d.kernel > 0;
+        d.status.can_play = usb_audio_can_play(&d.desc);
+        d.status.can_record = usb_audio_can_record(&d.desc);
         if (d.desc.playback.present && d.desc.playback.sync_type == 1 && d.desc.playback.feedback_endpoint)
             LOG("USB audio %s: asynchronous output with feedback not supported yet", d.status.name);
         d.speed = UGETW(ident.bcdUSB) < 0x0200 ? USB_AUDIO_FULL : USB_AUDIO_UNKNOWN;
@@ -185,16 +186,21 @@ class Stream {
     {
         device = d.status;
         formats = d.desc;
+        formats.playback.present = device.can_play;
+        formats.capture.present = device.can_record;
         speed = d.speed;
         recoveries = d.retries;
         fd = ::open(device.node, O_RDWR | O_NONBLOCK);
         if (fd < 0) { dead = unplug_error(errno); return false; }
         // Recheck immediately before changing alternates; cached inventory is not a lease.
-        int kernel = kernel_state(fd, formats);
-        if (kernel != 0) {
-            d.status.kernel_driver_attached = kernel > 0;
-            d.status.supported = 0;
-            snprintf(d.status.reason, sizeof d.status.reason, "%s", usb_audio_reason(device.vid, &formats, kernel));
+        d.kernel = kernel_state(fd, d.desc);
+        d.status.kernel_driver_attached = d.kernel > 0;
+        const char *reason = usb_audio_policy_reason(prefs_get("usb_headset"), prefs_get("usb_headset_vid"),
+                                                     prefs_get("usb_headset_pid"), device.vid, device.pid,
+                                                     &d.desc, d.kernel);
+        d.status.eligible = !*reason;
+        if (*reason) {
+            snprintf(d.status.reason, sizeof d.status.reason, "%s", reason);
             return false;
         }
         for (unsigned i = 0; i < kSlots; i++) {
@@ -238,8 +244,11 @@ class Stream {
             s.packets = s.geometry.packets;
             s.packet_bytes = (s.format->endpoint & 0x80) ? s.format->packet_capacity : s.geometry.bytes;
         }
-        game_id = ga_acquire(); // independent of voice_wanted: this device cannot play via PS5
-        if (game_id < 0) { LOG("USB audio %s: no game capture reader available", device.name); return false; }
+        if (formats.playback.present) {
+            game_id = ga_acquire(); // no game capture for a mic-only device
+            if (game_id < 0) LOG("USB audio %s: no game capture reader available; continuing with call audio", device.name);
+        }
+        vau_ext_app_speaker(VAU_EXT_USB, !formats.playback.present);
         vau_ext_app_mic(VAU_EXT_USB, !formats.capture.present);
         vau_ext_acquire(VAU_EXT_USB);
         acquired = true;
@@ -487,7 +496,7 @@ class Stream {
                 if (s.lengths[p] > s.packet_bytes || (i < 2 && s.lengths[p] != s.packet_bytes)) return false;
             pending &= ~(1u << i);
             s.busy = false;
-            if (i == 0) {
+            if (i == (formats.playback.present ? 0u : 2u)) {
                 uint64_t elapsed = now_us() - began[i];
                 speed = usb_audio_measured_speed(s.format->interval, elapsed, s.packets);
                 LOG("USB audio %s: measured %u packets in %llu us: %s speed", device.name, s.packets,
@@ -503,13 +512,13 @@ class Stream {
         const unsigned frames = s.geometry.samples * s.packets;
         unsigned got = 0;
         while (got < frames) {
-            int n = ga_read(game_id, game + got * 2, (frames-got) * 8);
+            int n = game_id >= 0 ? ga_read(game_id, game + got * 2, (frames-got) * 8) : 0;
             if (n <= 0) break; // zero-filled game must never block or silence the call
             got += (unsigned)n / 8;
         }
         counts.underruns += frames-got;
-        if (vau_ext_selected(VAU_EXT_USB) && voice_wanted()) {
-            if (vau_ext_selected_out(VAU_EXT_USB)) counts.call += vau_ext_playback(VAU_EXT_USB, call, frames);
+        if (vau_ext_selected_out(VAU_EXT_USB) && voice_wanted()) {
+            counts.call += vau_ext_playback(VAU_EXT_USB, call, frames);
             mixer.process(game, call, frames);
         } else {
             mixer.reset();
@@ -567,7 +576,8 @@ void *worker(void *)
     std::unique_ptr<Stream> stream;
     // ugen opens are exclusive: let the Bluetooth adapter and DualSense searches at core start
     // (and after a re-enumeration) open their devices first.
-    uint64_t next_scan = now_ms() + 5000;
+    uint64_t next_scan = now_ms() + 5000, next_policy = 0;
+    int mode = -1, saved_vid = -1, saved_pid = -1;
     while (!g_stop) {
         uint64_t now = now_ms();
         if (now >= next_scan) {
@@ -613,9 +623,30 @@ void *worker(void *)
                 publish(devices);
             }
         }
+        if (now >= next_policy) {
+            next_policy = now + 500;
+            int next_mode = prefs_get("usb_headset"), next_vid = prefs_get("usb_headset_vid"),
+                next_pid = prefs_get("usb_headset_pid");
+            bool changed = mode != next_mode || saved_vid != next_vid || saved_pid != next_pid;
+            mode = next_mode; saved_vid = next_vid; saved_pid = next_pid;
+            for (Device& d : devices) {
+                const char *reason = usb_audio_policy_reason(mode, saved_vid, saved_pid,
+                                                             d.status.vid, d.status.pid, &d.desc, d.kernel);
+                d.status.eligible = !*reason;
+                if (changed) { d.retries = 0; d.retry_at = 0; d.exhausted = false; }
+                if (*reason || changed || (!d.exhausted && !d.retry_at))
+                    snprintf(d.status.reason, sizeof d.status.reason, "%s", reason);
+                if (d.status.active && !d.status.eligible && stream) {
+                    stream->close_device(false);
+                    stream.reset();
+                    d.status.active = 0;
+                }
+            }
+            publish(devices);
+        }
         if (!stream) {
             for (Device& d : devices) {
-                if (!d.status.supported || d.exhausted || now < d.retry_at) continue;
+                if (!d.status.eligible || d.exhausted || now < d.retry_at) continue;
                 stream = std::make_unique<Stream>();
                 if (stream->open_device(d)) {
                     d.status.active = 1;
@@ -638,9 +669,9 @@ void *worker(void *)
                 for (Device& d : devices) {
                     if (strcmp(d.status.node, stream->device.node)) continue;
                     d.status.active = 0;
-                    if (dead || d.retries >= 3 || !d.status.supported) {
+                    if (dead || d.retries >= 3 || !d.status.eligible) {
                         d.exhausted = true;
-                        if (d.status.supported)
+                        if (d.status.eligible)
                             snprintf(d.status.reason, sizeof d.status.reason, "%s", dead ? "disconnected; waiting for replug" : "recovery exhausted; waiting for replug");
                         LOG("USB audio %s: %s", d.status.name, d.status.reason);
                     } else {

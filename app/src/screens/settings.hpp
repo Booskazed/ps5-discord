@@ -77,10 +77,15 @@ class SettingsScreen
     // The headset dialog: paired and found headsets; connect, disconnect, forget, search.
     bool bt_open_ = false;
     int bt_at_ = 0;
+    bool usb_open_ = false;
+    int usb_at_ = 0;
 
     bool handle_input(const discord::Snapshot &snapshot, const hui::InputFrame &input,
                       hui::ui::Feedback &feedback, std::vector<discord::Request> &requests,
                       hui::Settings &app_settings, bool &changed);
+    void draw_usb(const discord::Snapshot &snapshot, DrawList &list) const;
+    void update_usb(const discord::Snapshot &snapshot, const hui::InputFrame &input, hui::ui::Feedback &feedback,
+                    std::vector<discord::Request> &requests);
     void draw_bt(const discord::Snapshot &snapshot, DrawList &list) const;
     void update_bt(const discord::Snapshot &snapshot, const hui::InputFrame &input, hui::ui::Feedback &feedback,
                    std::vector<discord::Request> &requests);

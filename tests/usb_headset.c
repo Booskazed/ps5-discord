@@ -35,20 +35,42 @@ int main(void)
     assert(usb_audio_measured_speed(1, 500000, 32) == USB_AUDIO_UNKNOWN);
 
     struct uac_device d = {.playback = f};
-    assert(!*usb_audio_reason(0x06cb, &d, 0));
-    assert(*usb_audio_reason(0x054c, &d, 0));
-    assert(*usb_audio_reason(0x06cb, &d, 1));
-    assert(*usb_audio_reason(0x06cb, &d, -1));
+    assert(!*usb_audio_reason(&d));
+    assert(!*usb_audio_policy_reason(USB_AUDIO_ALWAYS, 0, 0, 0x054c, 0x1234, &d, 0));
+    assert(*usb_audio_policy_reason(USB_AUDIO_ALWAYS, 0, 0, 0x054c, 0x0ce6, &d, 0));
+
     d.playback.sync_type = 1; d.playback.feedback_endpoint = 0x83;
-    assert(!strcmp(usb_audio_reason(0x06cb, &d, 0), "asynchronous output with feedback not supported yet"));
+    assert(!strcmp(usb_audio_reason(&d), "asynchronous output with feedback not supported yet"));
     d.playback.feedback_endpoint = 0; // async without explicit feedback remains eligible
-    assert(!*usb_audio_reason(0x06cb, &d, 0));
+    assert(!*usb_audio_reason(&d));
     d.capture = f;
-    assert(*usb_audio_reason(0x06cb, &d, 0)); // same interface
+    assert(*usb_audio_reason(&d)); // same interface
     d.capture.interface_index = 2;
-    assert(!*usb_audio_reason(0x06cb, &d, 0));
+    assert(!*usb_audio_reason(&d));
     d.playback.present = 0;
-    assert(*usb_audio_reason(0x06cb, &d, 0));
+    assert(!*usb_audio_reason(&d)); // capture-only
+    assert(!usb_audio_can_play(&d) && usb_audio_can_record(&d));
+    for (int mode = 0; mode < 4; mode++)
+        for (int kernel = -1; kernel <= 1; kernel++)
+            for (int match = 0; match < 2; match++)
+                for (int play = 0; play < 2; play++)
+                    for (int record = 0; record < 2; record++) {
+                        d.playback = f; d.playback.interface_index = 1; d.playback.present = play;
+                        d.capture = f; d.capture.interface_index = 2; d.capture.present = record;
+                        const char *reason = usb_audio_policy_reason(mode, 0x06cb, match ? 0x1234 : 0xffff,
+                                                                    0x06cb, 0x1234, &d, kernel);
+                        int eligible = kernel == 0 && mode != USB_AUDIO_OFF && (play || record) &&
+                                       (mode != USB_AUDIO_MANUAL || match);
+                        assert((!*reason) == eligible);
+                        assert(usb_audio_can_play(&d) == play && usb_audio_can_record(&d) == record);
+                        if (kernel == 1) assert(!strcmp(reason, "PS5 is using it"));
+                    }
+    // A bad output alternate must not hide a usable microphone.
+    d.playback = f; d.playback.sync_type = 1; d.playback.feedback_endpoint = 0x83;
+    d.capture = f; d.capture.interface_index = 2;
+    assert(!usb_audio_can_play(&d) && usb_audio_can_record(&d));
+    assert(!*usb_audio_reason(&d));
+    assert(*usb_audio_policy_reason(USB_AUDIO_MANUAL, 0xffff, 0x1234, 0x06cb, 0x1234, &d, 0));
 
     const float stereo[] = {1, 1, -1, -1, .5f, .5f, -.5f, -.5f, .75f, -.75f, NAN, INFINITY};
     uint8_t bytes[6 * 2 * 4];
@@ -68,5 +90,5 @@ int main(void)
             }
         }
     }
-    puts("PASS: USB headset geometry, speed classification, ownership eligibility, S16/S24/S32 conversion");
+    puts("PASS: USB headset geometry, speed classification, four modes, mic/playback-only, kernel-held never taken, S16/S24/S32 conversion");
 }

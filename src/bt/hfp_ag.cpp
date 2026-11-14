@@ -736,8 +736,14 @@ void HfpVoice::packet(std::uint8_t* out)
     m_play.erase(m_play.begin(), m_play.begin() + (m_play.size() < kPacket ? static_cast<long>(m_play.size()) : kPacket));
 }
 
-void HfpVoice::pump()
+void HfpVoice::pump(bool output)
 {
+    if (!output && m_output)
+    {
+        m_play.clear();
+        m_out.clear();
+    }
+    m_output = output;
     // 24 bytes are 3 ms either way (8000 bytes a second)
     while (nowUs() + 30000 > m_nextUs)
     {
