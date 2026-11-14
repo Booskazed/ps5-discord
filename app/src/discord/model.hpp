@@ -360,7 +360,9 @@ struct Prefs
     int golive_method = 0; // 0 hardware encoder (default), 1 Remote Play (legacy)
     int golive_bitrate = 0; // 0 recommended for the quality, n: n + 1 Mbit/s
     int mic_gain = 5;       // 0..10, 5 = as captured
+    int mic_sensitivity = 5; // 0..10, higher picks up quieter speech
     int call_volume = 5;    // 0..10, the voices heard: 5 = as received
+    int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
     bool notify_dm = true;
     int notify_server = 1;     // 0 off, 1 as set in Discord, 2 every message
@@ -387,8 +389,12 @@ struct Prefs
             golive_bitrate = value;
         else if (key == "mic_gain")
             mic_gain = value;
+        else if (key == "mic_sensitivity")
+            mic_sensitivity = value;
         else if (key == "call_volume")
             call_volume = value;
+        else if (key == "call_game_audio")
+            call_game_audio = value;
         else if (key == "controller_audio")
             controller_audio = value != 0;
         else if (key == "notify_dm")

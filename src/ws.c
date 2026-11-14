@@ -1,6 +1,8 @@
 #include "ws.h"
 
 #include <stdio.h>
+#include <errno.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -138,8 +140,27 @@ int ws_open(ws_conn *ws, const char *url)
 
 int ws_recv(ws_conn *ws, int timeout_ms)
 {
+    return ws_recv_wake(ws, timeout_ms, -1);
+}
+
+int ws_recv_wake(ws_conn *ws, int timeout_ms, int wake_fd)
+{
     if (ws->rpos == ws->rlen) {
-        int w = tls_wait(&ws->tls, timeout_ms);
+        int w;
+        if (wake_fd < 0)
+            w = tls_wait(&ws->tls, timeout_ms);
+        else {
+            struct pollfd p[2] = {{.fd = ws->tls.net.fd, .events = POLLIN},
+                                 {.fd = wake_fd, .events = POLLIN}};
+            // Do not sleep over plaintext already buffered by TLS.
+            int buffered = mbedtls_ssl_get_bytes_avail(&ws->tls.ssl) > 0;
+            w = poll(p, 2, buffered ? 0 : timeout_ms);
+            if (w < 0)
+                return errno == EINTR ? 0 : -1; // a signal is not a broken connection
+            if (p[1].revents)
+                return 0; // SPEAKING takes priority over another incoming message.
+            w = buffered || p[0].revents;
+        }
         if (w <= 0)
             return w;
     }

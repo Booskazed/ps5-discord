@@ -22,6 +22,8 @@ int ws_send(ws_conn *ws, int opcode, const void *data, size_t len);
 // Next data message: returns WS_TEXT/WS_BINARY (payload in ws->msg/msg_len),
 // 0 on timeout, WS_CLOSE when the server closed (ws->close_code), <0 on error.
 int ws_recv(ws_conn *ws, int timeout_ms);
+// Like ws_recv, but returns 0 promptly when wake_fd is readable. Caller drains it.
+int ws_recv_wake(ws_conn *ws, int timeout_ms, int wake_fd);
 void ws_close(ws_conn *ws, uint16_t code);
 
 // Exposed for tests: build a masked client frame into out (needs len + 14 bytes).

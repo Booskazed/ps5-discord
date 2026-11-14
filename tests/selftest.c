@@ -703,7 +703,7 @@ static void test_audio(void)
     assert(built == 12 + 3 + 20);
     assert(vau_open_packet(NULL, key, sealed, built, got, sizeof got, &ssrc) == 3 && ssrc == 9);
 
-    // Playback: two frames to start, the oldest drops when full; the mixer adds and clamps.
+    // Playback: two frames to start, the oldest drops when full; the mixer adds and limits.
     vau_fifo *f = calloc(1, sizeof *f);
     assert(f);
     int16_t one[2 * VAU_FRAME], two[2 * VAU_FRAME], mixed[2 * VAU_FRAME];
@@ -726,7 +726,8 @@ static void test_audio(void)
     for (int i = 0; i < 2 * VAU_FRAME; i++)
         acc[i] = i % 2 ? 40000 : -40000;
     vau_mix_out(acc, mixed);
-    assert(mixed[0] == -32768 && mixed[1] == 32767);
+    assert(mixed[0] < -29000 && mixed[0] > -29300);
+    assert(mixed[1] == -mixed[0]); // linked channels, with 1 dB of headroom
 
     // The audio socket serves loopback only.
     assert(vau_loopback(htonl(0x7f000001)));

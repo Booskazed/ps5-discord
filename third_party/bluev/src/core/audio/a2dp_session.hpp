@@ -42,9 +42,9 @@ class A2dpSession
     }
 
     // stop request from the service, read by the streaming loop
-    void requestStop()
+    void requestStop(bool stop = true)
     {
-        m_stopRequested.store(true);
+        m_stopRequested.store(stop);
     }
     bool stopRequested() const
     {

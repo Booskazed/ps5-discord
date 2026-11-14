@@ -2,6 +2,7 @@
 // Real engine sockets: authenticated priority and legacy-client lifetime.
 #include "../src/core_key.h"
 #include "../src/voice_audio.h"
+#include "../src/ws.h"
 #include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
@@ -15,15 +16,39 @@
 // Include the real engine to exercise its parser/routing and force partial writes.
 // Deterministic checks run before vau_init() starts the engine thread.
 static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags);
+static int engine_encode(OpusEncoder *encoder, const opus_int16 *pcm, int frames,
+                         unsigned char *data, opus_int32 max_bytes);
 #define send engine_send
+#define opus_encode engine_encode
 #include "../src/voice_audio.c"
+#undef opus_encode
 #undef send
 
 static int partial_fd = -1;
 static size_t partial_left;
+static int capture_fd = -1, encoded_count, packet_count;
+static int16_t encoded_pcm[64][VAU_FRAME];
+static vau_rtp sent_rtp[64];
+
+static int engine_encode(OpusEncoder *encoder, const opus_int16 *pcm, int frames,
+                         unsigned char *data, opus_int32 max_bytes)
+{
+    if (capture_fd >= 0) {
+        assert(frames == VAU_FRAME && encoded_count < 64);
+        memcpy(encoded_pcm[encoded_count++], pcm, sizeof encoded_pcm[0]);
+    }
+    return opus_encode(encoder, pcm, frames, data, max_bytes);
+}
 
 static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags)
 {
+    if (fd == capture_fd && capture_fd >= 0) {
+        uint8_t plain[VAU_MAX_PKT];
+        size_t n = voice_gcm_open(key, bytes, count, plain, sizeof plain);
+        assert(packet_count < 64 && n > 0);
+        assert(vau_rtp_parse(plain, n, &sent_rtp[packet_count++]) == 0);
+        return (ssize_t)count;
+    }
     if (fd == partial_fd) {
         if (!partial_left) {
             errno = EAGAIN;
@@ -36,6 +61,194 @@ static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags)
     if (fd == partial_fd && n > 0)
         partial_left -= (size_t)n;
     return n;
+}
+
+static void onset_frame(int value)
+{
+    int16_t pcm[VAU_FRAME];
+    uint8_t scratch[VAU_MAX_PKT];
+    for (int i = 0; i < VAU_FRAME; i++)
+        pcm[i] = (int16_t)(i % 2 ? value : -value);
+    mic_frame(pcm, scratch);
+}
+
+static uint64_t take_start(void)
+{
+    int speaking;
+    uint32_t ssrc;
+    uint64_t ticket;
+    assert(vau_take_speaking(&speaking, &ssrc, &ticket));
+    assert(speaking == 1 && ssrc == my_ssrc && ticket != 0);
+    assert(!audio_ok); // Taking a request does not mean its websocket send succeeded.
+    return ticket;
+}
+
+static void assert_encoded(int index, int value)
+{
+    assert(index < encoded_count);
+    for (int i = 0; i < VAU_FRAME; i++)
+        assert(encoded_pcm[index][i] == (i % 2 ? value : -value));
+}
+
+static void speech_onsets(void)
+{
+    int fds[2];
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, fds) == 0);
+    capture_fd = fds[0];
+    const uint8_t transport_key[32] = {0};
+    enc_opus = vau_encoder_new();
+    assert(enc_opus && prefs_get("mic_gain") == 5);
+    vau_attach(fds[0], transport_key, 42, "self", 0);
+    vau_set_flags(0, 0);
+
+    // Ring wrap keeps the latest subthreshold frames, oldest first.
+    for (int i = 1; i <= VAU_PREROLL_FRAMES + 2; i++)
+        onset_frame(i);
+    assert(pre_count == VAU_PREROLL_FRAMES && !pending_count && !encoded_count);
+    seq = UINT16_MAX - 2;
+    ts = UINT32_MAX - 2 * VAU_FRAME;
+    onset_frame(1000);
+    uint64_t ticket = take_start();
+    onset_frame(2000);
+    onset_frame(3000); // Frames arriving during the websocket send are held too.
+    int expected = VAU_PREROLL_FRAMES + 3;
+    assert(pending_count == expected && !encoded_count && !packet_count);
+    uint16_t first_seq = seq;
+    uint32_t first_ts = ts;
+    // Simulate 140 ms in flight: this must not advance RTP over the queued audio.
+    speech_trip_ms -= 140;
+    rtp_next_ms -= 140;
+    vau_speaking_sent(ticket);
+    assert(audio_ok && !pending_count && encoded_count == expected && packet_count == expected);
+    for (int i = 0; i < VAU_PREROLL_FRAMES; i++)
+        assert_encoded(i, i + 3);
+    for (int i = 0; i < 3; i++)
+        assert_encoded(VAU_PREROLL_FRAMES + i, (i + 1) * 1000);
+    onset_frame(4000);
+    assert_encoded(expected, 4000);
+    assert(packet_count == expected + 1);
+    for (int i = 0; i < packet_count; i++) {
+        assert(sent_rtp[i].seq == (uint16_t)(first_seq + i));
+        assert(sent_rtp[i].ts == first_ts + (uint32_t)i * VAU_FRAME);
+    }
+    assert(!onset_log); // Timing log emitted once, on the first successful audio send.
+
+    // Natural close retains the closing frame for the next onset, without replaying hang audio.
+    vad.hang = 1;
+    onset_frame(10);
+    assert(!vad_on && !audio_ok && pre_count == 1 && !pending_count);
+    vau_attach(fds[0], transport_key, 42, "self", 0);
+    assert(!pre_count && !vad.hang);
+    encoded_count = packet_count = 0;
+
+    // No pre-roll yet: preserve the first VAU_PENDING_FRAMES pending frames; overflow stays bounded.
+    for (int i = 0; i < VAU_PENDING_FRAMES + 4; i++) {
+        onset_frame(1000 + i);
+        assert(pending_count <= VAU_PENDING_FRAMES);
+    }
+    assert(pending_count == VAU_PENDING_FRAMES && !encoded_count);
+    ticket = take_start();
+    vau_speaking_sent(ticket);
+    assert(encoded_count == VAU_PENDING_FRAMES && packet_count == VAU_PENDING_FRAMES);
+    for (int i = 0; i < VAU_PENDING_FRAMES; i++)
+        assert_encoded(i, 1000 + i);
+
+    // A stopped/disconnected sender discards PCM, VAD hang and requests. Even a new
+    // attachment with the same SSRC must not accept the old in-flight confirmation.
+    vau_attach(fds[0], transport_key, 42, "self", 0);
+    encoded_count = packet_count = 0;
+    onset_frame(1000);
+    ticket = take_start();
+    onset_frame(2000);
+    vau_detach();
+    assert(!pending_count && !pre_count && !vad.hang && !vau_speaking_pending());
+    vau_speaking_sent(ticket);
+    assert(!audio_ok && !packet_count);
+    vau_attach(fds[0], transport_key, 42, "self", 0);
+    onset_frame(3000);
+    uint64_t fresh_ticket = take_start();
+    vau_speaking_sent(ticket);
+    assert(!audio_ok && pending_count == 1 && !packet_count);
+    vau_speaking_sent(fresh_ticket);
+    assert(packet_count == 1 && encoded_count == 1);
+    assert_encoded(0, 3000);
+
+    // A hung websocket send expires without fresh mic data or repeated VAD trips.
+    vau_attach(fds[0], transport_key, 42, "self", 0);
+    encoded_count = packet_count = 0;
+    onset_frame(1000);
+    ticket = take_start();
+    speech_trip_ms -= VAU_SPEAK_WAIT_MS;
+    tx();
+    assert(!pending_count && onset_abandoned && !audio_ok);
+    vau_speaking_sent(ticket);
+    onset_frame(2000);
+    assert(!pending_count && !encoded_count && !packet_count && !vad_on);
+    vad.hang = 1;
+    mic_last_ms = now_ms() - MIC_GAP_MS - 1;
+    tx(); // Missing mic input still ages out the abandoned utterance's hang time.
+    assert(!onset_abandoned && pre_count == 1);
+
+    // Mute also discards a queued onset before its confirmation arrives.
+    onset_frame(1000);
+    // Skip the expired utterance's queued stop request first.
+    int speaking;
+    uint32_t ssrc;
+    uint64_t discarded;
+    assert(vau_take_speaking(&speaking, &ssrc, &discarded) && speaking == 0);
+    ticket = take_start();
+    vau_set_flags(1, 0);
+    vau_speaking_sent(ticket);
+    assert(!pending_count && !pre_count && !packet_count && !audio_ok);
+    vau_detach();
+    opus_encoder_destroy(enc_opus);
+    enc_opus = NULL;
+    capture_fd = -1;
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void speaking_wakeup(void)
+{
+    int fd = vau_speaking_fd();
+    assert(fd >= 0);
+    assert((fcntl(fd, F_GETFL, 0) & O_NONBLOCK) != 0);
+    assert((fcntl(wake_pipe[1], F_GETFL, 0) & O_NONBLOCK) != 0);
+    mic_state_reset();
+    struct pollfd wake = {.fd = fd, .events = POLLIN};
+    assert(poll(&wake, 1, 0) == 0);
+    req_push(1);
+    assert(vau_speaking_pending() && poll(&wake, 1, 0) == 1);
+
+    // The actual websocket wait sees the queued request without its 1 s timeout,
+    // even though the network socket has received nothing.
+    int fds[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    ws_conn ws = {0};
+    mbedtls_ssl_init(&ws.tls.ssl);
+    ws.tls.net.fd = fds[0];
+    int64_t began = now_ms();
+    assert(ws_recv_wake(&ws, 1000, fd) == 0);
+    assert(now_ms() - began < 500);
+    vau_speaking_drain();
+    assert(poll(&wake, 1, 0) == 0 && vau_speaking_pending());
+    (void)take_start(); // Draining wakes must not consume the SPEAKING request.
+
+    // A full pipe must never block req_push. One drain removes every wake byte.
+    char bytes[1024] = {0};
+    ssize_t n;
+    do {
+        n = write(wake_pipe[1], bytes, sizeof bytes);
+    } while (n > 0 || (n < 0 && errno == EINTR));
+    assert(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    req_push(0);
+    assert(vau_speaking_pending());
+    vau_speaking_drain();
+    assert(poll(&wake, 1, 0) == 0);
+    mic_state_reset();
+    mbedtls_ssl_free(&ws.tls.ssl);
+    close(fds[0]);
+    close(fds[1]);
 }
 
 static int accept_pair(int usb)
@@ -308,6 +521,8 @@ int main(void)
     assert(mkdtemp(directory));
     const unsigned char raw[32] = {0};
     assert(core_key_make(directory, raw) == 0);
+    speech_onsets();
+    speaking_wakeup();
     external_routes();
     remote_play_reservation();
     partial_playback();
@@ -343,6 +558,7 @@ int main(void)
     assert(unlink(path) == 0 && rmdir(directory) == 0);
     puts("PCM engine: wrong key rejected, USB ACK/priority, busy rejection, "
          "parked app replacement/resume, external owners, app mic handback, "
-         "partial stereo alignment passed");
+         "partial stereo alignment, speech buffering/pre-roll, RTP continuity, "
+         "disconnect/timeout/mute discard, SPEAKING wake/drain passed");
     return 0;
 }

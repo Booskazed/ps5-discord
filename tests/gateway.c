@@ -138,6 +138,12 @@ int ws_recv(ws_conn *ws, int timeout_ms)
     return 0;
 }
 
+int ws_recv_wake(ws_conn *ws, int timeout_ms, int wake_fd)
+{
+    (void)wake_fd; // Voice is linked here; this script only drives the gateway.
+    return ws_recv(ws, timeout_ms);
+}
+
 void ws_close(ws_conn *ws, uint16_t code)
 {
     (void)code;
