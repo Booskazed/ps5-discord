@@ -702,6 +702,14 @@ void *worker(void *)
     std::unique_ptr<Stream> stream;
     uint64_t next_scan = now_ms() + 5000, next_policy = 0;
     int mode = -1, saved_vid = -1, saved_pid = -1;
+    auto pick_device = [&](uint64_t now) -> Device * {
+        std::vector<usb_audio_candidate> candidates;
+        for (const Device& d : devices)
+            candidates.push_back({d.status.vid, d.status.pid, d.status.eligible && !d.exhausted &&
+                now >= d.retry_at && lease_action(d, mode, saved_vid, saved_pid) != USB_AUDIO_RELEASE});
+        size_t picked = usb_audio_pick(mode, saved_vid, saved_pid, candidates.data(), candidates.size());
+        return picked < devices.size() ? &devices[picked] : nullptr;
+    };
     auto close_stream = [&](Device& d, bool unplugged) {
         d.status.active = 0;
         if (stream->leased) {
@@ -837,19 +845,23 @@ void *worker(void *)
                 if (*reason || changed || (!d.exhausted && !d.retry_at))
                     snprintf(d.status.reason, sizeof d.status.reason, "%s", reason);
             }
+            Device *preferred = pick_device(now);
+            if (stream && preferred && usb_audio_preferred(mode, saved_vid, saved_pid, preferred->status.vid, preferred->status.pid) &&
+                strcmp(preferred->status.node, stream->device.node)) {
+                for (Device& d : devices)
+                    if (!strcmp(d.status.node, stream->device.node)) { close_stream(d, false); break; }
+                stream.reset();
+            }
             publish(devices);
         }
         if (!stream) {
-            for (Device& d : devices) {
-                if (!d.status.eligible || d.exhausted || now < d.retry_at ||
-                    lease_action(d, mode, saved_vid, saved_pid) == USB_AUDIO_RELEASE) continue;
+            if (Device *d = pick_device(now)) {
                 stream = std::make_unique<Stream>();
-                if (stream->open_device(d)) {
-                    d.status.active = 1;
-                    snprintf(d.status.reason, sizeof d.status.reason, "In use");
+                if (stream->open_device(*d)) {
+                    d->status.active = 1;
+                    snprintf(d->status.reason, sizeof d->status.reason, "In use");
                     publish(devices);
                 }
-                break;
             }
         }
         if (stream) {

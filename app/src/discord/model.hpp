@@ -282,6 +282,7 @@ struct Voice
     std::string controller;       // the USB controller as the call's audio: "off", "on", "missing"
     bool output_tv = true;        // legacy TV/controller route flag; saved pick is in prefs
     std::string effective_owner = "app"; // app, bluetooth, usb_headset, controller, remote_play
+    bool controller_available = false; // USB cable or active controller PCM path
     AudioRoute speaker, microphone;
     std::vector<UsbAudioDevice> usb_devices;
     std::string broadcast;        // Go Live: "off", "starting", "live", "error"
@@ -384,7 +385,7 @@ struct Prefs
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
     int speaker = 0, microphone = 0; // Automatic, Console, USB controller, Bluetooth, USB audio
     int usb_headset = 0; // Automatic, Always, Manual, Off
-    int usb_headset_vid = 0, usb_headset_pid = 0; // Manual device
+    int usb_headset_vid = 0, usb_headset_pid = 0; // Preferred USB device (required in Manual)
     bool notify_dm = true;
     int notify_server = 1;     // 0 off, 1 as set in Discord, 2 every message
     bool notify_system = true; // PS5 alerts while the app is not on screen

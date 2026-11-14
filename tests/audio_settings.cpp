@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Exercise the shipped row/picker builders without a renderer or PS5 SDK.
 #include "../app/src/screens/settings.cpp"
+#include "../app/src/discord/audio_devices.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -13,27 +14,21 @@ int main()
     s.voice.speaker = {3, "bluetooth", false};
     s.voice.microphone = {1, "app", false};
     auto rows = screens::rows_for(1, s, app, "test");
-    assert(rows[0].title == "Speaker" && rows[0].value == "Bluetooth headset");
-    assert(rows[0].desc == "Using Bluetooth headset");
-    assert(rows[1].title == "Microphone" && rows[1].value == "Console");
-    assert(rows[1].desc == "Using Console");
-    assert(rows[0].count == 5 && rows[1].count == 5 && rows[2].count == 4);
-    s.voice.speaker = {3, "app", true};
-    rows = screens::rows_for(1, s, app, "test");
-    assert(rows[0].desc == "Bluetooth headset not connected, using Console");
+    assert(rows[0].title == "USB headset");
+    for (const auto &row : rows) assert(row.title != "Speaker" && row.title != "Microphone");
     for (int mode = 0; mode < 4; mode++) {
         s.prefs.set("usb_headset", mode);
         rows = screens::rows_for(1, s, app, "test");
-        assert(rows[2].level == mode && rows[2].value == screens::kUsbModes[mode]);
-        assert(rows.size() == (mode == 2 ? 10u : 9u));
+        assert(rows[0].level == mode && rows[0].value == screens::kUsbModes[mode]);
+        assert(rows.size() == (mode == 2 ? 8u : 7u));
         assert(rows.back().title == "Controller audio");
-        if (mode == 2) assert(rows[3].title == "USB device" && rows[3].value == "None");
+        if (mode == 2) assert(rows[1].title == "USB device" && rows[1].value == "None");
     }
     s.prefs.set("usb_headset", 2);
     s.prefs.set("usb_headset_vid", 0x1234);
     s.prefs.set("usb_headset_pid", 0x5678);
     rows = screens::rows_for(1, s, app, "test");
-    assert(rows[3].value == "USB audio 1234:5678" && rows[3].desc == "Not connected");
+    assert(rows[1].value == "USB audio 1234:5678" && rows[1].desc == "Not connected");
     auto choices = screens::usb_choices(s);
     assert(choices.size() == 1 && choices[0].vid == 0x1234 && choices[0].pid == 0x5678);
     s.voice.usb_devices.push_back({0x1234, 0x5678, "Desk headset", true, true, true, false,
@@ -41,18 +36,44 @@ int main()
     choices = screens::usb_choices(s);
     assert(choices.size() == 1); // Connected saved device appears once, even when PS5-owned.
     rows = screens::rows_for(1, s, app, "test");
-    assert(rows[3].value == "Desk headset" && rows[3].desc == "PS5 is using it; taken during calls");
+    assert(rows[1].value == "Desk headset" && rows[1].desc == "PS5 is using it; taken during calls");
     s.voice.usb_devices[0].reason = "Replug to use again";
     rows = screens::rows_for(1, s, app, "test");
-    assert(rows[3].desc == "Replug to use again");
+    assert(rows[1].desc == "Replug to use again");
     s.voice.usb_devices[0].ps5 = false;
     s.voice.usb_devices[0].active = true;
     s.voice.usb_devices[0].reason.clear();
     rows = screens::rows_for(1, s, app, "test");
-    assert(rows[3].desc == "In use");
+    assert(rows[1].desc == "In use");
     s.prefs.set("speaker", 4);
     s.prefs.set("microphone", 3);
     assert(s.prefs.speaker == 4 && s.prefs.microphone == 3);
-    assert(screens::audio_route_description({2, "remote_play", false}) == "Using USB controller");
-    puts("Audio settings: route choices/fallbacks, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
+    auto input = discord::audio_devices(s, true), output = discord::audio_devices(s, false);
+    assert(input.size() == 2 && output.size() == 3);
+    assert(input[0].name == "Default" && output[1].name == "TV / console");
+    assert(input[1].name == "Desk headset" && input[1].choice == 4);
+    s.bt.name = "AirPods Pro";
+    s.bt.mic = "off"; // Available mic can start when selected.
+    s.voice.controller_available = true;
+    s.voice.usb_devices.push_back({1, 2, "USB mic", false, true, false, false, ""});
+    s.voice.usb_devices.push_back({3, 4, "USB DAC", true, false, false, false, ""});
+    input = discord::audio_devices(s, true); output = discord::audio_devices(s, false);
+    assert(input.size() == 5 && output.size() == 6);
+    assert(input[1].name == "AirPods Pro" && input[2].name == "USB controller");
+    assert(input.back().name == "USB mic" && output.back().name == "USB DAC");
+    assert(discord::audio_device_selected(s, true, input) == 1);
+    assert(discord::audio_device_selected(s, false, output) == 4);
+    s.bt.mic = "failed";
+    input = discord::audio_devices(s, true);
+    assert(input[1].name == "USB controller" && discord::audio_device_selected(s, true, input) == 0);
+    s.prefs.microphone = 4;
+    s.prefs.usb_headset_vid = 3; s.prefs.usb_headset_pid = 4; // Last USB choice wins, input falls back.
+    assert(discord::audio_device_selected(s, true, input) == 0);
+    assert(discord::audio_device_selected(s, false, output) == 5);
+    s.voice.controller_available = false;
+    s.bt.name.clear(); s.voice.usb_devices.clear();
+    input = discord::audio_devices(s, true); output = discord::audio_devices(s, false);
+    assert(input.size() == 1 && output.size() == 2);
+    assert(discord::audio_device_selected(s, false, output) == 0);
+    puts("Audio settings: route choices/fallbacks, dynamic call devices, USB direction fallback, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
 }

@@ -879,6 +879,29 @@ static void test_overlay_line(void)
     }
     const int n = overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "A room", "1:00:00", "1080p", "", &none, many, 40);
     assert(n <= 2047 && (int)strlen(line) == n && line[n - 2] == '~' && line[n - 1] == '-');
+    usb_headset_device usb[3] = {{0}};
+    usb[0].vid = 4660; usb[0].pid = 22136; usb[0].can_record = 1;
+    snprintf(usb[0].name, sizeof usb[0].name, "Mic|,;:~%% é");
+    usb[1].vid = 4660; usb[1].pid = 22137; usb[1].can_play = 1;
+    snprintf(usb[1].name, sizeof usb[1].name, "DAC");
+    const int audio_len = overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 4, 4, 4660, 22136);
+    assert(audio_len == (int)strlen(line));
+    assert(!strcmp(line, "4660.22136;in:3:0.0.0~Default,3.0.0~AirPods,2.0.0~USB controller,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Default,1.0.0~TV / console,3.0.0~AirPods,2.0.0~USB controller,4.4660.22137~DAC"));
+    overlay_audio_field(line, sizeof line, 0, "AirPods", 0, usb, 0, 3, 3, 0, 0);
+    assert(!strcmp(line, "0.0;in:0:0.0.0~Default;out:2:0.0.0~Default,1.0.0~TV / console,3.0.0~AirPods"));
+    assert(!overlay_audio_field(line, 32, 0, "", 0, usb, 0, 0, 0, 0, 0) && !line[0]);
+    usb_headset_device many_usb[8] = {{0}};
+    for (int i = 0; i < 8; i++) {
+        many_usb[i].vid = 1; many_usb[i].pid = i + 1;
+        many_usb[i].can_record = many_usb[i].can_play = 1;
+        snprintf(many_usb[i].name, sizeof many_usb[i].name, "Device %d", i);
+    }
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, many_usb, 8, 4, 4, 1, 8);
+    assert(strstr(line, ";in:3:") && strstr(line, ";out:4:") && strstr(line, "4.1.8~Device 7"));
+    int commas = 0;
+    for (const char *p = line; *p; p++) commas += *p == ',';
+    assert(commas == 10); // Six per direction, with saved device retained despite inventory order.
+
 }
 
 // send.bin: the overlay's typed message, and the JSON body it is posted with.

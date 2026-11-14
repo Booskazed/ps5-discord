@@ -1419,6 +1419,7 @@ void Client::poll_voice()
         voice.since_ms = static_cast<std::int64_t>(num(v, "since_ms", 0.0));
         voice.error = text(v, "error");
         voice.controller = text(v, "controller");
+        voice.controller_available = flag(v, "controller_available", false);
         voice.output_tv = text(v, "output") != "controller";
         voice.effective_owner = text(v, "effective_owner");
         AudioRoute *routes[] = {&voice.speaker, &voice.microphone};

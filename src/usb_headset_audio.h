@@ -44,6 +44,29 @@ static inline enum usb_audio_speed usb_audio_measured_speed(unsigned interval, u
 
 enum usb_audio_mode { USB_AUDIO_AUTOMATIC, USB_AUDIO_ALWAYS, USB_AUDIO_MANUAL, USB_AUDIO_OFF };
 
+// Saved identity is preferred among eligible devices in every enabled mode.
+static inline int usb_audio_preferred(int mode, int saved_vid, int saved_pid, int vid, int pid)
+{
+    return mode >= USB_AUDIO_AUTOMATIC && mode <= USB_AUDIO_MANUAL &&
+           (saved_vid || saved_pid) && saved_vid == vid && saved_pid == pid;
+}
+
+struct usb_audio_candidate { int vid, pid, available; };
+// Returns count when none can open. Availability includes policy, lease and retry state.
+static inline size_t usb_audio_pick(int mode, int saved_vid, int saved_pid,
+                                   const struct usb_audio_candidate *devices, size_t count)
+{
+    size_t picked = count;
+    if (mode < USB_AUDIO_AUTOMATIC || mode >= USB_AUDIO_OFF) return count;
+    for (size_t i = 0; i < count; i++) {
+        int saved = usb_audio_preferred(mode, saved_vid, saved_pid, devices[i].vid, devices[i].pid);
+        if (!devices[i].available || (mode == USB_AUDIO_MANUAL && !saved)) continue;
+        if (saved) return i;
+        if (picked == count) picked = i;
+    }
+    return picked;
+}
+
 static inline int usb_audio_is_dualsense(uint16_t vid, uint16_t pid)
 {
     return vid == 0x054c && (pid == 0x0ce6 || pid == 0x0df2);

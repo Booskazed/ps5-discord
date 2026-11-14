@@ -610,6 +610,7 @@ static char *voice_json(void)
         cJSON_AddBoolToObject(route, "fallback", routes[i]->fallback);
     }
     cJSON_AddStringToObject(o, "controller", cv_state());
+    cJSON_AddBoolToObject(o, "controller_available", cv_available());
     // Legacy output remains a projection of the effective speaker route.
     cJSON_AddStringToObject(o, "output", !strcmp(owner, "remote_play") || !strcmp(owner, "controller")
                                            ? "controller" : !strcmp(owner, "usb_headset") ? "usb_headset"

@@ -109,7 +109,6 @@ constexpr const char *kServerMessages[] = {"Off", "As in Discord", "Every messag
 // Prefs::bt_handsfree: the headset in calls (overlay/src/app/discord_app.inc says the same).
 constexpr const char *kCallModes[] = {"High quality", "Low latency"};
 // Integer route and USB mode preferences.
-constexpr const char *kAudioRoutes[] = {"Automatic", "Console", "USB controller", "Bluetooth headset", "USB audio"};
 constexpr const char *kUsbModes[] = {"Automatic", "Always", "Manual", "Off"};
 constexpr const char *kUsbHelp[] = {"Uses devices the PS5 can't.", "Takes PS5-supported devices during calls. Experimental.",
                                     "Uses saved device; takes PS5-supported devices during calls. Experimental.", "USB audio is off; devices stay listed."};
@@ -131,22 +130,6 @@ Row choice_row(const char *title, const char *desc, const char *key, const char 
     r.options = options;
     r.count = N;
     return r;
-}
-
-const char *audio_route_name(const std::string &effective)
-{
-    if (effective == "controller" || effective == "remote_play") return "USB controller";
-    if (effective == "bluetooth") return "Bluetooth headset";
-    if (effective == "usb_headset") return "USB audio";
-    return "Console";
-}
-
-std::string audio_route_description(const discord::AudioRoute &route)
-{
-    const std::string used = audio_route_name(route.effective);
-    if (route.fallback && route.choice > 0 && route.choice < 5)
-        return std::string(kAudioRoutes[route.choice]) + " not connected, using " + used;
-    return "Using " + used;
 }
 
 std::string usb_device_label(const discord::UsbAudioDevice &d)
@@ -280,8 +263,6 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
                 controller_help = "Starts automatically in calls. USB cable required.";
         }
         std::vector<Row> rows = {
-            choice_row("Speaker", audio_route_description(v.speaker).c_str(), "speaker", kAudioRoutes, s.prefs.speaker),
-            choice_row("Microphone", audio_route_description(v.microphone).c_str(), "microphone", kAudioRoutes, s.prefs.microphone),
             choice_row("USB headset", kUsbHelp[std::clamp(s.prefs.usb_headset, 0, 3)], "usb_headset", kUsbModes, s.prefs.usb_headset),
         };
         if (s.prefs.usb_headset == 2)
@@ -1317,7 +1298,7 @@ void SettingsScreen::draw_usb(const discord::Snapshot &s, DrawList &list) const
         ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, status, 22.0f, r.w - 56.0f),
                  r.x + 28.0f, r.y + 62.0f, 22.0f, kDim);
         if (saved)
-            ui::text(list, ink_.fonts.regular, "Saved", r.x + r.w - 28.0f, r.y + 32.0f, 24.0f, kOnline, gfx::Align::right);
+            ui::text(list, ink_.fonts.regular, "Saved", r.x + r.w - 28.0f, r.cy() + 9.0f, 24.0f, kOnline, gfx::Align::right);
         if (i == at) focus_outline(list, r, kCardRadius, 1.0f);
     }
     if (n > 5)

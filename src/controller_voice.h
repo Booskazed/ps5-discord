@@ -6,6 +6,7 @@ void cv_init(void);
 void cv_set_tv(int tv);
 int cv_tv(void);
 const char *cv_state(void);    // off, starting, on, missing, stopping, error, remote_play (reserved)
+int cv_available(void);       // Active PCM path or a USB controller cable is present.
 int cv_holds_controller(void); // Includes startup and physical handback.
 void cv_pause(int on);         // Pause both worker launch and PCM admission; preference stays unchanged.
 void cv_stop(void);            // Suppress automatic capture until current call ends.

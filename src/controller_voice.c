@@ -7,7 +7,7 @@
 
 #include <stdatomic.h>
 
-static atomic_int paused, suppressed, owned, state;
+static atomic_int paused, suppressed, owned, state, plugged;
 enum { OFF, STARTING, ON, MISSING, STOPPING, ERROR };
 #ifdef __PROSPERO__
 static int worker_busy(void);
@@ -30,6 +30,11 @@ int cv_holds_controller(void)
 #else
     return owned;
 #endif
+}
+
+int cv_available(void)
+{
+    return plugged || vau_usb_connected() || vau_remote_play_reserved();
 }
 
 void cv_pause(int on)
@@ -163,7 +168,7 @@ static void *supervise(void *unused)
 {
     (void)unused;
     int stopping = 0, seen_owner = 0;
-    uint64_t started = 0, retry = 0;
+    uint64_t started = 0, retry = 0, presence_at = 0;
     for (;;) {
         usleep(200000);
         int call = voice_wanted();
@@ -172,6 +177,11 @@ static void *supervise(void *unused)
         int want =
             prefs_loaded() && vau_controller_wanted() && call && !paused && !suppressed && !vau_usb_blocked();
         uint64_t now = milliseconds();
+        // Share cable presence with the pickers; never probe from a UI/feed thread.
+        if (now >= presence_at && !owned && !vau_usb_connected() && !vau_remote_play_reserved() && !worker_busy()) {
+            plugged = ds5_usb_present();
+            presence_at = now + 1000u;
+        }
         if (owned) {
             if (vau_usb_connected())
                 seen_owner = 1;
@@ -209,7 +219,7 @@ static void *supervise(void *unused)
         }
         if (now < retry || worker_busy())
             continue;
-        if (!ds5_usb_present()) {
+        if (!plugged) {
             state = MISSING;
             retry = now + 2000u;
             continue;

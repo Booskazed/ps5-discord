@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Call audio popup and overlay Input/Output pickers list connected devices by name; saved USB devices are preferred in Automatic/Always.
+- Overlay Voice tab now has Mic gain, Call volume, Input and Output; Headphone volume moves to Headset.
+- Settings keeps USB mode/Manual device selection; USB picker's Saved status is centred.
+
 ### Added
 - Separate Speaker and Microphone choices, mic-driven Bluetooth profiles, and USB headset
   modes with a Manual device picker and mic-only support.
