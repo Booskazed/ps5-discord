@@ -314,7 +314,7 @@ static void external_routes(void)
     assert(!strcmp(vau_effective_owner(), "remote_play"));
     // BT release between RP acquire and setting holding cannot clear RP's route.
     vau_ext_release(VAU_EXT_BT);
-    assert(vau_ext_get() && ext_owner == VAU_EXT_REMOTE_PLAY);
+    assert(vau_ext_get() && output_owner == VAU_EXT_REMOTE_PLAY);
     assert(!vau_ext_acquire(VAU_EXT_BT));
     vau_ext_mic(VAU_EXT_BT, mono, 4);
     assert(ext_mic_count == 0);
@@ -328,7 +328,7 @@ static void external_routes(void)
     assert(ext_out.count == DS5_PCM_PREFILL);
     assert(vau_ext_playback(VAU_EXT_REMOTE_PLAY, stereo, 1) == 1 && stereo[0] == 1234);
     vau_ext_release(VAU_EXT_REMOTE_PLAY);
-    assert(ext_owner == VAU_EXT_BT && ext_mic_count == 0 && ext_out.count == 0);
+    assert(output_owner == VAU_EXT_BT && ext_mic_count == 0 && ext_out.count == 0);
     vau_ext_release(VAU_EXT_BT);
     assert(!vau_ext_get());
     // USB headsets precede BT; Remote Play keeps its existing precedence.
@@ -377,6 +377,407 @@ static void external_routes(void)
     assert(!vau_ext_get());
     client_drop();
     close(app);
+}
+
+// Characterize the legacy coupled route before introducing independent picks.
+// In particular a playback-only USB headset uses app input, even with BT present.
+static void automatic_routes(void)
+{
+    const vau_ext_owner owners[] = {VAU_EXT_BT, VAU_EXT_REMOTE_PLAY, VAU_EXT_USB};
+    for (unsigned available = 0; available < 8; ++available)
+        for (int controller = 0; controller < 2; ++controller)
+            for (int playback_only = 0; playback_only < 2; ++playback_only) {
+                int app = accept_pair(0), usb = controller ? accept_pair(1) : -1;
+                for (unsigned i = 0; i < 3; ++i)
+                    if (available & (1u << i))
+                        (void)vau_ext_acquire(owners[i]);
+                if (playback_only)
+                    vau_ext_app_mic(VAU_EXT_USB, 1);
+                vau_ext_owner external = available & 2 ? VAU_EXT_REMOTE_PLAY
+                                         : available & 4 ? VAU_EXT_USB
+                                         : available & 1 ? VAU_EXT_BT : VAU_EXT_NONE;
+                const char *output = controller ? "controller"
+                                     : external == VAU_EXT_REMOTE_PLAY ? "remote_play"
+                                     : external == VAU_EXT_USB ? "usb_headset"
+                                     : external == VAU_EXT_BT ? "bluetooth" : "app";
+                assert(!strcmp(vau_effective_owner(), output));
+                const int16_t app_pcm[] = {11, 12}, usb_pcm[] = {21, 22};
+                const int16_t ext_pcm[] = {31, 32};
+                assert(send(app, app_pcm, sizeof app_pcm, 0) == sizeof app_pcm);
+                if (controller)
+                    assert(send(usb, usb_pcm, sizeof usb_pcm, 0) == sizeof usb_pcm);
+                for (unsigned i = 0; i < 3; ++i)
+                    vau_ext_mic(owners[i], ext_pcm, 2);
+                read_mic();
+                read_ext_mic();
+                int app_mic = !external || (external == VAU_EXT_USB && playback_only);
+                const int16_t *expected = controller ? usb_pcm : app_mic ? app_pcm : ext_pcm;
+                assert(mic_count == 2);
+                assert(mic[mic_head] == expected[0] && mic[(mic_head + 1) % MIC_CAP] == expected[1]);
+
+                int16_t stereo[2 * DS5_PCM_PREFILL] = {0};
+                ds5_pcm_receive(&ext_out, (const uint8_t *)stereo, sizeof stereo);
+                for (unsigned i = 0; i < 3; ++i)
+                    if (controller || owners[i] != external) {
+                        assert(!vau_ext_playback(owners[i], stereo, 1));
+                        assert(ext_out.count == DS5_PCM_PREFILL);
+                    }
+                if (!controller && external)
+                    assert(vau_ext_playback(external, stereo, 1) == 1);
+                for (unsigned i = 0; i < 3; ++i)
+                    vau_ext_release(owners[i]);
+                if (controller) {
+                    vau_usb_release();
+                    close(usb);
+                }
+                client_drop();
+                close(app);
+                client_buffers_reset();
+                external_buffers_reset();
+            }
+}
+
+static void route_picks(int speaker, int microphone)
+{
+    assert(prefs_set("speaker", speaker) == 0);
+    assert(prefs_set("microphone", microphone) == 0);
+    external_select();
+}
+
+static void route_status(int speaker, const char *output, int output_fallback,
+                         int microphone, const char *input, int input_fallback)
+{
+    vau_route_status out, in;
+    vau_routes(&out, &in);
+    assert(out.choice == speaker && !strcmp(out.effective, output) && out.fallback == output_fallback);
+    assert(in.choice == microphone && !strcmp(in.effective, input) && in.fallback == input_fallback);
+    assert(!strcmp(vau_effective_owner(), output));
+}
+
+static void split_routes(void)
+{
+    const struct {
+        const char *name;
+        int choice, owner, sample;
+    } routes[] = {{"app", 1, ROUTE_APP, 11}, {"controller", 2, ROUTE_CONTROLLER, 22},
+                  {"bluetooth", 3, VAU_EXT_BT, 33}, {"usb_headset", 4, VAU_EXT_USB, 44},
+                  {"remote_play", 2, VAU_EXT_REMOTE_PLAY, 55}};
+    const vau_ext_owner owners[] = {VAU_EXT_BT, VAU_EXT_USB, VAU_EXT_REMOTE_PLAY};
+    const int samples[] = {33, 44, 55};
+    for (unsigned out = 0; out < 5; ++out)
+        for (unsigned in = 0; in < 5; ++in) {
+            // Both controller transports cannot own the same physical controller together.
+            if ((out == 1 && in == 4) || (out == 4 && in == 1))
+                continue;
+            int app = accept_pair(0);
+            int usb = out == 4 || in == 4 ? -1 : accept_pair(1);
+            for (unsigned i = 0; i < 3; ++i)
+                (void)vau_ext_acquire(owners[i]);
+            route_picks(routes[out].choice, routes[in].choice);
+            route_status(routes[out].choice, routes[out].name, 0,
+                         routes[in].choice, routes[in].name, 0);
+            for (unsigned i = 0; i < 3; ++i) {
+                assert(vau_ext_selected_out(owners[i]) == (routes[out].owner == (int)owners[i]));
+                assert(vau_ext_selected_in(owners[i]) == (routes[in].owner == (int)owners[i]));
+                assert(vau_ext_selected(owners[i]) == (routes[out].owner == (int)owners[i]
+                                                      || routes[in].owner == (int)owners[i]));
+                int16_t pcm[] = {(int16_t)samples[i], (int16_t)samples[i]};
+                vau_ext_mic(owners[i], pcm, 2);
+            }
+            const int16_t app_pcm[] = {11, 11}, usb_pcm[] = {22, 22};
+            assert(send(app, app_pcm, sizeof app_pcm, 0) == sizeof app_pcm);
+            if (usb >= 0)
+                assert(send(usb, usb_pcm, sizeof usb_pcm, 0) == sizeof usb_pcm);
+            read_mic();
+            read_ext_mic();
+            assert(mic_count == 2 && mic[mic_head] == routes[in].sample
+                   && mic[(mic_head + 1) % MIC_CAP] == routes[in].sample);
+
+            // Exercise the real call mixer, not only owner-checked ring entry points.
+            int16_t frame[2 * VAU_FRAME];
+            for (unsigned i = 0; i < sizeof frame / sizeof frame[0]; ++i)
+                frame[i] = 1000;
+            peers[0].used = 1;
+            vau_fifo_push(&peers[0].fifo, frame);
+            vau_fifo_push(&peers[0].fifo, frame);
+            play();
+            memset(&peers[0], 0, sizeof peers[0]);
+            int16_t received[2 * VAU_FRAME];
+            if (routes[out].owner == ROUTE_APP || routes[out].owner == ROUTE_CONTROLLER) {
+                int fd = routes[out].owner == ROUTE_APP ? app : usb;
+                assert(recv(fd, received, sizeof received, MSG_WAITALL) == sizeof received);
+                assert(received[2 * VAU_FRAME - 1] > 0 && !ext_out.count);
+            } else
+                assert(ext_out.count == VAU_FRAME);
+            char byte;
+            if (routes[out].owner != ROUTE_APP)
+                assert(recv(app, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN);
+            if (usb >= 0 && routes[out].owner != ROUTE_CONTROLLER)
+                assert(recv(usb, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN);
+
+            int16_t stereo[2 * DS5_PCM_PREFILL] = {0};
+            memset(&ext_out, 0, sizeof ext_out);
+            ds5_pcm_receive(&ext_out, (const uint8_t *)stereo, sizeof stereo);
+            for (unsigned i = 0; i < 3; ++i)
+                if (routes[out].owner != (int)owners[i]) {
+                    assert(vau_ext_playback(owners[i], stereo, 1) == 0);
+                    assert(ext_out.count == DS5_PCM_PREFILL);
+                }
+            if (routes[out].owner & 7)
+                assert(vau_ext_playback((vau_ext_owner)routes[out].owner, stereo, 1) == 1);
+            // A read from the external input ring must not consume it for a socket input.
+            if (!(routes[in].owner & 7)) {
+                ext_mic_count = 2;
+                read_ext_mic();
+                assert(ext_mic_count == 2);
+                ext_mic_count = 0;
+            }
+            route_picks(0, 0);
+            for (unsigned i = 0; i < 3; ++i)
+                vau_ext_release(owners[i]);
+            if (usb >= 0) {
+                vau_usb_release();
+                close(usb);
+            }
+            client_drop();
+            close(app);
+        }
+}
+
+static void route_fallbacks(void)
+{
+    for (int choice = 1; choice <= 4; ++choice) {
+        route_picks(choice, choice);
+        route_status(choice, "app", 1, choice, "app", 1);
+    }
+    (void)vau_ext_acquire(VAU_EXT_BT);
+    route_picks(1, 3); // Explicit app is unavailable, but the BT mic stays explicit.
+    route_status(1, "bluetooth", 1, 3, "bluetooth", 0);
+    int app = accept_pair(0);
+    route_status(1, "app", 0, 3, "bluetooth", 0);
+    (void)vau_ext_acquire(VAU_EXT_USB);
+    route_picks(3, 4);
+    route_status(3, "bluetooth", 0, 4, "usb_headset", 0);
+    const int16_t pcm[] = {123, 456};
+    int16_t stereo[2 * DS5_PCM_PREFILL] = {0};
+    ds5_pcm_receive(&ext_out, (const uint8_t *)stereo, sizeof stereo);
+    vau_ext_release(VAU_EXT_USB);
+    route_status(3, "bluetooth", 0, 4, "bluetooth", 1);
+    assert(ext_out.count == DS5_PCM_PREFILL); // Input fallback never clears output.
+    vau_ext_mic(VAU_EXT_USB, pcm, 2);
+    assert(!ext_mic_count);
+    vau_ext_mic(VAU_EXT_BT, pcm, 2);
+    assert(ext_mic_count == 2);
+    (void)vau_ext_acquire(VAU_EXT_USB);
+    route_status(3, "bluetooth", 0, 4, "usb_headset", 0);
+    assert(!ext_mic_count && ext_out.count == DS5_PCM_PREFILL);
+    vau_ext_app_mic(VAU_EXT_USB, 1);
+    route_status(3, "bluetooth", 0, 4, "app", 1); // Legacy Automatic mic, not BT.
+    vau_ext_app_mic(VAU_EXT_USB, 0);
+    route_status(3, "bluetooth", 0, 4, "usb_headset", 0);
+
+    route_picks(4, 3);
+    vau_ext_mic(VAU_EXT_BT, pcm, 2);
+    vau_ext_release(VAU_EXT_USB);
+    route_status(4, "bluetooth", 1, 3, "bluetooth", 0);
+    assert(ext_mic_count == 2); // Output fallback cannot clear input.
+    (void)vau_ext_acquire(VAU_EXT_USB);
+    route_status(4, "usb_headset", 0, 3, "bluetooth", 0);
+    assert(ext_mic_count == 2);
+    route_picks(3, 2);
+    route_status(3, "bluetooth", 0, 2, "usb_headset", 1);
+    (void)vau_ext_acquire(VAU_EXT_REMOTE_PLAY);
+    route_status(3, "bluetooth", 0, 2, "remote_play", 0);
+    vau_ext_release(VAU_EXT_REMOTE_PLAY);
+    route_status(3, "bluetooth", 0, 2, "usb_headset", 1);
+
+    route_picks(3, 3);
+    // No prefs callback: the next engine tick resolves the saved pick itself.
+    assert(prefs_set("speaker", 1) == 0 && output_owner == VAU_EXT_BT);
+    tick();
+    route_status(1, "app", 0, 3, "bluetooth", 0);
+    close(app);
+    read_mic();
+    route_status(1, "usb_headset", 1, 3, "bluetooth", 0);
+    vau_ext_release(VAU_EXT_USB);
+    vau_ext_release(VAU_EXT_BT);
+    route_picks(0, 0);
+}
+
+static void directional_resets(void)
+{
+    int app = accept_pair(0);
+    (void)vau_ext_acquire(VAU_EXT_BT);
+    (void)vau_ext_acquire(VAU_EXT_USB);
+    route_picks(3, 3);
+    const int16_t pcm[] = {123, 456};
+    vau_ext_mic(VAU_EXT_BT, pcm, 2);
+    mic_push((const uint8_t *)pcm, sizeof pcm);
+    pre_count = pending_count = 1;
+    vad.hang = 5;
+    vad_on = audio_ok = 1;
+    start_ticket = ++req_ticket;
+    req_push(1);
+    uint64_t stale_ticket = start_ticket;
+    int16_t stereo[2 * DS5_PCM_PREFILL] = {0};
+    ds5_pcm_receive(&ext_out, (const uint8_t *)stereo, sizeof stereo);
+    route_picks(4, 3);
+    assert(!ext_out.count && ext_mic_count == 2 && mic_count == 2);
+    assert(pre_count == 1 && pending_count == 1 && vad.hang == 5 && vad_on && audio_ok);
+    ds5_pcm_receive(&ext_out, (const uint8_t *)stereo, sizeof stereo);
+    mute = deaf = 1;
+    route_picks(4, 1);
+    assert(ext_out.count == DS5_PCM_PREFILL && !ext_mic_count && !mic_count);
+    assert(!pre_count && !pending_count && !vad.hang && !vad_on && !audio_ok && !start_ticket);
+    assert(mute && deaf);
+    vau_speaking_sent(stale_ticket);
+    assert(!audio_ok); // In-flight confirmation from the old mic cannot reopen audio.
+    route_picks(4, 3); // Rapid input changes must retain the queued SPEAKING stop.
+    int speaking;
+    uint32_t ssrc;
+    uint64_t ticket;
+    assert(vau_take_speaking(&speaking, &ssrc, &ticket) && speaking == 0);
+    assert(!vau_speaking_pending());
+    vau_ext_release(VAU_EXT_USB);
+    vau_ext_release(VAU_EXT_BT);
+    route_picks(0, 0);
+    client_drop();
+    close(app);
+}
+
+static void controller_picks(void)
+{
+    for (int available = 0; available < 3; ++available) {
+        int app = -1;
+        if (available) {
+            app = accept_pair(0);
+            (void)vau_ext_acquire(VAU_EXT_BT);
+            (void)vau_ext_acquire(VAU_EXT_USB);
+            vau_ext_app_mic(VAU_EXT_USB, available == 2);
+        }
+        for (int automatic = 0; automatic < 2; ++automatic) {
+            assert(prefs_set("controller_audio", automatic) == 0);
+            for (int speaker = 0; speaker <= 4; ++speaker)
+                for (int microphone = 0; microphone <= 4; ++microphone) {
+                    route_picks(speaker, microphone);
+                    int fallback = !available || (available == 2 && microphone == 4);
+                    int expected = speaker == 2 || microphone == 2
+                                   || (automatic && (!speaker || !microphone || fallback));
+                    assert(vau_controller_wanted() == expected);
+                }
+        }
+        if (available) {
+            vau_ext_release(VAU_EXT_USB);
+            vau_ext_release(VAU_EXT_BT);
+            client_drop();
+            close(app);
+        }
+    }
+    assert(prefs_set("controller_audio", 0) == 0);
+    route_picks(0, 0);
+}
+
+static void socket_input_recovery(void)
+{
+    int app = accept_pair(0), usb = accept_pair(1);
+    (void)vau_ext_acquire(VAU_EXT_BT);
+    route_picks(3, 2);
+    route_status(3, "bluetooth", 0, 2, "controller", 0);
+    // Unselected app and selected controller both stop halfway through a sample.
+    const uint8_t low = 0x34;
+    assert(send(app, &low, 1, 0) == 1 && send(usb, &low, 1, 0) == 1);
+    read_mic();
+    assert(mic_carry == low && audio_clients.app.mic_phase == 1);
+    int16_t stereo[2 * DS5_PCM_PREFILL] = {0};
+    ds5_pcm_receive(&ext_out, (const uint8_t *)stereo, sizeof stereo);
+    close(usb);
+    read_mic();
+    route_status(3, "bluetooth", 0, 2, "bluetooth", 1);
+    assert(mic_carry == -1 && !mic_count && ext_out.count == DS5_PCM_PREFILL);
+    usb = accept_pair(1);
+    route_status(3, "bluetooth", 0, 2, "controller", 0);
+    const int16_t pcm = 0x1234;
+    assert(send(usb, &pcm, sizeof pcm, 0) == sizeof pcm);
+    read_mic();
+    assert(mic_count == 1 && mic[mic_head] == pcm);
+    assert(ext_out.count == DS5_PCM_PREFILL);
+
+    route_picks(2, 1);
+    assert(mic_skip == 1 && !mic_count);
+    const uint8_t resumed[] = {0x77, 0x56, 0x34}; // stale high byte, then a fresh S16 sample
+    assert(send(app, resumed, sizeof resumed, 0) == sizeof resumed);
+    read_mic();
+    assert(mic_count == 1 && mic[mic_head] == 0x3456 && mic_carry == -1);
+    close(app);
+    read_mic();
+    route_status(2, "controller", 0, 1, "controller", 1);
+    app = accept_pair(0);
+    route_status(2, "controller", 0, 1, "app", 0);
+    route_picks(2, 2);
+    assert(send(usb, &pcm, sizeof pcm, 0) == sizeof pcm);
+    read_mic();
+    assert(mic_count == 1);
+    int replacement = accept_pair(0); // Replacing an unselected app must reset neither direction.
+    assert(mic_count == 1 && mic[mic_head] == pcm);
+    char byte;
+    assert(recv(app, &byte, 1, MSG_DONTWAIT) == 0);
+    close(app);
+    vau_ext_release(VAU_EXT_BT);
+    route_picks(0, 0);
+    vau_usb_release();
+    close(usb);
+    client_drop();
+    close(replacement);
+}
+
+static void split_playback_alignment(void)
+{
+    for (size_t app_partial = 1; app_partial < 4; ++app_partial)
+        for (size_t usb_partial = 1; usb_partial < 4; ++usb_partial) {
+            int app = accept_pair(0), usb = accept_pair(1);
+            (void)vau_ext_acquire(VAU_EXT_BT);
+            route_picks(1, 3);
+            int16_t frame[2 * VAU_FRAME];
+            memset(frame, 0x5a, sizeof frame);
+            out_push(frame);
+            partial_fd = audio_clients.app.fd;
+            partial_left = app_partial;
+            out_flush();
+            partial_fd = -1;
+            uint8_t received[4 + sizeof frame];
+            assert(recv(app, received, app_partial, MSG_WAITALL) == (ssize_t)app_partial);
+            route_picks(2, 3);
+            memset(frame, 0x6b, sizeof frame);
+            out_push(frame);
+            partial_fd = audio_clients.controller.fd;
+            partial_left = usb_partial;
+            out_flush();
+            partial_fd = -1;
+            assert(recv(usb, received, usb_partial, MSG_WAITALL) == (ssize_t)usb_partial);
+            const int16_t pcm[] = {12, 34};
+            vau_ext_mic(VAU_EXT_BT, pcm, 2);
+            for (int role = 0; role < 2; ++role) {
+                size_t partial = role ? usb_partial : app_partial;
+                int fd = role ? usb : app;
+                route_picks(role + 1, 3);
+                assert(out_len == 4 - partial && ext_mic_count == 2);
+                memset(frame, 0x37, sizeof frame);
+                out_push(frame);
+                out_flush();
+                size_t remaining = 4 - partial + sizeof frame;
+                assert(recv(fd, received, remaining, MSG_WAITALL) == (ssize_t)remaining);
+                for (size_t i = 0; i < 4 - partial; ++i)
+                    assert(received[i] == 0);
+                assert(memcmp(received + 4 - partial, frame, sizeof frame) == 0);
+                assert(pcm_clients_socket(&audio_clients, role)->playback_phase == 0);
+            }
+            route_picks(0, 0);
+            vau_ext_release(VAU_EXT_BT);
+            vau_usb_release();
+            close(usb);
+            client_drop();
+            close(app);
+        }
 }
 
 static void refused_usb(void)
@@ -492,7 +893,7 @@ static void partial_playback(void)
         int16_t frame[2 * VAU_FRAME];
         memset(frame, 0x5a, sizeof frame);
         out_push(frame);
-        partial_fd = audio_clients.current;
+        partial_fd = audio_clients.app.fd;
         partial_left = partial;
         out_flush(); // Real socket write, then forced EAGAIN mid-stereo-frame.
         partial_fd = -1;
@@ -514,7 +915,7 @@ static void partial_playback(void)
         for (size_t i = partial; i < 4; ++i)
             assert(received[i] == 0);
         assert(memcmp(received + 4, frame, sizeof frame) == 0);
-        assert(audio_clients.playback_phase == 0);
+        assert(audio_clients.app.playback_phase == 0);
         client_drop();
         close(app);
     }
@@ -565,11 +966,19 @@ int main(void)
     assert(mkdtemp(directory));
     const unsigned char raw[32] = {0};
     assert(core_key_make(directory, raw) == 0);
+    prefs_load(directory, 1);
     speech_onsets();
     speaking_wakeup();
+    automatic_routes();
     external_routes();
     remote_play_reservation();
     partial_playback();
+    split_routes();
+    route_fallbacks();
+    directional_resets();
+    controller_picks();
+    socket_input_recovery();
+    split_playback_alignment();
     vau_init();
     int bad = connect_role(VAU_USB_PORT, 0);
     closed(bad);
@@ -599,10 +1008,14 @@ int main(void)
     wait_flag(0, 0);
     char path[256];
     snprintf(path, sizeof path, "%s/control.key", directory);
+    assert(unlink(path) == 0);
+    snprintf(path, sizeof path, "%s/prefs-00000001", directory);
     assert(unlink(path) == 0 && rmdir(directory) == 0);
     puts("PCM engine: wrong key rejected, USB ACK/priority, busy rejection, "
          "parked app replacement/resume, external owners, app mic handback, "
          "partial stereo alignment, speech buffering/pre-roll, RTP continuity, "
-         "disconnect/timeout/mute discard, SPEAKING wake/drain passed");
+         "disconnect/timeout/mute discard, SPEAKING wake/drain, 32 Automatic combinations, "
+         "23 split pairs, directional fallback/recovery/reset, controller demand, "
+         "independent socket alignment passed");
     return 0;
 }

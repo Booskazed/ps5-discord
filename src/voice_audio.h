@@ -107,22 +107,24 @@ void vau_speaking_drain(void);
 // Users heard in the last 300 ms, and us while we send. Returns how many were written.
 int vau_speaking(char ids[][VAU_ID], int max);
 
-// External routes retain availability until their owner releases it. Remote Play
-// takes precedence over headsets; USB headsets precede BT. Controller USB PCM
-// takes precedence over every external route.
+// External routes retain availability until their owner releases it. Automatic
+// priority: controller PCM, Remote Play, USB headset, BT, console/app.
 typedef enum { VAU_EXT_NONE = 0, VAU_EXT_BT = 1, VAU_EXT_REMOTE_PLAY = 2, VAU_EXT_USB = 4 } vau_ext_owner;
-int vau_ext_acquire(vau_ext_owner owner); // 1 if selected, including USB PCM priority
-// Keep external playback, but use the console/app mic when the device's mic fails.
+int vau_ext_acquire(vau_ext_owner owner); // 1 if selected for either direction
+// Mark an external input unavailable/available. Automatic retains the legacy app-mic fallback.
 void vau_ext_app_mic(vau_ext_owner owner, int on);
 void vau_ext_release(vau_ext_owner owner);
-int vau_ext_selected(vau_ext_owner owner); // lock-free route check; I/O checks again under ext_mu
+int vau_ext_selected(vau_ext_owner owner); // output OR input; lock-free, I/O rechecks under ext_mu
+int vau_ext_selected_out(vau_ext_owner owner);
+int vau_ext_selected_in(vau_ext_owner owner);
 int vau_ext_get(void); // 1 while an external device has the call's audio
 void vau_ext_mic(vau_ext_owner owner, const int16_t *mono, size_t frames);
 size_t vau_ext_playback(vau_ext_owner owner, int16_t *stereo, size_t frames);
 // 1 while the app's audio socket is connected: the app is on screen in a call.
 int vau_app_connected(void);
-// 1 while the authenticated USB PCM client owns audio (app socket stays parked).
+// 1 while the authenticated controller PCM socket is connected.
 int vau_usb_connected(void);
+int vau_controller_wanted(void); // explicit controller, or opted-in Automatic (including fallback)
 void vau_usb_release(void); // Release lease; worker deletes virtual pad and hands USB back.
 // Admission and reservation changes serialize with PCM acknowledgement under the engine mutex.
 void vau_usb_pause(int on);
@@ -131,3 +133,10 @@ int vau_remote_play_reserve(void); // 0 if another Remote Play USB lifetime stil
 void vau_remote_play_release(int usb_joined); // A timeout (0) must retain the reservation.
 int vau_remote_play_reserved(void);
 const char *vau_effective_owner(void); // app, bluetooth, usb_headset, controller, remote_play (actual audio route).
+typedef struct {
+    int choice;
+    const char *effective;
+    int fallback;
+} vau_route_status;
+// Coherent snapshot; resolves saved prefs under the engine mutex.
+void vau_routes(vau_route_status *speaker, vau_route_status *microphone);

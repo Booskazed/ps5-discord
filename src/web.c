@@ -596,10 +596,20 @@ static char *voice_json(void)
     free(s);
     if (!o)
         return NULL;
-    const char *owner = vau_effective_owner();
+    vau_route_status speaker, microphone;
+    vau_routes(&speaker, &microphone);
+    const char *owner = speaker.effective;
     cJSON_AddStringToObject(o, "effective_owner", owner);
+    const vau_route_status *routes[] = {&speaker, &microphone};
+    const char *names[] = {"speaker", "microphone"};
+    for (int i = 0; i < 2; ++i) {
+        cJSON *route = cJSON_AddObjectToObject(o, names[i]);
+        cJSON_AddNumberToObject(route, "choice", routes[i]->choice);
+        cJSON_AddStringToObject(route, "effective", routes[i]->effective);
+        cJSON_AddBoolToObject(route, "fallback", routes[i]->fallback);
+    }
     cJSON_AddStringToObject(o, "controller", cv_state());
-    // Legacy output reflects the live route too; the saved pick stays in prefs.controller_audio.
+    // Legacy output remains a projection of the effective speaker route.
     cJSON_AddStringToObject(o, "output", !strcmp(owner, "remote_play") || !strcmp(owner, "controller")
                                            ? "controller" : !strcmp(owner, "usb_headset") ? "usb_headset"
                                            : !strcmp(owner, "bluetooth") ? "bluetooth" : "tv");

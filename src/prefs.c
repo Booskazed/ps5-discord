@@ -24,6 +24,8 @@ static pref prefs[] = {
     {"headset_volume", 0, 10, 10, 10}, // 0 = mute; 1..10 = (step - 10) * 4 dB, never boost
     {"call_game_audio", 0, 2, 1, 1}, // Bluetooth in calls: off, duck, full
     {"controller_audio", 0, 1, 0, 0}, // opt-in automatic USB mic/speaker capture during calls
+    {"speaker", 0, 4, 0, 0},       // Automatic, console/app, USB controller, Bluetooth, USB audio
+    {"microphone", 0, 4, 0, 0},
     {"notify_dm", 0, 1, 1, 1},      // DMs and mentions (chat.c notify_kind)
     {"notify_server", 0, 2, 1, 1},  // server messages: 0 off, 1 as set in Discord, 2 every one
     {"notify_system", 0, 1, 1, 1},  // PS5 alerts while the app is not on screen

@@ -202,8 +202,8 @@ class Radio
                          g_snap.pps = pps;
                          g_snap.queueMs = queueMs;
                      }),
-          m_mic(m_bt, [this](const std::int16_t* pcm, int n) {
-              if (m_ownExt)
+          m_mic(m_bt, [](const std::int16_t* pcm, int n) {
+              if (vau_ext_selected_in(VAU_EXT_BT))
               {
                   vau_ext_mic(VAU_EXT_BT, pcm, static_cast<std::size_t>(n));
               }
@@ -553,8 +553,8 @@ class Radio
         std::vector<float> rec(4096), mono;
         std::vector<std::int16_t> call;
         std::uint8_t in[4096];
-        const auto mic = [this](const std::int16_t* pcm, int n) {
-            if (m_ownExt)
+        const auto mic = [](const std::int16_t* pcm, int n) {
+            if (vau_ext_selected_in(VAU_EXT_BT))
             {
                 vau_ext_mic(VAU_EXT_BT, pcm, static_cast<std::size_t>(n));
             }
@@ -567,7 +567,7 @@ class Radio
             if (frames > 0)
             {
                 call.assign(frames * 2, 0);
-                if (m_ownExt)
+                if (vau_ext_selected_out(VAU_EXT_BT))
                 {
                     vau_ext_playback(VAU_EXT_BT, call.data(), frames);
                 }
@@ -608,7 +608,6 @@ class Radio
     {
         m_mix.call = false;
         vau_ext_release(VAU_EXT_BT);
-        m_ownExt = false;
     }
 
     // Once a second while connected: requests, who owns the call's audio, the mic.
@@ -627,7 +626,6 @@ class Radio
         // Go Live with the USB controller has the call's audio; otherwise the headset.
         // Availability survives USB/Remote Play overrides until releaseExt().
         const bool want = vau_ext_acquire(VAU_EXT_BT) != 0;
-        m_ownExt = want;
         updateCall();
         const bool inCall = want && m_callActive;
         m_mix.call = inCall;
@@ -702,7 +700,7 @@ class Radio
     bool m_hfpFailed = false, m_wantSco = false, m_stopSession = false;
     bool m_callActive = false;
     int m_hfpAttempts = 0; // initial attempt and at most one retry after reconnect, per call
-    bool m_ownExt = false, m_offAfter = false, m_resetA2dp = false;
+    bool m_offAfter = false, m_resetA2dp = false;
     int m_resetIn = 0; // ticks until the music stream is set up again (m_resetA2dp)
     std::string m_adapterName;
 };

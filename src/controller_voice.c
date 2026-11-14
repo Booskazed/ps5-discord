@@ -170,7 +170,7 @@ static void *supervise(void *unused)
         if (!call)
             suppressed = 0;
         int want =
-            prefs_loaded() && prefs_get("controller_audio") && call && !paused && !suppressed && !vau_usb_blocked();
+            prefs_loaded() && vau_controller_wanted() && call && !paused && !suppressed && !vau_usb_blocked();
         uint64_t now = milliseconds();
         if (owned) {
             if (vau_usb_connected())

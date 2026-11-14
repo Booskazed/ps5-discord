@@ -14,6 +14,11 @@ int main(void)
     char directory[] = "/tmp/controller-prefs-test-XXXXXX";
     assert(mkdtemp(directory));
     prefs_load(directory, 1);
+    assert(prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
+    assert(prefs_set("speaker", 3) == 0);
+    assert(prefs_set("microphone", 4) == 0);
+    assert(prefs_set("speaker", -1) == -1 && prefs_set("speaker", 5) == -1);
+    assert(prefs_set("microphone", -1) == -1 && prefs_set("microphone", 5) == -1);
     assert(prefs_get("headset_volume") == 10);
     assert(prefs_set("headset_volume", 3) == 0);
     assert(prefs_set("headset_volume", 11) == -1);
@@ -23,14 +28,18 @@ int main(void)
     assert(prefs_set("controller_audio", 2) == -1);
     assert(prefs_set("controller_audio", -1) == -1);
     prefs_load(directory, 2);
+    assert(prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
     assert(prefs_get("headset_volume") == 10);
     assert(prefs_get("controller_audio") == 0);
     prefs_load(directory, 1);
+    assert(prefs_get("speaker") == 3 && prefs_get("microphone") == 4);
     assert(prefs_get("headset_volume") == 3);
     assert(prefs_get("controller_audio") == 1);
     cJSON *json = prefs_json();
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "headset_volume")) == 3);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "controller_audio")) == 1);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "speaker")) == 3);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "microphone")) == 4);
     cJSON_Delete(json);
     assert(prefs_set("controller_audio", 0) == 0);
     prefs_load(directory, 1);
@@ -38,8 +47,16 @@ int main(void)
     char path[256];
     snprintf(path, sizeof path, "%s/prefs-00000001", directory);
     assert(unlink(path) == 0);
+    // Old integer-only files omit both routes; they retain Automatic defaults.
+    FILE *old = fopen(path, "w");
+    assert(old && fputs("controller_audio 1\nheadset_volume 6\n", old) >= 0);
+    assert(fclose(old) == 0);
+    prefs_load(directory, 1);
+    assert(prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
+    assert(prefs_get("controller_audio") == 1 && prefs_get("headset_volume") == 6);
+    assert(unlink(path) == 0);
     assert(rmdir(directory) == 0);
-    puts("Controller preference: default off, validation, per-user persistence, JSON and disable "
-         "reload passed");
+    puts("Controller/route preferences: defaults, integer bounds, per-user persistence, JSON, "
+         "disable reload and old-file Automatic defaults passed");
     return 0;
 }

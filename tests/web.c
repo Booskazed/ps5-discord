@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The control API's request helpers (src/web.c, included for its statics): ids, query
 // strings, %-decoding, the image proxy's allowlist, the REST reply wrapper and the core key.
-#define vau_effective_owner web_effective_owner
+#define vau_routes web_routes
 #include "../src/web.c"
-#undef vau_effective_owner
+#undef vau_routes
 
 #include <assert.h>
 #include <sys/stat.h>
 
 static const char *audio_owner = "app";
-const char *web_effective_owner(void)
+static int audio_choice, audio_fallback;
+static vau_route_status audio_input = {0, "app", 0};
+void web_routes(vau_route_status *speaker, vau_route_status *microphone)
 {
-    return audio_owner;
+    *speaker = (vau_route_status){audio_choice, audio_owner, audio_fallback};
+    *microphone = audio_input;
 }
 
 static void effective_owner_json(void)
@@ -29,12 +32,37 @@ static void effective_owner_json(void)
         cJSON *output = cJSON_GetObjectItemCaseSensitive(o, "output");
         const char *legacy = i == 0 ? "tv" : i == 1 ? "bluetooth" : i == 4 ? "usb_headset" : "controller";
         assert(cJSON_IsString(output) && !strcmp(output->valuestring, legacy));
+        cJSON *speaker = cJSON_GetObjectItemCaseSensitive(o, "speaker");
+        cJSON *microphone = cJSON_GetObjectItemCaseSensitive(o, "microphone");
+        assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(speaker, "choice")) == 0);
+        assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(speaker, "effective")), owners[i]));
+        assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(speaker, "fallback")));
+        assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(microphone, "effective")), "app"));
         cJSON *preferences = cJSON_GetObjectItemCaseSensitive(o, "prefs");
         cJSON *saved = cJSON_GetObjectItemCaseSensitive(preferences, "controller_audio");
         assert(cJSON_IsNumber(saved) && saved->valueint == prefs_get("controller_audio"));
         cJSON_Delete(o);
     }
+    audio_owner = "controller";
+    audio_choice = 4;
+    audio_fallback = 1;
+    audio_input = (vau_route_status){3, "bluetooth", 0};
+    char *json = voice_json();
+    cJSON *o = cJSON_Parse(json);
+    free(json);
+    assert(o);
+    cJSON *speaker = cJSON_GetObjectItemCaseSensitive(o, "speaker");
+    cJSON *microphone = cJSON_GetObjectItemCaseSensitive(o, "microphone");
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(speaker, "choice")) == 4);
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(speaker, "effective")), "controller"));
+    assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(speaker, "fallback")));
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(microphone, "choice")) == 3);
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(microphone, "effective")), "bluetooth"));
+    assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(microphone, "fallback")));
+    cJSON_Delete(o);
     audio_owner = "app";
+    audio_choice = audio_fallback = 0;
+    audio_input = (vau_route_status){0, "app", 0};
 }
 
 // main.c's, which this test does not link.

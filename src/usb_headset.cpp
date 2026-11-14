@@ -509,12 +509,12 @@ class Stream {
         }
         counts.underruns += frames-got;
         if (vau_ext_selected(VAU_EXT_USB) && voice_wanted()) {
-            counts.call += vau_ext_playback(VAU_EXT_USB, call, frames);
+            if (vau_ext_selected_out(VAU_EXT_USB)) counts.call += vau_ext_playback(VAU_EXT_USB, call, frames);
             mixer.process(game, call, frames);
         } else {
             mixer.reset();
             // Discard a previous call's tail while selected, matching Bluetooth.
-            if (vau_ext_selected(VAU_EXT_USB)) vau_ext_playback(VAU_EXT_USB, call, frames);
+            if (vau_ext_selected_out(VAU_EXT_USB)) vau_ext_playback(VAU_EXT_USB, call, frames);
         }
         headset_volume_apply_float(&volume, game, frames, 2, prefs_get("headset_volume"));
         for (unsigned p = 0; p < s.packets; p++)
@@ -535,7 +535,7 @@ class Stream {
             total += frames;
         }
         counts.mic_samples += total;
-        if (total && vau_ext_selected(VAU_EXT_USB) && voice_wanted()) vau_ext_mic(VAU_EXT_USB, mono, total);
+        if (total && vau_ext_selected_in(VAU_EXT_USB) && voice_wanted()) vau_ext_mic(VAU_EXT_USB, mono, total);
     }
 };
 
