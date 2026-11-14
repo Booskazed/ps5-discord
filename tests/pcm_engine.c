@@ -331,6 +331,50 @@ static void external_routes(void)
     assert(ext_owner == VAU_EXT_BT && ext_mic_count == 0 && ext_out.count == 0);
     vau_ext_release(VAU_EXT_BT);
     assert(!vau_ext_get());
+    // USB headsets precede BT; Remote Play keeps its existing precedence.
+    assert(vau_ext_acquire(VAU_EXT_BT));
+    assert(vau_ext_acquire(VAU_EXT_USB));
+    assert(vau_ext_selected(VAU_EXT_USB) && !vau_ext_selected(VAU_EXT_BT));
+    assert(!strcmp(vau_effective_owner(), "usb_headset"));
+    vau_ext_mic(VAU_EXT_USB, mono, 4);
+    assert(ext_mic_count == 4);
+    vau_ext_release(VAU_EXT_BT); // Only BT's acquisition goes away.
+    assert(vau_ext_selected(VAU_EXT_USB) && ext_mic_count == 4);
+    assert(!vau_ext_acquire(VAU_EXT_BT));
+    vau_ext_app_mic(VAU_EXT_USB, 1); // Playback-only DAC uses app mic.
+    assert(ext_mic_count == 0);
+    vau_ext_mic(VAU_EXT_USB, mono, 4);
+    assert(ext_mic_count == 0);
+    assert(send(app, mono, sizeof mono, 0) == sizeof mono);
+    read_mic();
+    assert(mic_count == 4);
+    vau_ext_app_mic(VAU_EXT_USB, 0);
+    assert(mic_count == 0);
+    vau_ext_mic(VAU_EXT_BT, mono, 4);
+    assert(ext_mic_count == 0);
+    vau_ext_mic(VAU_EXT_USB, mono, 4);
+    assert(ext_mic_count == 4);
+    ds5_pcm_receive(&ext_out, (const uint8_t *)stereo, sizeof stereo);
+    assert(vau_ext_playback(VAU_EXT_BT, stereo, 1) == 0);
+    assert(vau_ext_playback(VAU_EXT_USB, stereo, 1) == 1);
+    usb = accept_pair(1);
+    assert(!vau_ext_selected(VAU_EXT_USB) && !strcmp(vau_effective_owner(), "controller"));
+    vau_ext_mic(VAU_EXT_USB, mono, 4);
+    assert(ext_mic_count == 0);
+    vau_usb_release();
+    close(usb);
+    assert(vau_ext_selected(VAU_EXT_USB)); // Resumes without a worker tick.
+    assert(vau_ext_acquire(VAU_EXT_REMOTE_PLAY));
+    assert(!vau_ext_selected(VAU_EXT_USB));
+    vau_ext_release(VAU_EXT_USB); // Cannot release RP's acquisition.
+    assert(vau_ext_selected(VAU_EXT_REMOTE_PLAY));
+    assert(!vau_ext_acquire(VAU_EXT_USB));
+    vau_ext_release(VAU_EXT_REMOTE_PLAY);
+    assert(vau_ext_selected(VAU_EXT_USB));
+    vau_ext_release(VAU_EXT_USB);
+    assert(vau_ext_selected(VAU_EXT_BT));
+    vau_ext_release(VAU_EXT_BT);
+    assert(!vau_ext_get());
     client_drop();
     close(app);
 }

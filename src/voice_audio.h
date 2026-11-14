@@ -8,7 +8,7 @@
 #include <dave/dave.h>
 #include <opus.h>
 
-#define VAU_RATE 48000
+#include "voice_audio_format.h"
 #define VAU_FRAME 960 // samples per channel in one 20 ms frame
 #define VAU_RTP_PT 0x78 // Opus payload type in RTP
 #define VAU_PORT 9042
@@ -108,12 +108,14 @@ void vau_speaking_drain(void);
 int vau_speaking(char ids[][VAU_ID], int max);
 
 // External routes retain availability until their owner releases it. Remote Play
-// takes precedence over BT; the USB PCM client takes precedence over both.
-typedef enum { VAU_EXT_NONE = 0, VAU_EXT_BT = 1, VAU_EXT_REMOTE_PLAY = 2 } vau_ext_owner;
+// takes precedence over headsets; USB headsets precede BT. Controller USB PCM
+// takes precedence over every external route.
+typedef enum { VAU_EXT_NONE = 0, VAU_EXT_BT = 1, VAU_EXT_REMOTE_PLAY = 2, VAU_EXT_USB = 4 } vau_ext_owner;
 int vau_ext_acquire(vau_ext_owner owner); // 1 if selected, including USB PCM priority
 // Keep external playback, but use the console/app mic when the device's mic fails.
 void vau_ext_app_mic(vau_ext_owner owner, int on);
 void vau_ext_release(vau_ext_owner owner);
+int vau_ext_selected(vau_ext_owner owner); // lock-free route check; I/O checks again under ext_mu
 int vau_ext_get(void); // 1 while an external device has the call's audio
 void vau_ext_mic(vau_ext_owner owner, const int16_t *mono, size_t frames);
 size_t vau_ext_playback(vau_ext_owner owner, int16_t *stereo, size_t frames);
@@ -128,4 +130,4 @@ int vau_usb_blocked(void);
 int vau_remote_play_reserve(void); // 0 if another Remote Play USB lifetime still exists.
 void vau_remote_play_release(int usb_joined); // A timeout (0) must retain the reservation.
 int vau_remote_play_reserved(void);
-const char *vau_effective_owner(void); // app, bluetooth, controller, remote_play (actual audio route).
+const char *vau_effective_owner(void); // app, bluetooth, usb_headset, controller, remote_play (actual audio route).

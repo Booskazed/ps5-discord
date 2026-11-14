@@ -175,6 +175,38 @@ int main()
         cases++;
     }
 
+    // Three simultaneous consumers: BT, Go Live, USB headset. Releasing each
+    // independently preserves the other queues and the one underlying capture.
+    {
+        Fake lib;
+        lib.mode = 2; // Hold production until every consumer has subscribed.
+        GameAudio g(lib, [] { return true; }, quick());
+        const int bt = g.acquire(), golive = g.acquire(), usb = g.acquire();
+        assert(bt >= 0 && golive >= 0 && usb >= 0 && bt != golive && bt != usb && usb != golive);
+        assert(until([&] { return g.live(); }));
+        lib.mode = 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        lib.mode = 2; // Freeze queues before comparing their shared records.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto a = drain(g, bt), b = drain(g, golive), c = drain(g, usb);
+        assert(a.size() > 5 && b.size() > 5 && c.size() > 5);
+        assert(increasing(a) && increasing(b) && increasing(c));
+        assert(a.front() == b.front() && b.front() == c.front());
+        assert(lib.inits == 1);
+        lib.mode = 0;
+        g.release(bt);
+        assert(lib.terms == 0 && g.live());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(drain(g, usb).size() > 3 && drain(g, golive).size() > 3);
+        g.release(golive);
+        assert(lib.terms == 0 && g.live());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(drain(g, usb).size() > 3);
+        g.release(usb);
+        assert(lib.inits == 1 && lib.terms == 1 && !g.live());
+        cases++;
+    }
+
     // The other order: the headset leaves first, Go Live keeps the capture and is the last out.
     {
         Fake lib;

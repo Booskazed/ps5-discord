@@ -16,7 +16,7 @@ const char *web_effective_owner(void)
 
 static void effective_owner_json(void)
 {
-    static const char *const owners[] = {"app", "bluetooth", "controller", "remote_play"};
+    static const char *const owners[] = {"app", "bluetooth", "controller", "remote_play", "usb_headset"};
     for (unsigned i = 0; i < sizeof owners / sizeof owners[0]; ++i) {
         audio_owner = owners[i];
         char *json = voice_json();
@@ -27,7 +27,7 @@ static void effective_owner_json(void)
         cJSON *owner = cJSON_GetObjectItemCaseSensitive(o, "effective_owner");
         assert(cJSON_IsString(owner) && !strcmp(owner->valuestring, owners[i]));
         cJSON *output = cJSON_GetObjectItemCaseSensitive(o, "output");
-        const char *legacy = i == 0 ? "tv" : i == 1 ? "bluetooth" : "controller";
+        const char *legacy = i == 0 ? "tv" : i == 1 ? "bluetooth" : i == 4 ? "usb_headset" : "controller";
         assert(cJSON_IsString(output) && !strcmp(output->valuestring, legacy));
         cJSON *preferences = cJSON_GetObjectItemCaseSensitive(o, "prefs");
         cJSON *saved = cJSON_GetObjectItemCaseSensitive(preferences, "controller_audio");

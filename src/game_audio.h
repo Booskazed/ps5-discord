@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The console's game sound (Avcap2 audio capture, 48 kHz stereo float), opened ONCE in the core
-// and shared: the Bluetooth headset (A2DP, src/bt/headset.cpp) and Go Live (src/capture_bc.c)
-// each acquire it and release it. The capture stays open while any consumer holds it and is
-// terminated only when the last one lets go. A reader thread of its own fills a bounded queue
+// and shared: Bluetooth, USB headsets, and Go Live each acquire it and release it.
+// Four independent consumer slots support all three simultaneously. The capture stays open
+// while any consumer holds it and is terminated only when the last one lets go. A reader thread of its own fills a bounded queue
 // per consumer (the oldest records go when a consumer is slow; the capture is never blocked
 // by one), straight from the capture, before the headset's call mix is added. If the reads
 // fail or stop, the capture is opened again (0.5 s, then 1, 2, 5 s apart) while anyone holds it.

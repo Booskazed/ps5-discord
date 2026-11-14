@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The shared game-sound capture (game_audio.h). One reader thread owns bluev::AvcapCapture;
-// consumers (the headset's A2DP stream, Go Live) get copies through bounded queues.
+// consumers (Bluetooth, USB headset, Go Live) get copies through bounded queues.
 #include "game_audio.h"
 
 #include <algorithm>

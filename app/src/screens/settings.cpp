@@ -106,7 +106,7 @@ Row bitrate_row(int quality, int level)
 constexpr const char *kServerMessages[] = {"Off", "As in Discord", "Every message"};
 // Prefs::bt_handsfree: the headset in calls (overlay/src/app/discord_app.inc says the same).
 constexpr const char *kCallModes[] = {"High quality", "Low latency"};
-// Prefs::call_game_audio: game sound on Bluetooth during calls.
+// Prefs::call_game_audio: game sound on external headsets during calls.
 constexpr const char *kCallGameAudio[] = {"Off", "Lowered", "Full"};
 // Prefs::overlay_glance.
 constexpr const char *kGlance[] = {"Off", "While someone talks", "Always"};
@@ -218,6 +218,8 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
             controller_help = "Releasing controller. Press PS when it stops.";
         else if (v.effective_owner == "controller")
             controller_help = "Using controller mic and speaker. Press PS after release.";
+        else if (v.effective_owner == "usb_headset")
+            controller_help = "Call audio is on your USB headset or DAC.";
         else if (v.effective_owner == "bluetooth")
             controller_help = "Call audio is on your Bluetooth headset.";
         else if (s.prefs.controller_audio)
@@ -232,7 +234,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
                 controller_help = "Starts automatically in calls. USB cable required.";
         }
         return {mic, sensitivity, heard,
-                choice_row("Game audio in calls", "Bluetooth headset only. Lowered turns the game down while people talk.",
+                choice_row("Game audio in calls", "USB and Bluetooth headsets. Lowered turns the game down while people talk.",
                            "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
                 toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio)};
     }

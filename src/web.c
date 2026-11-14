@@ -601,7 +601,8 @@ static char *voice_json(void)
     cJSON_AddStringToObject(o, "controller", cv_state());
     // Legacy output reflects the live route too; the saved pick stays in prefs.controller_audio.
     cJSON_AddStringToObject(o, "output", !strcmp(owner, "remote_play") || !strcmp(owner, "controller")
-                                           ? "controller" : !strcmp(owner, "bluetooth") ? "bluetooth" : "tv");
+                                           ? "controller" : !strcmp(owner, "usb_headset") ? "usb_headset"
+                                           : !strcmp(owner, "bluetooth") ? "bluetooth" : "tv");
     // One state for the app: the picture (broadcast.c) and Discord's side (stream.c).
     const char *b = bc_state(), *st = stream_state();
     int failed = strcmp(st, "error") == 0 || strcmp(b, "error") == 0;

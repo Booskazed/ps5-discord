@@ -118,8 +118,8 @@ PS5_CFLAGS += -Ibuild
 HOST_CFLAGS += -Ibuild
 
 PS5_OBJ = $(patsubst %.c,build/ps5/%.o,$(APP_SRC) $(PS5_ONLY_SRC) $(PS5_DAVE_SRC) src/platform/entropy_ps5.c build/ca_bundle.c $(DEP_SRC)) \
-	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX))
-HOST_OBJ = $(patsubst %.c,build/host/%.o,$(APP_SRC) src/headset_stub.c $(HOST_DAVE_SRC) build/ca_bundle.c $(DEP_SRC))
+	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX) src/usb_headset.cpp)
+HOST_OBJ = $(patsubst %.c,build/host/%.o,$(APP_SRC) src/headset_stub.c src/usb_headset_stub.c $(HOST_DAVE_SRC) build/ca_bundle.c $(DEP_SRC))
 
 .PHONY: all deps dave ffmpeg host test deploy stop clean release capture capture-test controller-audio-test FORCE
 .DEFAULT_GOAL := all
@@ -198,12 +198,15 @@ build/host/%.o: %.c
 
 test: build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test \
 		build/host/pcm-clients-test build/host/pcm-engine-test build/host/controller-prefs-test \
-		build/host/usb-owner-test build/host/resample-test \
+		build/host/usb-owner-test build/host/resample-test build/host/usb-headset-test build/host/call-mix-test build/host/uac-desc-test \
 		build/host/ds5-usb-test build/host/web-test build/host/gateway-test build/host/update-test $(HOST_DAVE_TEST) \
 		build/host/golive-opus-test build/host/game-audio-test build/host/game-audio-tsan-test build/host/capture-test build/host/capture-io-test capture-test controller-audio-test
 	./build/host/selftest
 	./build/host/pcm-clients-test
 	./build/host/resample-test
+	./build/host/usb-headset-test
+	./build/host/call-mix-test
+	./build/host/uac-desc-test
 	./build/host/pcm-engine-test
 	./build/host/usb-owner-test
 	./build/host/controller-prefs-test
@@ -236,6 +239,18 @@ build/host/pcm-clients-test: tests/pcm_clients.c src/pcm_clients.h
 build/host/resample-test: tests/resample.c src/resample.c src/resample.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ tests/resample.c src/resample.c -lm
+
+build/host/usb-headset-test: tests/usb_headset.c src/usb_headset_audio.h src/uac_desc.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $< -lm
+
+build/host/call-mix-test: tests/call_mix.cpp src/call_mix.h src/audio_limiter.h src/voice_audio_format.h src/prefs.h
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -I$(CJSON) -o $@ $< -lm
+
+build/host/uac-desc-test: tools/usb-audio-probe/uac_desc_test.c tools/usb-audio-probe/uac_desc.h src/uac_desc.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
 
 build/host/controller-prefs-test: tests/controller_prefs.c src/prefs.c src/prefs.h $(CJSON)/cJSON.c
 	@mkdir -p $(@D)

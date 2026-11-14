@@ -779,6 +779,7 @@ static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
         st_mic.threshold = vad.threshold;
         st_mic.source = audio_clients.usb ? "controller_usb"
                         : (ext_app_mic & (unsigned)ext_owner) ? "app"
+                        : ext_owner == VAU_EXT_USB ? "usb_headset"
                         : ext_owner == VAU_EXT_BT ? "bt"
                         : ext_owner == VAU_EXT_REMOTE_PLAY ? "remote_play" : "app";
     }
@@ -1310,6 +1311,7 @@ int vau_speaking(char ids[][VAU_ID], int max)
 static void external_select(void)
 {
     int owner = (ext_available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
+                : (ext_available & VAU_EXT_USB) ? VAU_EXT_USB
                 : (ext_available & VAU_EXT_BT) ? VAU_EXT_BT : VAU_EXT_NONE;
     if (owner == ext_owner)
         return;
@@ -1322,7 +1324,7 @@ static void external_select(void)
 
 int vau_ext_acquire(vau_ext_owner owner)
 {
-    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY)
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
         return 0;
     pthread_mutex_lock(&mu);
     ext_available |= (unsigned)owner;
@@ -1334,7 +1336,7 @@ int vau_ext_acquire(vau_ext_owner owner)
 
 void vau_ext_app_mic(vau_ext_owner owner, int on)
 {
-    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY)
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
         return;
     pthread_mutex_lock(&mu);
     pthread_mutex_lock(&ext_mu);
@@ -1355,7 +1357,7 @@ void vau_ext_app_mic(vau_ext_owner owner, int on)
 
 void vau_ext_release(vau_ext_owner owner)
 {
-    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY)
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
         return;
     pthread_mutex_lock(&mu);
     ext_available &= ~(unsigned)owner;
@@ -1364,6 +1366,11 @@ void vau_ext_release(vau_ext_owner owner)
     pthread_mutex_unlock(&ext_mu);
     external_select();
     pthread_mutex_unlock(&mu);
+}
+
+int vau_ext_selected(vau_ext_owner owner)
+{
+    return owner != VAU_EXT_NONE && ext_owner == (int)owner && !usb_client;
 }
 
 int vau_ext_get(void)
@@ -1461,6 +1468,7 @@ const char *vau_effective_owner(void)
     pthread_mutex_lock(&mu);
     const char *owner = audio_clients.usb ? "controller"
                         : ext_owner == VAU_EXT_REMOTE_PLAY ? "remote_play"
+                        : ext_owner == VAU_EXT_USB ? "usb_headset"
                         : ext_owner == VAU_EXT_BT ? "bluetooth" : "app";
     pthread_mutex_unlock(&mu);
     return owner;

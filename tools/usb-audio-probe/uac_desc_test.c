@@ -110,6 +110,7 @@ int main(void)
     assert(d.playback.packet_capacity == 192 && d.playback.interval == 1);
     assert(d.playback.channels == 2 && d.playback.subslot == 2 && d.playback.bits == 16);
     assert(d.playback.clock_source == 10 && d.playback.clock_selector == 0);
+    assert((d.playback.clock_controls & 3) == 3);
     assert(d.playback.sync_type == 3 && !d.playback.feedback_endpoint);
     assert(d.capture.interface_number == 2 && d.capture.interface_index == 2);
     assert(d.capture.alt_setting == 1 && d.capture.endpoint == 0x81);
