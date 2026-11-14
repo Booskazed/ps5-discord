@@ -105,22 +105,24 @@ constexpr Setting kSettings[]={
     {"Call mode","bt_handsfree",0,1,kCallModes,0,nullptr},
     {"Pill corner","overlay_pill_corner",0,3,kCorners,0,nullptr},
     {"Card corner","overlay_card_corner",0,3,kCorners,0,nullptr},
+    {"Headphone volume","headset_volume",0,10,nullptr,10,"%"},
 };
 constexpr int kSettingCount=int(sizeof kSettings/sizeof *kSettings);
 constexpr int kHeadset=-1;   // the headset row: the paired headsets and Disconnect
 constexpr int kBluetooth=-2; // Bluetooth on or off (the adapter)
 constexpr int kPillCorner=11,kCardCorner=12;
+constexpr int kHeadsetVolume=13;
 constexpr int kCallMode=10;  // AirPods only: other headsets are always hands-free in calls
 // The tabs and their rows (kSettings indexes).
 struct Tab { const char* name; float w; int rows[4]; int count; };
 constexpr Tab kTabs[]={
     {"Go Live",92,{0},1},
-    {"Voice",76,{1,2},2},
+    {"Voice",76,{1,2,kHeadsetVolume},3},
     {"Card",66,{3,kPillCorner,kCardCorner,5},4},
     {"Alerts",76,{6,7,8,9},4},
     {"Headset",96,{kBluetooth,kHeadset,kCallMode},3}, // Call mode only with AirPods (rows_in)
 };
-constexpr int kTabCount=int(sizeof kTabs/sizeof *kTabs),kSettingRows=4,kOptions=6;
+constexpr int kTabCount=int(sizeof kTabs/sizeof *kTabs),kSettingRows=4,kOptions=6,kSliders=3;
 constexpr float kTabY=150,kItemY=214,kItemH=62,kItemStep=70,kOptionH=48;
 enum class Kind{choice,toggle,slider,stepper};
 Kind kind_of(int s){
@@ -148,7 +150,7 @@ struct State {
     bool glance=false;
     char live[16]="", call[64]="", timer[16]="", quality[32]="";
     int viewers=0;
-    int set[kSettingCount]={0,5,5,1,0,3,1,1,1,0,0,1,1};
+    int set[kSettingCount]={0,5,5,1,0,3,1,1,1,0,0,1,1,10};
     bool bt_on=false,airpods=false; // airpods: Call mode applies (others are hands-free in calls)
     char connected[18]="";
     char dev_addr[4][18]={}, dev_name[4][40]={};
@@ -226,7 +228,7 @@ void* talk_bars[kTalkRows]={};
 void* tab_pill[kTabCount]={}; void* tab_word[kTabCount]={}; void* chip_l1=nullptr; void* chip_r1=nullptr;
 void* set_bg[kSettingRows]={}; void* set_name[kSettingRows]={}; void* set_value[kSettingRows]={};
 void* set_chevron[kSettingRows]={}; void* set_toggle[kSettingRows]={};
-void* slider_track[2]={}; void* slider_fill[2]={}; void* slider_knob[2]={};
+void* slider_track[kSliders]={}; void* slider_fill[kSliders]={}; void* slider_knob[kSliders]={};
 void* set_focus=nullptr; void* drop_bg=nullptr; void* drop_on=nullptr; void* drop_check=nullptr;
 void* drop_word[kOptions]={};
 void* nitro_note[2]={}; // under Quality's choices: above 720p · 30 fps is Nitro's
@@ -469,7 +471,7 @@ void render_settings(Builder& b){
         if(toggle)art(b,set_toggle[i],(s==kBluetooth?st.bt_on:st.set[s])?"toggle_on":"toggle_off");
         show(b,set_bg[i],used);show(b,set_name[i],used);show(b,set_value[i],used&&!toggle);
         show(b,set_chevron[i],used&&can_open(s));show(b,set_toggle[i],toggle);
-        if(used&&s>=0&&kind_of(s)==Kind::slider&&slider<2){
+        if(used&&s>=0&&kind_of(s)==Kind::slider&&slider<kSliders){
             const Setting& set=kSettings[s];
             const float frac=float(st.set[s]-set.min)/float(set.max-set.min),tx=kRowX+250;
             b.set_rect(slider_track[slider],{tx,y+27,170,8});
@@ -478,7 +480,7 @@ void render_settings(Builder& b){
             b.set_rect(set_value[i],{kRowX+430,y+15,67,36});
             ++slider;}
     }
-    for(int i=0;i<2;i++){show(b,slider_track[i],settings&&i<slider);show(b,slider_fill[i],settings&&i<slider);
+    for(int i=0;i<kSliders;i++){show(b,slider_track[i],settings&&i<slider);show(b,slider_fill[i],settings&&i<slider);
         show(b,slider_knob[i],settings&&i<slider);}
     b.set_rect(set_focus,{kRowX,kItemY+kItemStep*row,kRowW,kItemH});
     show(b,set_focus,settings&&rows_in(t));
@@ -989,7 +991,7 @@ void reset(){
     chip_l1=chip_r1=set_focus=drop_bg=drop_on=drop_check=nullptr;
     for(int i=0;i<kTabCount;i++)tab_pill[i]=tab_word[i]=nullptr;
     for(int i=0;i<kSettingRows;i++)set_bg[i]=set_name[i]=set_value[i]=set_chevron[i]=set_toggle[i]=nullptr;
-    for(int i=0;i<2;i++)slider_track[i]=slider_fill[i]=slider_knob[i]=nullptr;
+    for(int i=0;i<kSliders;i++)slider_track[i]=slider_fill[i]=slider_knob[i]=nullptr;
     for(int j=0;j<kOptions;j++)drop_word[j]=nullptr;
     nitro_note[0]=nitro_note[1]=nullptr;
     kb=false;kb_text[0]=0;kb_len=kb_chars=kb_caret=0;kb_shift=kb_page=0;kb_row=1;kb_col=0;kb_x=0.5f;kb_sx=kb_sy=0;
@@ -1059,7 +1061,7 @@ bool build(Builder& b){
         set_chevron[i]=image(b,at,"chevron_down");
         if(set_chevron[i])b.set_tint(set_chevron[i],kDim);
         set_toggle[i]=image(b,at,"toggle_off");}
-    for(int i=0;i<2;i++){
+    for(int i=0;i<kSliders;i++){
         slider_track[i]=image(b,at,"slider_track");slider_fill[i]=image(b,at,"slider_fill");
         slider_knob[i]=image(b,at,"slider_knob");}
     set_focus=image(b,at,"setting_focus");

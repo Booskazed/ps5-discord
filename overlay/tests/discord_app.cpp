@@ -68,6 +68,12 @@ bool ends(const char* s,const char* tail){
 
 int main(){
     using namespace oui::app;
+    // A missing appended field keeps unity; future appended fields are ignored.
+    State parsed;
+    assert(parse("3|c|o|1||0|Call||720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|",parsed));
+    assert(parsed.set[kHeadsetVolume]==10&&parsed.set[2]==5&&parsed.bt_on);
+    assert(parse("3|c|o|1||0|Call||720p|0.5.5.1.0.3.1.1.1.0.0.1.1.4.999|1~~|",parsed));
+    assert(parsed.set[kHeadsetVolume]==4&&parsed.set[2]==5&&parsed.bt_on);
     oui::Builder b{&vt,nullptr};
     char temp_dir[]="/tmp/discord-pill-XXXXXX";assert(mkdtemp(temp_dir));
     std::snprintf(pill_test_dir,sizeof pill_test_dir,"%s",temp_dir);
@@ -75,7 +81,7 @@ int main(){
         FILE* f=std::fopen(path,"wb");assert(f);std::fputs("sentinel",f);assert(std::fclose(f)==0);};
     reset();
     assert(build(b));
-    assert(used==188&&used<=192);
+    assert(used==191&&used<=192);
     for(int i=0;i<used;i++)assert(!widgets[i].visible); // nothing before the core says anything
 
     // In a call, only talkers appear: no call title, self row, header or hints.
@@ -151,7 +157,10 @@ int main(){
     assert(!std::strcmp(sent,"set golive_quality 1")&&!w(drop_bg)->visible&&shows("720p \xc2\xb7 60 fps"));
     assert(!w(nitro_note[0])->visible);
     on_pad(0x800,0,0,b); // R1: Voice
-    assert(shows("Mic gain")&&shows("Call volume")&&w(slider_knob[0])->visible&&shows("100%"));
+    assert(shows("Mic gain")&&shows("Call volume")&&shows("Headphone volume")&&w(slider_knob[2])->visible&&shows("100%"));
+    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x1,0,0,b);
+    assert(!std::strcmp(sent,"set headset_volume 9")&&shows("90%"));
+    on_pad(0x2,0,0,b);on_pad(0x2,0,0,b); // back to Mic gain
     const float knob=w(slider_knob[0])->r.x;
     on_pad(0x4,0,0,b);assert(!std::strcmp(sent,"set mic_gain 6")&&w(slider_knob[0])->r.x>knob&&shows("120%"));
     // Fast presses: a line from before them does not pull the slider back.
