@@ -70,6 +70,20 @@ int main()
     s.prefs.usb_headset_vid = 3; s.prefs.usb_headset_pid = 4; // Last USB choice wins, input falls back.
     assert(discord::audio_device_selected(s, true, input) == 0);
     assert(discord::audio_device_selected(s, false, output) == 5);
+    s.prefs.microphone = 1; // Previous build's Console input is no longer listed.
+    assert(discord::audio_device_selected(s, true, input) == 0 && input[0].name == "Default");
+    for (int mode = 0; mode < 4; ++mode) {
+        s.prefs.usb_headset = mode;
+        s.voice.usb_devices[0].ps5 = true;
+        for (bool recording : {false, true}) {
+            const auto devices = discord::audio_devices(s, recording);
+            bool found = false;
+            for (const auto &device : devices) found |= device.name == "Desk headset";
+            assert(found == (mode == 1 || mode == 2));
+            if (mode == 3)
+                for (const auto &device : devices) assert(device.choice != 4);
+        }
+    }
     s.voice.controller_available = false;
     s.bt.name.clear(); s.voice.usb_devices.clear();
     input = discord::audio_devices(s, true); output = discord::audio_devices(s, false);

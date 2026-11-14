@@ -88,6 +88,58 @@ int main(){
     assert(!std::strcmp(parsed.audio[0].options[5].name,"Five"));
     char decoded[40];audio_name("Mic%20%C3%A9%7C",decoded,sizeof decoded);
     assert(!std::strcmp(decoded,"Mic é|"));
+    auto audio_line=[&](const std::string& audio){
+        const std::string line="3|c|o|0||0|||||0~~||"+audio;
+        // Exact allocation lets ASan catch reads past the line's terminating NUL.
+        char* wire=new char[line.size()+1];std::memcpy(wire,line.c_str(),line.size()+1);
+        assert(parse(wire,parsed));delete[] wire;
+        for(const auto& list:parsed.audio){
+            assert(list.count>=1&&list.count<=kOptions);
+            assert(list.selected>=0&&list.selected<list.count);
+            assert(list.options[0].choice==0&&!std::strcmp(list.options[0].name,"Default"));
+        }
+    };
+    const char* bad_entries[]={
+        "4.1.2~", "4.1.2", "4.1~Mic", "4.1.2junk~Mic", "4.1.2.~Mic", "4.1x.2~Mic",
+        "x.1.2~Mic", "4.x.2~Mic", "4.1.x~Mic", "-1.1.2~Mic", "9.1.2~Mic",
+        "4.-1.2~Mic", "4.1.-2~Mic", "4.65536.2~Mic", "4.1.65536~Mic",
+        "999999999999999999999.1.2~Mic", "4.999999999999999999999.2~Mic",
+        "4.1.999999999999999999999~Mic", "4.1.2~%", "4.1.2~%E2%8", "4.1.2~%GG",
+        "4.1.2~%E2", "4.1.2~%E2%80", "4.1.2~%80", "4.1.2~%FF", "4.1.2~%ED%A0%80"
+    };
+    for(const char* bad:bad_entries){
+        audio_line(std::string("0.0;in:1:0.0.0~Default,")+bad+",4.3.4~Good");
+        assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
+        assert(!std::strcmp(parsed.audio[0].options[1].name,"Good"));
+        audio_line(std::string("0.0;in:2:0.0.0~Default,")+bad+",4.3.4~Good");
+        assert(parsed.audio[0].selected==1); // Skipped entries must not retarget the saved selection.
+    }
+    for(const char* selected:{"-1","99","2147483647","999999999999999999999","nope",""}){
+        audio_line(std::string("0.0;in:")+selected+":0.0.0~Default,4.1.2~Mic");
+        assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
+    }
+    for(const char* bad:{"0", "0.x", "0.0junk", "-1.0", "65536.0", "0.999999999999999999999"}){
+        audio_line(std::string(bad)+";in:1:0.0.0~Default,4.1.2~Mic");
+        assert(!parsed.audio_wire&&parsed.audio[0].selected==0);
+    }
+    for(const char* bad:{"in0:0.0.0~Default", "in:0.0.0~Default", "in:0:4.1.2~Mic"}){
+        audio_line(std::string("0.0;")+bad);
+        assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+    }
+    audio_line("0.0;in:6:0.0.0~Default,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six");
+    assert(parsed.audio[0].count==kOptions&&parsed.audio[0].selected==0);
+    audio_line("0.0;in:1:0.0.0~Default,4.1.2~Headph"); // Line cut mid-name.
+    assert(parsed.audio[0].count==2&&!std::strcmp(parsed.audio[0].options[1].name,"Headph"));
+    audio_line("0.0;in:1:0.0.0~Default,4.1.2~%E2%8");
+    assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+    audio_line("0.0;in:1:0.0.0~Default,4.1.2~%");
+    assert(parsed.audio[0].count==1);
+    audio_line("0.0;in:1:0.0.0~Default,4.1.2~%7C%3B%3A%2C%7E%2E%25");
+    assert(!std::strcmp(parsed.audio[0].options[1].name,"|;:,~.%"));
+    const std::string complete="4660.22136;in:2:0.0.0~Default,3.0.0~Abhiram%E2%80%99s AirPods Pro,4.4660.22136~Headphone Zone;out:1:0.0.0~Default,4.1.2~Jabra Evolve2 30 SE";
+    for(std::size_t cut=0;cut<=complete.size();++cut)audio_line(complete.substr(0,cut));
+    audio_line("0.0;in:1:0.0.0~Default,4.1.2~"+std::string(2000,'x'));
+    assert(parsed.audio[0].count==1); // Oversized fields must not turn into valid partial entries.
     oui::Builder b{&vt,nullptr};
     char temp_dir[]="/tmp/discord-pill-XXXXXX";assert(mkdtemp(temp_dir));
     std::snprintf(pill_test_dir,sizeof pill_test_dir,"%s",temp_dir);

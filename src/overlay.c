@@ -84,12 +84,23 @@ int overlay_glance_enabled(int mode, int talking)
     return mode == 2 || (mode == 1 && talking);
 }
 
-int overlay_line(char *out, int cap, char state, char me, int glance, const char *live, int viewers,
+int overlay_line(char *line, int cap, char state, char me, int glance, const char *live, int viewers,
                  const char *call, const char *timer, const char *quality, const char *settings,
-                 const overlay_headset *bt, const overlay_person *people, int count)
+                 const overlay_headset *bt, const overlay_person *people, int count, const char *audio)
 {
+    if (cap <= 0)
+        return 0;
+    line[0] = 0;
     if (cap > 2048)
         cap = 2048; // the engine reads 2047 bytes at most
+    const int audio_len = (int)strlen(audio);
+    if (audio_len && audio_len + 1 >= cap)
+        return 0;
+    const int limit = cap - (audio_len ? audio_len + 1 : 0);
+    // Build the fixed fields before checking space: never emit a partial field.
+    char header[640];
+    char *out = header;
+    cap = sizeof header;
     int at = snprintf(out, (size_t)cap, "3|%c|%c|%d|", state, me, glance ? 1 : 0);
     at = put(out, cap, at, live, 16);
     at += snprintf(out + at, (size_t)(cap - at), "|%d|", viewers);
@@ -105,7 +116,7 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
     at += snprintf(out + at, (size_t)(cap - at), "%d~", bt->on);
     at = put(out, cap, at, bt->connected, 17);
     at = sep(out, cap, at, '~');
-    for (int i = 0; i < bt->count; i++) {
+    for (int i = 0; i < bt->count && i < 4; i++) {
         if (i)
             at = sep(out, cap, at, ';');
         at = put(out, cap, at, bt->addr[i], 17);
@@ -113,6 +124,11 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
         at = put(out, cap, at, bt->name[i], 32);
     }
     at = sep(out, cap, at, '|');
+    if (at >= limit)
+        return 0;
+    memcpy(line, header, (size_t)at + 1);
+    out = line;
+    cap = limit;
     int first = 1;
     for (int pass = 0; pass < 2; pass++) // talking first
         for (int i = 0; i < count; i++) {
@@ -128,13 +144,19 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
             n = sep(one, (int)sizeof one, n, '~');
             n = sep(one, (int)sizeof one, n, p->flag);
             if (at + !first + n >= cap)
-                return at; // full: the rest do not fit
+                goto done; // full: the rest do not fit
             if (!first)
                 out[at++] = ',';
             memcpy(out + at, one, (size_t)n + 1);
             at += n;
             first = 0;
         }
+done:
+    if (audio_len) {
+        out[at++] = '|';
+        memcpy(out + at, audio, (size_t)audio_len + 1);
+        at += audio_len;
+    }
     return at;
 }
 
@@ -609,20 +631,16 @@ static void compose(char *line, int cap, time_t *live_since)
     cJSON *headset = cJSON_GetObjectItem(hs, "headset");
     const char *bt_name = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "name"));
     const char *mic = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "mic"));
-    const int audio_len = overlay_audio_field(audio, sizeof audio, cv_available(), bt_name,
+    overlay_audio_field(audio, sizeof audio, cv_available(), bt_name,
         mic && strcmp(mic, "failed") && strcmp(mic, "console"), usb, usb_count,
         prefs_get("speaker"), prefs_get("microphone"), prefs_get("usb_headset_vid"), prefs_get("usb_headset_pid"));
     cJSON_Delete(hs);
-    overlay_line(line, cap - audio_len - 2, state, me, glance, live, live[0] ? stream_viewers() : 0, call, timer, quality, settings,
-                 &bt, shown, count);
-    if (audio_len) {
-        const size_t used = strlen(line);
-        snprintf(line + used, (size_t)cap - used, "|%s", audio);
-    }
+    overlay_line(line, cap - 1, state, me, glance, live, live[0] ? stream_viewers() : 0, call, timer, quality, settings,
+                 &bt, shown, count, audio);
     // The beat: a digit after the state ("3|c7|...") that changes every second, so the line is
     // rewritten while the core lives; the overlay goes inert when it stops (crash, kill).
     const size_t len = strlen(line);
-    if (len + 2 <= (size_t)cap) {
+    if (len >= 3 && len + 2 <= (size_t)cap) {
         memmove(line + 4, line + 3, len - 2);
         line[3] = (char)('0' + (mono_ms() / 1000) % 10);
     }

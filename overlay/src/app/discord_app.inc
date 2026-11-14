@@ -268,41 +268,89 @@ void* label(Builder& b,const Rect& r,float size,int weight,const Color& c,int al
 void show(Builder& b,void* w,bool on){if(w)b.set_visible(w,on);}
 
 int hex_digit(char c){return c>='0'&&c<='9'?c-'0':c>='A'&&c<='F'?c-'A'+10:c>='a'&&c<='f'?c-'a'+10:-1;}
-void audio_name(const char* from,char* out,std::size_t cap){
+bool audio_name(const char* from,char* out,std::size_t cap){
+    if(!cap)return false;
     std::size_t n=0;
-    while(*from&&n+1<cap){
+    while(*from){
         unsigned char c=*from++;
-        if(c=='%'&&from[0]&&from[1]&&hex_digit(from[0])>=0&&hex_digit(from[1])>=0){
+        if(c=='%'){
+            if(!from[0]||!from[1]||hex_digit(from[0])<0||hex_digit(from[1])<0)return false;
             c=unsigned(hex_digit(from[0])*16+hex_digit(from[1]));from+=2;}
+        if(n+1>=cap)return false;
         out[n++]=c>=0x20?char(c):' ';
     }
     out[n]=0;
+    // A line can end after a complete escape but in the middle of a UTF-8 character.
+    for(std::size_t i=0;i<n;++i){
+        unsigned c=static_cast<unsigned char>(out[i]);
+        if(c<0x80)continue;
+        const int extra=c>=0xc2&&c<=0xdf?1:c>=0xe0&&c<=0xef?2:c>=0xf0&&c<=0xf4?3:0;
+        if(!extra||i+extra>=n)return false;
+        unsigned point=c&((1u<<(6-extra))-1);
+        for(int j=0;j<extra;++j){
+            c=static_cast<unsigned char>(out[++i]);
+            if((c&0xc0)!=0x80)return false;
+            point=(point<<6)|(c&0x3f);
+        }
+        if(point<(extra==1?0x80u:extra==2?0x800u:0x10000u)||point>0x10ffff||
+           (point>=0xd800&&point<=0xdfff))return false;
+    }
+    return n!=0;
+}
+
+// Strict decimal tokens: no scanf overflow, signs, suffixes or missing separators.
+bool audio_number(const char*& p,const char* end,int max,char stop,int& value){
+    value=0;
+    const char* start=p;
+    while(p<end&&*p>='0'&&*p<='9'){
+        const int digit=*p++-'0';
+        if(value>max/10||(value==max/10&&digit>max%10))return false;
+        value=value*10+digit;
+    }
+    if(p==start)return false;
+    if(stop)return p<end&&*p++==stop;
+    return p==end;
 }
 
 void parse_audio(const char* text,State& s){
-    if(std::sscanf(text,"%d.%d",&s.audio_vid,&s.audio_pid)!=2)return;
+    const char* p=text;
+    const char* end=std::strchr(p,';');if(!end)end=p+std::strlen(p);
+    int vid,pid;
+    if(!audio_number(p,end,65535,'.',vid)||!audio_number(p,end,65535,0,pid))return;
+    s.audio_vid=vid;s.audio_pid=pid;
     s.audio_wire=true;
-    const char* p=std::strchr(text,';');
-    if(!p)return;
-    ++p;
+    p=*end?end+1:end;
     while(*p){
-        char part[720];field(&p,part,sizeof part,';');
-        const int dir=!std::strncmp(part,"in:",3)?0:!std::strncmp(part,"out:",4)?1:-1;
+        const char* part=p;
+        end=std::strchr(p,';');if(!end)end=p+std::strlen(p);
+        p=*end?end+1:end;
+        const int dir=end-part>=3&&!std::strncmp(part,"in:",3)?0:end-part>=4&&!std::strncmp(part,"out:",4)?1:-1;
         if(dir<0)continue;
         const char* q=part+(dir?4:3);
-        char current[12];field(&q,current,sizeof current,':');
-        AudioList next;next.count=0;std::sscanf(current,"%d",&next.selected);
-        while(*q&&next.count<kOptions){
-            char entry[128];field(&q,entry,sizeof entry,',');
-            const char* name=std::strchr(entry,'~');
+        const char* colon=static_cast<const char*>(std::memchr(q,':',std::size_t(end-q)));
+        if(!colon)continue;
+        int selected;
+        if(!audio_number(q,colon,2147483647,0,selected))selected=-1;
+        q=colon+1;
+        AudioList next;next.count=0;
+        int index=0;
+        while(q<end&&index<kOptions){
+            const char* entry=q;
+            const char* last=static_cast<const char*>(std::memchr(q,',',std::size_t(end-q)));
+            if(!last)last=end;
+            q=last<end?last+1:last;
+            const int original=index++;
             AudioOption d;
-            if(!name||std::sscanf(entry,"%d.%d.%d",&d.choice,&d.vid,&d.pid)!=3||
-               d.choice<0||d.choice>4||(!dir&&d.choice==1)||d.vid<0||d.vid>65535||d.pid<0||d.pid>65535)continue;
-            audio_name(name+1,d.name,sizeof d.name);
+            if(!audio_number(entry,last,4,'.',d.choice)||(!dir&&d.choice==1)||
+               !audio_number(entry,last,65535,'.',d.vid)||!audio_number(entry,last,65535,'~',d.pid)||
+               last-entry>=128)continue;
+            char name[128];std::memcpy(name,entry,std::size_t(last-entry));name[last-entry]=0;
+            if(!audio_name(name,d.name,sizeof d.name))continue;
+            if(d.choice==0)d=AudioOption{};
+            if(original==selected)next.selected=next.count;
             next.options[next.count++]=d;
         }
         if(next.count&&next.options[0].choice==0){
-            if(next.selected<0||next.selected>=next.count)next.selected=0;
             s.audio[dir]=next;
         }
     }

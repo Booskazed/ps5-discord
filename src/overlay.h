@@ -38,9 +38,10 @@ typedef struct {
 int overlay_glance_enabled(int mode, int talking);
 
 // settings: the mini settings' values, dot-separated, in discord_app.inc's order.
+// audio: overlay_audio_field()'s complete field, or "". Whole fields/people only; 0 if no header fits.
 int overlay_line(char *out, int cap, char state, char me, int glance, const char *live, int viewers,
                  const char *call, const char *timer, const char *quality, const char *settings,
-                 const overlay_headset *bt, const overlay_person *people, int count);
+                 const overlay_headset *bt, const overlay_person *people, int count, const char *audio);
 
 // Appended connected-device lists; names use percent-escaped UTF-8 bytes (ASCII wire).
 int overlay_audio_field(char *out, int cap, int controller, const char *bt_name, int bt_mic,

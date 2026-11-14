@@ -20,7 +20,8 @@ inline std::vector<AudioDeviceChoice> audio_devices(const Snapshot &s, bool inpu
     if (s.voice.controller_available || s.voice.controller == "on" || s.voice.controller == "remote_play")
         out.push_back({2, 0, 0, "USB controller"});
     for (const auto &d : s.voice.usb_devices)
-        if (input ? d.record : d.play)
+        if ((input ? d.record : d.play) && s.prefs.usb_headset != 3 &&
+            (!d.ps5 || s.prefs.usb_headset == 1 || s.prefs.usb_headset == 2))
         {
             char name[32];
             std::snprintf(name, sizeof name, "USB audio %04x:%04x", d.vid, d.pid);

@@ -65,6 +65,11 @@ int main(void)
     assert(prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
     assert(prefs_get("controller_audio") == 1 && prefs_get("headset_volume") == 6);
     assert(prefs_get("usb_headset") == 0 && prefs_get("usb_headset_vid") == 0 && prefs_get("usb_headset_pid") == 0);
+    old = fopen(path, "w");
+    assert(old && fputs("speaker 1\nmicrophone 1\n", old) >= 0);
+    assert(fclose(old) == 0);
+    prefs_load(directory, 1);
+    assert(prefs_get("speaker") == 1 && prefs_get("microphone") == 0);
     assert(unlink(path) == 0);
     assert(rmdir(directory) == 0);
     puts("Controller/route preferences: defaults, integer bounds, per-user persistence, JSON, "
