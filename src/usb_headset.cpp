@@ -341,6 +341,7 @@ class Stream {
     Slot slots[kSlots];
     CallMix mixer;
     Counters counts;
+    int16_t mic_buf[USB_AUDIO_PACKETS * (USB_AUDIO_STRIDE / 2)]{};
     uint64_t last_report = 0;
 
     void failed_ioctl(const char *what, int error)
@@ -518,17 +519,20 @@ class Stream {
     }
     void receive(Slot& s)
     {
-        int16_t mono[USB_AUDIO_STRIDE / 2];
+        // One hand-off per transfer (~4 ms), not per 125 us packet: vau_ext_mic takes a lock.
+        int16_t *mono = mic_buf; // worst case 96 KB: kept off the worker's stack
+        size_t total = 0;
         for (unsigned p = 0; p < s.packets; p++) {
-            size_t frames = usb_audio_decode(mono, s.buffer[p], s.lengths[p], s.format);
+            size_t frames = usb_audio_decode(mono + total, s.buffer[p], s.lengths[p], s.format);
             for (size_t n = 0; n < frames; n++) {
-                int v = mono[n];
+                int v = mono[total + n];
                 counts.squares += (double)v * v;
                 counts.peak = std::max(counts.peak, (unsigned)(v < 0 ? -v : v));
             }
-            counts.mic_samples += frames;
-            if (vau_ext_selected(VAU_EXT_USB) && voice_wanted()) vau_ext_mic(VAU_EXT_USB, mono, frames);
+            total += frames;
         }
+        counts.mic_samples += total;
+        if (total && vau_ext_selected(VAU_EXT_USB) && voice_wanted()) vau_ext_mic(VAU_EXT_USB, mono, total);
     }
 };
 
@@ -556,8 +560,11 @@ void *worker(void *)
     std::vector<std::string> previous;
     std::vector<Device> devices;
     std::vector<std::pair<std::string, unsigned>> busy_tries; // ugen nodes another opener held
+    std::vector<std::pair<std::string, uint64_t>> first_seen;   // new nodes wait before we open them
     std::unique_ptr<Stream> stream;
-    uint64_t next_scan = 0;
+    // ugen opens are exclusive: let the Bluetooth adapter and DualSense searches at core start
+    // (and after a re-enumeration) open their devices first.
+    uint64_t next_scan = now_ms() + 5000;
     while (!g_stop) {
         uint64_t now = now_ms();
         if (now >= next_scan) {
@@ -574,6 +581,10 @@ void *worker(void *)
                 std::vector<std::string> retry;
                 for (const std::string& name : names) {
                     if (std::binary_search(previous.begin(), previous.end(), name)) continue;
+                    auto seen = std::find_if(first_seen.begin(), first_seen.end(),
+                                             [&](const auto& f) { return f.first == name; });
+                    if (seen == first_seen.end()) seen = first_seen.insert(first_seen.end(), {name, now});
+                    if (now - seen->second < 2000) { retry.push_back(name); continue; }
                     Device d;
                     bool busy = false;
                     if (inspect(name, d, busy)) devices.push_back(d);
@@ -589,6 +600,9 @@ void *worker(void *)
                 busy_tries.erase(std::remove_if(busy_tries.begin(), busy_tries.end(), [&](const auto& b) {
                     return !std::binary_search(names.begin(), names.end(), b.first);
                 }), busy_tries.end());
+                first_seen.erase(std::remove_if(first_seen.begin(), first_seen.end(), [&](const auto& f) {
+                    return !std::binary_search(names.begin(), names.end(), f.first);
+                }), first_seen.end());
                 previous = std::move(names);
                 // Leaving a held node out of `previous` makes the next scan look at it again.
                 for (const std::string& name : retry)
