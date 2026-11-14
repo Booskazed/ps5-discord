@@ -141,6 +141,27 @@ static int scan(struct uac_device *device, unsigned *speed)
         }
         unsigned vid = UGETW(descriptor.idVendor), pid = UGETW(descriptor.idProduct);
         unsigned usb_version = UGETW(descriptor.bcdUSB);
+        if (descriptor.iProduct && vid != 0x054c) {
+            // String descriptor: length byte first, then exactly that many bytes (no short-OK flag).
+            uint8_t s[256] = {0};
+            struct usb_ctl_request c = {.ucr_data = s};
+            c.ucr_request.bmRequestType = 0x80;
+            c.ucr_request.bRequest = 6;
+            USETW(c.ucr_request.wValue, 0x0300 | descriptor.iProduct);
+            USETW(c.ucr_request.wIndex, 0x0409);
+            USETW(c.ucr_request.wLength, 2);
+            int rc = ioctl(fd, USB_DO_REQUEST, &c);
+            if (!rc && s[0] > 2) {
+                USETW(c.ucr_request.wLength, s[0]);
+                rc = ioctl(fd, USB_DO_REQUEST, &c);
+            }
+            char name[128];
+            unsigned n = 0;
+            for (unsigned i = 2; !rc && i + 1 < s[0] && n + 1 < sizeof name; i += 2)
+                name[n++] = s[i + 1] || s[i] < 0x20 || s[i] > 0x7e ? '?' : (char)s[i];
+            name[n] = 0;
+            log_line("%s product string rc %d errno %d: \"%s\"", path, rc, rc ? errno : 0, name);
+        }
         if (vid == 0x054c) {
             log_line("skip Sony %s VID:PID %04x:%04x", path, vid, pid);
             close(fd);
