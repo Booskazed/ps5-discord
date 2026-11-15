@@ -272,6 +272,7 @@ static int accept_pair(int usb)
 
 static void external_routes(void)
 {
+    assert(prefs_set("controller_audio", 1) == 0);
     assert(!strcmp(vau_effective_owner(), "app"));
     int app = accept_pair(0);
     const int16_t mono[] = {1000, 2000, 3000, 4000};
@@ -377,12 +378,14 @@ static void external_routes(void)
     assert(!vau_ext_get());
     client_drop();
     close(app);
+    assert(prefs_set("controller_audio", 0) == 0);
 }
 
-// Characterize the legacy coupled route before introducing independent picks.
+// Characterize the legacy coupled route with controller Automatic opted in.
 // In particular a playback-only USB headset uses app input, even with BT present.
 static void automatic_routes(void)
 {
+    assert(prefs_set("controller_audio", 1) == 0);
     const vau_ext_owner owners[] = {VAU_EXT_BT, VAU_EXT_REMOTE_PLAY, VAU_EXT_USB};
     for (unsigned available = 0; available < 8; ++available)
         for (int controller = 0; controller < 2; ++controller)
@@ -435,6 +438,7 @@ static void automatic_routes(void)
                 client_buffers_reset();
                 external_buffers_reset();
             }
+    assert(prefs_set("controller_audio", 0) == 0);
 }
 
 static void route_picks(int speaker, int microphone)
@@ -452,6 +456,36 @@ static void route_status(int speaker, const char *output, int output_fallback,
     assert(out.choice == speaker && !strcmp(out.effective, output) && out.fallback == output_fallback);
     assert(in.choice == microphone && !strcmp(in.effective, input) && in.fallback == input_fallback);
     assert(!strcmp(vau_effective_owner(), output));
+}
+
+static void retained_controller_routes(void)
+{
+    int app = accept_pair(0);
+    assert(prefs_set("controller_audio", 0) == 0);
+    (void)vau_ext_acquire(VAU_EXT_USB);
+    vau_ext_app_mic(VAU_EXT_USB, 1); // Playback-only DAC.
+    route_picks(0, 2); // Explicit controller input launches its retained worker.
+    int controller = accept_pair(1);
+    route_status(0, "usb_headset", 0, 2, "controller", 0);
+    route_picks(2, 0); // Explicit output still works without Automatic opt-in.
+    route_status(2, "controller", 0, 0, "app", 0);
+    route_picks(0, 1); // Switching away leaves the controller socket connected.
+    route_status(0, "usb_headset", 0, 1, "app", 0);
+    assert(vau_usb_connected());
+    route_picks(0, 0);
+    route_status(0, "usb_headset", 0, 0, "app", 0);
+    assert(prefs_set("controller_audio", 1) == 0);
+    route_status(0, "controller", 0, 0, "controller", 0);
+    route_picks(0, 2);
+    route_status(0, "controller", 0, 2, "controller", 0);
+    assert(prefs_set("controller_audio", 0) == 0);
+    route_status(0, "usb_headset", 0, 2, "controller", 0);
+    vau_usb_release();
+    close(controller);
+    vau_ext_release(VAU_EXT_USB);
+    route_picks(0, 0);
+    client_drop();
+    close(app);
 }
 
 static void split_routes(void)
@@ -726,7 +760,7 @@ static void socket_input_recovery(void)
     assert(mic_count == 1 && mic[mic_head] == 0x3456 && mic_carry == -1);
     close(app);
     read_mic();
-    route_status(2, "controller", 0, 1, "controller", 1);
+    route_status(2, "controller", 0, 1, "bluetooth", 1);
     app = accept_pair(0);
     route_status(2, "controller", 0, 1, "app", 0);
     route_picks(2, 2);
@@ -904,6 +938,7 @@ static void remote_play_reservation(void)
 
 static void partial_playback(void)
 {
+    assert(prefs_set("controller_audio", 1) == 0);
     for (size_t partial = 1; partial < 4; ++partial) {
         int app = accept_pair(0);
         int16_t frame[2 * VAU_FRAME];
@@ -935,6 +970,7 @@ static void partial_playback(void)
         client_drop();
         close(app);
     }
+    assert(prefs_set("controller_audio", 0) == 0);
 }
 
 static int connect_role(int port, int valid)
@@ -987,6 +1023,7 @@ int main(void)
     speaking_wakeup();
     automatic_routes();
     external_routes();
+    retained_controller_routes();
     remote_play_reservation();
     partial_playback();
     split_routes();
@@ -1031,7 +1068,7 @@ int main(void)
          "parked app replacement/resume, external owners, app mic handback, "
          "partial stereo alignment, speech buffering/pre-roll, RTP continuity, "
          "disconnect/timeout/mute discard, SPEAKING wake/drain, 32 Automatic combinations, "
-         "23 split pairs, directional fallback/recovery/reset, controller demand, "
+         "23 split pairs, directional fallback/recovery/reset, retained controller opt-in/demand, "
          "independent socket alignment passed");
     return 0;
 }

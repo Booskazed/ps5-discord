@@ -260,12 +260,13 @@ class Stream {
   public:
     pthread_t thread{};
     // Commands/status shared with the supervisor, guarded by g_mutex.
-    bool stop = false, done = false, ready = false;
+    bool stop = false, done = false, ready = false, closing = false;
     bool requested_out = false, requested_in = false;
     int kernel = -1;
-    // Immutable after launch; identity below is private to the pump until done.
+    // Immutable after launch. Never points into the supervisor's devices vector.
     int lease_mode = -1, lease_vid = 0, lease_pid = 0;
     usb_headset_device device{};
+    // Pump-owned results below: supervisor reads only after done + pthread_join.
     bool dead = false;
     usb_audio_speed speed = USB_AUDIO_UNKNOWN;
     unsigned recoveries = 0;
@@ -274,6 +275,10 @@ class Stream {
     bool handback_seen = false, feed_out = false, feed_in = false, failed = false;
     uint64_t closed_at = 0;
 
+    const char *role() const
+    {
+        return device.can_play ? (device.can_record ? "both" : "out") : "in";
+    }
     bool stopping()
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -318,6 +323,7 @@ class Stream {
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             s.ready = false;
+            s.closing = true;
         }
         s.close_device(s.dead);
         s.closed_at = now_ms();
@@ -442,8 +448,8 @@ class Stream {
         }
         open_volume();
         mixer.reset();
-        LOG("USB audio %s: open %04x:%04x UAC %04x measured speed %s; OUT EP %02x %uch %ubit/%ubyte interval %u %u packets/8ms; IN EP %02x %uch %ubit/%ubyte interval %u %u packets/8ms; recoveries %u",
-            device.name, device.vid, device.pid, device.uac_version, speed_name(speed),
+        LOG("USB audio %s: open %04x:%04x role %s UAC %04x measured speed %s; OUT EP %02x %uch %ubit/%ubyte interval %u %u packets/8ms; IN EP %02x %uch %ubit/%ubyte interval %u %u packets/8ms; recoveries %u",
+            device.name, device.vid, device.pid, role(), device.uac_version, speed_name(speed),
             formats.playback.endpoint, formats.playback.channels, formats.playback.bits, formats.playback.subslot,
             formats.playback.interval, slots[0].packets, formats.capture.endpoint, formats.capture.channels,
             formats.capture.bits, formats.capture.subslot, formats.capture.interval, slots[2].packets, recoveries);
@@ -500,8 +506,8 @@ class Stream {
         uint64_t report_now = now_us(), elapsed = report_now - last_report;
         if (elapsed >= 5000000) {
             uint64_t expected = formats.playback.present ? elapsed * slots[0].geometry.packets / 8000 : 0;
-            LOG("USB audio %s: speed %s window %.1f ms OUT expected/delivered %llu/%llu IN %llu err %llu/%llu refill max %.2f ms game queue min/max %.1f/%.1f ms primed/zero-filled %llu/%llu frames trimmed %llu frames call %llu frames pre-encode %.2f dBFS clipped %llu volume %d mic RMS %.1f peak %u recoveries %u",
-                device.name, speed_name(speed), elapsed / 1000.0, (unsigned long long)expected,
+            LOG("USB audio %s: role %s speed %s window %.1f ms OUT expected/delivered %llu/%llu IN %llu err %llu/%llu refill max %.2f ms game queue min/max %.1f/%.1f ms primed/zero-filled %llu/%llu frames trimmed %llu frames call %llu frames pre-encode %.2f dBFS clipped %llu volume %d mic RMS %.1f peak %u recoveries %u",
+                device.name, role(), speed_name(speed), elapsed / 1000.0, (unsigned long long)expected,
                 (unsigned long long)counts.ok[0], (unsigned long long)counts.ok[1],
                 (unsigned long long)counts.errors[0], (unsigned long long)counts.errors[1],
                 counts.refill_us / 1000.0, counts.queue_min == UINT32_MAX ? 0 : counts.queue_min / 48.0,
@@ -1014,7 +1020,7 @@ void *worker(void *)
     std::vector<std::string> previous;
     std::vector<Device> devices;
     struct Blocked { Device identity; bool observed, absent = false; };
-    std::vector<Blocked> blocked; // Survives our reset's node removal/rename.
+    std::vector<Blocked> blocked; // Supervisor-only, as are devices/retry counters.
     std::vector<std::pair<std::string, unsigned>> busy_tries;
     std::vector<std::pair<std::string, uint64_t>> first_seen;
     std::vector<std::unique_ptr<Stream>> streams;
@@ -1024,6 +1030,9 @@ void *worker(void *)
             if (stream && !strcmp(stream->device.node, node)) return stream.get();
         return nullptr;
     };
+    // Sole writer of VAU_EXT_USB class state: union all ready stream directions.
+    // Release resets the engine's app-direction flags, so reset our cache too.
+    bool acquired = false, app_speaker = false, app_mic = false;
     auto sync_owner = [&] {
         bool output = false, input = false;
         {
@@ -1033,10 +1042,17 @@ void *worker(void *)
                 input |= stream->requested_in;
             }
         }
-        if (!output && !input) { vau_ext_release(VAU_EXT_USB); return; }
-        vau_ext_app_speaker(VAU_EXT_USB, !output);
-        vau_ext_app_mic(VAU_EXT_USB, !input);
-        vau_ext_acquire(VAU_EXT_USB);
+        if (!output && !input) {
+            if (acquired) vau_ext_release(VAU_EXT_USB);
+            acquired = app_speaker = app_mic = false;
+            return;
+        }
+        if (app_speaker != !output) vau_ext_app_speaker(VAU_EXT_USB, !output);
+        if (app_mic != !input) vau_ext_app_mic(VAU_EXT_USB, !input);
+        app_speaker = !output;
+        app_mic = !input;
+        if (!acquired) vau_ext_acquire(VAU_EXT_USB);
+        acquired = true;
     };
     uint64_t next_scan = now_ms() + 5000, next_policy = 0;
     int mode = -1, saved_vid = -1, saved_pid = -1;
@@ -1154,6 +1170,18 @@ void *worker(void *)
                     Device d;
                     bool busy = false;
                     if (inspect(name, d, busy)) {
+                        // A reset can expose a new node before its pump reserves it.
+                        // Do not retake that device until handback results are joined.
+                        // Use supervisor-owned identity, never the pump's mutable copy.
+                        if (std::any_of(devices.begin(), devices.end(), [&](const Device& live) {
+                            Stream *stream = find_stream(live.status.node);
+                            if (!stream || !possibly_same_identity(live, d)) return false;
+                            std::lock_guard<std::mutex> lock(g_mutex);
+                            return stream->closing;
+                        })) {
+                            retry.push_back(name);
+                            continue;
+                        }
                         // Refresh idle audio nodes too: same-name replug otherwise goes unseen.
                         if (existing != devices.end() && same_identity(*existing, d) &&
                             (!existing->plugtime || !d.plugtime || existing->plugtime == d.plugtime)) {

@@ -1340,7 +1340,8 @@ int vau_speaking(char ids[][VAU_ID], int max)
 static int automatic_owner(unsigned unavailable)
 {
     unsigned available = ext_available & ~unavailable;
-    return audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER
+    // A controller socket can stay parked after an explicit directional pick.
+    return prefs_get("controller_audio") == 1 && audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER
            : (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
            : (available & VAU_EXT_USB) ? VAU_EXT_USB
            : (available & VAU_EXT_BT) ? VAU_EXT_BT : ROUTE_APP;
