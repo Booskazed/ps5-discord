@@ -612,8 +612,8 @@ class Stream {
     };
     uac_feature feature{};
     VolumeChannel hardware_channels[3];
-    bool hardware_volume = false;
-    int applied_volume = -1;
+    bool hardware_volume = false, hardware_known = false, hardware_muted = false, hardware_settled = false;
+    int applied_volume = -1, hardware_current[3]{};
 
     int hardware_value(unsigned channel, int step)
     {
@@ -674,21 +674,46 @@ class Stream {
     void apply_volume()
     {
         int step = prefs_get("headset_volume");
-        if (!hardware_volume || applied_volume == step) return;
-        applied_volume = step; // A failed optional control must not spin every 8 ms.
+        if (!hardware_volume || (applied_volume == step && hardware_settled)) return;
+        applied_volume = step; // A failed optional control disables hardware volume below, so no 8 ms spin.
         uint16_t index = (uint16_t)(feature.id << 8) | formats.playback.control_interface;
-        bool ok = true;
+        bool ok = true, settled = true;
+        // The first apply writes mute whatever we assume, so a DAC left muted gets unmuted.
+        if (feature.mute && step && (hardware_muted || !hardware_known)) {
+            uint8_t muted = 0;
+            ok &= !control(fd, 0x21, 1, 0x0100, index, &muted, 1);
+            hardware_muted = false;
+        }
         int applied[3]{};
-        for (unsigned ch = 0; ch < 3; ch++) {
+        for (unsigned ch = 0; ok && ch < 3; ch++) {
             if (!(feature.volume_mask & (1u << ch))) continue;
-            applied[ch] = step ? hardware_value(ch, step) : hardware_channels[ch].min;
+            const auto& c = hardware_channels[ch];
+            const int target = step ? hardware_value(ch, step) : c.min;
+            applied[ch] = target;
+            if (hardware_known && c.count == 1) {
+                // ponytail: a whole 4 dB step at once clicks on DACs that apply SET_CUR instantly.
+                // Move about 0.5 dB per 8 ms transfer (~64 ms per step) on the range's grid. Multi-range
+                // UAC2 devices still jump (gaps between ranges); ramp them if one turns up clicking.
+                // Ceiling: up to 3 synchronous controls per call on the pump thread while ramping.
+                const int res = c.ranges[0].resolution > 0 ? c.ranges[0].resolution : 1;
+                const int ramp = (128 + res - 1) / res * res;
+                applied[ch] = hardware_current[ch] + std::clamp(target - hardware_current[ch], -ramp, ramp);
+                if (applied[ch] == hardware_current[ch]) continue;
+            } else if (hardware_known && applied[ch] == hardware_current[ch]) {
+                continue;
+            }
+            if (applied[ch] != target) settled = false;
             uint8_t bytes[2];
             put_le(bytes, (uint16_t)applied[ch], 2);
             ok &= !control(fd, 0x21, 1, 0x0200 | ch, index, bytes, 2);
+            hardware_current[ch] = applied[ch];
         }
-        if (feature.mute) {
-            uint8_t muted = !step;
+        hardware_known = true;
+        hardware_settled = settled;
+        if (feature.mute && ok && !step && settled && !hardware_muted) { // Mute once at the bottom.
+            uint8_t muted = 1;
             ok &= !control(fd, 0x21, 1, 0x0100, index, &muted, 1);
+            hardware_muted = true;
         }
         if (!ok) {
             // Undo partial hardware attenuation before using the digital fallback.
@@ -702,7 +727,7 @@ class Stream {
             LOG("USB audio %s: FU volume failed; using digital volume", device.name);
             return;
         }
-        LOG("USB audio %s: FU %u volume step %d applied master/L/R %.2f/%.2f/%.2f dB mask %u mute %d",
+        if (settled) LOG("USB audio %s: FU %u volume step %d applied master/L/R %.2f/%.2f/%.2f dB mask %u mute %d",
             device.name, feature.id, step, applied[0] / 256.0, applied[1] / 256.0, applied[2] / 256.0,
             feature.volume_mask, !step && feature.mute);
     }
