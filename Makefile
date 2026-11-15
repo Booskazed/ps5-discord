@@ -269,7 +269,7 @@ build/host/uac-desc-test: tools/usb-audio-probe/uac_desc_test.c tools/usb-audio-
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
 
-build/host/controller-prefs-test: tests/controller_prefs.c src/prefs.c src/prefs.h $(CJSON)/cJSON.c
+build/host/controller-prefs-test: tests/controller_prefs.c src/controller_voice.h src/prefs.c src/prefs.h $(CJSON)/cJSON.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I$(CJSON) -o $@ tests/controller_prefs.c src/prefs.c $(CJSON)/cJSON.c -lpthread
 

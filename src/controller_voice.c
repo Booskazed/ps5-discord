@@ -174,8 +174,8 @@ static void *supervise(void *unused)
         int call = voice_wanted();
         if (!call)
             suppressed = 0;
-        int want =
-            prefs_loaded() && vau_controller_wanted() && call && !paused && !suppressed && !vau_usb_blocked();
+        int want = cv_worker_wanted(call, prefs_loaded() && vau_controller_wanted(), owned,
+            paused || suppressed || vau_usb_blocked());
         uint64_t now = milliseconds();
         // Share cable presence with the pickers; never probe from a UI/feed thread.
         if (now >= presence_at && !owned && !vau_usb_connected() && !vau_remote_play_reserved() && !worker_busy()) {

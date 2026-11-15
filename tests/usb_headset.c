@@ -6,6 +6,25 @@
 
 static void lease_actions(void)
 {
+    // Manual take authorized by a direction survives changing that direction.
+    assert(usb_audio_same_manual_policy(USB_AUDIO_MANUAL, 1, 2, USB_AUDIO_MANUAL, 1, 2));
+    // Settings mode/device changes revoke the retained manual grant.
+    assert(!usb_audio_same_manual_policy(USB_AUDIO_AUTOMATIC, 1, 2, USB_AUDIO_MANUAL, 1, 2));
+    assert(!usb_audio_same_manual_policy(USB_AUDIO_MANUAL, 3, 2, USB_AUDIO_MANUAL, 1, 2));
+    assert(!usb_audio_same_manual_policy(USB_AUDIO_MANUAL, 1, 3, USB_AUDIO_MANUAL, 1, 2));
+    assert(usb_audio_keep_open(0, 1, 1, USB_AUDIO_TAKE));
+    assert(!usb_audio_keep_open(0, 1, 0, USB_AUDIO_RELEASE));
+    assert(!usb_audio_keep_open(0, 1, 1, USB_AUDIO_RELEASE));
+    assert(!usb_audio_keep_open(0, 0, 1, USB_AUDIO_LEAVE));
+    assert(usb_audio_keep_open(1, 0, 0, USB_AUDIO_LEAVE));
+    // A lease selected for capture remains open after switching capture away.
+    enum usb_audio_lease_action action = usb_audio_lease_action(USB_AUDIO_ALWAYS, 0, 1, 1, 0, 0);
+    assert(usb_audio_keep_open(1, 1, 1, action));
+    assert(usb_audio_keep_open(0, 1, 1, action));
+    action = usb_audio_lease_action(USB_AUDIO_ALWAYS, 0, 1, 0, 0, 0);
+    assert(!usb_audio_keep_open(0, 1, 0, action)); // Call ended.
+    action = usb_audio_lease_action(USB_AUDIO_AUTOMATIC, 0, 1, 1, 0, 0);
+    assert(!usb_audio_keep_open(1, 1, 1, action)); // Settings disqualifies even if selected.
     static const struct {
         int mode, match, kernel, call, failed, dualsense;
         enum usb_audio_lease_action action;
@@ -195,8 +214,10 @@ static void directional_selection(void)
     assert(usb_audio_manual_match(0x06cb, 0x1595, 3, 4, &choices));
     assert(usb_audio_manual_match(3, 4, 3, 4, &choices));
     assert(!usb_audio_manual_match(5, 6, 3, 4, &choices));
-    assert(!usb_audio_retry_available(0, USB_AUDIO_SETTLE_MS, 2999));
-    assert(usb_audio_retry_available(0, USB_AUDIO_SETTLE_MS, 3000));
+    assert(USB_AUDIO_SETTLE_MS == 10000u);
+    assert(!usb_audio_retry_available(0, USB_AUDIO_SETTLE_MS, 3000));
+    assert(!usb_audio_retry_available(0, USB_AUDIO_SETTLE_MS, 9999));
+    assert(usb_audio_retry_available(0, USB_AUDIO_SETTLE_MS, 10000));
     assert(!usb_audio_retry_available(3, USB_AUDIO_SETTLE_MS, 99999));
     unsigned failures = 0;
     for (unsigned attempt = 0; attempt < 3; attempt++) {

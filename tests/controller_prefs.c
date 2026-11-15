@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "../src/prefs.h"
+#include "../src/controller_voice.h"
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -11,6 +12,19 @@ void log_printf(const char *format, ...)
 }
 int main(void)
 {
+    // Launch once despite repeated direction switches, then release at call end.
+    int launched = 0, launches = 0;
+    const int picker_requests[] = {0, 1, 0, 1, 0, 1};
+    for (unsigned i = 0; i < sizeof picker_requests / sizeof *picker_requests; i++) {
+        int want = cv_worker_wanted(1, picker_requests[i], launched, 0);
+        if (want && !launched) launches++;
+        launched = want;
+    }
+    assert(launched && launches == 1);
+    assert(!cv_worker_wanted(0, 1, launched, 0));
+    assert(!cv_worker_wanted(1, 1, launched, 1)); // Explicit pause/stop/reservation.
+    assert(!cv_worker_wanted(1, 0, 0, 0));       // No launch before first selection.
+    assert(!cv_worker_wanted(0, 1, 0, 0));       // No launch outside a call.
     char directory[] = "/tmp/controller-prefs-test-XXXXXX";
     assert(mkdtemp(directory));
     prefs_load(directory, 1);

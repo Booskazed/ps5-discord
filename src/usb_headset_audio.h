@@ -8,7 +8,7 @@
 #define USB_AUDIO_STRIDE 3072u // maximum bytes per HS service interval (3 x 1024)
 #define USB_AUDIO_FRAMES 384u // 8 ms at 48 kHz, at either bus speed
 #define USB_AUDIO_PRIME_FRAMES 2400u // 50 ms of game audio
-#define USB_AUDIO_SETTLE_MS 3000u
+#define USB_AUDIO_SETTLE_MS 10000u
 #define USB_AUDIO_FADE_FRAMES 240u // 5 ms after startup or a gap
 
 enum usb_audio_speed { USB_AUDIO_UNKNOWN, USB_AUDIO_FULL, USB_AUDIO_HIGH };
@@ -209,6 +209,18 @@ static inline int usb_audio_inventory_visible(uint16_t vid, uint16_t pid)
 }
 
 enum usb_audio_lease_action { USB_AUDIO_LEAVE, USB_AUDIO_TAKE, USB_AUDIO_RELEASE };
+// Directional picker IDs are deliberately absent: only Settings revoke this grant.
+static inline int usb_audio_same_manual_policy(int mode, int vid, int pid,
+                                              int opened_mode, int opened_vid, int opened_pid)
+{
+    return mode == USB_AUDIO_MANUAL && mode == opened_mode && vid == opened_vid && pid == opened_pid;
+}
+// A taken device stays idle between picker selections until the call/policy ends.
+static inline int usb_audio_keep_open(int selected, int taken, int in_call,
+                                      enum usb_audio_lease_action action)
+{
+    return action != USB_AUDIO_RELEASE && (selected || (taken && in_call));
+}
 // kernel_state is the ownership observed before opening, retained during a lease.
 // TAKE permits an open/detach; LEAVE preserves the kernel-free always-open path.
 static inline enum usb_audio_lease_action usb_audio_lease_action(int mode, int matches_saved,

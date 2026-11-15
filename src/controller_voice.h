@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Saved opt-in USB controller mic/speaker capture, scoped to active calls.
 #pragma once
+// Picker changes must not tear down a worker already launched in this call.
+// Pause, stop and Remote Play reservation still override the call hold.
+static inline int cv_worker_wanted(int call, int requested, int launched, int blocked)
+{
+    return call && !blocked && (requested || launched);
+}
 void cv_init(void);
 // Legacy output-picker API maps to the saved controller_audio preference.
 void cv_set_tv(int tv);
