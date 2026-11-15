@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Pure UAC stream geometry, classification, and little-endian PCM conversion.
 #pragma once
+#include <errno.h>
 #include <math.h>
 #include "uac_desc.h"
 
 #define USB_AUDIO_PACKETS 64u
 #define USB_AUDIO_STRIDE 3072u // maximum bytes per HS service interval (3 x 1024)
 #define USB_AUDIO_FRAMES 384u // 8 ms at 48 kHz, at either bus speed
+#define USB_AUDIO_TRANSFERS 4u // per direction: 32 ms queued, 16 ms more than double buffering
 #define USB_AUDIO_PRIME_FRAMES 2400u // 50 ms of game audio
 #define USB_AUDIO_SETTLE_MS 10000u
 #define USB_AUDIO_FADE_FRAMES 240u // 5 ms after startup or a gap
@@ -53,8 +55,8 @@ static inline int usb_audio_parse(const uint8_t *data, size_t size, struct uac_d
 }
 
 struct usb_audio_game_state {
-    unsigned playing, fade, high_frames, splice;
-    float last[2], before[2];
+    unsigned playing, fade, high_frames, splice, splice_saved;
+    float last[2], before[USB_AUDIO_FADE_FRAMES * 2];
 };
 
 // Ignore short capture bursts; sustained >80 ms queues are trimmed to 50 ms.
@@ -65,8 +67,20 @@ static inline unsigned usb_audio_game_trim(struct usb_audio_game_state *s, unsig
     if (s->high_frames < 4800) return 0;
     s->high_frames = 0;
     s->splice = USB_AUDIO_FADE_FRAMES;
-    memcpy(s->before, s->last, sizeof s->before);
+    s->splice_saved = 0;
+    for (unsigned i = 0; i < USB_AUDIO_FADE_FRAMES; i++)
+        memcpy(s->before + 2*i, s->last, sizeof s->last);
     return queued - USB_AUDIO_PRIME_FRAMES;
+}
+
+// Preserve the next 5 ms before discarding the excess queue. This continues the
+// old waveform while game_end fades in the new head, using the existing splice.
+static inline void usb_audio_game_trim_save(struct usb_audio_game_state *s, const float *game, unsigned frames)
+{
+    unsigned left = USB_AUDIO_FADE_FRAMES - s->splice_saved;
+    unsigned take = frames < left ? frames : left;
+    memcpy(s->before + s->splice_saved * 2, game, take * 2 * sizeof *game);
+    s->splice_saved += take;
 }
 
 static inline int usb_audio_game_begin(struct usb_audio_game_state *s, unsigned queued, int gap)
@@ -85,12 +99,13 @@ static inline void usb_audio_game_end(struct usb_audio_game_state *s, float *gam
         game[2*i+1] *= gain;
     }
     for (unsigned i = 0; i < got && s->splice; i++) {
+        unsigned old = USB_AUDIO_FADE_FRAMES - s->splice;
         float gain = (float)(USB_AUDIO_FADE_FRAMES - --s->splice) / USB_AUDIO_FADE_FRAMES;
-        for (unsigned ch = 0; ch < 2; ch++) game[2*i+ch] = s->before[ch] * (1-gain) + game[2*i+ch] * gain;
+        for (unsigned ch = 0; ch < 2; ch++) game[2*i+ch] = s->before[2*old+ch] * (1-gain) + game[2*i+ch] * gain;
     }
     if (got) { s->last[0] = game[2*(got-1)]; s->last[1] = game[2*(got-1)+1]; }
     memset(game + got * 2, 0, (frames - got) * 2 * sizeof *game);
-    if (got < frames) { s->playing = 0; s->fade = 0; }
+    if (got < frames) { s->playing = 0; s->fade = 0; s->splice = 0; }
 }
 
 // Same bounded, fail-closed timing windows as usb-audio-probe/measure_speed.
@@ -209,6 +224,15 @@ static inline int usb_audio_inventory_visible(uint16_t vid, uint16_t pid)
 }
 
 enum usb_audio_lease_action { USB_AUDIO_LEAVE, USB_AUDIO_TAKE, USB_AUDIO_RELEASE };
+// EIO alone is not proof of removal: a taken device still needs handback.
+static inline int usb_audio_device_gone(int error)
+{
+    return error == ENXIO || error == ENODEV || error == ENOENT;
+}
+static inline int usb_audio_needs_handback(int taken, int gone)
+{
+    return taken && !gone;
+}
 // Directional picker IDs are deliberately absent: only Settings revoke this grant.
 static inline int usb_audio_same_manual_policy(int mode, int vid, int pid,
                                               int opened_mode, int opened_vid, int opened_pid)

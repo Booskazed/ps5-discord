@@ -6,6 +6,26 @@
 
 static void lease_actions(void)
 {
+    // Unplug is terminal for both taken and kernel-free streams. EIO/ENOTTY
+    // still require genuine handback, including its existing failure lockout.
+    const int gone_errors[] = {ENXIO, ENODEV, ENOENT};
+    for (unsigned i = 0; i < sizeof gone_errors / sizeof *gone_errors; i++) {
+        assert(usb_audio_device_gone(gone_errors[i]));
+        for (int taken = 0; taken <= 1; taken++)
+            assert(!usb_audio_needs_handback(taken, usb_audio_device_gone(gone_errors[i])));
+    }
+    const int present_errors[] = {0, EIO, ENOTTY, EBUSY, EINTR};
+    for (unsigned i = 0; i < sizeof present_errors / sizeof *present_errors; i++) {
+        assert(!usb_audio_device_gone(present_errors[i]));
+        assert(usb_audio_needs_handback(1, usb_audio_device_gone(present_errors[i])));
+        assert(!usb_audio_needs_handback(0, usb_audio_device_gone(present_errors[i])));
+    }
+    // A fresh connection can be taken in the same call. A genuine failed
+    // handback stays blocked across call leave/rejoin and picker choices.
+    assert(usb_audio_lease_action(USB_AUDIO_ALWAYS, 1, 1, 1, 0, 0) == USB_AUDIO_TAKE);
+    for (int call = 0; call <= 1; call++)
+        for (int match = 0; match <= 1; match++)
+            assert(usb_audio_lease_action(USB_AUDIO_ALWAYS, match, 1, call, 1, 0) == USB_AUDIO_RELEASE);
     // Manual take authorized by a direction survives changing that direction.
     assert(usb_audio_same_manual_policy(USB_AUDIO_MANUAL, 1, 2, USB_AUDIO_MANUAL, 1, 2));
     // Settings mode/device changes revoke the retained manual grant.
@@ -257,6 +277,45 @@ static void latency_trim(void)
     assert(!s.high_frames); // Brief bursts never accumulate across normal queue depths.
 }
 
+static void trim_crossfade(void)
+{
+    struct usb_audio_game_state s = {.playing = 1, .fade = USB_AUDIO_FADE_FRAMES};
+    for (unsigned i = 0; i < 12; i++) assert(!usb_audio_game_trim(&s, 7200, USB_AUDIO_FRAMES));
+    assert(usb_audio_game_trim(&s, 7200, USB_AUDIO_FRAMES) == 4800);
+    float old[USB_AUDIO_FRAMES * 2], game[USB_AUDIO_FRAMES * 2];
+    for (unsigned i = 0; i < USB_AUDIO_FRAMES; i++) {
+        old[2*i] = .8f * sinf((float)i * .03f);
+        old[2*i+1] = .6f * cosf((float)i * .04f);
+        game[2*i] = -old[2*i];
+        game[2*i+1] = -old[2*i+1];
+    }
+    // ga_read2 can split records; save only the first 5 ms of discarded audio.
+    usb_audio_game_trim_save(&s, old, 73);
+    usb_audio_game_trim_save(&s, old + 146, USB_AUDIO_FRAMES - 73);
+    usb_audio_game_trim_save(&s, game, USB_AUDIO_FRAMES); // Later discarded samples cannot overwrite it.
+    assert(s.splice_saved == USB_AUDIO_FADE_FRAMES);
+    // The fade must also survive output block boundaries and keep stereo separate.
+    usb_audio_game_end(&s, game, 80, 80);
+    assert(s.splice == USB_AUDIO_FADE_FRAMES - 80);
+    usb_audio_game_end(&s, game + 160, USB_AUDIO_FRAMES - 80, USB_AUDIO_FRAMES - 80);
+    assert(!s.splice);
+    for (unsigned i = 0; i < USB_AUDIO_FRAMES; i++) {
+        float gain = i < USB_AUDIO_FADE_FRAMES ? (float)(i+1) / USB_AUDIO_FADE_FRAMES : 1;
+        for (unsigned ch = 0; ch < 2; ch++)
+            assert(fabsf(game[2*i+ch] - old[2*i+ch] * (1 - 2*gain)) < .00001f);
+    }
+    // Underrun or a capture gap cancels the old splice; priming starts clean.
+    for (unsigned i = 0; i < 13; i++) usb_audio_game_trim(&s, 7200, USB_AUDIO_FRAMES);
+    assert(s.splice);
+    usb_audio_game_end(&s, game, USB_AUDIO_FRAMES, 0);
+    assert(!s.splice && !s.playing && !s.fade);
+    assert(usb_audio_game_begin(&s, USB_AUDIO_PRIME_FRAMES, 0));
+    for (unsigned i = 0; i < 13; i++) usb_audio_game_trim(&s, 7200, USB_AUDIO_FRAMES);
+    assert(s.splice);
+    assert(usb_audio_game_begin(&s, USB_AUDIO_PRIME_FRAMES, 1));
+    assert(!s.splice && !s.fade);
+}
+
 static void hardware_volume(void)
 {
     // Headphone Zone x ddHiFi DAC 06cb:1595, complete probe-r4 configuration.
@@ -327,6 +386,7 @@ int main(void)
 {
     directional_selection();
     latency_trim();
+    trim_crossfade();
     hardware_volume();
     lease_actions();
     struct usb_audio_candidate devices[] = {{0x1111, 1, 1}, {0x1234, 0x5678, 1}, {0x2222, 2, 1}};
@@ -355,10 +415,14 @@ int main(void)
     assert(g.samples == 6 && g.packets == 64 && g.bytes == 24);
     assert(usb_audio_geometry(&f, USB_AUDIO_FULL, &g));
     assert(g.samples == 48 && g.packets == 8 && g.bytes == 192);
+    assert(USB_AUDIO_TRANSFERS == 4);
+    assert(g.samples * g.packets * USB_AUDIO_TRANSFERS == 1536); // FS: 32 ms coverage.
+    assert(USB_AUDIO_PRIME_FRAMES == 2400 && USB_AUDIO_PRIME_FRAMES > 1536); // 50 ms, unchanged.
     for (unsigned interval = 1; interval <= 4; interval++) {
         f.interval = interval;
         assert(usb_audio_geometry(&f, USB_AUDIO_HIGH, &g));
         assert(g.samples * g.packets == USB_AUDIO_FRAMES);
+        assert(g.samples * g.packets * USB_AUDIO_TRANSFERS == 1536); // HS: 32 ms at every supported interval.
         assert(g.packets == (64u >> (interval-1)));
         assert(g.packets <= USB_AUDIO_PACKETS && g.bytes <= USB_AUDIO_STRIDE);
     }
@@ -441,5 +505,5 @@ int main(void)
             }
         }
     }
-    puts("PASS: USB headset 8ms FS/HS geometry, TPDF bounds/mean/S16-only, priming/fade, directional selection/settle/exhaustion, FU layouts/volume mapping, latency trim, PCM conversion");
+    puts("PASS: USB headset 8ms FS/HS geometry/32ms coverage, TPDF bounds/mean/S16-only, priming/fade, directional selection/settle/exhaustion, FU layouts/volume mapping, latency trim/crossfade, PCM conversion");
 }
