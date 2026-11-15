@@ -160,14 +160,15 @@ done:
     return at;
 }
 
-// Trailing audio field: vid.pid;in:selected:choice.vid.pid~name,...;out:selected:...
+// Trailing audio field: out_vid.out_pid.in_vid.in_pid;in:selected:choice.vid.pid~name,...;out:selected:...
 // Names are UTF-8 bytes percent-escaped into ASCII; six options per direction.
 int overlay_audio_field(char *out, int cap, int controller, const char *bt_name, int bt_mic,
-                        const usb_headset_device *usb, int count, int speaker, int microphone, int vid, int pid)
+                        const usb_headset_device *usb, int count, int speaker, int microphone, int out_vid, int out_pid, int in_vid, int in_pid)
 {
     if (cap < 32) { if (cap > 0) out[0] = 0; return 0; }
-    int at = snprintf(out, (size_t)cap, "%d.%d", vid, pid);
+    int at = snprintf(out, (size_t)cap, "%d.%d.%d.%d", out_vid, out_pid, in_vid, in_pid);
     for (int input = 1; input >= 0; input--) {
+        const int vid = input ? in_vid : out_vid, pid = input ? in_pid : out_pid;
         struct { int choice, vid, pid; const char *name; } options[6] = {{0, 0, 0, "Default"}};
         int n = 1, selected = 0;
         if (!input) { options[n].choice = 1; options[n++].name = "TV / console"; }
@@ -544,6 +545,8 @@ static uint64_t mono_ms(void);
 
 static char cur_call[24]; // the call's channel while in one (the feed thread's)
 
+static int outdated(void);
+
 static void compose(char *line, int cap, time_t *live_since)
 {
     char *text = voice_state_json();
@@ -633,10 +636,11 @@ static void compose(char *line, int cap, time_t *live_since)
     const char *mic = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "mic"));
     overlay_audio_field(audio, sizeof audio, cv_available(), bt_name,
         mic && strcmp(mic, "failed") && strcmp(mic, "console"), usb, usb_count,
-        prefs_get("speaker"), prefs_get("microphone"), prefs_get("usb_headset_vid"), prefs_get("usb_headset_pid"));
+        prefs_get("speaker"), prefs_get("microphone"), prefs_get("usb_out_vid"), prefs_get("usb_out_pid"),
+        prefs_get("usb_in_vid"), prefs_get("usb_in_pid"));
     cJSON_Delete(hs);
     overlay_line(line, cap - 1, state, me, glance, live, live[0] ? stream_viewers() : 0, call, timer, quality, settings,
-                 &bt, shown, count, audio);
+                 &bt, shown, count, outdated() ? "" : audio);
     // The beat: a digit after the state ("3|c7|...") that changes every second, so the line is
     // rewritten while the core lives; the overlay goes inert when it stops (crash, kill).
     const size_t len = strlen(line);
@@ -1013,7 +1017,7 @@ static void run_command(const char *what)
                                               "overlay_pos",    "overlay_hold", "notify_dm",     "notify_server",
                                               "notify_system",  "quiet_hours",  "bt_handsfree",
                                               "overlay_pill_corner", "overlay_card_corner", "headset_volume",
-                                              "speaker", "microphone", "usb_headset_vid", "usb_headset_pid"};
+                                              "speaker", "microphone", "usb_out_vid", "usb_out_pid", "usb_in_vid", "usb_in_pid"};
         char key[32];
         int value = 0, known = 0;
         if (sscanf(what + 4, "%31s %d", key, &value) == 2)

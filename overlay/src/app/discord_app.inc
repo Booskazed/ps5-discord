@@ -161,7 +161,7 @@ struct State {
     char dev_addr[4][18]={}, dev_name[4][40]={};
     int devices=0;
     AudioList audio[2]={{},{2,0,{{0,0,0,"Default"},{1,0,0,"TV / console"}}}};
-    int audio_vid=0,audio_pid=0; bool audio_wire=false;
+    int audio_vid[2]{},audio_pid[2]{}; bool audio_wire=false;
     Person people[8];
     int count=0;
 };
@@ -316,8 +316,15 @@ void parse_audio(const char* text,State& s){
     const char* p=text;
     const char* end=std::strchr(p,';');if(!end)end=p+std::strlen(p);
     int vid,pid;
-    if(!audio_number(p,end,65535,'.',vid)||!audio_number(p,end,65535,0,pid))return;
-    s.audio_vid=vid;s.audio_pid=pid;
+    if(!audio_number(p,end,65535,'.',vid))return;
+    const char* split=static_cast<const char*>(std::memchr(p,'.',std::size_t(end-p)));
+    if(!audio_number(p,split?split:end,65535,0,pid))return;
+    s.audio_vid[1]=vid;s.audio_pid[1]=pid;
+    if(split){
+        p=split+1;
+        if(!audio_number(p,end,65535,'.',vid)||!audio_number(p,end,65535,0,pid))return;
+    }
+    s.audio_vid[0]=vid;s.audio_pid[0]=pid;
     s.audio_wire=true;
     p=*end?end+1:end;
     while(*p){
@@ -1270,8 +1277,8 @@ void send_audio(Builder& b){
     if(frame_now<audio_pick.next)return;
     const AudioOption& d=audio_pick.device;
     char command[48];
-    if(d.choice==4&&st.audio_vid!=d.vid)std::snprintf(command,sizeof command,"set usb_headset_vid %d",d.vid);
-    else if(d.choice==4&&st.audio_pid!=d.pid)std::snprintf(command,sizeof command,"set usb_headset_pid %d",d.pid);
+    if(d.choice==4&&st.audio_vid[audio_pick.direction]!=d.vid)std::snprintf(command,sizeof command,"set usb_%s_vid %d",audio_pick.direction?"out":"in",d.vid);
+    else if(d.choice==4&&st.audio_pid[audio_pick.direction]!=d.pid)std::snprintf(command,sizeof command,"set usb_%s_pid %d",audio_pick.direction?"out":"in",d.pid);
     else{
         std::snprintf(command,sizeof command,"set %s %d",audio_pick.direction?"speaker":"microphone",d.choice);
         audio_pick.active=false;

@@ -45,7 +45,7 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
 
 // Appended connected-device lists; names use percent-escaped UTF-8 bytes (ASCII wire).
 int overlay_audio_field(char *out, int cap, int controller, const char *bt_name, int bt_mic,
-                        const usb_headset_device *usb, int count, int speaker, int microphone, int vid, int pid);
+                        const usb_headset_device *usb, int count, int speaker, int microphone, int out_vid, int out_pid, int in_vid, int in_pid);
 
 // send.bin (overlay/src/core/protocol.hpp Outbox, up to 8192 bytes of text): the seq and the
 // NUL-terminated text, 0 when the file is missing or not valid. cap must be at least 8193.

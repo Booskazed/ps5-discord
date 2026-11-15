@@ -20,7 +20,7 @@ void web_routes(vau_route_status *speaker, vau_route_status *microphone)
 }
 
 static usb_headset_device usb_fixture[] = {
-    {.vid = 0x1234, .pid = 0x5678, .name = "Desk mic", .can_record = 1, .eligible = 1, .active = 1,
+    {.vid = 0x1234, .pid = 0x5678, .name = "Desk mic", .can_record = 1, .eligible = 1, .active = 1, .active_in = 1,
      .reason = "In use"},
     {.vid = 0xffff, .pid = 1, .name = "PS5 headset", .can_play = 1, .can_record = 1,
      .kernel_driver_attached = 1, .reason = "PS5 is using it; taken during calls"},
@@ -51,6 +51,8 @@ static void usb_inventory_json(void)
             assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "record")) == usb_fixture[i].can_record);
             assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "ps5")) == usb_fixture[i].kernel_driver_attached);
             assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "active")) == usb_fixture[i].active);
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "active_out")) == usb_fixture[i].active_out);
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "active_in")) == usb_fixture[i].active_in);
             assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(d, "reason")), usb_fixture[i].reason));
         }
         cJSON_Delete(o);

@@ -56,6 +56,53 @@ static inline const uint8_t *uac_entity(const uint8_t *data, size_t size,
     return NULL;
 }
 
+struct uac_feature {
+    uint8_t id, volume_mask, mute; // mask bit 0: master; bits 1/2: L/R
+};
+
+static inline struct uac_feature uac_playback_feature(const uint8_t *data, size_t size,
+                                                     const struct uac_format *f)
+{
+    struct uac_feature result = {0, 0, 0};
+    if (!f->present) return result;
+    for (size_t off = data[0]; off < size; off += data[off]) {
+        const uint8_t *terminal = data + off;
+        if (terminal[1] != 0x24 || terminal[0] < (f->version == 0x200 ? 12 : 9) ||
+            terminal[2] != 3 || uac_le16(terminal + 4) == 0x0101 ||
+            uac_entity(data, size, f->control_interface, terminal[3]) != terminal) continue;
+        uint8_t id = terminal[7], seen[256] = {0};
+        struct uac_feature found = {0, 0, 0};
+        while (id && !seen[id] && id != f->terminal) {
+            seen[id] = 1;
+            const uint8_t *d = uac_entity(data, size, f->control_interface, id);
+            if (!d || d[2] != 6 || d[0] < 7) break; // Fail closed on mixers/selectors.
+            unsigned width = f->version == 0x200 ? 4 : d[5];
+            unsigned start = f->version == 0x200 ? 5 : 6;
+            if (!width || width > 4 || d[0] < start + width + 1) break;
+            unsigned controls = (d[0] - start - 1) / width;
+            unsigned mask = 0, mute = 0;
+            for (unsigned ch = 0; ch < controls && ch <= f->channels; ch++) {
+                uint32_t bits = uac_le(d + start + ch * width, width);
+                int volume = f->version == 0x200 ? (bits & 12) == 12 : !!(bits & 2);
+                if (volume) mask |= 1u << ch;
+                if (!ch) mute = f->version == 0x200 ? (bits & 3) == 3 : bits & 1;
+            }
+            unsigned all = ((1u << (f->channels + 1)) - 1) & ~1u;
+            if ((mask & 1) || (mask & all) == all) {
+                found.id = id;
+                found.volume_mask = mask & 1 ? 1 : (uint8_t)all;
+                found.mute = (uint8_t)mute;
+            }
+            id = d[4];
+        }
+        if (id == f->terminal && found.id) {
+            if (result.id) return (struct uac_feature){0, 0, 0}; // Ambiguous playback paths.
+            result = found;
+        }
+    }
+    return result;
+}
+
 // Choose the first resolvable selector input. Runtime explicitly selects/verifies
 // these pins. Cycles and excessive paths are rejected, never silently truncated.
 static inline int uac_clock(const uint8_t *data, size_t size, uint8_t control,

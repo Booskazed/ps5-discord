@@ -507,12 +507,6 @@ void section_icon(DrawList &list, int section, float cx, float cy, Color c)
     }
 }
 
-void chevron(DrawList &list, float x, float cy, Color c)
-{
-    list.line(x - 6.0f, cy - 10.0f, x + 4.0f, cy, 3.0f, c);
-    list.line(x + 4.0f, cy, x - 6.0f, cy + 10.0f, 3.0f, c);
-}
-
 void toggle(DrawList &list, float right, float cy, bool on)
 {
     const Rect r{right - 76.0f, cy - 20.0f, 76.0f, 40.0f};

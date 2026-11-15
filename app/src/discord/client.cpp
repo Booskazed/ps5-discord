@@ -1438,7 +1438,8 @@ void Client::poll_voice()
                     voice.usb_devices.push_back({std::clamp(static_cast<int>(num(d, "vid", 0.0)), 0, 65535),
                                                  std::clamp(static_cast<int>(num(d, "pid", 0.0)), 0, 65535),
                                                  text(d, "name"), flag(d, "play", false), flag(d, "record", false),
-                                                 flag(d, "ps5", false), flag(d, "active", false), text(d, "reason")});
+                                                 flag(d, "ps5", false), flag(d, "active", false), text(d, "reason"),
+                                                 flag(d, "active_out", false), flag(d, "active_in", false)});
         if (v.contains("broadcast") && v["broadcast"].is_object())
         {
             voice.broadcast = text(v["broadcast"], "state");
@@ -1478,6 +1479,10 @@ void Client::poll_voice()
             prefs.usb_headset = std::clamp(static_cast<int>(num(p, "usb_headset", 0.0)), 0, 3);
             prefs.usb_headset_vid = std::clamp(static_cast<int>(num(p, "usb_headset_vid", 0.0)), 0, 65535);
             prefs.usb_headset_pid = std::clamp(static_cast<int>(num(p, "usb_headset_pid", 0.0)), 0, 65535);
+            prefs.usb_out_vid = std::clamp(static_cast<int>(num(p, "usb_out_vid", 0.0)), 0, 65535);
+            prefs.usb_out_pid = std::clamp(static_cast<int>(num(p, "usb_out_pid", 0.0)), 0, 65535);
+            prefs.usb_in_vid = std::clamp(static_cast<int>(num(p, "usb_in_vid", 0.0)), 0, 65535);
+            prefs.usb_in_pid = std::clamp(static_cast<int>(num(p, "usb_in_pid", 0.0)), 0, 65535);
             prefs.notify_dm = num(p, "notify_dm", 1.0) != 0.0;
             prefs.notify_server = std::clamp(static_cast<int>(num(p, "notify_server", 1.0)), 0, 2);
             prefs.notify_system = num(p, "notify_system", 1.0) != 0.0;

@@ -7,9 +7,9 @@
 extern "C" {
 #endif
 
-// Always/Manual lease kernel-held audio during calls. One worker, at most one stream.
+// Always/Manual lease kernel-held audio during calls. One worker, at most two streams.
 void usb_headset_init(void);
-// Requests stop and waits at most 8 s (includes handback verification).
+// Requests stop and waits at most 14 s (includes handback verification).
 // Does not perform device ioctls on the caller.
 void usb_headset_shutdown(void);
 
@@ -18,6 +18,7 @@ typedef struct {
     // reason also carries runtime state: taken during calls, In use, Replug to use again.
     char node[64], name[128], reason[160];
     int can_play, can_record, kernel_driver_attached, eligible, active;
+    int active_out, active_in;
 } usb_headset_device;
 // Copies a consistent snapshot (up to capacity entries); returns total connected
 // audio devices. NULL/0 queries the count.

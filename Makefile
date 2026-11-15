@@ -196,7 +196,7 @@ build/host/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
-test: build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test build/host/audio-settings-test build/host/call-audio-test \
+test: build/host/aacp-control-test build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test build/host/audio-settings-test build/host/call-audio-test \
 		build/host/pcm-clients-test build/host/pcm-engine-test build/host/controller-prefs-test \
 		build/host/usb-owner-test build/host/headset-volume-test build/host/bt-profile-test build/host/resample-test build/host/usb-headset-test build/host/call-mix-test build/host/uac-desc-test \
 		build/host/ds5-usb-test build/host/web-test build/host/gateway-test build/host/update-test $(HOST_DAVE_TEST) \
@@ -204,6 +204,7 @@ test: build/host/selftest build/host/browser-storage-test build/host/client-read
 	./build/host/selftest
 	./build/host/pcm-clients-test
 	./build/host/headset-volume-test
+	./build/host/aacp-control-test
 	./build/host/bt-profile-test
 	./build/host/resample-test
 	./build/host/usb-headset-test
@@ -247,6 +248,10 @@ build/host/headset-volume-test: tests/headset_volume.c src/headset_volume.h
 build/host/bt-profile-test: tests/bt_profile.c src/bt/profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
+
+build/host/aacp-control-test: tests/aacp_control.cpp src/bt/aacp_control.hpp
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
 
 build/host/resample-test: tests/resample.c src/resample.c src/resample.h
 	@mkdir -p $(@D)

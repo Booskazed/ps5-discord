@@ -672,6 +672,8 @@ static char *voice_json(void)
             cJSON_AddBoolToObject(d, "record", devices[i].can_record);
             cJSON_AddBoolToObject(d, "ps5", devices[i].kernel_driver_attached);
             cJSON_AddBoolToObject(d, "active", devices[i].active);
+            cJSON_AddBoolToObject(d, "active_out", devices[i].active_out);
+            cJSON_AddBoolToObject(d, "active_in", devices[i].active_in);
             cJSON_AddStringToObject(d, "reason", devices[i].reason);
             cJSON_AddItemToArray(usb, d);
         }

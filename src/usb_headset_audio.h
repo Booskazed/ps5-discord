@@ -8,6 +8,7 @@
 #define USB_AUDIO_STRIDE 3072u // maximum bytes per HS service interval (3 x 1024)
 #define USB_AUDIO_FRAMES 384u // 8 ms at 48 kHz, at either bus speed
 #define USB_AUDIO_PRIME_FRAMES 2400u // 50 ms of game audio
+#define USB_AUDIO_SETTLE_MS 3000u
 #define USB_AUDIO_FADE_FRAMES 240u // 5 ms after startup or a gap
 
 enum usb_audio_speed { USB_AUDIO_UNKNOWN, USB_AUDIO_FULL, USB_AUDIO_HIGH };
@@ -51,11 +52,26 @@ static inline int usb_audio_parse(const uint8_t *data, size_t size, struct uac_d
     return uac_parse_filtered(data, size, out, usb_audio_playback_usable, &speed);
 }
 
-struct usb_audio_game_state { unsigned playing, fade; };
+struct usb_audio_game_state {
+    unsigned playing, fade, high_frames, splice;
+    float last[2], before[2];
+};
+
+// Ignore short capture bursts; sustained >80 ms queues are trimmed to 50 ms.
+static inline unsigned usb_audio_game_trim(struct usb_audio_game_state *s, unsigned queued, unsigned frames)
+{
+    if (queued <= 3840 || !s->playing) { s->high_frames = 0; return 0; }
+    s->high_frames += frames;
+    if (s->high_frames < 4800) return 0;
+    s->high_frames = 0;
+    s->splice = USB_AUDIO_FADE_FRAMES;
+    memcpy(s->before, s->last, sizeof s->before);
+    return queued - USB_AUDIO_PRIME_FRAMES;
+}
 
 static inline int usb_audio_game_begin(struct usb_audio_game_state *s, unsigned queued, int gap)
 {
-    if (gap) { s->playing = 0; s->fade = 0; }
+    if (gap) { s->playing = 0; s->fade = 0; s->high_frames = 0; s->splice = 0; }
     if (!s->playing && queued >= USB_AUDIO_PRIME_FRAMES) s->playing = 1;
     return s->playing;
 }
@@ -68,6 +84,11 @@ static inline void usb_audio_game_end(struct usb_audio_game_state *s, float *gam
         game[2*i] *= gain;
         game[2*i+1] *= gain;
     }
+    for (unsigned i = 0; i < got && s->splice; i++) {
+        float gain = (float)(USB_AUDIO_FADE_FRAMES - --s->splice) / USB_AUDIO_FADE_FRAMES;
+        for (unsigned ch = 0; ch < 2; ch++) game[2*i+ch] = s->before[ch] * (1-gain) + game[2*i+ch] * gain;
+    }
+    if (got) { s->last[0] = game[2*(got-1)]; s->last[1] = game[2*(got-1)+1]; }
     memset(game + got * 2, 0, (frames - got) * 2 * sizeof *game);
     if (got < frames) { s->playing = 0; s->fade = 0; }
 }
@@ -107,6 +128,74 @@ static inline size_t usb_audio_pick(int mode, int saved_vid, int saved_pid,
         if (picked == count) picked = i;
     }
     return picked;
+}
+
+struct usb_audio_choices { int out_vid, out_pid, in_vid, in_pid; };
+static inline int usb_audio_matches(int vid, int pid, int other_vid, int other_pid)
+{
+    return (vid || pid) && vid == other_vid && pid == other_pid;
+}
+static inline int usb_audio_manual_match(int vid, int pid, int saved_vid, int saved_pid,
+                                        const struct usb_audio_choices *c)
+{
+    return usb_audio_matches(vid, pid, saved_vid, saved_pid) ||
+           usb_audio_matches(vid, pid, c->out_vid, c->out_pid) ||
+           usb_audio_matches(vid, pid, c->in_vid, c->in_pid);
+}
+struct usb_audio_selection_candidate { int vid, pid, available, play, record; };
+static inline void usb_audio_select(int mode, int saved_vid, int saved_pid,
+    const struct usb_audio_choices *c, const struct usb_audio_selection_candidate *devices,
+    size_t count, size_t picked[2])
+{
+    picked[0] = picked[1] = count;
+    if (mode < USB_AUDIO_AUTOMATIC || mode >= USB_AUDIO_OFF) return;
+    for (unsigned input = 0; input < 2; input++) {
+        int vid = input ? c->in_vid : c->out_vid, pid = input ? c->in_pid : c->out_pid;
+        int explicit_choice = vid || pid;
+        // An unspecified direction shares the explicit peer when possible.
+        int peer_vid = input ? c->out_vid : c->in_vid, peer_pid = input ? c->out_pid : c->in_pid;
+        int prefer_vid = explicit_choice ? vid : peer_vid || peer_pid ? peer_vid : saved_vid;
+        int prefer_pid = explicit_choice ? pid : peer_vid || peer_pid ? peer_pid : saved_pid;
+        for (size_t i = 0; i < count; i++) {
+            int match = usb_audio_matches(prefer_vid, prefer_pid, devices[i].vid, devices[i].pid);
+            if (!devices[i].available || !(input ? devices[i].record : devices[i].play) ||
+                ((explicit_choice || mode == USB_AUDIO_MANUAL) && !match)) continue;
+            if (picked[input] == count || match) picked[input] = i;
+            if (match) break;
+        }
+    }
+    // No directional choices: preserve the existing one-device automatic path.
+    if (!(c->out_vid || c->out_pid || c->in_vid || c->in_pid)) {
+        size_t one = count;
+        for (size_t i = 0; i < count; i++) {
+            int match = usb_audio_matches(saved_vid, saved_pid, devices[i].vid, devices[i].pid);
+            if (!devices[i].available || (mode == USB_AUDIO_MANUAL && !match)) continue;
+            if (one == count || match) one = i;
+            if (match) break;
+        }
+        picked[0] = one < count && devices[one].play ? one : count;
+        picked[1] = one < count && devices[one].record ? one : count;
+    }
+}
+
+static inline int usb_audio_retry_available(unsigned failures, uint64_t retry_at, uint64_t now)
+{
+    return failures < 3 && now >= retry_at;
+}
+
+static inline int usb_audio_retry(unsigned *failures)
+{
+    return ++*failures < 3;
+}
+
+// Signed UAC volume units: 1/256 dB. Round down to an advertised step.
+static inline int usb_audio_volume_value(int step, int min, int max, int resolution)
+{
+    int ceiling = max < 0 ? max : 0;
+    int value = ceiling - (10 - (step < 0 ? 0 : step > 10 ? 10 : step)) * 4 * 256;
+    if (value < min) value = min;
+    if (resolution > 0) value = min + (value - min) / resolution * resolution;
+    return value;
 }
 
 static inline int usb_audio_is_dualsense(uint16_t vid, uint16_t pid)

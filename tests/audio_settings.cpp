@@ -45,6 +45,8 @@ int main()
     s.voice.usb_devices[0].reason.clear();
     rows = screens::rows_for(1, s, app, "test");
     assert(rows[1].desc == "In use");
+    s.prefs.set("usb_out_vid", 0x1234);
+    s.prefs.set("usb_out_pid", 0x5678);
     s.prefs.set("speaker", 4);
     s.prefs.set("microphone", 3);
     assert(s.prefs.speaker == 4 && s.prefs.microphone == 3);
@@ -67,9 +69,11 @@ int main()
     input = discord::audio_devices(s, true);
     assert(input[1].name == "USB controller" && discord::audio_device_selected(s, true, input) == 0);
     s.prefs.microphone = 4;
-    s.prefs.usb_headset_vid = 3; s.prefs.usb_headset_pid = 4; // Last USB choice wins, input falls back.
-    assert(discord::audio_device_selected(s, true, input) == 0);
+    s.prefs.set("usb_out_vid", 3); s.prefs.set("usb_out_pid", 4);
+    s.prefs.set("usb_in_vid", 1); s.prefs.set("usb_in_pid", 2);
+    assert(discord::audio_device_selected(s, true, input) == 3);
     assert(discord::audio_device_selected(s, false, output) == 5);
+    assert(s.prefs.usb_headset_vid == 0x1234 && s.prefs.usb_headset_pid == 0x5678);
     s.prefs.microphone = 1; // Previous build's Console input is no longer listed.
     assert(discord::audio_device_selected(s, true, input) == 0 && input[0].name == "Default");
     for (int mode = 0; mode < 4; ++mode) {

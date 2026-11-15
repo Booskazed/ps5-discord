@@ -271,8 +271,8 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
                 };
                 if (d.choice == 4)
                 {
-                    pref("usb_headset_vid", d.vid);
-                    pref("usb_headset_pid", d.pid);
+                    pref(input_device ? "usb_in_vid" : "usb_out_vid", d.vid);
+                    pref(input_device ? "usb_in_pid" : "usb_out_pid", d.pid);
                 }
                 pref(input_device ? "microphone" : "speaker", d.choice);
                 audio_list_ = false;
@@ -559,7 +559,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         const int at = std::clamp(audio_at_, 0, static_cast<int>(devices.size()) - 1);
         const int first = at / 6 * 6;
         const int count = audio_list_ ? std::min(6, static_cast<int>(devices.size()) - first) : 2;
-        const Rect panel{650.0f, kCtrlY - 136.0f - count * 68.0f, 620.0f, 108.0f + count * 68.0f};
+        const Rect panel{650.0f, kCtrlY - 136.0f - count * 68.0f, 620.0f, 76.0f + count * 68.0f};
         list.shadow(panel, 20.0f, 40.0f, Color::rgb(0, 0.5f));
         list.rounded_rect(panel, 20.0f, kRaised);
         ui::text(list, ink_.fonts.semibold, audio_list_ ? (input_device ? "Input device" : "Output device") : "Audio",
@@ -585,7 +585,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
                          r.cy() + 9.0f, 26.0f, kText);
                 ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, options[saved].name, 24.0f, 300.0f),
                          r.x + r.w - 38.0f, r.cy() + 9.0f, 24.0f, kDim, gfx::Align::right);
-                ui::text(list, ink_.fonts.regular, ">", r.x + r.w - 16.0f, r.cy() + 9.0f, 24.0f, kDim, gfx::Align::right);
+                chevron(list, r.x + r.w - 22.0f, r.cy(), kDim);
             }
             if (focused) focus_outline(list, r, 12.0f, 1.0f);
         }

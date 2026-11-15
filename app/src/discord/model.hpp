@@ -261,6 +261,7 @@ struct UsbAudioDevice
     std::string name;
     bool play = false, record = false, ps5 = false, active = false;
     std::string reason;
+    bool active_out = false, active_in = false;
 };
 
 struct Voice
@@ -385,7 +386,8 @@ struct Prefs
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
     int speaker = 0, microphone = 0; // Automatic, Console, USB controller, Bluetooth, USB audio
     int usb_headset = 0; // Automatic, Always, Manual, Off
-    int usb_headset_vid = 0, usb_headset_pid = 0; // Preferred USB device (required in Manual)
+    int usb_headset_vid = 0, usb_headset_pid = 0; // Settings Manual device
+    int usb_out_vid = 0, usb_out_pid = 0, usb_in_vid = 0, usb_in_pid = 0;
     bool notify_dm = true;
     int notify_server = 1;     // 0 off, 1 as set in Discord, 2 every message
     bool notify_system = true; // PS5 alerts while the app is not on screen
@@ -429,6 +431,14 @@ struct Prefs
             usb_headset = value;
         else if (key == "usb_headset_vid")
             usb_headset_vid = value;
+        else if (key == "usb_out_vid")
+            usb_out_vid = value;
+        else if (key == "usb_out_pid")
+            usb_out_pid = value;
+        else if (key == "usb_in_vid")
+            usb_in_vid = value;
+        else if (key == "usb_in_pid")
+            usb_in_pid = value;
         else if (key == "usb_headset_pid")
             usb_headset_pid = value;
         else if (key == "notify_dm")

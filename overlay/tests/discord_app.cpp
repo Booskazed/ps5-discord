@@ -77,10 +77,14 @@ int main(){
     assert(parsed.audio[0].count==1&&parsed.audio[1].count==2&&!parsed.audio_wire);
     assert(parse("3|c|o|1||0|Call||720p||1~~|11~~Mira~t|4660.22136;in:2:0.0.0~Default,3.0.0~AirPods,4.4660.22136~Desk%7C%2C%3B%3A%7E%25;out:1:0.0.0~Default,1.0.0~TV / console|future",parsed));
     assert(parsed.count==1&&!std::strcmp(parsed.people[0].name,"Mira"));
-    assert(parsed.audio_wire&&parsed.audio_vid==4660&&parsed.audio_pid==22136);
+    assert(parsed.audio_wire&&parsed.audio_vid[0]==4660&&parsed.audio_pid[0]==22136);
     assert(parsed.audio[0].count==3&&parsed.audio[0].selected==2);
     assert(!std::strcmp(parsed.audio[0].options[2].name,"Desk|,;:~%"));
     assert(parsed.audio[1].selected==1&&parsed.audio[1].options[1].choice==1);
+    assert(parse("3|c|o|1||0|Call||720p||1~~||1739.5525.2830.3639;in:1:0.0.0~Default,4.2830.3639~Jabra;out:2:0.0.0~Default,1.0.0~TV,4.1739.5525~DAC",parsed));
+    assert(parsed.audio_vid[0]==2830&&parsed.audio_pid[0]==3639);
+    assert(parsed.audio_vid[1]==1739&&parsed.audio_pid[1]==5525);
+    assert(parsed.audio[0].selected==1&&parsed.audio[1].selected==2);
     assert(parse("3|c|o|0||0|||||0~~||0.0;in:99:0.0.0~Default,1.0.0~Invalid;out:0:0.0.0~Default",parsed));
     assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
     assert(parse("3|c|o|0||0|||||0~~||0.0;in:5:0.0.0~Default,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six;out:0:0.0.0~Default",parsed));
@@ -237,10 +241,17 @@ int main(){
     row=2;on_pad(0x80,0,0,b);
     assert(shows("USB mic")&&w(drop_check)->r.y==w(drop_bg)->r.y+6+48+10);
     on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);
-    assert(!std::strcmp(sent,"set usb_headset_vid 4660")&&audio_pick.active);
-    on_tick(30,b);assert(!std::strcmp(sent,"set usb_headset_vid 4660")); // Not echoed: retry, no overwrite.
-    st.audio_vid=4660;on_tick(60,b);assert(!std::strcmp(sent,"set usb_headset_pid 22136"));
-    st.audio_pid=22136;on_tick(90,b);assert(!std::strcmp(sent,"set microphone 4")&&!audio_pick.active);
+    assert(!std::strcmp(sent,"set usb_in_vid 4660")&&audio_pick.active);
+    on_tick(30,b);assert(!std::strcmp(sent,"set usb_in_vid 4660")); // Not echoed: retry, no overwrite.
+    st.audio_vid[0]=4660;on_tick(60,b);assert(!std::strcmp(sent,"set usb_in_pid 22136"));
+    st.audio_pid[0]=22136;on_tick(90,b);assert(!std::strcmp(sent,"set microphone 4")&&!audio_pick.active);
+    audio_pick={true,1,{4,1739,5525,"DAC"},0,1000};
+    on_tick(120,b);assert(!std::strcmp(sent,"set usb_out_vid 1739"));
+    st.audio_vid[1]=1739;
+    on_tick(150,b);assert(!std::strcmp(sent,"set usb_out_pid 5525"));
+    st.audio_pid[1]=5525;
+    on_tick(180,b);assert(!std::strcmp(sent,"set speaker 4")&&!audio_pick.active);
+    assert(st.audio_vid[0]==4660&&st.audio_pid[0]==22136);
     row=3;on_pad(0x80,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);
     assert(!std::strcmp(sent,"set speaker 1"));
     row=2;on_pad(0x80,0,0,b);option=2;

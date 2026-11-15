@@ -35,7 +35,8 @@ inline int audio_device_selected(const Snapshot &s, bool input, const std::vecto
     const int choice = input ? s.prefs.microphone : s.prefs.speaker;
     for (std::size_t i = 0; i < devices.size(); ++i)
         if (devices[i].choice == choice && (choice != 4 ||
-            (devices[i].vid == s.prefs.usb_headset_vid && devices[i].pid == s.prefs.usb_headset_pid)))
+            (devices[i].vid == (input ? s.prefs.usb_in_vid : s.prefs.usb_out_vid) &&
+             devices[i].pid == (input ? s.prefs.usb_in_pid : s.prefs.usb_out_pid))))
             return static_cast<int>(i);
     return 0;
 }
