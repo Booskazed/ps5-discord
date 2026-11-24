@@ -4,6 +4,7 @@
 // the game's sound plus the call, and on AirPods their own mic stream during calls.
 #include "headset.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -189,6 +190,7 @@ std::deque<Request> g_queue;
 Snapshot g_snap;
 bool g_started = false;
 std::string g_onFile; // exists while Bluetooth is on: on again at the next start
+std::string g_lastFile; // address of the last headset the user connected; gone after a disconnect
 
 class Radio
 {
@@ -237,6 +239,11 @@ class Radio
     }
 
   private:
+    static bool pending()
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        return !g_queue.empty();
+    }
     static bool take(Request& r)
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -289,10 +296,15 @@ class Radio
             }
             break;
         case Cmd::Disconnect:
-            break; // only means something during a session (tick)
+            setLast(nullptr); // no session to end, but the user does not want this headset back
+            break;
         case Cmd::Forget:
             if (m_on)
             {
+                if (m_haveLast && m_last == r.addr)
+                {
+                    setLast(nullptr);
+                }
                 m_bt.forget(r.addr);
                 publish("idle", "forgotten");
             }
@@ -334,10 +346,49 @@ class Radio
         publish("idle", "ready");
         // AirPods only call back the host they last used, and not after it dropped them: call
         // the paired headset. ponytail: the first pairing; the last used one when several matter.
+        BdAddr last{};
+        if (FILE* f = std::fopen(g_lastFile.c_str(), "r"))
+        {
+            char text[32] = {};
+            if (std::fgets(text, sizeof text, f))
+            {
+                text[std::strcspn(text, "\r\n")] = 0;
+                if (parseAddress(text, last))
+                {
+                    m_last = last;
+                    m_haveLast = true;
+                }
+            }
+            std::fclose(f);
+        }
         const std::vector<BondEntry> bonds = m_bt.bonds();
-        if (!bonds.empty())
+        const bool lastBonded = m_haveLast && std::any_of(bonds.begin(), bonds.end(),
+                                                          [&](const BondEntry& b) { return b.peer == m_last; });
+        if (lastBonded)
+        {
+            session(&m_last, 1);
+        }
+        else if (!bonds.empty())
         {
             session(&bonds.front().peer, 1);
+        }
+    }
+
+    void setLast(const BdAddr* peer)
+    {
+        m_haveLast = peer != nullptr;
+        if (peer)
+        {
+            m_last = *peer;
+            if (FILE* f = std::fopen(g_lastFile.c_str(), "w"))
+            {
+                std::fputs(addressString(*peer).c_str(), f);
+                std::fclose(f);
+            }
+        }
+        else
+        {
+            std::remove(g_lastFile.c_str());
         }
     }
 
@@ -361,6 +412,10 @@ class Radio
     {
         for (int attempt = 0; attempt < 3; attempt++)
         {
+            if (attempt > 0 && pending())
+            {
+                return false; // quit or another pick waits: stop paging. ponytail: a page in progress still runs out
+            }
             const auto began = std::chrono::steady_clock::now();
             if (m_bt.connectTo(addr))
             {
@@ -400,13 +455,30 @@ class Radio
     void session(const BdAddr* addr, int attempts = 3, bool recoverSwitch = true)
     {
         BdAddr peer{};
+        const BdAddr target = addr ? *addr : BdAddr{};
+        std::string name;
         bool reconnect = false;
         publish("connecting", addr ? "connecting" : "a paired headset is connecting");
-        bool ok = addr ? connect(*addr, attempts) : m_bt.adoptIncoming();
-        ok = ok && m_a2dp.start(addr != nullptr);
+        const bool linked = addr ? connect(*addr, attempts) : m_bt.adoptIncoming();
+        bool ok = linked && m_a2dp.start(addr != nullptr);
+        // Link up but the stream did not start (AVDTP signalling timed out): once more.
+        const bool retry = linked && !ok && addr && recoverSwitch;
         if (ok)
         {
-            parseAddress(m_bt.peerAddress().c_str(), peer);
+            const bool known = parseAddress(m_bt.peerAddress().c_str(), peer);
+            name = m_bt.peerName();
+            if (known)
+            {
+                setLast(&peer);
+            }
+            if (!m_haveSessionPeer || !(m_lastSessionPeer == peer))
+            {
+                // A different headset: the previous one's hands-free attempts are not its own
+                // (m_hfpFailed and m_micFailed are recomputed from them below).
+                m_hfpAttempts = 0;
+            }
+            m_lastSessionPeer = peer;
+            m_haveSessionPeer = true;
             // Preserve early SLC setup for the input owner (including Automatic).
             // Output-only connections must never initiate HFP. A later mic selection
             // can still set it up in handsFree(), outside the A2DP streaming loop.
@@ -478,6 +550,12 @@ class Radio
                 }
             }
             m_bt.setTick(nullptr);
+            // Not asked for by the user (Disconnect, PowerOff, switch): the link or stream
+            // ended on its own. ponytail: one redial, no backoff.
+            if (!m_stopSession && recoverSwitch)
+            {
+                reconnect = true;
+            }
         }
         m_mic.close();
         releaseExt();
@@ -503,13 +581,24 @@ class Radio
         publish("idle", ok              ? "disconnected"
                         : attempts == 1 ? "the paired headset did not answer"
                                         : "Could not connect. Is the headset on and close by?");
+        // A request waiting (quit, another headset, Disconnect) wins over a redial or retry.
+        if (pending())
+        {
+            return;
+        }
         if (reconnect && m_on)
         {
             // Incoming reconnects are also accepted by run()/connect(). Page
             // once after a switch-time drop; never recurse on another failure.
             // The per-call HFP attempt count survives this new ACL connection.
-            LOG("bt: link lost during hands-free switch; reconnecting the headset once");
+            LOG("bt: link lost, reconnecting to %s once", name.c_str());
             session(m_bt.linkUp() ? nullptr : &peer, 1, false);
+        }
+        else if (retry && m_on)
+        {
+            LOG("bt: headset linked but the stream did not start; trying once more");
+            m_bt.wait([] { return false; }, 2000, false);
+            session(&target, 1, false);
         }
     }
 
@@ -617,15 +706,38 @@ class Radio
     // Once a second while connected: requests, who owns the call's audio, the mic.
     void tick()
     {
-        Request r;
-        while (take(r))
+        // Disconnect and PowerOff end a live session. A Connect to another headset is a switch:
+        // it ends this session and stays queued for run(). Everything else (Connect to this
+        // headset, Scan, Forget, PowerOn) means nothing mid-session and is dropped, as before.
+        bool disconnect = false, powerOff = false, other = false;
         {
-            if (r.cmd == Cmd::Disconnect || r.cmd == Cmd::PowerOff)
+            std::lock_guard<std::mutex> lock(g_mu);
+            for (auto it = g_queue.begin(); it != g_queue.end();)
             {
-                m_offAfter = r.cmd == Cmd::PowerOff;
-                m_stopSession = true;
-                m_a2dp.requestStop();
+                const bool switchTo = it->cmd == Cmd::Connect &&
+                                      !(m_haveSessionPeer && it->addr == m_lastSessionPeer);
+                if (it->cmd == Cmd::Disconnect || it->cmd == Cmd::PowerOff)
+                {
+                    (it->cmd == Cmd::Disconnect ? disconnect : powerOff) = true;
+                }
+                other |= switchTo;
+                it = switchTo ? std::next(it) : g_queue.erase(it);
             }
+        }
+        if (other)
+        {
+            m_stopSession = true;
+            m_a2dp.requestStop();
+        }
+        if (disconnect || powerOff)
+        {
+            if (disconnect)
+            {
+                setLast(nullptr); // PowerOff is also the app quitting: keep the headset for next start
+            }
+            m_offAfter |= powerOff;
+            m_stopSession = true;
+            m_a2dp.requestStop();
         }
         // Availability survives directional overrides until releaseExt().
         vau_ext_acquire(VAU_EXT_BT);
@@ -704,6 +816,8 @@ class Radio
     bool m_callActive = false;
     int m_hfpAttempts = 0; // initial attempt and at most one retry after reconnect, per call
     bool m_offAfter = false, m_resetA2dp = false;
+    BdAddr m_last{}, m_lastSessionPeer{};
+    bool m_haveLast = false, m_haveSessionPeer = false;
     int m_resetIn = 0; // ticks until the music stream is set up again (m_resetA2dp)
     std::string m_adapterName;
 };
@@ -732,6 +846,8 @@ extern "C" void hs_init(const char* data_dir, const char* firmware_dir)
     setLogSink(&log);
     std::string bonds = std::string(data_dir) + "/bt";
     mkdir(bonds.c_str(), 0700);
+    g_onFile = bonds + "/on"; // before the radio thread reads them
+    g_lastFile = bonds + "/last";
     // The radio lives as long as the core; its thread is never joined. The console's
     // default thread stack is too small for the stack and the decoder: 2 MB, as the
     // other threads set theirs.
@@ -758,7 +874,6 @@ extern "C" void hs_init(const char* data_dir, const char* firmware_dir)
         std::lock_guard<std::mutex> lock(g_mu);
         g_started = true;
     }
-    g_onFile = bonds + "/on";
     struct stat st;
     if (stat(g_onFile.c_str(), &st) == 0)
     {
