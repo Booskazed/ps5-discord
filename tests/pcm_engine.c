@@ -98,6 +98,7 @@ static void speech_onsets(void)
     const uint8_t transport_key[32] = {0};
     enc_opus = vau_encoder_new();
     assert(enc_opus && prefs_get("mic_gain") == 5);
+    assert(prefs_set("mic_agc", 0) == 0); // these checks follow exact samples through
     vau_attach(fds[0], transport_key, 42, "self", 0);
     vau_set_flags(0, 0);
 

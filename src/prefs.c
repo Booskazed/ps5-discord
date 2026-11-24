@@ -20,6 +20,7 @@ static pref prefs[] = {
     {"golive_bitrate", 0, 19, 0, 0}, // broadcast.c bitrate_for: 0 recommended, n: n + 1 Mbit/s (wireless)
     {"mic_gain", 0, 10, 5, 5},      // 5 = as captured, 10 = twice
     {"mic_sensitivity", 0, 10, 5, 5}, // 5 = RMS 150, 2 dB more sensitive per step
+    {"mic_agc", 0, 1, 1, 1},        // automatic mic level (mic_agc.h)
     {"call_volume", 0, 10, 5, 5},   // the voices heard: 5 = as received, 10 = twice
     {"headset_volume", 0, 10, 10, 10}, // 0 = mute; 1..10 = (step - 10) * 4 dB, never boost
     {"call_game_audio", 0, 2, 1, 1}, // Bluetooth in calls: off, duck, full

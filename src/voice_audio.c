@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "audio_limiter.h"
+#include "mic_agc.h"
 #include "headset_volume.h"
 #include "core_key.h"
 #include "log.h"
@@ -309,9 +310,11 @@ static struct {
     double rms_sum, rms_max;
     unsigned frames, open, peak, clipped;
     int gain;
-    float threshold;
+    float threshold, agc_db;
     const char *source;
 } st_mic;
+static mic_agc agc;           // automatic level of the outgoing mic, per input source
+static int agc_owner = -1;
 
 static int mic_head, mic_count, mic_carry = -1, mic_skip;
 static uint8_t out_buf[OUT_CAP * OUT_FRAME_BYTES];
@@ -792,6 +795,13 @@ static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
         pcm[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
     int sp = vau_vad_frame(&vad, pcm, VAU_FRAME);
+    // The VAD heard the mic as set; the call gets it at a normal speaking level. A new
+    // source starts from unity (an AirPods mic is ~10 dB quieter than a wired one).
+    if (agc_owner != input_owner) {
+        agc = (mic_agc){0};
+        agc_owner = input_owner;
+    }
+    const float agc_db = prefs_get("mic_agc") ? mic_agc_apply(&agc, pcm, VAU_FRAME, sp, 3.0f * vad.threshold) : 0.0f;
     if (attached && captured) {
         double rms = sqrt((double)energy / VAU_FRAME);
         st_mic.rms_sum += rms;
@@ -804,6 +814,7 @@ static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
         st_mic.open += sp != 0;
         st_mic.gain = gain;
         st_mic.threshold = vad.threshold;
+        st_mic.agc_db = agc_db;
         st_mic.source = input_owner == ROUTE_CONTROLLER ? "controller_usb"
                         : input_owner == VAU_EXT_USB ? "usb_headset"
                         : input_owner == VAU_EXT_BT ? "bt"
@@ -901,9 +912,9 @@ static void stats(int64_t now)
     st_rx = st_nopeer = st_nokey = st_open_fail = st_decoded = st_mixed = st_out_bytes = st_mic_bytes = st_sent = 0;
     st_seal_fail = 0;
     if (attached && st_mic.frames)
-        LOG("voice mic: 5 s raw RMS mean %.1f max %.1f peak %u, clipped %u, gate %u/%u, threshold %.1f gain %d source %s",
+        LOG("voice mic: 5 s raw RMS mean %.1f max %.1f peak %u, clipped %u, gate %u/%u, threshold %.1f gain %d agc %+.1f dB source %s",
             st_mic.rms_sum / st_mic.frames, st_mic.rms_max, st_mic.peak, st_mic.clipped,
-            st_mic.open, st_mic.frames, st_mic.threshold, st_mic.gain, st_mic.source);
+            st_mic.open, st_mic.frames, st_mic.threshold, st_mic.gain, st_mic.agc_db, st_mic.source);
     memset(&st_mic, 0, sizeof st_mic);
     st_at = now;
 }
