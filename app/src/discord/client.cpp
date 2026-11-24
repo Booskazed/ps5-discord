@@ -1474,6 +1474,7 @@ void Client::poll_voice()
             prefs.headset_volume = std::clamp(static_cast<int>(num(p, "headset_volume", 10.0)), 0, 10);
             prefs.call_game_audio = std::clamp(static_cast<int>(num(p, "call_game_audio", 1.0)), 0, 2);
             prefs.controller_audio = num(p, "controller_audio", 0.0) != 0.0;
+            prefs.mute_tv = num(p, "mute_tv", 1.0) != 0.0;
             prefs.speaker = std::clamp(static_cast<int>(num(p, "speaker", 0.0)), 0, 4);
             prefs.microphone = std::clamp(static_cast<int>(num(p, "microphone", 0.0)), 0, 4);
             prefs.usb_headset = std::clamp(static_cast<int>(num(p, "usb_headset", 0.0)), 0, 3);

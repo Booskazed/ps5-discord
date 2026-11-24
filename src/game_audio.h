@@ -17,6 +17,11 @@ extern "C" {
 // A consumer id (0 or more), or -1 when all slots are taken. Starts the capture if this is the
 // first holder; it opens in the background (ga_live tells when).
 int ga_acquire(void);
+// As ga_acquire, for a Bluetooth or USB-audio headset that plays the sound: while one holds it and
+// the capture is open, the console's own output (the TV) is muted if the "mute_tv" pref is on.
+int ga_acquire_headset(void);
+// Unmutes the TV now (core start: a crash may have left it muted); final (core quit): and for good.
+void ga_tv_unmute(int final);
 // Lets go; when the last holder leaves, waits (up to 3 s) until the capture is terminated.
 void ga_release(int id);
 // Copies up to max_bytes of interleaved stereo float (a whole number of 8-byte frames; one record

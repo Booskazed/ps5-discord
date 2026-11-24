@@ -55,6 +55,16 @@ int ga_acquire(void)
     return -1;
 }
 
+int ga_acquire_headset(void)
+{
+    return -1;
+}
+
+void ga_tv_unmute(int final)
+{
+    (void)final;
+}
+
 void ga_release(int id)
 {
     (void)id;

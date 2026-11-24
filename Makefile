@@ -174,7 +174,7 @@ build/ca_bundle.c: $(CA_PEM) tools/embed.py
 build/ps5-discord.elf: $(PS5_OBJ)
 	@echo "  LD    $@"
 	@PS5_PAYLOAD_SDK=$(abspath $(SDK)) $(PS5_CXX) -nostdlib++ -o $@ $^ $(PS5_DAVE_LINK) $(FFMPEG_LINK) -lc++ -lc++abi -lunwind \
-		-lkernel_sys -lpthread -lSceSystemService -lSceUserService
+		-lkernel_sys -lpthread -lSceSystemService -lSceUserService -lSceAudioOut
 
 build/ps5/%.o: %.c
 	@mkdir -p $(@D)

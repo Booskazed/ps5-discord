@@ -322,7 +322,7 @@ class Stream {
                 s.mixer.reset();
                 // ga_release can wait 3 s for capture shutdown; keep the reader
                 // until teardown so a picker change cannot stall this pump.
-                if (s.feed_out && s.formats.playback.present && s.game_id < 0) s.game_id = ga_acquire();
+                if (s.feed_out && s.formats.playback.present && s.game_id < 0) s.game_id = ga_acquire_headset();
             }
             if (!s.pump()) { s.failed = true; break; }
         }
@@ -457,7 +457,7 @@ class Stream {
         }
         scheduled[0] = scheduled[1] = 0;
         if (formats.playback.present && feed_out) {
-            game_id = ga_acquire(); // no game capture for a mic-only device
+            game_id = ga_acquire_headset(); // no game capture for a mic-only device
             if (game_id < 0) LOG("USB audio %s: no game capture reader available; continuing with call audio", device.name);
         }
         open_volume();

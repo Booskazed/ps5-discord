@@ -74,7 +74,7 @@ class SharedGame final : public IAudioSource
     {
         if (m_id < 0)
         {
-            m_id = ga_acquire();
+            m_id = ga_acquire_headset();
         }
     }
     void release()

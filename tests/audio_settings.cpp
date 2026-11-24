@@ -20,7 +20,8 @@ int main()
         s.prefs.set("usb_headset", mode);
         rows = screens::rows_for(1, s, app, "test");
         assert(rows[0].level == mode && rows[0].value == screens::kUsbModes[mode]);
-        assert(rows.size() == (mode == 2 ? 8u : 7u));
+        assert(rows.size() == (mode == 2 ? 9u : 8u));
+        assert(rows[rows.size() - 2].title == "Mute TV with a headset");
         assert(rows.back().title == "Controller audio");
         if (mode == 2) assert(rows[1].title == "USB device" && rows[1].value == "None");
     }

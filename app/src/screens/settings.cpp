@@ -280,6 +280,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
         rows.insert(rows.end(), {mic, sensitivity, heard, headphones,
                     choice_row("Game audio in calls", "USB and Bluetooth headsets. Lowered turns the game down while people talk.",
                                "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
+                    toggle_row("Mute TV with a headset", "Game sound only in your Bluetooth or USB headset.", "mute_tv", s.prefs.mute_tv),
                     toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio)});
         return rows;
     }

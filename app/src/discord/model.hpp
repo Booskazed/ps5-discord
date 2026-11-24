@@ -384,6 +384,7 @@ struct Prefs
     int headset_volume = 10; // 0 = mute; 1..10 = (step - 10) * 4 dB
     int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
+    bool mute_tv = true;   // TV silent while a Bluetooth or USB-audio headset has the game sound
     int speaker = 0, microphone = 0; // Automatic, Console, USB controller, Bluetooth, USB audio
     int usb_headset = 0; // Automatic, Always, Manual, Off
     int usb_headset_vid = 0, usb_headset_pid = 0; // Settings Manual device
@@ -423,6 +424,8 @@ struct Prefs
             call_game_audio = value;
         else if (key == "controller_audio")
             controller_audio = value != 0;
+        else if (key == "mute_tv")
+            mute_tv = value != 0;
         else if (key == "speaker")
             speaker = value;
         else if (key == "microphone")

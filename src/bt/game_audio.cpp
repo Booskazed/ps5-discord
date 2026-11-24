@@ -21,6 +21,9 @@
 #include "platform/ps5/avcap_library.hpp"
 extern "C" {
 #include "log.h"
+#include "prefs.h"
+int sceAudioOutInit(void);
+int sceAudioOutSetAllMute(int value);
 }
 #define GA_LOG(...) LOG(__VA_ARGS__)
 #endif
@@ -61,7 +64,8 @@ class GameAudio
         m_thread.join();
     }
 
-    int acquire()
+    // headset: a Bluetooth or USB-audio headset plays this sound (the TV is muted while one does)
+    int acquire(bool headset = false)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (int i = 0; i < kSlots; i++)
@@ -70,6 +74,7 @@ class GameAudio
             {
                 m_slot[i] = Slot();
                 m_slot[i].used = true;
+                m_slot[i].headset = headset;
                 m_holders++;
                 m_wake.notify_all();
                 return i;
@@ -120,6 +125,10 @@ class GameAudio
             return -1;
         }
         Slot& s = m_slot[id];
+        if (m_state == State::Open)
+        {
+            s.active = Clock::now(); // there is game sound to play: the headset is playing it
+        }
         if (stale_ms > 0)
         {
             const auto limit = Clock::now() - std::chrono::milliseconds(stale_ms);
@@ -161,9 +170,19 @@ class GameAudio
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         const bool valid = id >= 0 && id < kSlots && m_slot[id].used;
+        if (valid && m_state == State::Open) m_slot[id].active = Clock::now();
         if (discontinuity) *discontinuity = valid && m_slot[id].gap;
         return valid ? static_cast<unsigned>(m_slot[id].frames) : 0;
     }
+
+#ifndef GA_TEST
+    // Core start and quit: unmute now; final: the loop never mutes again.
+    void tvOff(bool final)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        tvMute(lock, true, final);
+    }
+#endif
 
     bool live()
     {
@@ -199,7 +218,8 @@ class GameAudio
     };
     struct Slot
     {
-        bool used = false;
+        bool used = false, headset = false;
+        Clock::time_point active{}; // last read or queue check: the consumer is really playing it
         std::deque<Record> queue;
         std::size_t frames = 0;
         unsigned dropped = 0, stale = 0, lastGeneration = 0;
@@ -232,6 +252,58 @@ class GameAudio
         }
     }
 
+#ifndef GA_TEST
+    // m_mutex held on entry and exit. Mutes the console's own output (the TV) while a headset
+    // receives the sound and the pref is on. The capture is not affected (checked on hardware).
+    void tvMute(std::unique_lock<std::mutex>& lock, bool off = false, bool final = false)
+    {
+        // Playing: a headset read the game sound in the last 250 ms (one that keeps its reader
+        // after the user moved the output elsewhere stops reading). Muting is immediate; the
+        // unmute waits 5 s without one, so switching between headsets (Bluetooth to the DAC,
+        // a takeover, a reconnect) does not let the TV blip in between.
+        const Clock::time_point now = Clock::now();
+        for (const Slot& s : m_slot)
+        {
+            if (s.used && s.headset && now - s.active < std::chrono::milliseconds(250))
+            {
+                m_tvPlayed = now;
+            }
+        }
+        bool want = m_tvPlayed != Clock::time_point() && now - m_tvPlayed < std::chrono::seconds(5) &&
+                    prefs_get("mute_tv") && !m_tvOff;
+        if (off)
+        {
+            m_tvOff = final;
+            want = false;
+            m_tvMuted = true; // unmute even if we never muted: a crash may have left it muted
+        }
+        if (want == m_tvMuted)
+        {
+            return;
+        }
+        m_tvMuted = want;
+        lock.unlock(); // never hold the consumers' lock over a system call
+        int rc, init;
+        {
+            // One call at a time, each with the newest state: a late mute can never land after
+            // the unmute at quit.
+            std::lock_guard<std::mutex> call(m_tvCall);
+            lock.lock();
+            want = m_tvMuted;
+            lock.unlock();
+            static const int once = sceAudioOutInit();
+            init = once;
+            rc = sceAudioOutSetAllMute(want ? 1 : 0);
+        }
+        lock.lock();
+        GA_LOG(want ? "tv audio: muted (headset has game audio)" : "tv audio: unmuted");
+        if (rc != 0 || init != 0)
+        {
+            GA_LOG("tv audio: sceAudioOut init %d, mute %d", init, rc);
+        }
+    }
+#endif
+
     // m_mutex held on entry and exit. The capture is down; try again after the next backoff.
     void failed(std::unique_lock<std::mutex>& lock, [[maybe_unused]] const char* why)
     {
@@ -256,6 +328,9 @@ class GameAudio
         std::unique_lock<std::mutex> lock(m_mutex);
         while (!m_quit)
         {
+#ifndef GA_TEST
+            tvMute(lock); // each pass: a pref change shows within the 3 ms poll while open
+#endif
             if (m_holders == 0)
             {
                 if (m_state == State::Open)
@@ -270,6 +345,16 @@ class GameAudio
                 m_failures = 0;
                 m_nextTry = Clock::time_point();
                 m_closed.notify_all();
+#ifndef GA_TEST
+                tvMute(lock); // nobody left: never stay muted
+#endif
+#ifndef GA_TEST
+                if (m_tvMuted) // the delayed unmute still has to happen while nobody holds a reader
+                {
+                    m_wake.wait_for(lock, std::chrono::milliseconds(250), [this] { return m_quit || m_holders > 0; });
+                    continue;
+                }
+#endif
                 m_wake.wait(lock, [this] { return m_quit || m_holders > 0; });
                 continue;
             }
@@ -277,6 +362,13 @@ class GameAudio
             {
                 if (Clock::now() < m_nextTry)
                 {
+#ifndef GA_TEST
+                    if (m_tvMuted) // muted: keep checking the delayed unmute during the backoff
+                    {
+                        m_wake.wait_until(lock, std::min(m_nextTry, Clock::now() + std::chrono::milliseconds(250)));
+                        continue;
+                    }
+#endif
                     m_wake.wait_until(lock, m_nextTry);
                     continue;
                 }
@@ -368,6 +460,11 @@ class GameAudio
     Slot m_slot[kSlots];
     int m_holders = 0, m_failures = 0;
     State m_state = State::Closed;
+#ifndef GA_TEST
+    bool m_tvMuted = false, m_tvOff = false;
+    Clock::time_point m_tvPlayed{}; // when a headset last played the game sound
+    std::mutex m_tvCall; // serialises the mute calls (taken before m_mutex, never while holding it)
+#endif
     bool m_quit = false, m_loaded = false, m_flowed = false;
     unsigned m_opens = 0, m_generation = 0;
     unsigned long m_records = 0, m_verifySeen = 0;
@@ -392,6 +489,14 @@ extern "C" {
 int ga_acquire(void)
 {
     return owner().acquire();
+}
+int ga_acquire_headset(void)
+{
+    return owner().acquire(true);
+}
+void ga_tv_unmute(int final)
+{
+    owner().tvOff(final != 0);
 }
 void ga_release(int id)
 {
