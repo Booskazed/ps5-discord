@@ -177,7 +177,7 @@ class BtStack
     // ---- sending and flow control ----
     // One L2CAP frame on channel `cid`, unfragmented; false when it does not fit
     // the controller's ACL buffer or the transport refused it. Takes a credit.
-    bool send(std::uint32_t cid, const std::uint8_t* data, int length);
+    bool send(std::uint32_t cid, const std::uint8_t* data, int length, std::uint32_t timeoutMs = 1000);
     // An L2CAP signalling command on channel 1: `code`, `id`, then up to four
     // 16-bit fields (the command's parameters, little-endian).
     bool sendSignal(std::uint8_t code, std::uint8_t id, std::initializer_list<unsigned> fields);
@@ -351,6 +351,7 @@ class BtStack
     int m_credits = 0;
     int m_creditsMax = 0;
     long m_sent = 0, m_reported = 0, m_assumed = 0;
+    int m_assumedPending = 0; // assumed completions whose real report has not come yet
     long m_otherCompleted = 0, m_otherAcl = 0;
     static constexpr int kInFlightSlots = 64;
     std::uint64_t m_inflight[kInFlightSlots] = {};

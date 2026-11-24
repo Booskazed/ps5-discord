@@ -29,6 +29,9 @@ class PcmFifo
     void pushSilence(int frames);
     // Removes the oldest frames.
     void dropFront(int frames);
+    // Cuts the queue down to `keep` frames, blending the first `fade` frames
+    // after the cut linearly into the audio that would have played next.
+    void trimTo(int keep, int fade);
 
     // the oldest frames, interleaved left/right
     const std::int16_t* data() const

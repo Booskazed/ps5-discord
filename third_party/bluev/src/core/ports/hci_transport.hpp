@@ -44,7 +44,7 @@ class IHciTransport
     virtual int nextAcl(std::uint8_t* out, int max) = 0;
 
     // One ACL packet: HCI ACL header, then the data. False when it was not accepted.
-    virtual bool sendAcl(const std::uint8_t* packet, std::uint32_t length) = 0;
+    virtual bool sendAcl(const std::uint8_t* packet, std::uint32_t length, std::uint32_t timeoutMs = 1000) = 0;
 
     // Find out which endpoint carries the events when the layout is not
     // known: 1 = as selected, 2 = events on the second IN pipe (select the

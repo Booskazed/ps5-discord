@@ -39,7 +39,7 @@ class UsbHciTransport final : public IHciTransport
     bool pump(std::uint32_t timeoutMs) override;
     int nextEvent(std::uint8_t* out, int max) override;
     int nextAcl(std::uint8_t* out, int max) override;
-    bool sendAcl(const std::uint8_t* packet, std::uint32_t length) override;
+    bool sendAcl(const std::uint8_t* packet, std::uint32_t length, std::uint32_t timeoutMs = 1000) override;
     int detectRoles(std::uint32_t timeoutMs) override;
     std::string describe(const char* why) override;
 
