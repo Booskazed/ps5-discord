@@ -1352,10 +1352,15 @@ static int automatic_owner(unsigned unavailable)
 {
     unsigned available = ext_available & ~unavailable;
     // A controller socket can stay parked after an explicit directional pick.
-    return prefs_get("controller_audio") == 1 && audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER
-           : (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
+    // The controller (wired, or through Remote Play) beats a headset only when the user opted
+    // in to controller audio: game sound follows the Output, so otherwise a controller a
+    // broadcast took over would silence the headset the user connected.
+    const int controller = prefs_get("controller_audio") == 1;
+    return controller && audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER
+           : controller && (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
            : (available & VAU_EXT_USB) ? VAU_EXT_USB
-           : (available & VAU_EXT_BT) ? VAU_EXT_BT : ROUTE_APP;
+           : (available & VAU_EXT_BT) ? VAU_EXT_BT
+           : (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY : ROUTE_APP;
 }
 
 static int picked_owner(int choice, int input, int automatic, int *fallback)

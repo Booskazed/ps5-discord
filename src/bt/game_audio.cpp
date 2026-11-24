@@ -22,6 +22,7 @@
 extern "C" {
 #include "log.h"
 #include "prefs.h"
+#include "voice_audio.h"
 int sceAudioOutInit(void);
 int sceAudioOutSetAllMute(int value);
 }
@@ -268,6 +269,13 @@ class GameAudio
             {
                 m_tvPlayed = now;
             }
+        }
+        // Output on the TV/console (or any non-headset route): no headset plays the game, so the
+        // TV is unmuted at once; the 5 s delay only bridges a switch between headsets.
+        const bool headsetOut = vau_ext_selected_out(VAU_EXT_BT) || vau_ext_selected_out(VAU_EXT_USB);
+        if (!headsetOut)
+        {
+            m_tvPlayed = Clock::time_point();
         }
         bool want = m_tvPlayed != Clock::time_point() && now - m_tvPlayed < std::chrono::seconds(5) &&
                     prefs_get("mute_tv") && !m_tvOff;

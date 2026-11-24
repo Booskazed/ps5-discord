@@ -958,9 +958,9 @@ class Stream {
         float *game = game_buf;
         int16_t *call = call_buf;
         const unsigned frames = s.geometry.samples * s.packets;
-        if (!feeds(false)) {
+        if (!feeds(false) || !vau_ext_selected_out(VAU_EXT_USB)) {
             for (unsigned p = 0; p < s.packets; p++) memset(s.buffer[p], 0, s.packet_bytes);
-            return; // Input-only device keeps OUT alive with exact digital silence.
+            return; // Input-only or not-the-Output device: exact digital silence, no game read.
         }
         apply_volume();
         memset(game, 0, frames * 2 * sizeof *game);

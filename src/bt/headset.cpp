@@ -117,6 +117,11 @@ class MixSource final : public IAudioSource
 
     int read(float* buffer, std::uint32_t maxBytes) override
     {
+        // Only the selected Output plays the game. -1 puts the streamer on clocked silence (the
+        // link stays up for the mic); restart() below brings the capture back within 0.5 s.
+        // ponytail: up to 0.5 s to resume after the picker lands here, no extra wake-up path.
+        if (!vau_ext_selected_out(VAU_EXT_BT))
+            return -1;
         const int n = m_game.read(buffer, maxBytes);
         if (!call)
         {
@@ -141,7 +146,7 @@ class MixSource final : public IAudioSource
     }
     bool restart() override
     {
-        return m_game.restart();
+        return vau_ext_selected_out(VAU_EXT_BT) && m_game.restart();
     }
     long overruns() override
     {

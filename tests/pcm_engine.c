@@ -312,6 +312,11 @@ static void external_routes(void)
     assert(vau_ext_acquire(VAU_EXT_BT));
     close(usb);
 
+    // Without controller audio opted in a connected headset keeps the Output.
+    assert(prefs_set("controller_audio", 0) == 0);
+    assert(!vau_ext_acquire(VAU_EXT_REMOTE_PLAY) && !strcmp(vau_effective_owner(), "bluetooth"));
+    vau_ext_release(VAU_EXT_REMOTE_PLAY);
+    assert(prefs_set("controller_audio", 1) == 0);
     assert(vau_ext_acquire(VAU_EXT_REMOTE_PLAY));
     assert(!strcmp(vau_effective_owner(), "remote_play"));
     // BT release between RP acquire and setting holding cannot clear RP's route.
