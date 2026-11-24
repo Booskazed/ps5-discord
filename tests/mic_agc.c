@@ -34,6 +34,38 @@ int main(void)
     assert(fabsf(a.db - MIC_AGC_MAX_DB) < 0.01f);
     assert(frame_rms(f) > 940 && frame_rms(f) < 1050); // 125 at +18 dB
 
+    // The hiss in the pauses is not boosted with the voice: frames under the floor
+    // (even with the VAD open) go back to unity within ~0.35 s, the settled boost stays.
+    // A short gap between words (under the hold) keeps the boost: no breathing.
+    for (int i = 0; i < MIC_AGC_HOLD; i++) {
+        tone(f, 80 * 1.41421356f); // RMS 80, under a floor of 100
+        mic_agc_apply(&a, f, N, 1, 100);
+        assert(fabsf(a.cur - MIC_AGC_MAX_DB) < 0.01f);
+    }
+    // A longer pause releases 1 dB per frame to unity.
+    for (int i = 0; i < 18; i++) {
+        tone(f, 80 * 1.41421356f);
+        mic_agc_apply(&a, f, N, 1, 100);
+        assert(fabsf(a.cur - (MIC_AGC_MAX_DB - (i + 1))) < 0.01f);
+    }
+    tone(f, 80 * 1.41421356f); // the next pause frame goes out as captured
+    mic_agc_apply(&a, f, N, 1, 100);
+    assert(frame_rms(f) > 78 && frame_rms(f) < 82);
+    assert(fabsf(a.db - MIC_AGC_MAX_DB) < 0.01f && fabsf(a.cur) < 0.01f);
+    // Speech again: 9 dB, then the full boost on the next frame.
+    tone(f, 177);
+    mic_agc_apply(&a, f, N, 1, 100);
+    assert(fabsf(a.cur - 9) < 0.01f);
+    tone(f, 177);
+    mic_agc_apply(&a, f, N, 1, 100);
+    assert(fabsf(a.cur - MIC_AGC_MAX_DB) < 0.01f);
+    // A loud frame the VAD calls silence is not boosted (once the hold ran out).
+    mic_agc q = {0};
+    q.db = MIC_AGC_MAX_DB;
+    tone(f, 3000);
+    mic_agc_apply(&q, f, N, 0, 100);
+    assert(fabsf(frame_rms(f) - 3000 / 1.41421356f) < 25);
+
     // It rises slowly: after 1 s no more than 3 dB.
     mic_agc b = {0};
     for (int i = 0; i < 50; i++) {
@@ -62,7 +94,7 @@ int main(void)
     // No step between frames: a gain change glides, so the first sample of the next
     // frame is close to where the previous one ended.
     mic_agc gl = {0};
-    gl.db = 9;
+    gl.db = gl.cur = 9; // hold 0: a pause, release starts
     gl.last = powf(10, 9 / 20.0f);
     for (int i = 0; i < N; i++)
         f[i] = 1000;
@@ -85,12 +117,12 @@ int main(void)
 
     // A shout after the gain went up is not clipped: the peak guard holds it under -1 dBFS.
     tone(f, 20000);
-    const float applied = mic_agc_apply(&a, f, N, 0, 100);
+    const float applied = mic_agc_apply(&a, f, N, 1, 100); // a voiced shout at +18 dB
     int peak = 0;
     for (int i = 0; i < N; i++)
         peak = abs(f[i]) > peak ? abs(f[i]) : peak;
     assert(peak <= (int)MIC_AGC_PEAK + 1 && applied < a.db);
 
-    printf("PASS: mic AGC rise/cap, slow rise, silence holds, loud falls, peak guard\n");
+    printf("PASS: mic AGC rise/cap, hiss not boosted, slow rise, silence holds, never cuts, glide, peak guard\n");
     return 0;
 }
