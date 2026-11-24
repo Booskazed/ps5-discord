@@ -25,14 +25,14 @@ int main(void)
 {
     int16_t f[N];
 
-    // Quiet speech (AirPods-like, RMS ~250) rises toward the target, capped at +12 dB.
+    // Quiet speech (RMS ~250) rises toward the target, capped at MIC_AGC_MAX_DB.
     mic_agc a = {0};
-    for (int i = 0; i < 500; i++) { // 10 s
-        tone(f, 354);
+    for (int i = 0; i < 1000; i++) { // 20 s
+        tone(f, 177); // RMS 125: wants +26 dB
         mic_agc_apply(&a, f, N, 1, 100);
     }
     assert(fabsf(a.db - MIC_AGC_MAX_DB) < 0.01f);
-    assert(frame_rms(f) > 900 && frame_rms(f) < 1100);
+    assert(frame_rms(f) > 940 && frame_rms(f) < 1050); // 125 at +18 dB
 
     // It rises slowly: after 1 s no more than 3 dB.
     mic_agc b = {0};
@@ -81,7 +81,7 @@ int main(void)
         tone(f, 7000 * 1.41421356f);
         mic_agc_apply(&e, f, N, 1, 100);
     }
-    assert(e.db < -5.9f);
+    assert(e.db == 0); // never turns a loud mic down
 
     // A shout after the gain went up is not clipped: the peak guard holds it under -1 dBFS.
     tone(f, 20000);

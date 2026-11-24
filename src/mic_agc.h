@@ -11,8 +11,8 @@
 #include <stdint.h>
 
 #define MIC_AGC_TARGET 2500.0f // speech frame RMS (the DAC mic at gain 5 sits near it)
-#define MIC_AGC_MIN_DB -6.0f
-#define MIC_AGC_MAX_DB 12.0f
+#define MIC_AGC_MIN_DB 0.0f   // never quieter than captured: a loud mic (WH-1000XM4) is left alone
+#define MIC_AGC_MAX_DB 18.0f  // AirPods and the DAC mic settled at the old +12 cap (2026-11-24)
 #define MIC_AGC_UP_DB 0.06f   // per 20 ms speech frame: 3 dB/s
 #define MIC_AGC_DOWN_DB 0.2f  // per 20 ms speech frame: 10 dB/s
 #define MIC_AGC_PEAK 29000.0f // about -1 dBFS
