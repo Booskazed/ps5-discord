@@ -160,7 +160,8 @@ struct State {
     char connected[18]="";
     char dev_addr[4][18]={}, dev_name[4][40]={};
     int devices=0;
-    AudioList audio[2]={{},{2,0,{{0,0,0,"Default"},{1,0,0,"TV / console"}}}};
+    AudioList audio[2]={{2,0,{{0,0,0,"Default"},{1,0,0,"TV / Controller"}}},
+                        {2,0,{{0,0,0,"Default"},{1,0,0,"TV / Controller"}}}};
     int audio_vid[2]{},audio_pid[2]{}; bool audio_wire=false;
     Person people[8];
     int count=0;
@@ -348,7 +349,7 @@ void parse_audio(const char* text,State& s){
             q=last<end?last+1:last;
             const int original=index++;
             AudioOption d;
-            if(!audio_number(entry,last,4,'.',d.choice)||(!dir&&d.choice==1)||
+            if(!audio_number(entry,last,4,'.',d.choice)||
                !audio_number(entry,last,65535,'.',d.vid)||!audio_number(entry,last,65535,'~',d.pid)||
                last-entry>=128)continue;
             char name[128];std::memcpy(name,entry,std::size_t(last-entry));name[last-entry]=0;

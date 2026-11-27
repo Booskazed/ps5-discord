@@ -385,7 +385,7 @@ struct Prefs
     int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
     bool mute_tv = true;   // TV silent while a Bluetooth or USB-audio headset has the game sound
-    int speaker = 0, microphone = 0; // Automatic, Console, USB controller, Bluetooth, USB audio
+    int speaker = 0, microphone = 0; // Automatic, TV / Controller, USB controller, Bluetooth, USB audio
     int usb_headset = 0; // Automatic, Always, Manual, Off
     int usb_headset_vid = 0, usb_headset_pid = 0; // Settings Manual device
     int usb_out_vid = 0, usb_out_pid = 0, usb_in_vid = 0, usb_in_pid = 0;
@@ -521,6 +521,14 @@ struct Snapshot
     Update update;
     Voice voice;
     Bluetooth bt;
+    bool overlay_relay = false;
+    struct RelayPick
+    {
+        std::uint64_t seq = 0;
+        std::string dir, result; // output/input; pending/ok/failed; empty before first pick
+    } overlay_pick;
+    std::uint64_t relay_pick_reply = 0;
+    std::string relay_pick_error; // request could not reach the core
     std::string overlay_state; // off starting running stopped reloading; "" = an older core
     std::map<std::string, std::vector<VoiceSeat>> seats; // by channel id: rooms and DM calls
     std::vector<Call> calls;

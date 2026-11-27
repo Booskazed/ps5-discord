@@ -1077,6 +1077,10 @@ static void relay_transports(void)
     assert(input_fd == relay_client.fd);
     relay_controls(); relay_flush();
     assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    deaf = 1; relay_controls(); relay_flush(); // deafened, unmuted: no capture, no playback
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 0);
+    deaf = 0; relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
     route_picks(1, 3); // BT unavailable: falls back to Automatic, still relay.
     (void)vau_ext_acquire(VAU_EXT_BT); external_select();
     assert(input_owner == VAU_EXT_BT);

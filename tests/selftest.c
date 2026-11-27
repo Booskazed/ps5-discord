@@ -886,11 +886,11 @@ static void test_overlay_line(void)
     snprintf(usb[1].name, sizeof usb[1].name, "DAC");
     const int audio_len = overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 4, 4, 4660, 22136, 4660, 22136);
     assert(audio_len == (int)strlen(line));
-    assert(!strcmp(line, "4660.22136.4660.22136;in:3:0.0.0~Default,3.0.0~AirPods,2.0.0~USB controller,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Default,1.0.0~TV / console,3.0.0~AirPods,2.0.0~USB controller,4.4660.22137~DAC"));
+    assert(!strcmp(line, "4660.22136.4660.22136;in:4:0.0.0~Default,1.0.0~TV / Controller,3.0.0~AirPods,2.0.0~USB controller,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Default,1.0.0~TV / Controller,3.0.0~AirPods,2.0.0~USB controller,4.4660.22137~DAC"));
     overlay_audio_field(line, sizeof line, 0, "", 0, usb, 3, 4, 4, 4660, 22137, 4660, 22136);
-    assert(strstr(line, "4660.22137.4660.22136;in:1:") && strstr(line, ";out:2:"));
+    assert(strstr(line, "4660.22137.4660.22136;in:2:") && strstr(line, ";out:2:"));
     overlay_audio_field(line, sizeof line, 0, "AirPods", 0, usb, 0, 3, 3, 0, 0, 0, 0);
-    assert(!strcmp(line, "0.0.0.0;in:0:0.0.0~Default;out:2:0.0.0~Default,1.0.0~TV / console,3.0.0~AirPods"));
+    assert(!strcmp(line, "0.0.0.0;in:0:0.0.0~Default,1.0.0~TV / Controller;out:2:0.0.0~Default,1.0.0~TV / Controller,3.0.0~AirPods"));
     assert(!overlay_audio_field(line, 32, 0, "", 0, usb, 0, 0, 0, 0, 0, 0, 0) && !line[0]);
     usb_headset_device many_usb[8] = {{0}};
     for (int i = 0; i < 8; i++) {
@@ -899,7 +899,7 @@ static void test_overlay_line(void)
         snprintf(many_usb[i].name, sizeof many_usb[i].name, "Device %d", i);
     }
     overlay_audio_field(line, sizeof line, 1, "AirPods", 1, many_usb, 8, 4, 4, 1, 8, 1, 8);
-    assert(strstr(line, ";in:3:") && strstr(line, ";out:4:") && strstr(line, "4.1.8~Device 7"));
+    assert(strstr(line, ";in:4:") && strstr(line, ";out:4:") && strstr(line, "4.1.8~Device 7"));
     int commas = 0;
     for (const char *p = line; *p; p++) commas += *p == ',';
     assert(commas == 10); // Six per direction, with saved device retained despite inventory order.
@@ -915,7 +915,7 @@ static void test_overlay_line(void)
         for (int j = 0; j < 40; ++j) strcat(many_usb[i].name, "’");
     }
     char audio[1440];
-    const int full_audio_len = overlay_audio_field(audio, sizeof audio, 1, airpods, 1, many_usb, 8, 4, 4, 1, 1, 1, 1);
+    const int full_audio_len = overlay_audio_field(audio, sizeof audio, 1, airpods, 1, many_usb, 8, 4, 4, 1, 1, 1, 3);
     assert(full_audio_len == (int)strlen(audio) && full_audio_len < (int)sizeof audio);
     assert(strstr(audio, "Abhiram%E2%80%99s AirPods") && strstr(audio, "Headphone Zone x ddHiFi DAC") &&
            strstr(audio, "Jabra Evolve2 30 SE") && strstr(audio, "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"));

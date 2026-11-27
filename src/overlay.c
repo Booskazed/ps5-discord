@@ -171,7 +171,7 @@ int overlay_audio_field(char *out, int cap, int controller, const char *bt_name,
         const int vid = input ? in_vid : out_vid, pid = input ? in_pid : out_pid;
         struct { int choice, vid, pid; const char *name; } options[6] = {{0, 0, 0, "Default"}};
         int n = 1, selected = 0;
-        if (!input) { options[n].choice = 1; options[n++].name = "TV / console"; }
+        options[n].choice = 1; options[n++].name = "TV / Controller";
         if (bt_name && *bt_name && (!input || bt_mic)) {
             options[n].choice = 3; options[n++].name = bt_name;
         }

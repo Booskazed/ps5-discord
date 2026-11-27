@@ -235,7 +235,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
         heard.key = "call_volume";
         heard.percent = 20;
         Row headphones{Kind::slider, "Headphone volume",
-                       "Bluetooth, USB and controller headphones. Console sound uses the PS5 volume.", "",
+                       "Bluetooth, USB and controller headphones. TV / Controller uses the PS5 volume.", "",
                        s.prefs.headset_volume, false, false, Act::pref};
         headphones.key = "headset_volume";
         const char *controller_help = "Use its mic and speaker in calls. USB cable required.";

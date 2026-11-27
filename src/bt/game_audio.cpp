@@ -270,7 +270,7 @@ class GameAudio
                 m_tvPlayed = now;
             }
         }
-        // Output on the TV/console (or any non-headset route): no headset plays the game, so the
+        // Output on TV / Controller (or any non-headset route): no headset plays the game, so the
         // TV is unmuted at once; the 5 s delay only bridges a switch between headsets.
         const bool headsetOut = vau_ext_selected_out(VAU_EXT_BT) || vau_ext_selected_out(VAU_EXT_USB);
         if (!headsetOut)

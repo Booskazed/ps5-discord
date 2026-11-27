@@ -585,7 +585,7 @@ static void relay_controls(void)
 {
     if (relay_client.fd < 0) return;
     int flags = (attached && !deaf && output_owner == ROUTE_APP && output_fd == relay_client.fd ? 1 : 0)
-              | (attached && !mute && input_owner == ROUTE_APP && input_fd == relay_client.fd ? 2 : 0);
+              | (attached && !mute && !deaf && input_owner == ROUTE_APP && input_fd == relay_client.fd ? 2 : 0);
     if (relay_control != flags && relay_queue('C', (uint8_t)flags, NULL, 0)) {
         relay_control = flags;
     }

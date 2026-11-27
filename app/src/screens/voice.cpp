@@ -226,14 +226,53 @@ void VoiceRoom::open(const std::string &channel_id)
 {
     channel_ = channel_id;
     focus_ = kMute;
-    audio_open_ = audio_list_ = false;
+    audio_open_ = audio_list_ = relay_prompt_ = false;
 }
 
-bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input, float, hui::ui::Feedback &feedback,
+bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback,
                        std::vector<discord::Request> &requests)
 {
     const discord::Voice &v = s.voice;
     const bool live = v.active();
+    relay_notice_ = std::max(0.0f, relay_notice_ - dt);
+    if (s.overlay_pick.seq != relay_seen_)
+    {
+        relay_seen_ = s.overlay_pick.seq;
+        relay_wait_ = false;
+        if (s.overlay_pick.result == "failed") relay_notice_ = 5.0f;
+    }
+    if (relay_wait_ && s.relay_pick_reply != relay_reply_ && !s.relay_pick_error.empty())
+    {
+        relay_wait_ = false;
+        relay_notice_ = 5.0f;
+    }
+    if (s.overlay_pick.result == "failed" && relay_pending_)
+    {
+        // A pending pick can finish without changing its sequence.
+        relay_notice_ = 5.0f;
+    }
+    relay_pending_ = s.overlay_pick.result == "pending";
+    if (relay_prompt_)
+    {
+        if (input.is_pressed(Action::back))
+        {
+            relay_prompt_ = false;
+            feedback.play(hui::audio::Cue::modal_close);
+        }
+        else if (input.is_pressed(Action::confirm))
+        {
+            discord::Request r;
+            r.kind = discord::Request::Kind::relay_pick;
+            r.content = relay_input_ ? "input" : "output";
+            requests.push_back(r);
+            relay_reply_ = s.relay_pick_reply;
+            relay_wait_ = true;
+            relay_prompt_ = false;
+            relay_notice_ = 0.0f;
+            feedback.play(hui::audio::Cue::toggle);
+        }
+        return true;
+    }
     if (audio_open_)
     {
         const bool input_device = audio_row_ == 0;
@@ -262,6 +301,16 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
             else
             {
                 const auto &d = devices[audio_at_];
+                if (relay_wait_ || s.overlay_pick.result == "pending") return true;
+                if (d.choice == 1 && !s.prefs.overlay)
+                {
+                    relay_prompt_ = true;
+                    relay_input_ = input_device;
+                    audio_list_ = false;
+                    audio_at_ = discord::audio_device_selected(s, input_device, devices);
+                    feedback.play(hui::audio::Cue::focus);
+                    return true;
+                }
                 auto pref = [&](const char *key, int value) {
                     discord::Request r;
                     r.kind = discord::Request::Kind::set_pref;
@@ -590,6 +639,16 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
             if (focused) focus_outline(list, r, 12.0f, 1.0f);
         }
     }
+
+    if (relay_wait_ || s.overlay_pick.result == "pending")
+        ui::text(list, ink_.fonts.regular, "Turning on in-game voice…", right, 150.0f, 24.0f, kDim, gfx::Align::right);
+    else if (relay_notice_ > 0.0f)
+        ui::text(list, ink_.fonts.regular,
+                 s.relay_pick_error.empty() ? "In-game voice didn’t start. Source unchanged." : s.relay_pick_error,
+                 right, 150.0f, 24.0f, kDnd, gfx::Align::right);
+    if (relay_prompt_)
+        confirm_card(list, ink_, "Turn on in-game voice?",
+                     "Needs the in-game overlay. The PS5 home screen restarts to load it.", "Turn on", "Ignore");
 
     if (need_pair_ && v.backend == "remote_play") // Remote Play needs pairing: Cross goes there
     {

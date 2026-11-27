@@ -14,7 +14,7 @@ struct AudioDeviceChoice
 inline std::vector<AudioDeviceChoice> audio_devices(const Snapshot &s, bool input)
 {
     std::vector<AudioDeviceChoice> out = {{0, 0, 0, "Default"}};
-    if (!input) out.push_back({1, 0, 0, "TV / console"});
+    out.push_back({1, 0, 0, "TV / Controller"});
     if (!s.bt.name.empty() && (!input || (s.bt.mic != "failed" && s.bt.mic != "console")))
         out.push_back({3, 0, 0, s.bt.name});
     if (s.voice.controller_available || s.voice.controller == "on" || s.voice.controller == "remote_play")

@@ -74,8 +74,8 @@ int main(){
     assert(parsed.set[kHeadsetVolume]==10&&parsed.set[2]==5&&parsed.bt_on);
     assert(parse("3|c|o|1||0|Call||720p|0.5.5.1.0.3.1.1.1.0.0.1.1.4.999|1~~|",parsed));
     assert(parsed.set[kHeadsetVolume]==4&&parsed.set[2]==5&&parsed.bt_on);
-    assert(parsed.audio[0].count==1&&parsed.audio[1].count==2&&!parsed.audio_wire);
-    assert(parse("3|c|o|1||0|Call||720p||1~~|11~~Mira~t|4660.22136;in:2:0.0.0~Default,3.0.0~AirPods,4.4660.22136~Desk%7C%2C%3B%3A%7E%25;out:1:0.0.0~Default,1.0.0~TV / console|future",parsed));
+    assert(parsed.audio[0].count==2&&parsed.audio[1].count==2&&!parsed.audio_wire);
+    assert(parse("3|c|o|1||0|Call||720p||1~~|11~~Mira~t|4660.22136;in:2:0.0.0~Default,3.0.0~AirPods,4.4660.22136~Desk%7C%2C%3B%3A%7E%25;out:1:0.0.0~Default,1.0.0~TV / Controller|future",parsed));
     assert(parsed.count==1&&!std::strcmp(parsed.people[0].name,"Mira"));
     assert(parsed.audio_wire&&parsed.audio_vid[0]==4660&&parsed.audio_pid[0]==22136);
     assert(parsed.audio[0].count==3&&parsed.audio[0].selected==2);
@@ -85,8 +85,8 @@ int main(){
     assert(parsed.audio_vid[0]==2830&&parsed.audio_pid[0]==3639);
     assert(parsed.audio_vid[1]==1739&&parsed.audio_pid[1]==5525);
     assert(parsed.audio[0].selected==1&&parsed.audio[1].selected==2);
-    assert(parse("3|c|o|0||0|||||0~~||0.0;in:99:0.0.0~Default,1.0.0~Invalid;out:0:0.0.0~Default",parsed));
-    assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+    assert(parse("3|c|o|0||0|||||0~~||0.0;in:1:0.0.0~Default,1.0.0~TV / Controller;out:0:0.0.0~Default",parsed));
+    assert(parsed.audio[0].count==2&&parsed.audio[0].selected==1);
     assert(parse("3|c|o|0||0|||||0~~||0.0;in:5:0.0.0~Default,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six;out:0:0.0.0~Default",parsed));
     assert(parsed.audio[0].count==kOptions&&parsed.audio[0].selected==5);
     assert(!std::strcmp(parsed.audio[0].options[5].name,"Five"));
@@ -128,7 +128,7 @@ int main(){
     }
     for(const char* bad:{"in0:0.0.0~Default", "in:0.0.0~Default", "in:0:4.1.2~Mic"}){
         audio_line(std::string("0.0;")+bad);
-        assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+        assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
     }
     audio_line("0.0;in:6:0.0.0~Default,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six");
     assert(parsed.audio[0].count==kOptions&&parsed.audio[0].selected==0);
@@ -237,7 +237,7 @@ int main(){
     assert(shows("140%"));
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     assert(shows("140%")); // confirmed
-    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-|0.0;in:1:0.0.0~Default,3.0.0~AirPods,4.4660.22136~USB mic;out:0:0.0.0~Default,1.0.0~TV / console",b);
+    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-|0.0;in:1:0.0.0~Default,3.0.0~AirPods,4.4660.22136~USB mic;out:0:0.0.0~Default,1.0.0~TV / Controller",b);
     row=2;on_pad(0x80,0,0,b);
     assert(shows("USB mic")&&w(drop_check)->r.y==w(drop_bg)->r.y+6+48+10);
     on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);
@@ -256,7 +256,7 @@ int main(){
     assert(!std::strcmp(sent,"set speaker 1"));
     row=2;on_pad(0x80,0,0,b);option=2;
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-",b);
-    assert(expanded&&option==0&&shows("Default")&&!shows("USB mic")); // Hot unplug / old core.
+    assert(expanded&&option==1&&shows("Default")&&shows("TV / Controller")&&!shows("USB mic")); // Hot unplug / old core.
     on_pad(0x40,0,0,b);
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     on_pad(0x800,0,0,b); // Card: Show, Pill corner, Card corner, Hold Options
