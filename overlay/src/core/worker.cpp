@@ -8,6 +8,14 @@
 #include <cstdarg>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include <cerrno>
+#include "../../../src/voice_relay.h"
+#include "relay_audio.hpp"
 using namespace overlay;
 #ifndef OVERLAY_BUILD
 #define OVERLAY_BUILD 0ULL
@@ -878,6 +886,7 @@ State run_audio_probe(){
     const State result=passes&&!out_errors&&drained>=0&&closed>=0?State::Passed:State::Failed;
     note("AUDIOPROBE final state=%d (output API result; inspect mic metrics and listen for tone)",int(result));return result;
 }
+#include "relay_worker.inc"
 State run(){
     if(request.mode==Mode::AudioProbe)return run_audio_probe();
     domain=fn<void*(*)()>(RootDomain)();if(!domain){note("REFUSED root domain missing");return State::Refused;}
@@ -901,6 +910,7 @@ State run(){
                 request.mode==Mode::Widget?"at most 60 seconds":"at most 8 seconds",
                 draws(request.mode)?"widgets removed on stop or deadline":"no widgets, pad hooks or focus calls");
         }
+        if(request.mode==Mode::Service)relay_worker.start();
         auto deadline=now_ms()+(request.mode==Mode::Widget||request.mode==Mode::Input?60000:8000);
         if(deadline>request.deadline_ms)deadline=request.deadline_ms;
         const std::uint64_t began=now_ms();
@@ -916,6 +926,7 @@ State run(){
             } else if(now_ms()>=deadline)break;
             publish(State::Observing);usleep(200000);
         }
+        if(request.mode==Mode::Service)relay_worker.finish();
         if(draws(request.mode)){
             teardown.store(true,std::memory_order_release);
             for(unsigned wait=0;wait<100&&widget_removed.load(std::memory_order_acquire)==0;wait++){

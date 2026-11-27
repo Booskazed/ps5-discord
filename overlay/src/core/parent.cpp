@@ -86,21 +86,35 @@ static int run(){
     (void)kernel_dynlib_handle(r.pid,"libSceSystemService.sprx",&system);
     (void)kernel_dynlib_handle(r.pid,"libSceLibcInternal.sprx",&libc);
     std::uint32_t audioout=0,audioin=0,userservice=0;
-    if(probe){(void)kernel_dynlib_handle(r.pid,"libSceAudioOut.sprx",&audioout);
+    if(probe||r.mode==Mode::Service){(void)kernel_dynlib_handle(r.pid,"libSceAudioOut.sprx",&audioout);
         (void)kernel_dynlib_handle(r.pid,"libSceAudioIn.sprx",&audioin);
         (void)kernel_dynlib_handle(r.pid,"libSceUserService.sprx",&userservice);}
     for(unsigned i=0;i<FunctionCount;i++){
         if(probe&&i<RunningBigApp)continue; // never resolve Mono for the lab
-        if(i>=AudioOutInit){
-            if(!probe)continue; // existing modes resolve exactly their original symbols
+        std::uint64_t address_value=0;
+        if(i>=RelayThreadCreate&&i<FunctionCount){
+            if(r.mode!=Mode::Service)continue;
+            // libkernel handles used by the vendored injector's pt_resolve.
+            const std::uint32_t handles[]={0x1U,0x2001U};
+            for(std::uint32_t handle:handles){
+                address_value=kernel_dynlib_dlsym(r.pid,handle,symbols[i]);
+                if(!address(address_value)){char nid[12]{};if(nid_encode(symbols[i],nid))
+                    address_value=kernel_dynlib_resolve(r.pid,handle,nid);}
+                if(address(address_value))break;
+            }
+            r.functions[i]=address(address_value)?address_value:0;
+            note("RELAY %s address=0x%llx",symbols[i],(unsigned long long)r.functions[i]);continue;
+        }
+        if(i>=AudioOutInit&&i<=UserGetForegroundUser){
+            if(!probe&&r.mode!=Mode::Service)continue;
             const auto handle=i<=AudioOutClose?audioout:i<=AudioInClose?audioin:userservice;
             std::uint64_t value=handle?kernel_dynlib_dlsym(r.pid,handle,symbols[i]):0;
-            if(handle&&!value){char nid[12]{};if(nid_encode(symbols[i],nid))value=kernel_dynlib_resolve(r.pid,handle,nid);}
+            if(handle&&!address(value)){char nid[12]{};if(nid_encode(symbols[i],nid))value=kernel_dynlib_resolve(r.pid,handle,nid);}
             r.functions[i]=address(value)?value:0;
-            note("AUDIOPROBE %s module=%u address=0x%llx%s",symbols[i],handle,
-                (unsigned long long)r.functions[i],r.functions[i]?"":" MISSING");continue;}
-        std::uint64_t address_value=0;
-        if(optional(i)){
+            note("AUDIO %s module=%u address=0x%llx%s",symbols[i],handle,
+                (unsigned long long)r.functions[i],r.functions[i]?"":" MISSING");continue;
+        }
+        if(i>=RunningBigApp&&i<=SetControllerFocus){
             if(system){address_value=kernel_dynlib_dlsym(r.pid,system,symbols[i]);
                 if(!address_value){char nid[12]{};if(nid_encode(symbols[i],nid))address_value=kernel_dynlib_resolve(r.pid,system,nid);}}
             if(!address(address_value)){note("optional %s missing: the overlay cannot hold the game",symbols[i]);address_value=0;}

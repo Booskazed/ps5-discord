@@ -18,11 +18,19 @@
 static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags);
 static int engine_encode(OpusEncoder *encoder, const opus_int16 *pcm, int frames,
                          unsigned char *data, opus_int32 max_bytes);
+#define overlay_reload engine_overlay_reload
+#define overlay_state engine_overlay_state
 #define send engine_send
 #define opus_encode engine_encode
 #include "../src/voice_audio.c"
 #undef opus_encode
 #undef send
+#undef overlay_reload
+#undef overlay_state
+static int reload_result, reload_calls;
+static const char *test_overlay_state = "reloading";
+int engine_overlay_reload(void) { ++reload_calls; return reload_result; }
+const char *engine_overlay_state(void) { return test_overlay_state; }
 
 static int partial_fd = -1;
 static size_t partial_left;
@@ -264,7 +272,7 @@ static int accept_pair(int usb)
     assert(send(fds[1], key, sizeof key, 0) == sizeof key);
     check_pending();
     assert(pending_fd == -1);
-    if (usb) {
+    if (usb && (usb != 2 || relay_client.fd == fds[0])) {
         char ack[2];
         assert(recv(fds[1], ack, sizeof ack, MSG_WAITALL) == 2 && memcmp(ack, "OK", 2) == 0);
     }
@@ -1018,6 +1026,111 @@ static void alive(int fd)
     assert(recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 }
 
+static void relay_transports(void)
+{
+    route_picks(1, 1);
+    int app = accept_pair(0);
+    assert(output_fd == audio_clients.app.fd && input_fd == audio_clients.app.fd);
+    int16_t pcm[2 * VAU_FRAME];
+    for (unsigned i = 0; i < 2 * VAU_FRAME; ++i) pcm[i] = (int16_t)i;
+    out_push(pcm);
+    assert(out_len == sizeof pcm);
+    int relay = accept_pair(2);
+    assert(output_fd == relay_client.fd && input_fd == relay_client.fd && !out_len);
+    uint8_t wire[4096];
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C');
+    partial_fd = relay_client.fd; partial_left = 3;
+    out_push(pcm); out_flush(); // Split the P header, retaining its payload and alignment.
+    assert(relay_tx_len == 1 + sizeof pcm);
+    partial_left = 4096; relay_flush(); partial_fd = -1;
+    assert(!relay_tx_len);
+    assert(recv(relay, wire, 4 + sizeof pcm, MSG_WAITALL) == 4 + sizeof pcm);
+    assert(wire[0] == 'P' && !memcmp(wire + 4, pcm, sizeof pcm));
+    assert(recv(app, wire, sizeof wire, MSG_DONTWAIT) < 0 && errno == EAGAIN);
+    // On output switch finish a started frame, discard the next old playback,
+    // then send control without corrupting the stream.
+    partial_fd = relay_client.fd; partial_left = 3;
+    out_push(pcm); out_flush();
+    out_push(pcm); out_flush();
+    assert(relay_tx_len == 5 + 2 * sizeof pcm);
+    (void)vau_ext_acquire(VAU_EXT_BT); route_picks(3, 1);
+    assert(output_owner == VAU_EXT_BT && relay_tx_len == 1 + sizeof pcm);
+    partial_left = 8192; relay_controls(); relay_flush(); partial_fd = -1;
+    assert(recv(relay, wire, 8 + sizeof pcm, MSG_WAITALL) == 8 + sizeof pcm);
+    assert(wire[0] == 'P' && wire[4 + sizeof pcm] == 'C' && !relay_tx_len);
+    route_picks(1, 1); vau_ext_release(VAU_EXT_BT);
+    // Fragmented mic frame, unknown frame, then status: no raw PCM alignment.
+    const uint8_t mic_wire[] = {'?',0,1,0,99,'M',0,4,0,1,0,2,0};
+    assert(send(relay, mic_wire, 7, 0) == 7); relay_read(); assert(!mic_count);
+    assert(send(relay, mic_wire + 7, sizeof mic_wire - 7, 0) == sizeof mic_wire - 7);
+    relay_read(); assert(mic_count == 2);
+    const uint8_t status[] = {'S',5,0,0};
+    assert(send(relay, status, sizeof status, 0) == sizeof status);
+    relay_read(); external_select();
+    assert(output_fd == relay_client.fd && input_fd == audio_clients.app.fd && !mic_count);
+    attached = 1; mute = deaf = 0;
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 1);
+    // Restore mic capability, then hand input away and back with a partial stale M frame.
+    const uint8_t healthy[] = {'S',3,0,0};
+    assert(send(relay, healthy, 4, 0) == 4); relay_read(); external_select();
+    assert(input_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    route_picks(1, 3); // BT unavailable: falls back to Automatic, still relay.
+    (void)vau_ext_acquire(VAU_EXT_BT); external_select();
+    assert(input_owner == VAU_EXT_BT);
+    const uint8_t stale[] = {'M',0,4,0,9,0,9,0};
+    assert(send(relay, stale, 5, 0) == 5);
+    route_picks(1, 1);
+    assert(input_fd == relay_client.fd && mic_count == 0);
+    assert(send(relay, stale + 5, 3, 0) == 3); relay_read(); assert(mic_count == 0);
+    vau_ext_release(VAU_EXT_BT);
+    assert(send(relay, status, sizeof status, 0) == sizeof status); relay_read(); external_select();
+    attached = 0; mute = 1;
+    int extra = accept_pair(2); // Second authenticated relay gets no ACK.
+    assert(recv(extra, wire, sizeof wire, MSG_DONTWAIT) == 0); close(extra);
+    // Automatic's last fallback also selects relay output, app input when unavailable.
+    route_picks(0, 0);
+    assert(output_fd == relay_client.fd && input_fd == audio_clients.app.fd);
+    close(relay); relay_read();
+    assert(relay_client.fd == -1 && output_fd == audio_clients.app.fd && input_fd == audio_clients.app.fd);
+    out_push(pcm); out_flush();
+    assert(recv(app, wire, sizeof pcm, MSG_WAITALL) == sizeof pcm && !memcmp(wire, pcm, sizeof pcm));
+    close(app); read_mic();
+}
+
+static void relay_picks(void)
+{
+    assert(prefs_set("overlay", 0) == 0);
+    route_picks(3, 4);
+    reload_result = 0; test_overlay_state = "reloading";
+    assert(vau_relay_pick(1) == 0 && reload_calls == 1 && prefs_get("overlay") == 1);
+    assert(vau_relay_pick(0) == -1 && reload_calls == 1);
+    vau_relay_status status; vau_relay_snapshot(&status);
+    assert(status.seq == 1 && status.input && !strcmp(status.result, "pending"));
+    int relay = accept_pair(2);
+    vau_relay_snapshot(&status);
+    assert(status.connected && !strcmp(status.result, "ok") && prefs_get("microphone") == 1);
+    assert(prefs_get("speaker") == 3);
+    close(relay); relay_read();
+    assert(prefs_set("overlay", 0) == 0);
+    assert(vau_relay_pick(0) == 0);
+    relay_pick.deadline = now_ms() - 1; relay_tick();
+    vau_relay_snapshot(&status);
+    assert(status.seq == 2 && !strcmp(status.result, "failed"));
+    assert(prefs_get("overlay") == 0 && prefs_get("speaker") == 3 && prefs_get("microphone") == 1);
+    reload_result = -1;
+    assert(vau_relay_pick(0) == 0 && !strcmp(relay_pick.result, "failed") && prefs_get("overlay") == 0);
+    reload_result = 0;
+    assert(vau_relay_pick(0) == 0);
+    test_overlay_state = "stopped"; relay_tick(); // a slow start is not a failure
+    assert(!strcmp(relay_pick.result, "pending") && prefs_get("overlay") == 1);
+    relay_pick.deadline = now_ms() - 1; relay_tick();
+    assert(!strcmp(relay_pick.result, "failed") && prefs_get("overlay") == 0);
+    route_picks(0, 0);
+}
+
 int main(void)
 {
     char directory[] = "/tmp/ps5-discord-pcm-test-XXXXXX";
@@ -1038,6 +1151,8 @@ int main(void)
     controller_picks();
     socket_input_recovery();
     split_playback_alignment();
+    relay_transports();
+    relay_picks();
     vau_init();
     int bad = connect_role(VAU_USB_PORT, 0);
     closed(bad);
@@ -1075,6 +1190,6 @@ int main(void)
          "partial stereo alignment, speech buffering/pre-roll, RTP continuity, "
          "disconnect/timeout/mute discard, SPEAKING wake/drain, 32 Automatic combinations, "
          "23 split pairs, directional fallback/recovery/reset, retained controller opt-in/demand, "
-         "independent socket alignment passed");
+         "independent socket alignment, relay handover/framing/mic fallback/stale drain, pending pick success/timeout/refusal/failure passed");
     return 0;
 }

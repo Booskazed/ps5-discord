@@ -92,8 +92,6 @@ void prefs_load(const char *data_dir, int32_t user)
     int v;
     while (fscanf(f, "%63s %d", key, &v) == 2) {
         pref *p = find(key);
-        if (!strcmp(key, "microphone") && v == 1)
-            v = 0; // The old Console input choice now follows Automatic.
         if (p && v >= p->min && v <= p->max)
             p->value = v;
     }

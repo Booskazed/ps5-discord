@@ -1,7 +1,7 @@
 # Voice in game: SceShellUI audio relay (issue #11)
 
-Handoff notes for this worktree. Status as of 2026-11-27: research done, 13.00 hardware probe
-passed, feature not started. Everything here is uncommitted.
+Handoff notes for this worktree. Status as of 2026-11-27: 13.00 hardware probe passed; core/worker relay implemented
+and host-tested. Integrated relay has not been tested on hardware. Changes are uncommitted.
 
 ## Where things are
 
@@ -10,8 +10,8 @@ passed, feature not started. Everything here is uncommitted.
 - Contributor reference, read-only: `/home/arl/Documents/code/ps5-discord-booskazed`.
   It's a detached checkout of `Booskazed/lab/audio-out-probe` at `7984d21`, fetched through the
   `booskazed` remote. Their write-up is the 2026-11-23 comment on issue #11.
-- Uncommitted changes, all under `overlay/`: `Makefile`, `README.md`, `src/core/protocol.hpp`,
-  `src/core/parent.cpp`, `src/core/worker.cpp`, `tests/worker.cpp`. This file is new.
+- Task 1 implements the core and Service worker transport. App and overlay picker UI changes
+  remain task 2. The lab probe and its hardware evidence are preserved below.
 
 ## The idea (from Booskazed, issue #11)
 
@@ -48,67 +48,86 @@ Pitfalls they hit, worth keeping:
 - **It won't apply to `feat/usb-headset`.** Its `voice_audio.c` changes assume the old
   `audio_clients` routing; this branch uses `output_owner` / `input_owner`.
 
-## Chosen design (user decisions)
+## Chosen design
 
-1. **The relay runs inside the overlay worker.** When the overlay is loaded, the Service worker
-   also runs the voice relay, standing by until the user selects it. One injection, one thing for
-   the core to supervise.
-2. **New speaker/mic choice 5, "Console / in-game".** It goes in the call-screen picker and the overlay picker.
-   - Automatic never picks it, so USB, Bluetooth and Remote Play keep priority.
-   - If the relay drops, the existing fallback handling moves audio to Automatic.
-3. **Picking it while the overlay is off just turns the overlay on.** Then reload, using the
-   existing "Load the in-game overlay?" card. That restarts the home screen.
-   - A separate `overlay_voice` setting (relay without visuals) was considered and deferred.
-4. **No relay-only mode yet.** It's only needed where the overlay hook is refused (13.60), and
-   it's the riskiest part.
+1. Choice 1 is **TV / Controller**, the existing `ROUTE_APP` owner with two transports.
+   Output uses the authenticated relay whenever connected, otherwise the app PCM socket.
+   Input uses the relay unless it reports mic unavailable, otherwise the app socket.
+   Playback goes to one transport only. `call_volume` applies; `headset_volume` does not,
+   because PS5 system volume controls this output.
+2. Automatic retains its existing priority. Its last fallback, `ROUTE_APP`, therefore uses
+   the relay too when connected. Relay loss falls back to the app without changing saved picks.
+3. The relay runs in one thread inside the existing Service worker, after pad-hook installation.
+   It never calls Mono. Standby keeps AudioOut and AudioIn closed; directional control opens
+   only what the core wants during a call. Missing optional functions disable only the relay.
+4. Picking choice 1 while the overlay needs loading uses a **core-owned pending pick**.
+   `POST /api/voice/relay_pick` with `{"dir":"output"}` or `{"dir":"input"}` enables the
+   overlay and calls `overlay_reload()`, the same home-screen restart as the app's load card.
+   Only a relay connection commits `speaker=1` or `microphone=1`. Refusal, terminal overlay
+   failure, or a 90 s timeout leaves the direction preference untouched and restores the previous
+   overlay preference. A second pending pick is rejected. An already connected relay commits
+   immediately. `/api/voice.overlay` reports `relay` and the latest `pick` (`seq`, `dir`, `result`);
+   `pick` is absent before the first request since core start.
+5. No separate route number or relay-only overlay mode. Picker labels/dialogs remain task 2.
 
-## Integration map on this branch (line numbers at e07f7e6)
+## Integration map
 
-**Overlay worker**
-- `overlay/src/core/worker.cpp` `run()`, around lines 820-895. In Service mode, start the relay
-  after `install_pad_hook()` and before the 200 ms `for(;;)` loop. Stop it right after the loop.
-- Every existing stop path ends that loop: `stop.bin`, a stale keepalive, a SceShellUI kill.
-- The relay must not call Mono.
-- The worker has never called `pthread_create`. If that import fails to resolve, the loader
-  refuses the whole overlay (visibly, at `parent.cpp:118`). Simpler option: drive relay passes
-  from the worker loop itself, checking stop and keepalive between chunks.
+**Core: `src/voice_audio.c`, `src/voice_audio.h`, `src/voice_relay.h`**
+- Port 9046 is accepted alongside app 9042 and controller 9045, loopback-only. All use the
+  same 64-byte control key and `core_key_ok()`. The relay gets `OK`, like the controller;
+  a second relay is rejected. Its framed parser and bounded partial-write queue are separate
+  from `pcm_clients` raw byte alignment.
+- `route_client_dir()` selects choice 1's transport per direction. Existing owner/fd changes
+  reset playback and mic buffers. Unselected app capture is drained as before; stale relay
+  capture is drained as frames, including partial old mic frames.
+- `relay_controls()` sends desired output/input flags after admission and whenever they change.
+  Controls also close audio outside calls and while that direction is deafened/muted.
+- Kernel logs record connections, every sent C and received S, and active five-second byte totals.
+- Pending picks serialize under the engine mutex; the engine checks their deadline and overlay
+  state even outside a call. Preferences save through `prefs_set()`.
 
-**Overlay protocol and loader**
-- `overlay/src/core/protocol.hpp`: audio functions are appended at the end, which keeps them
-  optional. This is already done in the probe.
-- `overlay/src/core/parent.cpp`: the probe resolves audio functions per module, for the probe
-  mode only. Service mode will need the same resolution.
+**API and preferences: `src/web.c`, `src/prefs.c`**
+- Relay pick uses existing `/api` native-app, key and local access protection.
+- `/api/voice` adds `overlay.relay` and optional `overlay.pick` without changing route names.
+- Microphone choice 1 survives preference loading again; route bounds stay 0..4.
 
-**Core routing, `src/voice_audio.c`**
-- Choices are mapped in `picked_owner()` (around line 1362). Automatic is decided in
-  `automatic_owner()` (around 1355); leave it alone.
-- `pcm_clients` currently has two roles: app on 9042, controller on 9045. Add a relay role on a
-  new port, authenticated with `core_key_ok`.
-- Playback in `play()`: apply call volume (already applied upstream) and `headset_volume` the same way.
-- Mic in `read_mic()`: use the relay's mic only when `input_owner` is the relay.
+**Overlay: `overlay/src/core/protocol.hpp`, `parent.cpp`, `worker.cpp`, `relay_worker.inc`, `relay_audio.hpp`**
+- Protocol version 13 appends optional pthread and socket/error functions. Audio resolution
+  covers Service and AudioProbe; system, audio/user-service, and libkernel entries have explicit
+  dispatch categories. Libkernel resolution tries names then NIDs on handles 0x1 and 0x2001.
+  No strong pthread/socket/error or new math imports are added to the worker.
+- One Service relay thread uses static context. Teardown sets an atomic stop flag and polls
+  completion for at most two seconds before joining. A blocked capture is left alive with its
+  context retained until SceShellUI restarts, and logged.
+- Key path: `/user/data/homebrew/PPSA99072/control.key`. Reconnect interval: one second.
+  Socket uses TCP_NODELAY, SO_NOSIGPIPE, MSG_DONTWAIT and poll; never MSG_NOSIGNAL.
+- Each pass writes at most one 256-frame stereo grain and reads at most one 256-sample mono
+  grain. Empty playback produces silence. Audio open/close results, controls, and five-second
+  playback/underrun/queue/ratio/mic/error counters go to worker.log. Mic failure latches
+  unavailable for that connection, preventing rapid open/fallback loops.
+- Stereo queue caps at 9600 frames (200 ms), dropping oldest at the cap. Above 2048 frames,
+  smoothed Q16 linear interpolation consumes about 1.005..1.013 source frames per output frame
+  (output/input ratio about 0.995..0.987). Below target it consumes 1:1; fractional phase survives
+  grains. No floating-point drift processing or new libm functions.
 
-**Prefs**
-- `src/prefs.c:28-29`: `speaker` and `microphone`, max 4. Raise to 5.
+**Wire protocol (both directions, after key/OK)**
+- Header: u8 type, u8 flags, u16 payload length, little-endian; length at most 4096.
+- Core to relay: `C`, length 0, bit 0 play wanted, bit 1 mic wanted; `P`, stereo S16LE 48 kHz,
+  length divisible by 4. Call volume is already applied.
+- Relay to core: `M`, mono S16LE 48 kHz, even length; `S`, length 0, bit 0 AudioOut open,
+  bit 1 AudioIn open, bit 2 mic unavailable (open/read failed).
+- Unknown frame types consume and skip their payload. Invalid sizes disconnect. Partial headers,
+  payloads and writes preserve framing. A full outgoing queue disconnects rather than dropping
+  part of a wire frame.
 
-**App pickers**
-- Choice list: `app/src/discord/audio_devices.hpp`.
-- Picker: `app/src/screens/voice.cpp:236-282` and `553-600`.
-- Clamps: `app/src/client.cpp` around 1426-1432 and 1477-1478.
-
-**Overlay picker**
-- Core side: `overlay_audio_field()` in `src/overlay.c:165-213`.
-- Overlay side: `overlay/src/app/discord_app.inc` around 315-361. `audio_number(...,4,...)` caps the choice at 4.
-
-**Load prompt**
-- Card: `app/src/screens/app.cpp:593-604` and `650-654`.
-- Reload: `overlay_reload()` in `src/overlay.c` (around 1191). It refuses unless the overlay
-  setting is on. Picking choice 5 should send `set_pref overlay 1`, then `overlay_reload`.
-
-**Mic hand-over with the app**
-- Untested. The contributor captured from SceShellUI only after the app's mic had been silent
-  for 300 ms.
-- With an explicit route choice, only the selected route's mic is used. Whether both processes
-  can hold the mic at once is unknown.
+**Host checks**
+- `overlay/tests/relay.cpp`: fragmented/unknown/oversize frames, 1:1 below target, drift above
+  target, phase continuity, bounded queue and underruns.
+- `overlay/tests/worker.cpp`: relay standby, directional opens/closes, unavailable latch and
+  optional-function refusal alongside existing fake-Mono checks.
+- `tests/pcm_engine.c`: relay/app handover without duplicate output, fragmented mic, partial
+  playback writes, mic-unavailable split transport, Automatic fallback, stale mic drain,
+  second-relay rejection, and pending-pick success/timeout/reload-refusal/terminal-failure paths.
 
 ## What was built here: lab-only `audioprobe` overlay mode
 
@@ -187,17 +206,12 @@ clears the probe's leftover mapping.
 
 ## Still open
 
-1. The relay and the overlay hook in the same worker: not tested.
-2. The app and SceShellUI holding the mic during a call at the same time: not tested. The app
-   probably wasn't in a call during the probe.
-3. Clock-drift handling and socket details: reuse the contributor's measured fixes, listed above.
-4. 13.60 support: out of scope here. The overlay hook refuses there.
-
-## Suggested order
-
-1. Commit the probe on `feat/voice-in-game`, or drop it. It's lab-only and not packaged.
-2. Core: add the relay route and choice 5 (`voice_audio.c`, `pcm_clients`, `prefs.c`, `web.c`/`overlay.c` fields).
-3. Overlay worker: add the relay in Service mode, with optional audio functions resolved for Service mode.
-4. Pickers in the app and the overlay, plus the turn-on-and-reload flow.
-5. Build, preview the overlay picker on the PC, get the advisor check, then a console test.
-   Test with the overlay on, during a call, with a game in front.
+1. Integrated relay alongside visual hooks needs hardware validation, including game foreground,
+   reconnects, mic failure, queue occupancy and drift logs. The lab result below proves audio
+   APIs survive a game, not the integrated service.
+2. App and SceShellUI holding mic during an actual call remains untested. The probe opened
+   capture while the app was open; the app probably was not in a call.
+3. App/overlay picker labels and load dialog are task 2. Core endpoint/status are ready.
+4. 13.60 support remains out of scope; the visual hook refuses there.
+5. A blocked AudioIn call can outlive worker teardown. Its static context and mapping remain
+   valid; the next SceShellUI restart clears it.

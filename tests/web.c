@@ -92,6 +92,43 @@ static void usb_prefs_api(void)
     assert(unlink(path) == 0 && rmdir(directory) == 0);
 }
 
+static void relay_api(const char *key)
+{
+    char directory[] = "/tmp/web-relay-prefs-XXXXXX";
+    assert(mkdtemp(directory));
+    prefs_load(directory, 1);
+    char *text = voice_json();
+    cJSON *json = cJSON_Parse(text); free(text);
+    cJSON *overlay = cJSON_GetObjectItemCaseSensitive(json, "overlay");
+    assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(overlay, "relay")));
+    assert(!cJSON_GetObjectItemCaseSensitive(overlay, "pick"));
+    cJSON_Delete(json);
+    const char *bodies[] = {"{}", "{\"dir\":\"both\"}", "{\"dir\":\"input\"}", "{\"dir\":\"output\"}"};
+    for (int i = 0; i < 6; i++) {
+        int sv[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+        const char *body = bodies[i < 2 ? 2 : i - 2];
+        char request[1024];
+        int length = snprintf(request, sizeof request,
+            "POST /api/voice/relay_pick HTTP/1.0\r\nHost: localhost\r\n%sX-Core-Key: %s\r\nContent-Length: %zu\r\n\r\n%s",
+            i == 0 ? "" : "X-Discord-Native: 1\r\n", i == 1 ? "wrong" : key, strlen(body), body);
+        assert(write(sv[1], request, (size_t)length) == length);
+        handle(sv[0], 1); close(sv[0]);
+        char response[2048]; ssize_t n = read(sv[1], response, sizeof response - 1); close(sv[1]);
+        assert(n > 0); response[n] = 0;
+        assert(strstr(response, i < 2 ? "403 Forbidden" : i < 4 ? "400 Bad Request" : "202 Accepted"));
+    }
+    text = voice_json(); json = cJSON_Parse(text); free(text);
+    overlay = cJSON_GetObjectItemCaseSensitive(json, "overlay");
+    cJSON *pick = cJSON_GetObjectItemCaseSensitive(overlay, "pick");
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(pick, "seq")) == 2);
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(pick, "dir")), "output"));
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(pick, "result")), "failed")); // Host reload refuses.
+    assert(prefs_get("overlay") == 0 && prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
+    cJSON_Delete(json);
+    char path[256]; snprintf(path, sizeof path, "%s/prefs-00000001", directory);
+    assert(unlink(path) == 0 && rmdir(directory) == 0);
+}
+
 static void effective_owner_json(void)
 {
     static const char *const owners[] = {"app", "bluetooth", "controller", "remote_play", "usb_headset"};
@@ -261,6 +298,8 @@ int main(void)
     assert(!key_header_ok(req, strstr(req, "\r\n\r\n") + 4)); // in the body: not a header
     assert(core_key_ok(disk, CORE_KEY_LEN) && !core_key_ok(disk, CORE_KEY_LEN - 1));
 
+    relay_api(disk);
+
     // /api/state is open: the login QR only goes to the key holder.
     status_state("login");
     status_qr("https://discord.com/ra/test");
@@ -270,6 +309,6 @@ int main(void)
     state = status_json(1, NULL);
     assert(strstr(state, "\"qr_url\":\"https://discord.com/ra/test\""));
     free(state);
-    puts("web: ids, queries, decoding, image allowlist, REST replies, core key, USB inventory and integer prefs API passed");
+    puts("web: ids, queries, decoding, image allowlist, REST replies, core key, USB inventory, integer prefs API, protected relay pick and status passed");
     return 0;
 }
