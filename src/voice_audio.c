@@ -1354,12 +1354,12 @@ static void system_mute_poll(void)
         rc = sceShellCoreUtilGetUmmStatus(user, status);
     if (rc != 0) {
         if (!logged) {
-            LOG("voice audio: UMM status failed rc=0x%x, treating as unmuted", (unsigned)rc);
+            LOG("voice audio: UMM status failed rc=0x%x, keeping the last state", (unsigned)rc);
             logged = 1;
         }
-    } else {
-        muted = status[0] == 2;
+        return; // a failed read never unmutes
     }
+    muted = status[0] == 2;
 #endif
     system_mute_update(muted);
 }

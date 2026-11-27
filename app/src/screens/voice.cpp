@@ -579,7 +579,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
             hang_up(list, x, kCtrlY, 52.0f, kText);
             break;
         }
-        const char *label = c == kMute ? (muted ? "Unmute" : "Mute")
+        const char *label = c == kMute ? (v.muted ? "Unmute" : "Mute") // the action: user mute only
                             : c == kDeafen ? (v.deafened ? "Undeafen" : "Deafen")
                             : c == kAudio ? "Audio"
                             : c == kShare ? (v.broadcast == "live" || v.broadcast == "starting" ? "Stop live" : "Go Live")

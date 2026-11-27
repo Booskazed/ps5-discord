@@ -1772,7 +1772,7 @@ void Chat::draw_channel_list(const discord::Snapshot &s, DrawList &list) const
                 headphones(list, cx, cy, 34.0f, kText, v.deafened);
             else
                 hang_up(list, cx, cy, 32.0f, kText);
-            const char *label = b == 0 ? ((v.muted || v.system_mute) ? "Unmute" : "Mute") : b == 1 ? (v.deafened ? "Undeafen" : "Deafen")
+            const char *label = b == 0 ? (v.muted ? "Unmute" : "Mute") : b == 1 ? (v.deafened ? "Undeafen" : "Deafen")
                                                                                  : "Leave";
             ui::text(list, ink_.fonts.semibold, label, cx, cy + 70.0f, 21.0f, kText, gfx::Align::center);
             if (list_index_ == n + b)
