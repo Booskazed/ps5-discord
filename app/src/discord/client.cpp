@@ -1419,8 +1419,27 @@ void Client::poll_voice()
         voice.since_ms = static_cast<std::int64_t>(num(v, "since_ms", 0.0));
         voice.error = text(v, "error");
         voice.controller = text(v, "controller");
+        voice.controller_available = flag(v, "controller_available", false);
         voice.output_tv = text(v, "output") != "controller";
         voice.effective_owner = text(v, "effective_owner");
+        AudioRoute *routes[] = {&voice.speaker, &voice.microphone};
+        const char *route_names[] = {"speaker", "microphone"};
+        for (int i = 0; i < 2; ++i)
+            if (v.contains(route_names[i]) && v[route_names[i]].is_object())
+            {
+                const json &route = v[route_names[i]];
+                routes[i]->choice = std::clamp(static_cast<int>(num(route, "choice", 0.0)), 0, 4);
+                routes[i]->effective = text(route, "effective");
+                routes[i]->fallback = flag(route, "fallback", false);
+            }
+        if (v.contains("usb_devices") && v["usb_devices"].is_array())
+            for (const json &d : v["usb_devices"])
+                if (d.is_object())
+                    voice.usb_devices.push_back({std::clamp(static_cast<int>(num(d, "vid", 0.0)), 0, 65535),
+                                                 std::clamp(static_cast<int>(num(d, "pid", 0.0)), 0, 65535),
+                                                 text(d, "name"), flag(d, "play", false), flag(d, "record", false),
+                                                 flag(d, "ps5", false), flag(d, "active", false), text(d, "reason"),
+                                                 flag(d, "active_out", false), flag(d, "active_in", false)});
         if (v.contains("broadcast") && v["broadcast"].is_object())
         {
             voice.broadcast = text(v["broadcast"], "state");
@@ -1450,8 +1469,21 @@ void Client::poll_voice()
             prefs.golive_method = std::clamp(static_cast<int>(num(p, "golive_method", 0.0)), 0, 1);
             prefs.golive_bitrate = std::clamp(static_cast<int>(num(p, "golive_bitrate", 0.0)), 0, 19);
             prefs.mic_gain = std::clamp(static_cast<int>(num(p, "mic_gain", 5.0)), 0, 10);
+            prefs.mic_sensitivity = std::clamp(static_cast<int>(num(p, "mic_sensitivity", 5.0)), 0, 10);
             prefs.call_volume = std::clamp(static_cast<int>(num(p, "call_volume", 5.0)), 0, 10);
+            prefs.headset_volume = std::clamp(static_cast<int>(num(p, "headset_volume", 10.0)), 0, 10);
+            prefs.call_game_audio = std::clamp(static_cast<int>(num(p, "call_game_audio", 1.0)), 0, 2);
             prefs.controller_audio = num(p, "controller_audio", 0.0) != 0.0;
+            prefs.mute_tv = num(p, "mute_tv", 1.0) != 0.0;
+            prefs.speaker = std::clamp(static_cast<int>(num(p, "speaker", 0.0)), 0, 4);
+            prefs.microphone = std::clamp(static_cast<int>(num(p, "microphone", 0.0)), 0, 4);
+            prefs.usb_headset = std::clamp(static_cast<int>(num(p, "usb_headset", 0.0)), 0, 3);
+            prefs.usb_headset_vid = std::clamp(static_cast<int>(num(p, "usb_headset_vid", 0.0)), 0, 65535);
+            prefs.usb_headset_pid = std::clamp(static_cast<int>(num(p, "usb_headset_pid", 0.0)), 0, 65535);
+            prefs.usb_out_vid = std::clamp(static_cast<int>(num(p, "usb_out_vid", 0.0)), 0, 65535);
+            prefs.usb_out_pid = std::clamp(static_cast<int>(num(p, "usb_out_pid", 0.0)), 0, 65535);
+            prefs.usb_in_vid = std::clamp(static_cast<int>(num(p, "usb_in_vid", 0.0)), 0, 65535);
+            prefs.usb_in_pid = std::clamp(static_cast<int>(num(p, "usb_in_pid", 0.0)), 0, 65535);
             prefs.notify_dm = num(p, "notify_dm", 1.0) != 0.0;
             prefs.notify_server = std::clamp(static_cast<int>(num(p, "notify_server", 1.0)), 0, 2);
             prefs.notify_system = num(p, "notify_system", 1.0) != 0.0;

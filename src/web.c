@@ -28,6 +28,7 @@
 #include "controller_voice.h"
 #include "broadcast.h"
 #include "prefs.h"
+#include "usb_headset.h"
 #include "build_config.h"
 #include "headset.h"
 #include "overlay.h"
@@ -580,7 +581,7 @@ static void api_prefs(int c, const char *body)
     cJSON *in = cJSON_Parse(body ? body : "");
     int ok = cJSON_IsObject(in) && in->child;
     for (cJSON *k = in ? in->child : NULL; ok && k; k = k->next)
-        ok = cJSON_IsNumber(k) && prefs_set(k->string, k->valueint) == 0;
+        ok = cJSON_IsNumber(k) && k->valuedouble == k->valueint && prefs_set(k->string, k->valueint) == 0;
     cJSON_Delete(in);
     if (ok)
         reply_ok(c);
@@ -596,12 +597,24 @@ static char *voice_json(void)
     free(s);
     if (!o)
         return NULL;
-    const char *owner = vau_effective_owner();
+    vau_route_status speaker, microphone;
+    vau_routes(&speaker, &microphone);
+    const char *owner = speaker.effective;
     cJSON_AddStringToObject(o, "effective_owner", owner);
+    const vau_route_status *routes[] = {&speaker, &microphone};
+    const char *names[] = {"speaker", "microphone"};
+    for (int i = 0; i < 2; ++i) {
+        cJSON *route = cJSON_AddObjectToObject(o, names[i]);
+        cJSON_AddNumberToObject(route, "choice", routes[i]->choice);
+        cJSON_AddStringToObject(route, "effective", routes[i]->effective);
+        cJSON_AddBoolToObject(route, "fallback", routes[i]->fallback);
+    }
     cJSON_AddStringToObject(o, "controller", cv_state());
-    // Legacy output reflects the live route too; the saved pick stays in prefs.controller_audio.
+    cJSON_AddBoolToObject(o, "controller_available", cv_available());
+    // Legacy output remains a projection of the effective speaker route.
     cJSON_AddStringToObject(o, "output", !strcmp(owner, "remote_play") || !strcmp(owner, "controller")
-                                           ? "controller" : !strcmp(owner, "bluetooth") ? "bluetooth" : "tv");
+                                           ? "controller" : !strcmp(owner, "usb_headset") ? "usb_headset"
+                                           : !strcmp(owner, "bluetooth") ? "bluetooth" : "tv");
     // One state for the app: the picture (broadcast.c) and Discord's side (stream.c).
     const char *b = bc_state(), *st = stream_state();
     int failed = strcmp(st, "error") == 0 || strcmp(b, "error") == 0;
@@ -645,6 +658,27 @@ static char *voice_json(void)
     cJSON_AddStringToObject(bc, "controller", bc_controller());
     cJSON_AddItemToObject(o, "prefs", prefs_json());
     cJSON_AddItemToObject(o, "bt", hs_state_json());
+    cJSON *usb = cJSON_AddArrayToObject(o, "usb_devices");
+    size_t capacity = usb_headset_devices(NULL, 0);
+    usb_headset_device *devices = capacity ? calloc(capacity, sizeof *devices) : NULL;
+    if (devices) {
+        size_t count = usb_headset_devices(devices, capacity);
+        for (size_t i = 0; i < count && i < capacity; i++) {
+            cJSON *d = cJSON_CreateObject();
+            cJSON_AddNumberToObject(d, "vid", devices[i].vid);
+            cJSON_AddNumberToObject(d, "pid", devices[i].pid);
+            cJSON_AddStringToObject(d, "name", devices[i].name);
+            cJSON_AddBoolToObject(d, "play", devices[i].can_play);
+            cJSON_AddBoolToObject(d, "record", devices[i].can_record);
+            cJSON_AddBoolToObject(d, "ps5", devices[i].kernel_driver_attached);
+            cJSON_AddBoolToObject(d, "active", devices[i].active);
+            cJSON_AddBoolToObject(d, "active_out", devices[i].active_out);
+            cJSON_AddBoolToObject(d, "active_in", devices[i].active_in);
+            cJSON_AddStringToObject(d, "reason", devices[i].reason);
+            cJSON_AddItemToArray(usb, d);
+        }
+        free(devices);
+    }
     cJSON_AddStringToObject(cJSON_AddObjectToObject(o, "overlay"), "state", overlay_state());
     s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);

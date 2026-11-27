@@ -19,8 +19,22 @@ static pref prefs[] = {
     {"golive_method", 0, 1, 0, 0}, // broadcast.c: 0 hardware encoder, 1 Remote Play (legacy)
     {"golive_bitrate", 0, 19, 0, 0}, // broadcast.c bitrate_for: 0 recommended, n: n + 1 Mbit/s (wireless)
     {"mic_gain", 0, 10, 5, 5},      // 5 = as captured, 10 = twice
+    {"mic_sensitivity", 0, 10, 5, 5}, // 5 = RMS 150, 2 dB more sensitive per step
+    {"mic_agc", 0, 1, 1, 1},        // automatic mic level (mic_agc.h)
+    {"mute_tv", 0, 1, 1, 1},        // TV silent while a Bluetooth or USB-audio headset has the game sound (game_audio.cpp)
     {"call_volume", 0, 10, 5, 5},   // the voices heard: 5 = as received, 10 = twice
+    {"headset_volume", 0, 10, 10, 10}, // 0 = mute; 1..10 = (step - 10) * 4 dB, never boost
+    {"call_game_audio", 0, 2, 1, 1}, // Bluetooth in calls: off, duck, full
     {"controller_audio", 0, 1, 0, 0}, // opt-in automatic USB mic/speaker capture during calls
+    {"speaker", 0, 4, 0, 0},       // Automatic, console/app, USB controller, Bluetooth, USB audio
+    {"microphone", 0, 4, 0, 0},
+    {"usb_headset", 0, 3, 0, 0},   // Automatic, Always, Manual, Off; Always/Manual lease during calls
+    {"usb_headset_vid", 0, 65535, 0, 0},
+    {"usb_headset_pid", 0, 65535, 0, 0},
+    {"usb_out_vid", 0, 65535, 0, 0},
+    {"usb_out_pid", 0, 65535, 0, 0},
+    {"usb_in_vid", 0, 65535, 0, 0},
+    {"usb_in_pid", 0, 65535, 0, 0},
     {"notify_dm", 0, 1, 1, 1},      // DMs and mentions (chat.c notify_kind)
     {"notify_server", 0, 2, 1, 1},  // server messages: 0 off, 1 as set in Discord, 2 every one
     {"notify_system", 0, 1, 1, 1},  // PS5 alerts while the app is not on screen
@@ -78,6 +92,8 @@ void prefs_load(const char *data_dir, int32_t user)
     int v;
     while (fscanf(f, "%63s %d", key, &v) == 2) {
         pref *p = find(key);
+        if (!strcmp(key, "microphone") && v == 1)
+            v = 0; // The old Console input choice now follows Automatic.
         if (p && v >= p->min && v <= p->max)
             p->value = v;
     }

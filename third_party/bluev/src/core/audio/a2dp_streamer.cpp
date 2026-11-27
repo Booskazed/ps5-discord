@@ -74,7 +74,7 @@ class StreamRun
     std::size_t m_codesize = 0, m_framelen = 0;
     int m_framesPerPacket = 0;
     int m_framesTarget = 0; // PCM frames in one packet
-    int m_trimLimit = 0;    // 50 ms
+    int m_trimLimit = 0;    // 100 ms
 
     std::vector<float> m_rec;                     // capture record (float PCM)
     std::uint8_t m_pkt[kMediaHeaderBytes + 1096]; // room for the largest frame BtStack::send accepts
@@ -84,7 +84,8 @@ class StreamRun
     bool m_capturing;
     std::uint64_t m_streamStart = 0, m_rateT = 0, m_fillRef = 0, m_waitUntil = 0, m_lastStats = 0, m_lastPublish = 0;
     int m_ratePackets = 0, m_pps = 0;
-    std::int64_t m_filled = 0, m_sentSamples = 0, m_trimmed = 0;
+    std::int64_t m_filled = 0, m_sentSamples = 0, m_trimmed = 0, m_sendDrops = 0;
+    std::uint64_t m_failSince = 0; // start of the current run of failed sends, 0 when none
     std::uint32_t m_seq = 1;
     int m_packets = 0, m_records = 0, m_restarts = 0;
 };
@@ -124,7 +125,7 @@ bool StreamRun::prepareEncoder()
         return false;
     }
     m_framesTarget = m_framesPerPacket * static_cast<int>(m_codesize / 4);
-    m_trimLimit = static_cast<int>(m_sc.rate / 20);
+    m_trimLimit = static_cast<int>(m_sc.rate / 10);
     return true;
 }
 
@@ -196,7 +197,12 @@ void StreamRun::drainCapture()
 // so that the next packet is not late. False when the stream cannot go on.
 bool StreamRun::sendPackets(std::uint32_t& pollMs)
 {
-    if (m_fifo.size() < m_framesTarget || !m_bt.canSend())
+    if (m_fifo.size() < m_framesTarget)
+    {
+        return true;
+    }
+    m_bt.poll(0); // handle queued completion reports before canSend() assumes any
+    if (!m_bt.canSend())
     {
         return true;
     }
@@ -229,11 +235,28 @@ bool StreamRun::sendPackets(std::uint32_t& pollMs)
             off += static_cast<int>(written);
         }
         m_fifo.dropFront(m_framesTarget);
-        if (!m_bt.send(m_media.theirCid, m_pkt, off))
+        if (!m_bt.send(m_media.theirCid, m_pkt, off, 100))
         {
-            logLine("media: send failed after %d packets", m_packets);
-            return false;
+            // drop this packet, keep the stream; the loop ends when the link is lost
+            m_sendDrops++;
+            m_sentSamples += m_framesTarget;
+            if (m_failSince == 0)
+            {
+                m_failSince = m_clock.nowMs();
+            }
+            if (m_bt.linkLost())
+            {
+                return false;
+            }
+            if (m_clock.nowMs() - m_failSince >= 1000)
+            {
+                logLine("media: sends failing for 1 s, ending stream");
+                return false;
+            }
+            pollMs = 2;
+            break;
         }
+        m_failSince = 0;
         m_packets++;
         pollMs = 0;
         m_sentSamples += m_framesTarget;
@@ -269,10 +292,11 @@ void StreamRun::publishNumbers()
 
 void StreamRun::logStatus()
 {
-    logLine("stream: %d packets, %d capture records, queue %d ms, trimmed %ld, overruns %ld, "
+    logLine("stream: %d packets, %d capture records, queue %d ms, trimmed %ld, send drops %ld, overruns %ld, "
             "restarts %d, %s, credits %d, completions assumed %ld, reports missing %ld, "
             "other links %ld",
-            m_packets, m_records, queueMs(), static_cast<long>(m_trimmed), m_audio.overruns(), m_restarts,
+            m_packets, m_records, queueMs(), static_cast<long>(m_trimmed), static_cast<long>(m_sendDrops), m_audio.overruns(),
+            m_restarts,
             m_capturing ? "capturing" : "waiting for audio", m_bt.credits(), m_bt.completionsAssumed(),
             m_bt.reportsMissing(), m_bt.otherTraffic());
 }
@@ -306,10 +330,13 @@ bool StreamRun::run()
         }
 
         // trim the fifo if it grew past the target latency
-        while (m_framesTarget > 0 && m_fifo.size() > m_trimLimit)
+        // ponytail: cut once down to half the limit (50 ms) with a 5 ms crossfade
+        if (m_framesTarget > 0 && m_fifo.size() > m_trimLimit)
         {
-            m_fifo.dropFront(m_framesTarget);
-            m_trimmed += m_framesTarget;
+            const int keep = m_trimLimit / 2;
+
+            m_trimmed += m_fifo.size() - keep;
+            m_fifo.trimTo(keep, static_cast<int>(m_sc.rate / 200));
         }
 
         std::uint32_t pollMs = 2;

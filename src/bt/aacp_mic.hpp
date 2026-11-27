@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include "aacp_control.hpp"
 #include <functional>
 
 #include "core/bluetooth/bt_stack.hpp"
@@ -69,6 +70,7 @@ class AacpMic
     ::AVPacket* m_pkt = nullptr;
     ::AVFrame* m_frame = nullptr;
     rs_state m_rs{};
+    AacpConversation m_conversation;
     long m_frames = 0, m_errors = 0;
     double m_decodeUs = 0;
 };

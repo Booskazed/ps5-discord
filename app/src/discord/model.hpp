@@ -248,6 +248,22 @@ struct RemotePlayUser
     std::int64_t since = 0; // when it was paired, unix seconds
 };
 
+struct AudioRoute
+{
+    int choice = 0;
+    std::string effective = "app";
+    bool fallback = false;
+};
+
+struct UsbAudioDevice
+{
+    int vid = 0, pid = 0;
+    std::string name;
+    bool play = false, record = false, ps5 = false, active = false;
+    std::string reason;
+    bool active_out = false, active_in = false;
+};
+
 struct Voice
 {
     VoiceState state = VoiceState::idle;
@@ -266,7 +282,10 @@ struct Voice
     float mic_level = 0.0f;    // our own mic, 0..1 (the console's meter; host: sample)
     std::string controller;       // the USB controller as the call's audio: "off", "on", "missing"
     bool output_tv = true;        // legacy TV/controller route flag; saved pick is in prefs
-    std::string effective_owner = "app"; // app, bluetooth, controller, remote_play
+    std::string effective_owner = "app"; // app, bluetooth, usb_headset, controller, remote_play
+    bool controller_available = false; // USB cable or active controller PCM path
+    AudioRoute speaker, microphone;
+    std::vector<UsbAudioDevice> usb_devices;
     std::string broadcast;        // Go Live: "off", "starting", "live", "error"
     std::string broadcast_error;  // why it stopped, when it did
     std::string replug;           // before Go Live: "ok", "replug" or "unknown" (bc_controller)
@@ -360,8 +379,16 @@ struct Prefs
     int golive_method = 0; // 0 hardware encoder (default), 1 Remote Play (legacy)
     int golive_bitrate = 0; // 0 recommended for the quality, n: n + 1 Mbit/s
     int mic_gain = 5;       // 0..10, 5 = as captured
+    int mic_sensitivity = 5; // 0..10, higher picks up quieter speech
     int call_volume = 5;    // 0..10, the voices heard: 5 = as received
+    int headset_volume = 10; // 0 = mute; 1..10 = (step - 10) * 4 dB
+    int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
+    bool mute_tv = true;   // TV silent while a Bluetooth or USB-audio headset has the game sound
+    int speaker = 0, microphone = 0; // Automatic, Console, USB controller, Bluetooth, USB audio
+    int usb_headset = 0; // Automatic, Always, Manual, Off
+    int usb_headset_vid = 0, usb_headset_pid = 0; // Settings Manual device
+    int usb_out_vid = 0, usb_out_pid = 0, usb_in_vid = 0, usb_in_pid = 0;
     bool notify_dm = true;
     int notify_server = 1;     // 0 off, 1 as set in Discord, 2 every message
     bool notify_system = true; // PS5 alerts while the app is not on screen
@@ -387,10 +414,36 @@ struct Prefs
             golive_bitrate = value;
         else if (key == "mic_gain")
             mic_gain = value;
+        else if (key == "mic_sensitivity")
+            mic_sensitivity = value;
         else if (key == "call_volume")
             call_volume = value;
+        else if (key == "headset_volume")
+            headset_volume = value;
+        else if (key == "call_game_audio")
+            call_game_audio = value;
         else if (key == "controller_audio")
             controller_audio = value != 0;
+        else if (key == "mute_tv")
+            mute_tv = value != 0;
+        else if (key == "speaker")
+            speaker = value;
+        else if (key == "microphone")
+            microphone = value;
+        else if (key == "usb_headset")
+            usb_headset = value;
+        else if (key == "usb_headset_vid")
+            usb_headset_vid = value;
+        else if (key == "usb_out_vid")
+            usb_out_vid = value;
+        else if (key == "usb_out_pid")
+            usb_out_pid = value;
+        else if (key == "usb_in_vid")
+            usb_in_vid = value;
+        else if (key == "usb_in_pid")
+            usb_in_pid = value;
+        else if (key == "usb_headset_pid")
+            usb_headset_pid = value;
         else if (key == "notify_dm")
             notify_dm = value != 0;
         else if (key == "notify_server")

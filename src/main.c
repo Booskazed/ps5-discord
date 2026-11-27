@@ -32,6 +32,8 @@
 #include "core_key.h"
 #include "notify.h"
 #include "headset.h"
+#include "game_audio.h"
+#include "usb_headset.h"
 #include "overlay.h"
 #include "prefs.h"
 #include "rp_pair.h"
@@ -152,7 +154,9 @@ void core_end_calls(void)
 void core_quit(int forget_token)
 {
     core_end_calls();
+    usb_headset_shutdown();
     hs_shutdown();
+    ga_tv_unmute(1);
     overlay_shutdown();
     if (forget_token) {
         char path[64];
@@ -287,6 +291,8 @@ int main(void)
     cv_init();
     rp_init(DATA_DIR);
     hs_init(DATA_DIR, APP_DIR "/firmware"); // the adapter firmware ships in the app
+    usb_headset_init();
+    ga_tv_unmute(0); // a crash may have left the TV muted
     overlay_init(); // the in-game overlay's feed (overlay/)
     chat_set_alert(app_alert);
     stream_init();

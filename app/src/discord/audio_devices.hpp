@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include <cstdio>
+#include "discord/model.hpp"
+
+namespace discord
+{
+struct AudioDeviceChoice
+{
+    int choice = 0, vid = 0, pid = 0;
+    std::string name;
+};
+
+inline std::vector<AudioDeviceChoice> audio_devices(const Snapshot &s, bool input)
+{
+    std::vector<AudioDeviceChoice> out = {{0, 0, 0, "Default"}};
+    if (!input) out.push_back({1, 0, 0, "TV / console"});
+    if (!s.bt.name.empty() && (!input || (s.bt.mic != "failed" && s.bt.mic != "console")))
+        out.push_back({3, 0, 0, s.bt.name});
+    if (s.voice.controller_available || s.voice.controller == "on" || s.voice.controller == "remote_play")
+        out.push_back({2, 0, 0, "USB controller"});
+    for (const auto &d : s.voice.usb_devices)
+        if ((input ? d.record : d.play) && s.prefs.usb_headset != 3 &&
+            (!d.ps5 || s.prefs.usb_headset == 1 || s.prefs.usb_headset == 2))
+        {
+            char name[32];
+            std::snprintf(name, sizeof name, "USB audio %04x:%04x", d.vid, d.pid);
+            out.push_back({4, d.vid, d.pid, d.name.empty() ? name : d.name});
+        }
+    return out;
+}
+
+inline int audio_device_selected(const Snapshot &s, bool input, const std::vector<AudioDeviceChoice> &devices)
+{
+    const int choice = input ? s.prefs.microphone : s.prefs.speaker;
+    for (std::size_t i = 0; i < devices.size(); ++i)
+        if (devices[i].choice == choice && (choice != 4 ||
+            (devices[i].vid == (input ? s.prefs.usb_in_vid : s.prefs.usb_out_vid) &&
+             devices[i].pid == (input ? s.prefs.usb_in_pid : s.prefs.usb_out_pid))))
+            return static_cast<int>(i);
+    return 0;
+}
+} // namespace discord

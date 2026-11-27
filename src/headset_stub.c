@@ -55,6 +55,16 @@ int ga_acquire(void)
     return -1;
 }
 
+int ga_acquire_headset(void)
+{
+    return -1;
+}
+
+void ga_tv_unmute(int final)
+{
+    (void)final;
+}
+
 void ga_release(int id)
 {
     (void)id;
@@ -81,5 +91,13 @@ int ga_read2(int id, float *pcm, unsigned max_bytes, unsigned stale_ms, int *dis
 
 int ga_live(void)
 {
+    return 0;
+}
+
+unsigned ga_queued_frames(int id, int *discontinuity)
+{
+    (void)id;
+    if (discontinuity)
+        *discontinuity = 0;
     return 0;
 }

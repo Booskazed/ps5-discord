@@ -6,7 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Call audio popup and overlay Input/Output pickers list connected devices by name; saved USB devices are preferred in Automatic/Always.
+- Overlay Voice tab now has Mic gain, Call volume, Input and Output; Headphone volume moves to Headset.
+- Settings keeps USB mode/Manual device selection; USB picker's Saved status is centred.
+
 ### Added
+- Separate Speaker and Microphone choices, mic-driven Bluetooth profiles, and USB headset
+  modes with a Manual device picker and mic-only support.
+- Experimental call-scoped takeover of PS5-supported USB audio in Always/Manual, with verified handback and replug lockout on failure.
+- Headphone volume for Bluetooth, USB headsets/DACs and app-driven controller audio, with mute and smooth attenuation.
+- Experimental USB headset/DAC support for devices the PS5 cannot use itself.
+- Bluetooth game audio in calls: Off, Lowered while people talk (default), or Full, with peak limiting.
+- Voice sensitivity setting for quieter speech or noisier microphones.
 - Settings, Voice & audio: opt-in **Controller audio**, saved per console user. Calls
   automatically capture the USB DualSense microphone and speaker while forwarding
   controller input to the console through a virtual controller (no Remote Play session);
@@ -30,6 +42,9 @@ All notable changes to this project are documented here. The format follows
   with the new standalone pill lab (`overlay/`, `make pill-lab`).
 
 ### Fixed
+- USB DAC playback prefers the highest usable valid-bit precision, dithers S16, queues 16 ms of USB audio, primes/fades game audio after gaps, preserves game-only dynamics, and reports playback quality telemetry.
+- Voice keeps 200 ms of speech pre-roll so quieter sentence starts reach the call.
+- Clearer headset call audio with stronger filtering when converting to hands-free sample rates.
 - Controller audio forwards the physical PS button so the console can open its
   control center while USB microphone and speaker capture stays active.
 - Wireless Go Live keeps streaming through a game launch (each HDMI change recovers), attaches

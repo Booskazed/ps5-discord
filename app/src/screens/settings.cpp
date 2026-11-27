@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <ctime>
 
 #include "core/save_file.hpp"
@@ -41,6 +42,7 @@ enum class Act
     pref, // a console-side setting (Row::key, discord::Prefs)
     bt_power,
     bt_devices, // the headset dialog
+    usb_devices, // the Manual USB device picker
     overlay_reload,
     ui_volume,
     sfx_volume,
@@ -106,6 +108,12 @@ Row bitrate_row(int quality, int level)
 constexpr const char *kServerMessages[] = {"Off", "As in Discord", "Every message"};
 // Prefs::bt_handsfree: the headset in calls (overlay/src/app/discord_app.inc says the same).
 constexpr const char *kCallModes[] = {"High quality", "Low latency"};
+// Integer route and USB mode preferences.
+constexpr const char *kUsbModes[] = {"Automatic", "Always", "Manual", "Off"};
+constexpr const char *kUsbHelp[] = {"Uses devices the PS5 can't.", "Takes PS5-supported devices during calls. Experimental.",
+                                    "Uses saved device; takes PS5-supported devices during calls. Experimental.", "USB audio is off; devices stay listed."};
+// Prefs::call_game_audio: game sound on external headsets during calls.
+constexpr const char *kCallGameAudio[] = {"Off", "Lowered", "Full"};
 // Prefs::overlay_glance.
 constexpr const char *kGlance[] = {"Off", "While someone talks", "Always"};
 constexpr const char *kCorners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
@@ -122,6 +130,25 @@ Row choice_row(const char *title, const char *desc, const char *key, const char 
     r.options = options;
     r.count = N;
     return r;
+}
+
+std::string usb_device_label(const discord::UsbAudioDevice &d)
+{
+    if (!d.name.empty()) return d.name;
+    char id[32];
+    std::snprintf(id, sizeof id, "USB audio %04x:%04x", d.vid, d.pid);
+    return id;
+}
+
+std::vector<discord::UsbAudioDevice> usb_choices(const discord::Snapshot &s)
+{
+    auto devices = s.voice.usb_devices;
+    bool found = false;
+    for (const auto &d : devices)
+        found |= d.vid == s.prefs.usb_headset_vid && d.pid == s.prefs.usb_headset_pid;
+    if (!found && (s.prefs.usb_headset_vid || s.prefs.usb_headset_pid))
+        devices.push_back({s.prefs.usb_headset_vid, s.prefs.usb_headset_pid, "", false, false, false, false, "Not connected"});
+    return devices;
 }
 
 Row toggle_row(const char *title, const char *desc, const char *key, bool on)
@@ -199,11 +226,18 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
         mic.key = "mic_gain";
         mic.percent = 20;
         mic.meter = v.active();
+        Row sensitivity{Kind::slider, "Voice sensitivity", "Higher picks up quieter speech and more background noise.", "",
+                        s.prefs.mic_sensitivity, false, false, Act::pref};
+        sensitivity.key = "mic_sensitivity";
         Row heard{Kind::slider, "Call volume",
                   "How loud the others sound to you.", "",
                   s.prefs.call_volume, false, false, Act::pref};
         heard.key = "call_volume";
         heard.percent = 20;
+        Row headphones{Kind::slider, "Headphone volume",
+                       "Bluetooth, USB and controller headphones. Console sound uses the PS5 volume.", "",
+                       s.prefs.headset_volume, false, false, Act::pref};
+        headphones.key = "headset_volume";
         const char *controller_help = "Use its mic and speaker in calls. USB cable required.";
         if (v.effective_owner == "remote_play")
             controller_help = "Remote Play is using the controller.";
@@ -213,6 +247,8 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
             controller_help = "Releasing controller. Press PS when it stops.";
         else if (v.effective_owner == "controller")
             controller_help = "Using controller mic and speaker. Press PS after release.";
+        else if (v.effective_owner == "usb_headset")
+            controller_help = "Call audio is on your USB headset or DAC.";
         else if (v.effective_owner == "bluetooth")
             controller_help = "Call audio is on your Bluetooth headset.";
         else if (s.prefs.controller_audio)
@@ -226,8 +262,27 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
             else
                 controller_help = "Starts automatically in calls. USB cable required.";
         }
-        return {mic, heard,
-                toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio)};
+        std::vector<Row> rows = {
+            choice_row("USB headset", kUsbHelp[std::clamp(s.prefs.usb_headset, 0, 3)], "usb_headset", kUsbModes, s.prefs.usb_headset),
+        };
+        if (s.prefs.usb_headset == 2)
+        {
+            Row device{Kind::value, "USB device", "Select a connected USB audio device.", "None", 0, false, false, Act::usb_devices};
+            for (const auto &d : usb_choices(s))
+                if (d.vid == s.prefs.usb_headset_vid && d.pid == s.prefs.usb_headset_pid)
+                {
+                    device.value = usb_device_label(d);
+                    device.desc = d.reason.empty() ? (d.active ? "In use" : "Saved USB device") : d.reason;
+                    break;
+                }
+            rows.push_back(device);
+        }
+        rows.insert(rows.end(), {mic, sensitivity, heard, headphones,
+                    choice_row("Game audio in calls", "USB and Bluetooth headsets. Lowered turns the game down while people talk.",
+                               "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
+                    toggle_row("Mute TV with a headset", "Game sound only in your Bluetooth or USB headset.", "mute_tv", s.prefs.mute_tv),
+                    toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio)});
+        return rows;
     }
     case 2: {
         std::vector<Row> rows = {
@@ -453,12 +508,6 @@ void section_icon(DrawList &list, int section, float cx, float cy, Color c)
     }
 }
 
-void chevron(DrawList &list, float x, float cy, Color c)
-{
-    list.line(x - 6.0f, cy - 10.0f, x + 4.0f, cy, 3.0f, c);
-    list.line(x + 4.0f, cy, x - 6.0f, cy + 10.0f, 3.0f, c);
-}
-
 void toggle(DrawList &list, float right, float cy, bool on)
 {
     const Rect r{right - 76.0f, cy - 20.0f, 76.0f, 40.0f};
@@ -522,6 +571,7 @@ void SettingsScreen::open()
     confirm_ = Confirm::none;
     pair_ = Pair::none;
     bt_open_ = false;
+    usb_open_ = false;
     sections_scroll_.scroll_to(0.0f, 0.0f, true);
     rows_scroll_.scroll_to(0.0f, 0.0f, true);
 }
@@ -813,6 +863,11 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
         update_bt(s, input, feedback, requests);
         return true;
     }
+    if (usb_open_)
+    {
+        update_usb(s, input, feedback, requests);
+        return true;
+    }
     auto set_pref = [&](const char *key, int value) {
         // Only from 720p · 30 fps up: who has chosen more once knows.
         if (std::string(key) == "golive_quality" && s.prefs.golive_quality == 0 && value > 0)
@@ -998,6 +1053,16 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
             confirm_ = Confirm::overlay_reload;
             feedback.play(hui::audio::Cue::modal_open);
             break;
+        case Act::usb_devices:
+            usb_open_ = true;
+            usb_at_ = 0;
+            for (int i = 0; const auto &d : usb_choices(s))
+            {
+                if (d.vid == s.prefs.usb_headset_vid && d.pid == s.prefs.usb_headset_pid) usb_at_ = i;
+                ++i;
+            }
+            feedback.play(hui::audio::Cue::modal_open);
+            break;
         case Act::bt_devices:
             bt_open_ = true;
             bt_at_ = 0;
@@ -1142,6 +1207,8 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
         draw_pair(s, list);
     if (bt_open_)
         draw_bt(s, list);
+    if (usb_open_)
+        draw_usb(s, list);
     if (confirm_ == Confirm::sign_out)
         confirm_card(list, ink_, "Sign out?",
                      "Discord ends this console's session and the app forgets it. A call or Go Live stops. To "
@@ -1164,6 +1231,80 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
                      "Discord allows this only with Nitro or in a boosted server. Without them it may lag or fail "
                      "for viewers, and Discord could act on your account. 720p · 30 fps is recommended.",
                      "Use it");
+}
+
+void SettingsScreen::update_usb(const discord::Snapshot &s, const hui::InputFrame &input, hui::ui::Feedback &feedback,
+                                 std::vector<discord::Request> &requests)
+{
+    const auto devices = usb_choices(s);
+    const int n = static_cast<int>(devices.size());
+    usb_at_ = std::clamp(usb_at_, 0, std::max(0, n - 1));
+    if (input.is_pressed(Action::back))
+    {
+        usb_open_ = false;
+        feedback.play(hui::audio::Cue::modal_close);
+    }
+    else if ((input.nav == Direction::up || input.nav == Direction::down) && n > 0)
+    {
+        usb_at_ = (usb_at_ + (input.nav == Direction::down ? 1 : n - 1)) % n;
+        feedback.play(hui::audio::Cue::focus);
+    }
+    else if (input.is_pressed(Action::confirm) && n > 0)
+    {
+        const auto &d = devices[usb_at_];
+        for (const auto &[key, value] : {std::pair{"usb_headset_vid", d.vid}, std::pair{"usb_headset_pid", d.pid}})
+        {
+            discord::Request r;
+            r.kind = discord::Request::Kind::set_pref;
+            r.content = key;
+            r.value = value;
+            requests.push_back(r);
+        }
+        usb_open_ = false;
+        feedback.play(hui::audio::Cue::select);
+    }
+}
+
+void SettingsScreen::draw_usb(const discord::Snapshot &s, DrawList &list) const
+{
+    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, Color::rgb(0x0d0e12, 0.78f));
+    const Rect card{410.0f, 150.0f, 1100.0f, 780.0f};
+    list.shadow(card, 28.0f, 50.0f, Color::rgb(0, 0.5f));
+    list.rounded_rect(card, 28.0f, kRaised);
+    const float left = card.x + 56.0f;
+    ui::text(list, ink_.fonts.display, "USB device", left, card.y + 92.0f, 50.0f, kText);
+    ui::text(list, ink_.fonts.regular, "Manual takes PS5-supported devices during calls. Experimental.",
+             left, card.y + 146.0f, 25.0f, kDim);
+    const auto devices = usb_choices(s);
+    const int n = static_cast<int>(devices.size()), at = std::clamp(usb_at_, 0, std::max(0, n - 1));
+    const int first = at / 5 * 5;
+    if (n == 0)
+        ui::text(list, ink_.fonts.regular, "Connect a USB headset, microphone or DAC.", left, card.y + 230.0f, 26.0f, kDim);
+    for (int i = first; i < n && i < first + 5; ++i)
+    {
+        const auto &d = devices[i];
+        const Rect r{left, card.y + 180.0f + (i - first) * 94.0f, card.w - 112.0f, 82.0f};
+        list.rounded_rect(r, kCardRadius, kRaisedHigh);
+        const bool saved = d.vid == s.prefs.usb_headset_vid && d.pid == s.prefs.usb_headset_pid;
+        ui::text(list, ink_.fonts.semibold, fit(ink_.fonts.semibold, usb_device_label(d), 28.0f, r.w - 180.0f),
+                 r.x + 28.0f, r.y + 32.0f, 28.0f, kText);
+        const std::string status = !d.reason.empty() ? d.reason : d.active ? "In use"
+                                   : d.play && d.record ? "Speaker and microphone" : d.record ? "Microphone" : "Speaker";
+        ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, status, 22.0f, r.w - 56.0f),
+                 r.x + 28.0f, r.y + 62.0f, 22.0f, kDim);
+        if (saved)
+            ui::text(list, ink_.fonts.regular, "Saved", r.x + r.w - 28.0f, r.cy() + 9.0f, 24.0f, kOnline, gfx::Align::right);
+        if (i == at) focus_outline(list, r, kCardRadius, 1.0f);
+    }
+    if (n > 5)
+        ui::text(list, ink_.fonts.regular, std::to_string(at + 1) + " / " + std::to_string(n),
+                 left, card.y + 680.0f, 22.0f, kDim);
+    const ui::Hint hints[] = {{ui::Button::dpad, "Move"}, {ui::Button::cross, "Use"}, {ui::Button::circle, "Close"}};
+    ui::HintLayout layout;
+    layout.size = 34.0f;
+    layout.text_size = 23.0f;
+    layout.cy = card.y + card.h - 44.0f;
+    ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 3, card.x + card.w - 48.0f, true, layout);
 }
 
 void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list) const

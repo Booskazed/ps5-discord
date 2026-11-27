@@ -703,7 +703,7 @@ static void test_audio(void)
     assert(built == 12 + 3 + 20);
     assert(vau_open_packet(NULL, key, sealed, built, got, sizeof got, &ssrc) == 3 && ssrc == 9);
 
-    // Playback: two frames to start, the oldest drops when full; the mixer adds and clamps.
+    // Playback: two frames to start, the oldest drops when full; the mixer adds and limits.
     vau_fifo *f = calloc(1, sizeof *f);
     assert(f);
     int16_t one[2 * VAU_FRAME], two[2 * VAU_FRAME], mixed[2 * VAU_FRAME];
@@ -726,7 +726,8 @@ static void test_audio(void)
     for (int i = 0; i < 2 * VAU_FRAME; i++)
         acc[i] = i % 2 ? 40000 : -40000;
     vau_mix_out(acc, mixed);
-    assert(mixed[0] == -32768 && mixed[1] == 32767);
+    assert(mixed[0] < -29000 && mixed[0] > -29300);
+    assert(mixed[1] == -mixed[0]); // linked channels, with 1 dB of headroom
 
     // The audio socket serves loopback only.
     assert(vau_loopback(htonl(0x7f000001)));
@@ -859,14 +860,14 @@ static void test_overlay_line(void)
     char line[4096];
     overlay_person p[3] = {{"1", "1_ab", "Ana", 'm'}, {"2", "", "Ki|m,o~", '-'}, {"3", "3_cd", "Mira", 't'}};
     overlay_headset bt = {1, 2, "68:A5:93:5E:57:B2", {"68:A5:93:5E:57:B2", "00:1B:66:00:00:02"}, {"Air;Pods^", "Buds"}};
-    overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "Raid Night", "42:10", "720p", "0.5.5", &bt, p, 3);
+    overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "Raid Night", "42:10", "720p", "0.5.5", &bt, p, 3, "");
     // Talking first; the line's separators in a name become spaces.
     assert(strcmp(line, "3|c|o|1||0|Raid Night|42:10|720p|0.5.5|1~68:A5:93:5E:57:B2~68:A5:93:5E:57:B2^Air Pods ;"
                         "00:1B:66:00:00:02^Buds|3~3_cd~Mira~t,1~1_ab~Ana~m,2~~Ki m o ~-") == 0);
     overlay_headset none = {0};
     // Live must not keep mode 1's card up when nobody talks.
     assert(!overlay_glance_enabled(1, 0));
-    overlay_line(line, sizeof line, 'c', 'm', overlay_glance_enabled(1, 0), "18:42", 3, "R", "", "", "", &none, p, 0);
+    overlay_line(line, sizeof line, 'c', 'm', overlay_glance_enabled(1, 0), "18:42", 3, "R", "", "", "", &none, p, 0, "");
     assert(strcmp(line, "3|c|m|0|18:42|3|R||||0~~|") == 0);
     // More than fits: whole people only.
     overlay_person many[40];
@@ -876,8 +877,81 @@ static void test_overlay_line(void)
         snprintf(many[i].name, sizeof many[i].name, "Ünïcödé %02d", i);
         many[i].flag = '-';
     }
-    const int n = overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "A room", "1:00:00", "1080p", "", &none, many, 40);
+    const int n = overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "A room", "1:00:00", "1080p", "", &none, many, 40, "");
     assert(n <= 2047 && (int)strlen(line) == n && line[n - 2] == '~' && line[n - 1] == '-');
+    usb_headset_device usb[3] = {{0}};
+    usb[0].vid = 4660; usb[0].pid = 22136; usb[0].can_record = 1;
+    snprintf(usb[0].name, sizeof usb[0].name, "Mic|,;:~%% é");
+    usb[1].vid = 4660; usb[1].pid = 22137; usb[1].can_play = 1;
+    snprintf(usb[1].name, sizeof usb[1].name, "DAC");
+    const int audio_len = overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 4, 4, 4660, 22136, 4660, 22136);
+    assert(audio_len == (int)strlen(line));
+    assert(!strcmp(line, "4660.22136.4660.22136;in:3:0.0.0~Default,3.0.0~AirPods,2.0.0~USB controller,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Default,1.0.0~TV / console,3.0.0~AirPods,2.0.0~USB controller,4.4660.22137~DAC"));
+    overlay_audio_field(line, sizeof line, 0, "", 0, usb, 3, 4, 4, 4660, 22137, 4660, 22136);
+    assert(strstr(line, "4660.22137.4660.22136;in:1:") && strstr(line, ";out:2:"));
+    overlay_audio_field(line, sizeof line, 0, "AirPods", 0, usb, 0, 3, 3, 0, 0, 0, 0);
+    assert(!strcmp(line, "0.0.0.0;in:0:0.0.0~Default;out:2:0.0.0~Default,1.0.0~TV / console,3.0.0~AirPods"));
+    assert(!overlay_audio_field(line, 32, 0, "", 0, usb, 0, 0, 0, 0, 0, 0, 0) && !line[0]);
+    usb_headset_device many_usb[8] = {{0}};
+    for (int i = 0; i < 8; i++) {
+        many_usb[i].vid = 1; many_usb[i].pid = i + 1;
+        many_usb[i].can_record = many_usb[i].can_play = 1;
+        snprintf(many_usb[i].name, sizeof many_usb[i].name, "Device %d", i);
+    }
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, many_usb, 8, 4, 4, 1, 8, 1, 8);
+    assert(strstr(line, ";in:3:") && strstr(line, ";out:4:") && strstr(line, "4.1.8~Device 7"));
+    int commas = 0;
+    for (const char *p = line; *p; p++) commas += *p == ',';
+    assert(commas == 10); // Six per direction, with saved device retained despite inventory order.
+
+    // Exercise the same full-line assembly as compose(), with real and worst-case names.
+    const char *airpods = "Abhiram’s AirPods Pro - Find";
+    snprintf(many_usb[0].name, sizeof many_usb[0].name, "Headphone Zone x ddHiFi DAC");
+    snprintf(many_usb[1].name, sizeof many_usb[1].name, "Jabra Evolve2 30 SE");
+    memset(many_usb[2].name, 'x', sizeof many_usb[2].name - 1);
+    // Long UTF-8 names whose every byte needs escaping on the wire.
+    for (int i = 3; i < 8; ++i) {
+        many_usb[i].name[0] = 0;
+        for (int j = 0; j < 40; ++j) strcat(many_usb[i].name, "’");
+    }
+    char audio[1440];
+    const int full_audio_len = overlay_audio_field(audio, sizeof audio, 1, airpods, 1, many_usb, 8, 4, 4, 1, 1, 1, 1);
+    assert(full_audio_len == (int)strlen(audio) && full_audio_len < (int)sizeof audio);
+    assert(strstr(audio, "Abhiram%E2%80%99s AirPods") && strstr(audio, "Headphone Zone x ddHiFi DAC") &&
+           strstr(audio, "Jabra Evolve2 30 SE") && strstr(audio, "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"));
+    for (const char *name = audio; *name; ++name)
+        if (*name == '%') {
+            assert(name[1] && name[2] && strspn(name + 1, "0123456789ABCDEF") >= 2);
+            name += 2;
+        }
+    // Even a small supplied cap either holds complete fields/entries, or emits nothing.
+    for (int cap = 1; cap <= 2048; ++cap) {
+        char *bounded = malloc((size_t)cap + 1);
+        assert(bounded);
+        memset(bounded, 0x5a, (size_t)cap + 1);
+        int used = overlay_line(bounded, cap - 1, 'c', 'o', 1, "18:42", 8, "A room", "1:00:00", "1080p", "",
+                                &bt, many, 40, audio);
+        assert(used >= 0 && used < cap && bounded[cap] == 0x5a);
+        if (cap == 1) { assert(!used && bounded[0] == 0x5a); free(bounded); continue; }
+        assert((int)strlen(bounded) == used);
+        if (cap == 2048) assert(used > full_audio_len);
+        if (used) {
+            const char *tail = bounded + used - full_audio_len;
+            assert(tail > bounded && tail[-1] == '|' && !strcmp(tail, audio));
+            // The people field ends on a complete entry, even when people were omitted.
+            assert(tail[-2] == '|' || (tail[-3] == '~' && tail[-2] == '-'));
+            memmove(bounded + 4, bounded + 3, (size_t)used - 2);
+            bounded[3] = '7'; // compose()'s heartbeat uses its reserved byte.
+            assert((int)strlen(bounded) == used + 1 && used + 1 < cap);
+            if (cap == 2048) assert(used + 1 < 2048 && strstr(bounded, "3|c7|"));
+        }
+        assert(bounded[cap] == 0x5a);
+        free(bounded);
+    }
+    // All-escaped names and maximum IDs still fit the audio encoder's local buffers.
+    for (int i = 0; i < 8; ++i) many_usb[i].vid = many_usb[i].pid = 65535;
+    overlay_audio_field(audio, sizeof audio, 0, many_usb[3].name, 1, many_usb + 3, 5, 4, 4, 65535, 65535, 65535, 65535);
+    assert(strstr(audio, "%E2%80%99%E2%80%99"));
 }
 
 // send.bin: the overlay's typed message, and the JSON body it is posted with.

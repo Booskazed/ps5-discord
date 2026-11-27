@@ -5,10 +5,9 @@
 //     connection pill (state, then the ping);
 //   - the faces: speaking ring, muted and deafened badges, Ringing for a call
 //     that has not been answered yet;
-//   - Mute, Deafen, Go Live (the game, through Remote Play) and Leave.
+//   - Mute, Deafen, Audio, Go Live (the game, through Remote Play) and Leave.
 // Square mutes, Triangle deafens, Circle goes back and leaves the call running.
-// L1 moves the call's audio between the TV and the DualSense plugged in by USB (its mic
-// and its speaker or headphones). While a game covers the app it is always the controller.
+// Audio opens the connected input/output device choices.
 
 #include "screens/voice.hpp"
 
@@ -19,6 +18,7 @@
 #include <vector>
 
 #include "screens/style.hpp"
+#include "discord/audio_devices.hpp"
 #include "ui/glyphs.hpp"
 
 namespace screens
@@ -41,12 +41,13 @@ constexpr float kFaceR = 76.0f;
 constexpr std::size_t kMaxCells = 12; // up to 11 faces, then a "+N" chip
 constexpr float kCtrlY = 860.0f;
 constexpr float kCtrlR = 62.0f;
-constexpr float kCtrlX[] = {600.0f, 840.0f, 1080.0f, 1320.0f};
+constexpr float kCtrlX[] = {480.0f, 720.0f, 960.0f, 1200.0f, 1440.0f};
 
 enum Control : int
 {
     kMute,
     kDeafen,
+    kAudio,
     kShare, // Go Live
     kLeave,
     kControls,
@@ -225,6 +226,7 @@ void VoiceRoom::open(const std::string &channel_id)
 {
     channel_ = channel_id;
     focus_ = kMute;
+    audio_open_ = audio_list_ = false;
 }
 
 bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input, float, hui::ui::Feedback &feedback,
@@ -232,6 +234,53 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
 {
     const discord::Voice &v = s.voice;
     const bool live = v.active();
+    if (audio_open_)
+    {
+        const bool input_device = audio_row_ == 0;
+        const auto devices = discord::audio_devices(s, input_device);
+        audio_at_ = std::clamp(audio_at_, 0, static_cast<int>(devices.size()) - 1);
+        if (input.is_pressed(Action::back))
+        {
+            if (audio_list_) audio_list_ = false;
+            else audio_open_ = false;
+            feedback.play(hui::audio::Cue::back);
+        }
+        else if (input.nav == Direction::up || input.nav == Direction::down)
+        {
+            const int move = input.nav == Direction::down ? 1 : -1;
+            if (audio_list_) audio_at_ = (audio_at_ + move + devices.size()) % devices.size();
+            else audio_row_ ^= 1;
+            feedback.play(hui::audio::Cue::focus);
+        }
+        else if (input.is_pressed(Action::confirm))
+        {
+            if (!audio_list_)
+            {
+                audio_list_ = true;
+                audio_at_ = discord::audio_device_selected(s, input_device, devices);
+            }
+            else
+            {
+                const auto &d = devices[audio_at_];
+                auto pref = [&](const char *key, int value) {
+                    discord::Request r;
+                    r.kind = discord::Request::Kind::set_pref;
+                    r.content = key;
+                    r.value = value;
+                    requests.push_back(r);
+                };
+                if (d.choice == 4)
+                {
+                    pref(input_device ? "usb_in_vid" : "usb_out_vid", d.vid);
+                    pref(input_device ? "usb_in_pid" : "usb_out_pid", d.pid);
+                }
+                pref(input_device ? "microphone" : "speaker", d.choice);
+                audio_list_ = false;
+                feedback.play(hui::audio::Cue::toggle);
+            }
+        }
+        return true;
+    }
     if (v.backend != "remote_play")
         need_pair_ = need_replug_ = false;
     if (need_pair_) // the note over the room: Cross opens Settings, Circle closes it
@@ -311,6 +360,13 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
             set(!v.muted, v.deafened);
         else if (focus_ == kDeafen && live)
             set(v.muted, !v.deafened);
+        else if (focus_ == kAudio)
+        {
+            audio_open_ = true;
+            audio_list_ = false;
+            audio_row_ = 0;
+            feedback.play(hui::audio::Cue::modal_open);
+        }
         else if (focus_ == kShare && live && v.backend == "remote_play" && !v.paired &&
                  v.broadcast != "live" && v.broadcast != "starting")
         {
@@ -456,6 +512,15 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         case kDeafen:
             headphones(list, x, kCtrlY, 56.0f, kText, v.deafened);
             break;
+        case kAudio:
+            // Three mixer sliders: device and level choices, unlike Deafen's headphones.
+            for (int i = 0; i < 3; ++i)
+            {
+                const float sx = x + (i - 1) * 16.0f, knob = kCtrlY + (i == 1 ? 10.0f : -10.0f);
+                list.line(sx, kCtrlY - 24.0f, sx, kCtrlY + 24.0f, 4.0f, kText);
+                list.circle(sx, knob, 7.0f, kText);
+            }
+            break;
         case kShare:
             monitor(list, x, kCtrlY, 52.0f, kText);
             break;
@@ -465,6 +530,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         }
         const char *label = c == kMute ? (v.muted ? "Unmute" : "Mute")
                             : c == kDeafen ? (v.deafened ? "Undeafen" : "Deafen")
+                            : c == kAudio ? "Audio"
                             : c == kShare ? (v.broadcast == "live" || v.broadcast == "starting" ? "Stop live" : "Go Live")
                                           : "Leave";
         ui::text(list, ink_.fonts.semibold, label, x, kCtrlY + kCtrlR + 50.0f, 26.0f, kText, gfx::Align::center);
@@ -484,6 +550,46 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     layout.cy = kHintsBaseline;
     layout.item_gap = 38.0f;
     ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 4, right, true, layout);
+
+    if (audio_open_)
+    {
+        const bool input_device = audio_row_ == 0;
+        const auto devices = discord::audio_devices(s, input_device);
+        const int selected = discord::audio_device_selected(s, input_device, devices);
+        const int at = std::clamp(audio_at_, 0, static_cast<int>(devices.size()) - 1);
+        const int first = at / 6 * 6;
+        const int count = audio_list_ ? std::min(6, static_cast<int>(devices.size()) - first) : 2;
+        const Rect panel{650.0f, kCtrlY - 136.0f - count * 68.0f, 620.0f, 76.0f + count * 68.0f};
+        list.shadow(panel, 20.0f, 40.0f, Color::rgb(0, 0.5f));
+        list.rounded_rect(panel, 20.0f, kRaised);
+        ui::text(list, ink_.fonts.semibold, audio_list_ ? (input_device ? "Input device" : "Output device") : "Audio",
+                 panel.x + 28.0f, panel.y + 48.0f, 30.0f, kText);
+        for (int i = 0; i < count; ++i)
+        {
+            const Rect r{panel.x + 16.0f, panel.y + 68.0f + i * 68.0f, panel.w - 32.0f, 60.0f};
+            const bool focused = audio_list_ ? first + i == at : i == audio_row_;
+            if (focused) list.rounded_rect(r, 12.0f, kRaisedHigh);
+            if (audio_list_)
+            {
+                list.circle(r.x + 26.0f, r.cy(), 10.0f, kDim);
+                list.circle(r.x + 26.0f, r.cy(), 7.0f, kRaised);
+                if (first + i == selected) list.circle(r.x + 26.0f, r.cy(), 5.0f, kCoral);
+                ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, devices[first + i].name, 26.0f, r.w - 80.0f),
+                         r.x + 52.0f, r.cy() + 9.0f, 26.0f, kText);
+            }
+            else
+            {
+                const auto options = discord::audio_devices(s, i == 0);
+                const int saved = discord::audio_device_selected(s, i == 0, options);
+                ui::text(list, ink_.fonts.regular, i == 0 ? "Input device" : "Output device", r.x + 16.0f,
+                         r.cy() + 9.0f, 26.0f, kText);
+                ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, options[saved].name, 24.0f, 300.0f),
+                         r.x + r.w - 38.0f, r.cy() + 9.0f, 24.0f, kDim, gfx::Align::right);
+                chevron(list, r.x + r.w - 22.0f, r.cy(), kDim);
+            }
+            if (focused) focus_outline(list, r, 12.0f, 1.0f);
+        }
+    }
 
     if (need_pair_ && v.backend == "remote_play") // Remote Play needs pairing: Cross goes there
     {

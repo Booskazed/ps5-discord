@@ -148,6 +148,31 @@ int main()
 {
     int cases = 0;
 
+    // Queue snapshots count unread frames, preserve pending gaps, and are per consumer.
+    {
+        Fake lib;
+        lib.mode = 2;
+        GameAudio g(lib, [] { return true; }, quick());
+        const int a = g.acquire(), b = g.acquire();
+        int gap = 1;
+        assert(g.queued(-1, &gap) == 0 && !gap);
+        assert(g.queued(a, &gap) == 0 && !gap);
+        assert(until([&] { return g.live(); }));
+        lib.mode = 0;
+        assert(until([&] { return g.queued(a) >= 2400; }));
+        lib.mode = 2;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const unsigned queued = g.queued(a);
+        assert(queued == g.queued(b));
+        float pcm[200];
+        assert(g.read(a, pcm, sizeof pcm) == sizeof pcm);
+        assert(g.queued(a) == queued - 100 && g.queued(b) == queued);
+        g.release(a);
+        assert(g.queued(a, &gap) == 0 && !gap);
+        g.release(b);
+        cases++;
+    }
+
     // Headset and Go Live: one capture (one Initialize), both get the records in order; Go Live
     // letting go leaves the headset receiving; the last release terminates exactly once.
     {
@@ -172,6 +197,38 @@ int main()
         assert(lib.terms == 1 && lib.closes == 1 && lib.stops == 1 && !g.live());
         g.release(headset); // twice is harmless
         assert(lib.terms == 1);
+        cases++;
+    }
+
+    // Three simultaneous consumers: BT, Go Live, USB headset. Releasing each
+    // independently preserves the other queues and the one underlying capture.
+    {
+        Fake lib;
+        lib.mode = 2; // Hold production until every consumer has subscribed.
+        GameAudio g(lib, [] { return true; }, quick());
+        const int bt = g.acquire(), golive = g.acquire(), usb = g.acquire();
+        assert(bt >= 0 && golive >= 0 && usb >= 0 && bt != golive && bt != usb && usb != golive);
+        assert(until([&] { return g.live(); }));
+        lib.mode = 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        lib.mode = 2; // Freeze queues before comparing their shared records.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto a = drain(g, bt), b = drain(g, golive), c = drain(g, usb);
+        assert(a.size() > 5 && b.size() > 5 && c.size() > 5);
+        assert(increasing(a) && increasing(b) && increasing(c));
+        assert(a.front() == b.front() && b.front() == c.front());
+        assert(lib.inits == 1);
+        lib.mode = 0;
+        g.release(bt);
+        assert(lib.terms == 0 && g.live());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(drain(g, usb).size() > 3 && drain(g, golive).size() > 3);
+        g.release(golive);
+        assert(lib.terms == 0 && g.live());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(drain(g, usb).size() > 3);
+        g.release(usb);
+        assert(lib.inits == 1 && lib.terms == 1 && !g.live());
         cases++;
     }
 
@@ -265,6 +322,10 @@ int main()
         }
         assert(seen.size() > 600 && increasing(seen)); // 480-frame records, nothing lost for the reader
         assert(g.dropped(idle) > 0 && g.dropped(busy) == 0);
+        int gap = 0;
+        assert(g.queued(idle, &gap) <= kQueueFrames && gap);
+        g.queued(idle, &gap);
+        assert(gap); // observing a discontinuity must not consume it
         const auto kept = drain(g, idle);
         assert(kept.size() * 480 <= kQueueFrames + 480 && increasing(kept));
         assert(kept.back() + 100 > seen.back()); // what is kept is the newest

@@ -1,22 +1,100 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The control API's request helpers (src/web.c, included for its statics): ids, query
 // strings, %-decoding, the image proxy's allowlist, the REST reply wrapper and the core key.
-#define vau_effective_owner web_effective_owner
+#define vau_routes web_routes
+#define usb_headset_devices web_usb_devices
 #include "../src/web.c"
-#undef vau_effective_owner
+#undef vau_routes
+#undef usb_headset_devices
 
 #include <assert.h>
 #include <sys/stat.h>
 
 static const char *audio_owner = "app";
-const char *web_effective_owner(void)
+static int audio_choice, audio_fallback;
+static vau_route_status audio_input = {0, "app", 0};
+void web_routes(vau_route_status *speaker, vau_route_status *microphone)
 {
-    return audio_owner;
+    *speaker = (vau_route_status){audio_choice, audio_owner, audio_fallback};
+    *microphone = audio_input;
+}
+
+static usb_headset_device usb_fixture[] = {
+    {.vid = 0x1234, .pid = 0x5678, .name = "Desk mic", .can_record = 1, .eligible = 1, .active = 1, .active_in = 1,
+     .reason = "In use"},
+    {.vid = 0xffff, .pid = 1, .name = "PS5 headset", .can_play = 1, .can_record = 1,
+     .kernel_driver_attached = 1, .reason = "PS5 is using it; taken during calls"},
+    {.vid = 2, .pid = 3, .name = "USB DAC", .can_play = 1, .reason = "Replug to use again"},
+};
+static size_t usb_count;
+size_t web_usb_devices(usb_headset_device *out, size_t capacity)
+{
+    for (size_t i = 0; out && i < capacity && i < usb_count; i++) out[i] = usb_fixture[i];
+    return usb_count;
+}
+
+static void usb_inventory_json(void)
+{
+    for (usb_count = 0; usb_count <= 3; usb_count += 3) {
+        char *json = voice_json();
+        cJSON *o = cJSON_Parse(json);
+        free(json);
+        assert(o);
+        cJSON *devices = cJSON_GetObjectItemCaseSensitive(o, "usb_devices");
+        assert(cJSON_IsArray(devices) && cJSON_GetArraySize(devices) == (int)usb_count);
+        for (size_t i = 0; i < usb_count; i++) {
+            cJSON *d = cJSON_GetArrayItem(devices, (int)i);
+            assert(cJSON_GetNumberValue(cJSON_GetObjectItem(d, "vid")) == usb_fixture[i].vid);
+            assert(cJSON_GetNumberValue(cJSON_GetObjectItem(d, "pid")) == usb_fixture[i].pid);
+            assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(d, "name")), usb_fixture[i].name));
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "play")) == usb_fixture[i].can_play);
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "record")) == usb_fixture[i].can_record);
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "ps5")) == usb_fixture[i].kernel_driver_attached);
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "active")) == usb_fixture[i].active);
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "active_out")) == usb_fixture[i].active_out);
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(d, "active_in")) == usb_fixture[i].active_in);
+            assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(d, "reason")), usb_fixture[i].reason));
+        }
+        cJSON_Delete(o);
+    }
+    usb_count = 0;
+}
+
+static void usb_prefs_api(void)
+{
+    char directory[] = "/tmp/web-usb-prefs-XXXXXX";
+    assert(mkdtemp(directory));
+    prefs_load(directory, 1);
+    const char *bodies[] = {
+        "{\"usb_headset\":2,\"usb_headset_vid\":4660,\"usb_headset_pid\":22136}",
+        "{\"usb_headset\":3}", "{\"usb_headset\":1}", "{\"usb_headset\":0}",
+        "{\"usb_headset\":4}", "{\"usb_headset_vid\":65536}", "{\"usb_headset_pid\":-1}",
+        "{\"usb_headset\":1.5}", "{\"usb_headset_vid\":\"4660\"}"
+    };
+    for (size_t i = 0; i < sizeof bodies / sizeof *bodies; i++) {
+        int sv[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+        api_prefs(sv[0], bodies[i]);
+        close(sv[0]);
+        char reply[2048];
+        ssize_t n = read(sv[1], reply, sizeof reply - 1);
+        assert(n > 0);
+        reply[n] = 0;
+        close(sv[1]);
+        assert(strstr(reply, i < 4 ? "202 Accepted" : "400 Bad Request"));
+    }
+    prefs_load(directory, 1);
+    assert(prefs_get("usb_headset") == 0 && prefs_get("usb_headset_vid") == 4660 && prefs_get("usb_headset_pid") == 22136);
+    // Inventory survives Off, including the kernel-held device and its explanation.
+    usb_inventory_json();
+    char path[256];
+    snprintf(path, sizeof path, "%s/prefs-00000001", directory);
+    assert(unlink(path) == 0 && rmdir(directory) == 0);
 }
 
 static void effective_owner_json(void)
 {
-    static const char *const owners[] = {"app", "bluetooth", "controller", "remote_play"};
+    static const char *const owners[] = {"app", "bluetooth", "controller", "remote_play", "usb_headset"};
     for (unsigned i = 0; i < sizeof owners / sizeof owners[0]; ++i) {
         audio_owner = owners[i];
         char *json = voice_json();
@@ -27,14 +105,39 @@ static void effective_owner_json(void)
         cJSON *owner = cJSON_GetObjectItemCaseSensitive(o, "effective_owner");
         assert(cJSON_IsString(owner) && !strcmp(owner->valuestring, owners[i]));
         cJSON *output = cJSON_GetObjectItemCaseSensitive(o, "output");
-        const char *legacy = i == 0 ? "tv" : i == 1 ? "bluetooth" : "controller";
+        const char *legacy = i == 0 ? "tv" : i == 1 ? "bluetooth" : i == 4 ? "usb_headset" : "controller";
         assert(cJSON_IsString(output) && !strcmp(output->valuestring, legacy));
+        cJSON *speaker = cJSON_GetObjectItemCaseSensitive(o, "speaker");
+        cJSON *microphone = cJSON_GetObjectItemCaseSensitive(o, "microphone");
+        assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(speaker, "choice")) == 0);
+        assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(speaker, "effective")), owners[i]));
+        assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(speaker, "fallback")));
+        assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(microphone, "effective")), "app"));
         cJSON *preferences = cJSON_GetObjectItemCaseSensitive(o, "prefs");
         cJSON *saved = cJSON_GetObjectItemCaseSensitive(preferences, "controller_audio");
         assert(cJSON_IsNumber(saved) && saved->valueint == prefs_get("controller_audio"));
         cJSON_Delete(o);
     }
+    audio_owner = "controller";
+    audio_choice = 4;
+    audio_fallback = 1;
+    audio_input = (vau_route_status){3, "bluetooth", 0};
+    char *json = voice_json();
+    cJSON *o = cJSON_Parse(json);
+    free(json);
+    assert(o);
+    cJSON *speaker = cJSON_GetObjectItemCaseSensitive(o, "speaker");
+    cJSON *microphone = cJSON_GetObjectItemCaseSensitive(o, "microphone");
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(speaker, "choice")) == 4);
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(speaker, "effective")), "controller"));
+    assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(speaker, "fallback")));
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(microphone, "choice")) == 3);
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(microphone, "effective")), "bluetooth"));
+    assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(microphone, "fallback")));
+    cJSON_Delete(o);
     audio_owner = "app";
+    audio_choice = audio_fallback = 0;
+    audio_input = (vau_route_status){0, "app", 0};
 }
 
 // main.c's, which this test does not link.
@@ -78,6 +181,7 @@ static void rest_reply(int status, const char *body, char *out, size_t cap)
 int main(void)
 {
     effective_owner_json();
+    usb_prefs_api();
     assert(is_id("1165665327712063540") && !is_id("") && !is_id("12a") && !is_id("1/../2"));
     assert(!is_id("123456789012345678901234")); // 24 digits: longer than any snowflake
 
@@ -166,6 +270,6 @@ int main(void)
     state = status_json(1, NULL);
     assert(strstr(state, "\"qr_url\":\"https://discord.com/ra/test\""));
     free(state);
-    puts("web: ids, queries, decoding, image allowlist, REST replies, core key passed");
+    puts("web: ids, queries, decoding, image allowlist, REST replies, core key, USB inventory and integer prefs API passed");
     return 0;
 }

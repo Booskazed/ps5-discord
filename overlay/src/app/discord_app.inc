@@ -32,12 +32,14 @@
 // Avatars: round PNGs the core keeps in the overlay's av/ folder.
 //
 // The core's line (src/overlay.c), at most 2047 bytes, fields split by '|':
-//   3|<state>|<me>|<glance>|<live>|<viewers>|<call>|<timer>|<quality>|<settings>|<headsets>|<people>
+//   3|<state>|<me>|<glance>|<live>|<viewers>|<call>|<timer>|<quality>|<settings>|<headsets>|<people>|<audio>
 //   state  c in a call, j joining, - none, x the core quit (nothing opens)
 //   me     o mic on, m muted, d deafened
 //   glance 1 show the talking card               live  Go Live's time, "" when off
 //   settings  the kSettings values, dot-separated (anything after them is ignored)     headsets  on~connected addr~addr^name;...
 //   people id~avatar~name~flag,...  (talking first; flag t talking, m muted, d deafened, -)
+//   audio  vid.pid;in:selected:choice.vid.pid~escaped-name,...;out:selected:...
+//          optional trailing field; percent-escaped UTF-8 names, at most six options each
 // The worker is built without the C++ library: plain buffers only.
 
 #include <cstdio>
@@ -105,27 +107,30 @@ constexpr Setting kSettings[]={
     {"Call mode","bt_handsfree",0,1,kCallModes,0,nullptr},
     {"Pill corner","overlay_pill_corner",0,3,kCorners,0,nullptr},
     {"Card corner","overlay_card_corner",0,3,kCorners,0,nullptr},
+    {"Headphone volume","headset_volume",0,10,nullptr,10,"%"},
 };
 constexpr int kSettingCount=int(sizeof kSettings/sizeof *kSettings);
+constexpr int kInput=-3,kOutput=-4; // dynamic call devices, sharing the choice widgets
 constexpr int kHeadset=-1;   // the headset row: the paired headsets and Disconnect
 constexpr int kBluetooth=-2; // Bluetooth on or off (the adapter)
 constexpr int kPillCorner=11,kCardCorner=12;
+constexpr int kHeadsetVolume=13;
 constexpr int kCallMode=10;  // AirPods only: other headsets are always hands-free in calls
 // The tabs and their rows (kSettings indexes).
 struct Tab { const char* name; float w; int rows[4]; int count; };
 constexpr Tab kTabs[]={
     {"Go Live",92,{0},1},
-    {"Voice",76,{1,2},2},
+    {"Voice",76,{1,2,kInput,kOutput},4},
     {"Card",66,{3,kPillCorner,kCardCorner,5},4},
     {"Alerts",76,{6,7,8,9},4},
-    {"Headset",96,{kBluetooth,kHeadset,kCallMode},3}, // Call mode only with AirPods (rows_in)
+    {"Headset",96,{kBluetooth,kHeadset,kCallMode,kHeadsetVolume},4}, // Call mode only with AirPods (rows_in)
 };
-constexpr int kTabCount=int(sizeof kTabs/sizeof *kTabs),kSettingRows=4,kOptions=6;
+constexpr int kTabCount=int(sizeof kTabs/sizeof *kTabs),kSettingRows=4,kOptions=6,kSliders=3;
 constexpr float kTabY=150,kItemY=214,kItemH=62,kItemStep=70,kOptionH=48;
 enum class Kind{choice,toggle,slider,stepper};
 Kind kind_of(int s){
     if(s==kBluetooth)return Kind::toggle;
-    if(s==kHeadset)return Kind::choice;
+    if(s==kHeadset||s==kInput||s==kOutput)return Kind::choice;
     const Setting& set=kSettings[s];
     if(set.names==kOnOff)return Kind::toggle;
     if(set.names)return Kind::choice;
@@ -143,16 +148,20 @@ struct Chat {
     Msg msgs[kMsgMax]; int n=0;
     Men men[kMenMax]; int nmen=0;
 };
+struct AudioOption { int choice=0,vid=0,pid=0; char name[40]="Default"; };
+struct AudioList { int count=1,selected=0; AudioOption options[kOptions]; };
 struct State {
     char state='-', me='o';
     bool glance=false;
     char live[16]="", call[64]="", timer[16]="", quality[32]="";
     int viewers=0;
-    int set[kSettingCount]={0,5,5,1,0,3,1,1,1,0,0,1,1};
+    int set[kSettingCount]={0,5,5,1,0,3,1,1,1,0,0,1,1,10};
     bool bt_on=false,airpods=false; // airpods: Call mode applies (others are hands-free in calls)
     char connected[18]="";
     char dev_addr[4][18]={}, dev_name[4][40]={};
     int devices=0;
+    AudioList audio[2]={{},{2,0,{{0,0,0,"Default"},{1,0,0,"TV / console"}}}};
+    int audio_vid[2]{},audio_pid[2]{}; bool audio_wire=false;
     Person people[8];
     int count=0;
 };
@@ -163,6 +172,7 @@ Chat chat;
 // presses otherwise step back to a value from a line already on its way).
 struct Pending { int value=0; std::uint64_t until=0; };
 Pending pending[kSettingCount+1]; // the last: Bluetooth on/off
+struct AudioPick { bool active=false; int direction=0; AudioOption device; std::uint64_t next=0,until=0; } audio_pick;
 std::uint64_t frame_now=0;
 std::uint64_t alive_at=0; char seen[2048]=""; // the last line without its beat
 // the frame of the core's last line: it changes every second (the beat)
@@ -226,7 +236,7 @@ void* talk_bars[kTalkRows]={};
 void* tab_pill[kTabCount]={}; void* tab_word[kTabCount]={}; void* chip_l1=nullptr; void* chip_r1=nullptr;
 void* set_bg[kSettingRows]={}; void* set_name[kSettingRows]={}; void* set_value[kSettingRows]={};
 void* set_chevron[kSettingRows]={}; void* set_toggle[kSettingRows]={};
-void* slider_track[2]={}; void* slider_fill[2]={}; void* slider_knob[2]={};
+void* slider_track[kSliders]={}; void* slider_fill[kSliders]={}; void* slider_knob[kSliders]={};
 void* set_focus=nullptr; void* drop_bg=nullptr; void* drop_on=nullptr; void* drop_check=nullptr;
 void* drop_word[kOptions]={};
 void* nitro_note[2]={}; // under Quality's choices: above 720p · 30 fps is Nitro's
@@ -257,6 +267,102 @@ void* label(Builder& b,const Rect& r,float size,int weight,const Color& c,int al
 
 void show(Builder& b,void* w,bool on){if(w)b.set_visible(w,on);}
 
+int hex_digit(char c){return c>='0'&&c<='9'?c-'0':c>='A'&&c<='F'?c-'A'+10:c>='a'&&c<='f'?c-'a'+10:-1;}
+bool audio_name(const char* from,char* out,std::size_t cap){
+    if(!cap)return false;
+    std::size_t n=0;
+    while(*from){
+        unsigned char c=*from++;
+        if(c=='%'){
+            if(!from[0]||!from[1]||hex_digit(from[0])<0||hex_digit(from[1])<0)return false;
+            c=unsigned(hex_digit(from[0])*16+hex_digit(from[1]));from+=2;}
+        if(n+1>=cap)return false;
+        out[n++]=c>=0x20?char(c):' ';
+    }
+    out[n]=0;
+    // A line can end after a complete escape but in the middle of a UTF-8 character.
+    for(std::size_t i=0;i<n;++i){
+        unsigned c=static_cast<unsigned char>(out[i]);
+        if(c<0x80)continue;
+        const int extra=c>=0xc2&&c<=0xdf?1:c>=0xe0&&c<=0xef?2:c>=0xf0&&c<=0xf4?3:0;
+        if(!extra||i+extra>=n)return false;
+        unsigned point=c&((1u<<(6-extra))-1);
+        for(int j=0;j<extra;++j){
+            c=static_cast<unsigned char>(out[++i]);
+            if((c&0xc0)!=0x80)return false;
+            point=(point<<6)|(c&0x3f);
+        }
+        if(point<(extra==1?0x80u:extra==2?0x800u:0x10000u)||point>0x10ffff||
+           (point>=0xd800&&point<=0xdfff))return false;
+    }
+    return n!=0;
+}
+
+// Strict decimal tokens: no scanf overflow, signs, suffixes or missing separators.
+bool audio_number(const char*& p,const char* end,int max,char stop,int& value){
+    value=0;
+    const char* start=p;
+    while(p<end&&*p>='0'&&*p<='9'){
+        const int digit=*p++-'0';
+        if(value>max/10||(value==max/10&&digit>max%10))return false;
+        value=value*10+digit;
+    }
+    if(p==start)return false;
+    if(stop)return p<end&&*p++==stop;
+    return p==end;
+}
+
+void parse_audio(const char* text,State& s){
+    const char* p=text;
+    const char* end=std::strchr(p,';');if(!end)end=p+std::strlen(p);
+    int vid,pid;
+    if(!audio_number(p,end,65535,'.',vid))return;
+    const char* split=static_cast<const char*>(std::memchr(p,'.',std::size_t(end-p)));
+    if(!audio_number(p,split?split:end,65535,0,pid))return;
+    s.audio_vid[1]=vid;s.audio_pid[1]=pid;
+    if(split){
+        p=split+1;
+        if(!audio_number(p,end,65535,'.',vid)||!audio_number(p,end,65535,0,pid))return;
+    }
+    s.audio_vid[0]=vid;s.audio_pid[0]=pid;
+    s.audio_wire=true;
+    p=*end?end+1:end;
+    while(*p){
+        const char* part=p;
+        end=std::strchr(p,';');if(!end)end=p+std::strlen(p);
+        p=*end?end+1:end;
+        const int dir=end-part>=3&&!std::strncmp(part,"in:",3)?0:end-part>=4&&!std::strncmp(part,"out:",4)?1:-1;
+        if(dir<0)continue;
+        const char* q=part+(dir?4:3);
+        const char* colon=static_cast<const char*>(std::memchr(q,':',std::size_t(end-q)));
+        if(!colon)continue;
+        int selected;
+        if(!audio_number(q,colon,2147483647,0,selected))selected=-1;
+        q=colon+1;
+        AudioList next;next.count=0;
+        int index=0;
+        while(q<end&&index<kOptions){
+            const char* entry=q;
+            const char* last=static_cast<const char*>(std::memchr(q,',',std::size_t(end-q)));
+            if(!last)last=end;
+            q=last<end?last+1:last;
+            const int original=index++;
+            AudioOption d;
+            if(!audio_number(entry,last,4,'.',d.choice)||(!dir&&d.choice==1)||
+               !audio_number(entry,last,65535,'.',d.vid)||!audio_number(entry,last,65535,'~',d.pid)||
+               last-entry>=128)continue;
+            char name[128];std::memcpy(name,entry,std::size_t(last-entry));name[last-entry]=0;
+            if(!audio_name(name,d.name,sizeof d.name))continue;
+            if(d.choice==0)d=AudioOption{};
+            if(original==selected)next.selected=next.count;
+            next.options[next.count++]=d;
+        }
+        if(next.count&&next.options[0].choice==0){
+            s.audio[dir]=next;
+        }
+    }
+}
+
 }  // namespace
 
 // Reads a core line into s; false when it is not one.
@@ -286,14 +392,18 @@ bool parse(const char* line,State& s){
         field(&d,s.dev_addr[s.devices],sizeof s.dev_addr[0],'^');
         field(&d,s.dev_name[s.devices],sizeof s.dev_name[0],'^');
         ++s.devices;}
-    while(*p&&s.count<8){
-        char one[200];field(&p,one,sizeof one,',');
+    char people[1600];field(&p,people,sizeof people);
+    const char* members=people;
+    while(*members&&s.count<8){
+        char one[200];field(&members,one,sizeof one,',');
         const char* q=one;Person& who=s.people[s.count++];
         field(&q,who.id,sizeof who.id,'~');
         field(&q,who.avatar,sizeof who.avatar,'~');
         field(&q,who.name,sizeof who.name,'~');
         who.flag=*q?*q:'-';
     }
+    char audio[1440];field(&p,audio,sizeof audio);
+    parse_audio(audio,s);
     return true;
 }
 
@@ -384,6 +494,10 @@ void set_avatar(Builder& b,void* w,const Person& who){
 // The settings' choices for a row: names into out, how many, and the current one.
 int choices(int s,const char* out[kOptions],int& current){
     int n=0;current=kOptions; // none checked
+    if(s==kInput||s==kOutput){
+        const AudioList& list=st.audio[s==kOutput];current=list.selected;
+        for(int i=0;i<list.count;i++)out[n++]=list.options[i].name;
+        return n;}
     if(s==kHeadset){
         for(int d=0;d<st.devices&&n<kOptions;d++){
             if(!std::strcmp(st.dev_addr[d],st.connected))current=n;
@@ -397,6 +511,13 @@ int choices(int s,const char* out[kOptions],int& current){
 }
 
 void value_text(int s,char* out,std::size_t cap){
+    if(s==kInput||s==kOutput){
+        const AudioList& list=st.audio[s==kOutput];
+        const char* name=list.options[list.selected].name;
+        int n=int(std::strlen(name));if(n>18)n=18;
+        while(n&&(name[n]&0xc0)==0x80)--n;
+        std::snprintf(out,cap,"%.*s%s",n,name,name[n]?"...":"");return;}
+
     if(s==kBluetooth){std::snprintf(out,cap,"%s",st.bt_on?"On":"Off");return;}
     if(s==kHeadset){
         int d=-1;for(int i=0;i<st.devices;i++)if(!std::strcmp(st.dev_addr[i],st.connected))d=i;
@@ -416,18 +537,24 @@ bool can_open(int s){ // a row whose choices open
 }
 
 // The rows a tab shows now: Call mode only while AirPods are connected.
-int rows_in(const Tab& t){return t.count-(t.rows[t.count-1]==kCallMode&&!st.airpods);}
+int rows_in(const Tab& t){
+    int n=0;for(int i=0;i<t.count;i++)if(t.rows[i]!=kCallMode||st.airpods)++n;return n;
+}
+int setting_at(const Tab& t,int at){
+    for(int i=0;i<t.count;i++)if(t.rows[i]!=kCallMode||st.airpods){if(!at--)return t.rows[i];}
+    return t.rows[0];
+}
 
 // The highlighted Quality choice needs Nitro (or a boosted server): a note, shown when going
 // up from 720p · 30 fps.
-bool nitro_choice(){return expanded&&kTabs[tab].rows[row]==0&&option>0&&st.set[0]==0;}
+bool nitro_choice(){return expanded&&setting_at(kTabs[tab],row)==0&&option>0&&st.set[0]==0;}
 constexpr float kNoteH=76;
 
 // Where the settings' rows end (with the open row's choices).
 float settings_end(){
     const Tab& t=kTabs[tab];
     float end=kItemY+kItemStep*(rows_in(t)-1)+kItemH;
-    if(expanded){const char* names[kOptions];int current=0;end+=20+kOptionH*choices(t.rows[row],names,current);}
+    if(expanded){const char* names[kOptions];int current=0;end+=20+kOptionH*choices(setting_at(t,row),names,current);}
     return end+(nitro_choice()?kNoteH:0);
 }
 
@@ -447,18 +574,18 @@ void render_settings(Builder& b){
 
     // The rows, the open one's choices under it pushing the rest down.
     const char* names[kOptions];int current=0,count=0;
-    if(expanded)count=choices(t.rows[row],names,current);
+    if(expanded)count=choices(setting_at(t,row),names,current);
     const float drop_h=expanded?12+kOptionH*count+8:0;
     int slider=0;
     for(int i=0;i<kSettingRows;i++){
         const bool used=settings&&i<rows_in(t);
-        const int s=used?t.rows[i]:0;
+        const int s=used?setting_at(t,i):0;
         const float y=kItemY+kItemStep*i+(expanded&&i>row?drop_h:0);
         char text[96];
         if(used){
             b.set_rect(set_bg[i],{kRowX,y,kRowW,kItemH});
             b.set_rect(set_name[i],{kRowX+22,y+15,260,36});
-            b.set_text(set_name[i],s==kHeadset?"Headset":s==kBluetooth?"Bluetooth":kSettings[s].title);
+            b.set_text(set_name[i],s==kInput?"Input":s==kOutput?"Output":s==kHeadset?"Headset":s==kBluetooth?"Bluetooth":kSettings[s].title);
             value_text(s,text,sizeof text);
             b.set_text(set_value[i],text);
             b.set_rect(set_value[i],{kRowX+200,y+15,kRowW-(can_open(s)?262:222),36});
@@ -469,7 +596,7 @@ void render_settings(Builder& b){
         if(toggle)art(b,set_toggle[i],(s==kBluetooth?st.bt_on:st.set[s])?"toggle_on":"toggle_off");
         show(b,set_bg[i],used);show(b,set_name[i],used);show(b,set_value[i],used&&!toggle);
         show(b,set_chevron[i],used&&can_open(s));show(b,set_toggle[i],toggle);
-        if(used&&s>=0&&kind_of(s)==Kind::slider&&slider<2){
+        if(used&&s>=0&&kind_of(s)==Kind::slider&&slider<kSliders){
             const Setting& set=kSettings[s];
             const float frac=float(st.set[s]-set.min)/float(set.max-set.min),tx=kRowX+250;
             b.set_rect(slider_track[slider],{tx,y+27,170,8});
@@ -478,7 +605,7 @@ void render_settings(Builder& b){
             b.set_rect(set_value[i],{kRowX+430,y+15,67,36});
             ++slider;}
     }
-    for(int i=0;i<2;i++){show(b,slider_track[i],settings&&i<slider);show(b,slider_fill[i],settings&&i<slider);
+    for(int i=0;i<kSliders;i++){show(b,slider_track[i],settings&&i<slider);show(b,slider_fill[i],settings&&i<slider);
         show(b,slider_knob[i],settings&&i<slider);}
     b.set_rect(set_focus,{kRowX,kItemY+kItemStep*row,kRowW,kItemH});
     show(b,set_focus,settings&&rows_in(t));
@@ -986,10 +1113,11 @@ void reset(){
     kb_channel[0]=0;
     open=false;focus=0;stick=0;settings=false;tab=row=option=0;expanded=false;frame_now=0;alive_at=0;seen[0]=0;
     for(Pending& p:pending)p=Pending{};
+    audio_pick=AudioPick{};
     chip_l1=chip_r1=set_focus=drop_bg=drop_on=drop_check=nullptr;
     for(int i=0;i<kTabCount;i++)tab_pill[i]=tab_word[i]=nullptr;
     for(int i=0;i<kSettingRows;i++)set_bg[i]=set_name[i]=set_value[i]=set_chevron[i]=set_toggle[i]=nullptr;
-    for(int i=0;i<2;i++)slider_track[i]=slider_fill[i]=slider_knob[i]=nullptr;
+    for(int i=0;i<kSliders;i++)slider_track[i]=slider_fill[i]=slider_knob[i]=nullptr;
     for(int j=0;j<kOptions;j++)drop_word[j]=nullptr;
     nitro_note[0]=nitro_note[1]=nullptr;
     kb=false;kb_text[0]=0;kb_len=kb_chars=kb_caret=0;kb_shift=kb_page=0;kb_row=1;kb_col=0;kb_x=0.5f;kb_sx=kb_sy=0;
@@ -1059,7 +1187,7 @@ bool build(Builder& b){
         set_chevron[i]=image(b,at,"chevron_down");
         if(set_chevron[i])b.set_tint(set_chevron[i],kDim);
         set_toggle[i]=image(b,at,"toggle_off");}
-    for(int i=0;i<2;i++){
+    for(int i=0;i<kSliders;i++){
         slider_track[i]=image(b,at,"slider_track");slider_fill[i]=image(b,at,"slider_fill");
         slider_knob[i]=image(b,at,"slider_knob");}
     set_focus=image(b,at,"setting_focus");
@@ -1142,6 +1270,22 @@ bool build(Builder& b){
 }
 
 namespace {
+// cmd.bin holds one command: wait for the core's echoed identity before the next write.
+void send_audio(Builder& b){
+    if(!audio_pick.active)return;
+    if(frame_now>=audio_pick.until||!st.audio_wire){audio_pick.active=false;return;}
+    if(frame_now<audio_pick.next)return;
+    const AudioOption& d=audio_pick.device;
+    char command[48];
+    if(d.choice==4&&st.audio_vid[audio_pick.direction]!=d.vid)std::snprintf(command,sizeof command,"set usb_%s_vid %d",audio_pick.direction?"out":"in",d.vid);
+    else if(d.choice==4&&st.audio_pid[audio_pick.direction]!=d.pid)std::snprintf(command,sizeof command,"set usb_%s_pid %d",audio_pick.direction?"out":"in",d.pid);
+    else{
+        std::snprintf(command,sizeof command,"set %s %d",audio_pick.direction?"speaker":"microphone",d.choice);
+        audio_pick.active=false;
+    }
+    b.send(command);audio_pick.next=frame_now+30;
+}
+
 void apply(int s,int v,Builder& b){
     const Setting& set=kSettings[s];
     v=v<set.min?set.min:v>set.max?set.max:v;
@@ -1226,7 +1370,7 @@ void kb_pad(std::uint32_t down,float lx,float ly,Builder& b){
 // The mini settings' buttons. ponytail: the D-pad only; the stick moves the call page's tiles.
 void settings_pad(std::uint32_t down,Builder& b){
     const Tab& t=kTabs[tab];
-    const int s=t.rows[row];
+    const int s=setting_at(t,row);
     const int move=((down&kDown)?1:0)-((down&kUp)?1:0);
     const int change=((down&kRight)?1:0)-((down&kLeft)?1:0);
     if(expanded){
@@ -1236,7 +1380,18 @@ void settings_pad(std::uint32_t down,Builder& b){
         if(down&kCircle)expanded=false;
         else if(move&&count)option=((option+move)%count+count)%count;
         else if(down&kCross){
-            if(s>=0)apply(s,kSettings[s].min+option,b);
+            if(s==kInput||s==kOutput){
+                const int dir=s==kOutput;
+                if(option<st.audio[dir].count){
+                    const AudioOption d=st.audio[dir].options[option];
+                    if(d.choice==4){audio_pick={true,dir,d,frame_now,frame_now+600};send_audio(b);}
+                    else{
+                        audio_pick.active=false;
+                        char command[48];std::snprintf(command,sizeof command,"set %s %d",dir?"speaker":"microphone",d.choice);
+                        b.send(command);}
+                }
+            }
+            else if(s>=0)apply(s,kSettings[s].min+option,b);
             else{
                 char command[48];
                 if(option>=st.devices)std::snprintf(command,sizeof command,"bt disconnect");
@@ -1352,6 +1507,7 @@ void on_text(const char* line,Builder& b){
     const bool same=!std::strcmp(now,seen);
     std::snprintf(seen,sizeof seen,"%s",now);
     if(same&&st.state!='x'){alive_at=frame_now;return;}
+    const bool was_airpods=st.airpods;
     const int hold=st.set[5];
     if(!parse(line,st))return;
     alive_at=frame_now;
@@ -1361,6 +1517,12 @@ void on_text(const char* line,Builder& b){
         if(frame_now>=p.until||st.set[i]==p.value)p.until=0;else st.set[i]=p.value;}
     Pending& bt=pending[kSettingCount];
     if(bt.until){if(frame_now>=bt.until||st.bt_on==(bt.value!=0))bt.until=0;else st.bt_on=bt.value!=0;}
+    if(was_airpods&&!st.airpods&&tab==4&&row>=2){--row;expanded=false;}
+    if(expanded){
+        const char* names[kOptions];int current=0;
+        const int count=choices(setting_at(kTabs[tab],row),names,current);
+        if(!count)expanded=false;else if(option>=count)option=count-1;
+    }
     if(row>=rows_in(kTabs[tab])){row=rows_in(kTabs[tab])-1;expanded=false;} // AirPods left: Call mode went
     if(st.set[5]!=hold)b.set_hold((st.set[5]+3)*100);
     if(st.state=='x')go_inert(b);
@@ -1394,6 +1556,7 @@ void on_chat(const char* feed,Builder& b){
 
 void on_tick(std::uint64_t frame,Builder& b){
     frame_now=frame;
+    send_audio(b);
     if(open&&slide_t<kSlide){ // the tab highlight slides to its tab
         const float t=float(++slide_t)/kSlide,e=1-(1-t)*(1-t);
         pill_x=pill_from+(pill_target()-pill_from)*e;

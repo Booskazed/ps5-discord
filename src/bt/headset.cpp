@@ -4,6 +4,7 @@
 // the game's sound plus the call, and on AirPods their own mic stream during calls.
 #include "headset.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,9 @@
 #include <thread>
 #include <vector>
 
+#include "call_mix.h"
+#include "headset_volume.h"
+#include "profile.h"
 #include "aacp_mic.hpp"
 #include "hfp_ag.hpp"
 #include "core/audio/a2dp_session.hpp"
@@ -70,7 +74,7 @@ class SharedGame final : public IAudioSource
     {
         if (m_id < 0)
         {
-            m_id = ga_acquire();
+            m_id = ga_acquire_headset();
         }
     }
     void release()
@@ -113,24 +117,36 @@ class MixSource final : public IAudioSource
 
     int read(float* buffer, std::uint32_t maxBytes) override
     {
+        // Only the selected Output plays the game. -1 puts the streamer on clocked silence (the
+        // link stays up for the mic); restart() below brings the capture back within 0.5 s.
+        // ponytail: up to 0.5 s to resume after the picker lands here, no extra wake-up path.
+        if (!vau_ext_selected_out(VAU_EXT_BT))
+            return -1;
         const int n = m_game.read(buffer, maxBytes);
-        if (n <= 0 || !call)
+        if (!call)
         {
-            return n;
+            m_callMix.reset();
+            if (n > 0) // drop any call tail, so the next call starts without it
+            {
+                m_pcm.resize(static_cast<std::size_t>(n) / 4);
+                vau_ext_playback(VAU_EXT_BT, m_pcm.data(), m_pcm.size() / 2);
+            }
         }
-        const std::size_t frames = static_cast<std::size_t>(n) / 8;
-        m_pcm.resize(frames * 2);
-        const std::size_t got = vau_ext_playback(VAU_EXT_BT, m_pcm.data(), frames);
-        for (std::size_t i = 0; i < got * 2; i++)
+        else if (n > 0)
         {
-            const float v = buffer[i] + m_pcm[i] / 32768.0f;
-            buffer[i] = v > 1 ? 1 : v < -1 ? -1 : v;
+            const std::size_t frames = static_cast<std::size_t>(n) / 8;
+            m_pcm.assign(frames * 2, 0);
+            vau_ext_playback(VAU_EXT_BT, m_pcm.data(), frames);
+            m_callMix.process(buffer, m_pcm.data(), frames);
         }
+        if (n > 0)
+            headset_volume_apply_float(&m_volume, buffer, static_cast<std::size_t>(n) / 8, 2,
+                                       prefs_get("headset_volume"));
         return n;
     }
     bool restart() override
     {
-        return m_game.restart();
+        return vau_ext_selected_out(VAU_EXT_BT) && m_game.restart();
     }
     long overruns() override
     {
@@ -139,6 +155,8 @@ class MixSource final : public IAudioSource
 
   private:
     IAudioSource& m_game;
+    CallMix m_callMix;
+    headset_volume m_volume{};
     std::vector<std::int16_t> m_pcm;
 };
 
@@ -177,6 +195,7 @@ std::deque<Request> g_queue;
 Snapshot g_snap;
 bool g_started = false;
 std::string g_onFile; // exists while Bluetooth is on: on again at the next start
+std::string g_lastFile; // address of the last headset the user connected; gone after a disconnect
 
 class Radio
 {
@@ -191,8 +210,8 @@ class Radio
                          g_snap.pps = pps;
                          g_snap.queueMs = queueMs;
                      }),
-          m_mic(m_bt, [this](const std::int16_t* pcm, int n) {
-              if (m_ownExt)
+          m_mic(m_bt, [](const std::int16_t* pcm, int n) {
+              if (vau_ext_selected_in(VAU_EXT_BT))
               {
                   vau_ext_mic(VAU_EXT_BT, pcm, static_cast<std::size_t>(n));
               }
@@ -204,6 +223,7 @@ class Radio
     {
         for (;;)
         {
+            updateCall(); // retain per-call retry limits even between headset sessions
             Request r;
             if (take(r))
             {
@@ -224,6 +244,11 @@ class Radio
     }
 
   private:
+    static bool pending()
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        return !g_queue.empty();
+    }
     static bool take(Request& r)
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -276,10 +301,15 @@ class Radio
             }
             break;
         case Cmd::Disconnect:
-            break; // only means something during a session (tick)
+            setLast(nullptr); // no session to end, but the user does not want this headset back
+            break;
         case Cmd::Forget:
             if (m_on)
             {
+                if (m_haveLast && m_last == r.addr)
+                {
+                    setLast(nullptr);
+                }
                 m_bt.forget(r.addr);
                 publish("idle", "forgotten");
             }
@@ -321,10 +351,49 @@ class Radio
         publish("idle", "ready");
         // AirPods only call back the host they last used, and not after it dropped them: call
         // the paired headset. ponytail: the first pairing; the last used one when several matter.
+        BdAddr last{};
+        if (FILE* f = std::fopen(g_lastFile.c_str(), "r"))
+        {
+            char text[32] = {};
+            if (std::fgets(text, sizeof text, f))
+            {
+                text[std::strcspn(text, "\r\n")] = 0;
+                if (parseAddress(text, last))
+                {
+                    m_last = last;
+                    m_haveLast = true;
+                }
+            }
+            std::fclose(f);
+        }
         const std::vector<BondEntry> bonds = m_bt.bonds();
-        if (!bonds.empty())
+        const bool lastBonded = m_haveLast && std::any_of(bonds.begin(), bonds.end(),
+                                                          [&](const BondEntry& b) { return b.peer == m_last; });
+        if (lastBonded)
+        {
+            session(&m_last, 1);
+        }
+        else if (!bonds.empty())
         {
             session(&bonds.front().peer, 1);
+        }
+    }
+
+    void setLast(const BdAddr* peer)
+    {
+        m_haveLast = peer != nullptr;
+        if (peer)
+        {
+            m_last = *peer;
+            if (FILE* f = std::fopen(g_lastFile.c_str(), "w"))
+            {
+                std::fputs(addressString(*peer).c_str(), f);
+                std::fclose(f);
+            }
+        }
+        else
+        {
+            std::remove(g_lastFile.c_str());
         }
     }
 
@@ -348,6 +417,10 @@ class Radio
     {
         for (int attempt = 0; attempt < 3; attempt++)
         {
+            if (attempt > 0 && pending())
+            {
+                return false; // quit or another pick waits: stop paging. ponytail: a page in progress still runs out
+            }
             const auto began = std::chrono::steady_clock::now();
             if (m_bt.connectTo(addr))
             {
@@ -384,13 +457,43 @@ class Radio
     // Music mode (A2DP: the game and the call), and hands-free for as long as a call needs
     // it (tick decides), then music again.
     // attempts: 1 when the adapter comes on and calls the paired headset (it may be in its case).
-    void session(const BdAddr* addr, int attempts = 3)
+    void session(const BdAddr* addr, int attempts = 3, bool recoverSwitch = true)
     {
+        BdAddr peer{};
+        const BdAddr target = addr ? *addr : BdAddr{};
+        std::string name;
+        bool reconnect = false;
         publish("connecting", addr ? "connecting" : "a paired headset is connecting");
-        bool ok = addr ? connect(*addr, attempts) : m_bt.adoptIncoming();
-        ok = ok && m_a2dp.start(addr != nullptr);
+        const bool linked = addr ? connect(*addr, attempts) : m_bt.adoptIncoming();
+        bool ok = linked && m_a2dp.start(addr != nullptr);
+        // Link up but the stream did not start (AVDTP signalling timed out): once more.
+        const bool retry = linked && !ok && addr && recoverSwitch;
         if (ok)
         {
+            const bool known = parseAddress(m_bt.peerAddress().c_str(), peer);
+            name = m_bt.peerName();
+            if (known)
+            {
+                setLast(&peer);
+            }
+            if (!m_haveSessionPeer || !(m_lastSessionPeer == peer))
+            {
+                // A different headset: the previous one's hands-free attempts are not its own
+                // (m_hfpFailed and m_micFailed are recomputed from them below).
+                m_hfpAttempts = 0;
+            }
+            m_lastSessionPeer = peer;
+            m_haveSessionPeer = true;
+            // Preserve early SLC setup for the input owner (including Automatic).
+            // Output-only connections must never initiate HFP. A later mic selection
+            // can still set it up in handsFree(), outside the A2DP streaming loop.
+            vau_ext_acquire(VAU_EXT_BT);
+            updateCall();
+            if (vau_ext_selected_in(VAU_EXT_BT))
+            {
+                const bool slc = m_hfp.slcUp() || m_hfp.connect();
+                LOG("bt: early hands-free service level connection %s (A2DP unchanged)", slc ? "up" : "not up");
+            }
             m_avrcp.start();
             m_game.acquire();
             const bool capturing = m_game.live();
@@ -402,8 +505,11 @@ class Radio
                 g_snap.airpods = m_airpods;
             }
             route(m_airpods ? "airpods" : "a2dp", "off");
-            m_micFailed = m_hfpFailed = m_wantSco = m_stopSession = m_resetA2dp = false;
+            updateCall();
+            m_micFailed = m_wantSco = m_stopSession = m_resetA2dp = false;
+            m_hfpFailed = m_hfpAttempts >= 2;
             m_resetIn = 0;
+            vau_ext_app_mic(VAU_EXT_BT, m_hfpFailed);
             publish("connected", "connected");
             m_bt.setTick([this] {
                 m_avrcp.service();
@@ -418,12 +524,22 @@ class Radio
                 }
                 if (m_wantSco)
                 {
-                    handsFree();
+                    const bool stopped = handsFree();
                     if (m_stopSession || !m_bt.linkUp())
                     {
+                        reconnect = !m_stopSession && !m_bt.linkUp() && recoverSwitch;
                         break;
                     }
-                    route(m_airpods ? "airpods" : "a2dp", m_micFailed ? "failed" : "off");
+                    route(m_airpods ? "airpods" : "a2dp", m_hfpFailed ? "console" : m_micFailed ? "failed" : "off");
+                    if (!stopped)
+                    {
+                        // SLC/codec failure: resume the same media channel. No
+                        // AVDTP stop/reset/reconnect is needed or safe here.
+                        m_resetA2dp = false;
+                        m_resetIn = 0;
+                        m_a2dp.requestStop(false);
+                        continue;
+                    }
                 }
                 else
                 {
@@ -439,6 +555,12 @@ class Radio
                 }
             }
             m_bt.setTick(nullptr);
+            // Not asked for by the user (Disconnect, PowerOff, switch): the link or stream
+            // ended on its own. ponytail: one redial, no backoff.
+            if (!m_stopSession && recoverSwitch)
+            {
+                reconnect = true;
+            }
         }
         m_mic.close();
         releaseExt();
@@ -464,34 +586,74 @@ class Radio
         publish("idle", ok              ? "disconnected"
                         : attempts == 1 ? "the paired headset did not answer"
                                         : "Could not connect. Is the headset on and close by?");
+        // A request waiting (quit, another headset, Disconnect) wins over a redial or retry.
+        if (pending())
+        {
+            return;
+        }
+        if (reconnect && m_on)
+        {
+            // Incoming reconnects are also accepted by run()/connect(). Page
+            // once after a switch-time drop; never recurse on another failure.
+            // The per-call HFP attempt count survives this new ACL connection.
+            LOG("bt: link lost, reconnecting to %s once", name.c_str());
+            session(m_bt.linkUp() ? nullptr : &peer, 1, false);
+        }
+        else if (retry && m_on)
+        {
+            LOG("bt: headset linked but the stream did not start; trying once more");
+            m_bt.wait([] { return false; }, 2000, false);
+            session(&target, 1, false);
+        }
     }
 
     // A call on the hands-free link: the headset's mic to the call, the game and the call
     // to the headset, until the call ends (or the session does).
-    void handsFree()
+    bool handsFree()
     {
-        m_mic.stop();
-        m_a2dp.stop();
+        ++m_hfpAttempts;
+        bool stopped = false;
         int codec = 0;
         if (m_hfp.slcUp() || m_hfp.connect())
         {
-            codec = m_hfp.openAudio(true);
+            codec = m_hfp.openAudio(true, [this, &stopped] {
+                if (!m_wantSco || m_stopSession)
+                {
+                    return false;
+                }
+                m_mic.stop();
+                m_a2dp.stop();
+                stopped = true;
+                return m_bt.linkUp() && m_wantSco && !m_stopSession;
+            });
         }
         if (codec == 0 || !g_iso.start || !g_iso.start())
         {
-            LOG("bt: hands-free did not start: the call stays on the TV");
+            if (m_bt.linkUp())
+            {
+                LOG("bt: hands-free did not start: %s; call playback on A2DP, console/app mic%s",
+                    stopped ? "restoring A2DP" : "keeping A2DP", vau_app_connected() ? "" : " (app not connected)");
+            }
+            else
+            {
+                LOG("bt: hands-free did not start: headset link lost; releasing Bluetooth call route for reconnect");
+            }
             m_hfp.closeAudio();
             m_hfpFailed = true;
             m_wantSco = false;
-            return;
+            vau_ext_app_mic(VAU_EXT_BT, 1);
+            route("a2dp", "console");
+            return stopped;
         }
+        vau_ext_app_mic(VAU_EXT_BT, 0);
         route("hands-free", codec == 2 ? "mSBC" : "CVSD");
         HfpVoice voice(codec == 2, m_bt.scoHandle());
+        m_hfpMix.reset();
         std::vector<float> rec(4096), mono;
         std::vector<std::int16_t> call;
         std::uint8_t in[4096];
-        const auto mic = [this](const std::int16_t* pcm, int n) {
-            if (m_ownExt)
+        const auto mic = [](const std::int16_t* pcm, int n) {
+            if (vau_ext_selected_in(VAU_EXT_BT))
             {
                 vau_ext_mic(VAU_EXT_BT, pcm, static_cast<std::size_t>(n));
             }
@@ -499,23 +661,23 @@ class Radio
         while (m_bt.linkUp() && m_wantSco && !m_stopSession)
         {
             m_bt.poll(2);
-            const int got = m_game.read(rec.data(), static_cast<std::uint32_t>(rec.size() * sizeof(float)));
+            const bool output = vau_ext_selected_out(VAU_EXT_BT) != 0;
+            const int got = output ? m_game.read(rec.data(), static_cast<std::uint32_t>(rec.size() * sizeof(float))) : 0;
             const std::size_t frames = got > 0 ? static_cast<std::size_t>(got) / 8 : 0;
             if (frames > 0)
             {
                 call.assign(frames * 2, 0);
-                if (m_ownExt)
-                {
-                    vau_ext_playback(VAU_EXT_BT, call.data(), frames);
-                }
+                vau_ext_playback(VAU_EXT_BT, call.data(), frames);
+                m_hfpMix.process(rec.data(), call.data(), frames);
                 mono.resize(frames);
                 for (std::size_t i = 0; i < frames; i++)
                 {
-                    mono[i] = 0.5f * (rec[2 * i] + rec[2 * i + 1] + (call[2 * i] + call[2 * i + 1]) / 32768.0f);
+                    mono[i] = 0.5f * (rec[2 * i] + rec[2 * i + 1]);
                 }
                 voice.play(mono.data(), static_cast<int>(frames));
             }
-            voice.pump();
+            // Clocked silence keeps SCO and the mic alive without output/game capture.
+            voice.pump(output);
             const int n = g_iso.read(in, sizeof in);
             if (n > 0)
             {
@@ -525,38 +687,78 @@ class Radio
         LOG("bt: hands-free ended: %ld frames from the headset", voice.frames());
         g_iso.stop();
         m_hfp.closeAudio();
+        return stopped;
+    }
+
+    void updateCall()
+    {
+        const bool active = voice_wanted() != 0;
+        if (active != m_callActive)
+        {
+            m_callActive = active;
+            m_hfpAttempts = 0;
+            m_hfpFailed = false;
+            vau_ext_app_mic(VAU_EXT_BT, 0);
+        }
     }
 
     void releaseExt()
     {
         m_mix.call = false;
         vau_ext_release(VAU_EXT_BT);
-        m_ownExt = false;
     }
 
     // Once a second while connected: requests, who owns the call's audio, the mic.
     void tick()
     {
-        Request r;
-        while (take(r))
+        // Disconnect and PowerOff end a live session. A Connect to another headset is a switch:
+        // it ends this session and stays queued for run(). Everything else (Connect to this
+        // headset, Scan, Forget, PowerOn) means nothing mid-session and is dropped, as before.
+        bool disconnect = false, powerOff = false, other = false;
         {
-            if (r.cmd == Cmd::Disconnect || r.cmd == Cmd::PowerOff)
+            std::lock_guard<std::mutex> lock(g_mu);
+            for (auto it = g_queue.begin(); it != g_queue.end();)
             {
-                m_offAfter = r.cmd == Cmd::PowerOff;
-                m_stopSession = true;
-                m_a2dp.requestStop();
+                const bool switchTo = it->cmd == Cmd::Connect &&
+                                      !(m_haveSessionPeer && it->addr == m_lastSessionPeer);
+                if (it->cmd == Cmd::Disconnect || it->cmd == Cmd::PowerOff)
+                {
+                    (it->cmd == Cmd::Disconnect ? disconnect : powerOff) = true;
+                }
+                other |= switchTo;
+                it = switchTo ? std::next(it) : g_queue.erase(it);
             }
         }
-        // Go Live with the USB controller has the call's audio; otherwise the headset.
-        // Availability survives USB/Remote Play overrides until releaseExt().
-        const bool want = vau_ext_acquire(VAU_EXT_BT) != 0;
-        m_ownExt = want;
-        m_mix.call = want;
-
-        const bool inCall = want && voice_wanted();
-        // Hands-free while in a call when there is no AirPods mic, it failed, or the user
-        // chose hands-free (Settings: the AirPods mic does not work for them).
-        const bool sco = inCall && (!m_airpods || m_micFailed || prefs_get("bt_handsfree") == 1) && !m_hfpFailed;
+        if (other)
+        {
+            m_stopSession = true;
+            m_a2dp.requestStop();
+        }
+        if (disconnect || powerOff)
+        {
+            if (disconnect)
+            {
+                setLast(nullptr); // PowerOff is also the app quitting: keep the headset for next start
+            }
+            m_offAfter |= powerOff;
+            m_stopSession = true;
+            m_a2dp.requestStop();
+        }
+        // Availability survives directional overrides until releaseExt().
+        vau_ext_acquire(VAU_EXT_BT);
+        updateCall();
+        const auto profile = bt_profile_decide(vau_ext_selected_out(VAU_EXT_BT),
+                                               vau_ext_selected_in(VAU_EXT_BT), m_airpods,
+                                               prefs_get("bt_handsfree") == 1, m_micFailed, m_callActive);
+        m_mix.call = profile.call_playback;
+        const bool needSco = profile.sco;
+        if (needSco && !m_wantSco && !m_hfpFailed && m_hfpAttempts >= 2)
+        {
+            LOG("bt: hands-free retry limit reached for this call; A2DP playback with console/app mic");
+            m_hfpFailed = true;
+            vau_ext_app_mic(VAU_EXT_BT, 1);
+        }
+        const bool sco = needSco && !m_hfpFailed;
         if (sco && !m_wantSco)
         {
             m_wantSco = true;
@@ -575,12 +777,12 @@ class Radio
             m_resetA2dp = true;
             m_a2dp.requestStop();
         }
-        if (m_airpods && inCall && !m_mic.running() && !m_micFailed)
+        if (profile.aacp && !m_mic.running() && !m_micFailed && !m_hfpFailed)
         {
             m_mic.start();
             m_resetIn = 1;
         }
-        else if (m_mic.running() && !inCall)
+        else if (m_mic.running() && !profile.aacp)
         {
             m_mic.stop();
             m_resetIn = 1;
@@ -592,7 +794,7 @@ class Radio
             m_mic.stop();
         }
         std::lock_guard<std::mutex> lock(g_mu);
-        g_snap.mic = m_micFailed ? "failed" : m_mic.running() ? "on" : "off";
+        g_snap.mic = m_hfpFailed ? "console" : m_micFailed ? "failed" : m_mic.running() ? "on" : "off";
         g_snap.micFrames = m_mic.frames();
         g_snap.micErrors = m_mic.errors();
         g_snap.decodeUs = m_mic.decodeUs();
@@ -610,12 +812,17 @@ class Radio
     Avrcp m_avrcp;
     SharedGame m_game;
     MixSource m_mix;
+    CallMix m_hfpMix;
     A2dpStreamer m_streamer;
     AacpMic m_mic;
     HfpAg m_hfp{m_bt};
     bool m_on = false, m_airpods = false, m_micFailed = false;
     bool m_hfpFailed = false, m_wantSco = false, m_stopSession = false;
-    bool m_ownExt = false, m_offAfter = false, m_resetA2dp = false;
+    bool m_callActive = false;
+    int m_hfpAttempts = 0; // initial attempt and at most one retry after reconnect, per call
+    bool m_offAfter = false, m_resetA2dp = false;
+    BdAddr m_last{}, m_lastSessionPeer{};
+    bool m_haveLast = false, m_haveSessionPeer = false;
     int m_resetIn = 0; // ticks until the music stream is set up again (m_resetA2dp)
     std::string m_adapterName;
 };
@@ -644,6 +851,8 @@ extern "C" void hs_init(const char* data_dir, const char* firmware_dir)
     setLogSink(&log);
     std::string bonds = std::string(data_dir) + "/bt";
     mkdir(bonds.c_str(), 0700);
+    g_onFile = bonds + "/on"; // before the radio thread reads them
+    g_lastFile = bonds + "/last";
     // The radio lives as long as the core; its thread is never joined. The console's
     // default thread stack is too small for the stack and the decoder: 2 MB, as the
     // other threads set theirs.
@@ -670,7 +879,6 @@ extern "C" void hs_init(const char* data_dir, const char* firmware_dir)
         std::lock_guard<std::mutex> lock(g_mu);
         g_started = true;
     }
-    g_onFile = bonds + "/on";
     struct stat st;
     if (stat(g_onFile.c_str(), &st) == 0)
     {

@@ -21,6 +21,8 @@ using hui::gfx::Color;
 using hui::gfx::DrawList;
 using hui::gfx::Rect;
 
+void chevron(DrawList &list, float x, float cy, Color c);
+
 // What the drawing pieces need from the app.
 struct Ink
 {

@@ -118,8 +118,8 @@ PS5_CFLAGS += -Ibuild
 HOST_CFLAGS += -Ibuild
 
 PS5_OBJ = $(patsubst %.c,build/ps5/%.o,$(APP_SRC) $(PS5_ONLY_SRC) $(PS5_DAVE_SRC) src/platform/entropy_ps5.c build/ca_bundle.c $(DEP_SRC)) \
-	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX))
-HOST_OBJ = $(patsubst %.c,build/host/%.o,$(APP_SRC) src/headset_stub.c $(HOST_DAVE_SRC) build/ca_bundle.c $(DEP_SRC))
+	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX) src/usb_headset.cpp)
+HOST_OBJ = $(patsubst %.c,build/host/%.o,$(APP_SRC) src/headset_stub.c src/usb_headset_stub.c $(HOST_DAVE_SRC) build/ca_bundle.c $(DEP_SRC))
 
 .PHONY: all deps dave ffmpeg host test deploy stop clean release capture capture-test controller-audio-test FORCE
 .DEFAULT_GOAL := all
@@ -174,7 +174,7 @@ build/ca_bundle.c: $(CA_PEM) tools/embed.py
 build/ps5-discord.elf: $(PS5_OBJ)
 	@echo "  LD    $@"
 	@PS5_PAYLOAD_SDK=$(abspath $(SDK)) $(PS5_CXX) -nostdlib++ -o $@ $^ $(PS5_DAVE_LINK) $(FFMPEG_LINK) -lc++ -lc++abi -lunwind \
-		-lkernel_sys -lpthread -lSceSystemService -lSceUserService
+		-lkernel_sys -lpthread -lSceSystemService -lSceUserService -lSceAudioOut
 
 build/ps5/%.o: %.c
 	@mkdir -p $(@D)
@@ -196,13 +196,21 @@ build/host/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
-test: build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test \
+test: build/host/aacp-control-test build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test build/host/audio-settings-test build/host/call-audio-test \
 		build/host/pcm-clients-test build/host/pcm-engine-test build/host/controller-prefs-test \
-		build/host/usb-owner-test \
+		build/host/usb-owner-test build/host/headset-volume-test build/host/mic-agc-test build/host/bt-profile-test build/host/resample-test build/host/usb-headset-test build/host/call-mix-test build/host/uac-desc-test \
 		build/host/ds5-usb-test build/host/web-test build/host/gateway-test build/host/update-test $(HOST_DAVE_TEST) \
 		build/host/golive-opus-test build/host/game-audio-test build/host/game-audio-tsan-test build/host/capture-test build/host/capture-io-test capture-test controller-audio-test
 	./build/host/selftest
 	./build/host/pcm-clients-test
+	./build/host/headset-volume-test
+	./build/host/mic-agc-test
+	./build/host/aacp-control-test
+	./build/host/bt-profile-test
+	./build/host/resample-test
+	./build/host/usb-headset-test
+	./build/host/call-mix-test
+	./build/host/uac-desc-test
 	./build/host/pcm-engine-test
 	./build/host/usb-owner-test
 	./build/host/controller-prefs-test
@@ -218,6 +226,8 @@ test: build/host/selftest build/host/browser-storage-test build/host/client-read
 	./build/host/browser-storage-test
 	./build/host/client-read-state-test
 	./build/host/gif-frames-test
+	./build/host/audio-settings-test
+	./build/host/call-audio-test
 	$(if $(HOST_DAVE_TEST),./build/host/dave-test)
 
 # Controller audio: ownership, preference persistence, and physical-input forwarding.
@@ -232,7 +242,39 @@ build/host/pcm-clients-test: tests/pcm_clients.c src/pcm_clients.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
 
-build/host/controller-prefs-test: tests/controller_prefs.c src/prefs.c src/prefs.h $(CJSON)/cJSON.c
+build/host/headset-volume-test: tests/headset_volume.c src/headset_volume.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $< -lm
+
+build/host/mic-agc-test: tests/mic_agc.c src/mic_agc.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $< -lm
+
+build/host/bt-profile-test: tests/bt_profile.c src/bt/profile.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
+
+build/host/aacp-control-test: tests/aacp_control.cpp src/bt/aacp_control.hpp
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
+
+build/host/resample-test: tests/resample.c src/resample.c src/resample.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ tests/resample.c src/resample.c -lm
+
+build/host/usb-headset-test: tests/usb_headset.c src/usb_headset_audio.h src/uac_desc.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $< -lm
+
+build/host/call-mix-test: tests/call_mix.cpp src/call_mix.h src/audio_limiter.h src/voice_audio_format.h src/prefs.h
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -I$(CJSON) -o $@ $< -lm
+
+build/host/uac-desc-test: tools/usb-audio-probe/uac_desc_test.c tools/usb-audio-probe/uac_desc.h src/uac_desc.h src/usb_headset_audio.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
+
+build/host/controller-prefs-test: tests/controller_prefs.c src/controller_voice.h src/prefs.c src/prefs.h $(CJSON)/cJSON.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I$(CJSON) -o $@ tests/controller_prefs.c src/prefs.c $(CJSON)/cJSON.c -lpthread
 
@@ -283,6 +325,16 @@ build/host/client-read-state-test: tests/client_read_state.cpp app/src/discord/r
 build/host/gif-frames-test: tests/gif_frames.cpp app/src/discord/gif.hpp
 	@mkdir -p $(@D)
 	$(CXX) -std=c++17 -Wall -Wextra -Iapp/src -o $@ $<
+
+build/host/audio-settings-test: tests/audio_settings.cpp app/src/screens/settings.cpp app/src/screens/settings.hpp app/src/discord/model.hpp app/src/discord/audio_devices.hpp
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -ffunction-sections -fdata-sections \
+		-Iapp/src -Wl,--gc-sections -o $@ $<
+
+build/host/call-audio-test: tests/call_audio.cpp app/src/screens/voice.cpp app/src/screens/voice.hpp app/src/discord/audio_devices.hpp app/src/discord/model.hpp
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -ffunction-sections -fdata-sections \
+		-Iapp/src -Wl,--gc-sections -o $@ $<
 
 build/host/browser-storage-test: tests/browser_storage.c src/browser_storage.c \
 		$(patsubst %.c,build/host/%.o,$(CJSON)/cJSON.c $(SQLITE)/sqlite3.c $(wildcard $(MBED)/library/*.c))

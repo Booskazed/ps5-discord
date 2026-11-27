@@ -45,6 +45,7 @@ void BtStack::resetCredits()
     m_credits = m_creditsMax;
     m_ifHead = 0;
     m_ifCount = 0;
+    m_assumedPending = 0;
 }
 
 void BtStack::dropAllLinks(std::uint32_t pauseMs)
@@ -205,7 +206,7 @@ void BtStack::forget(const BdAddr& peer)
 // ------------------------------------------------------------------
 // ACL send path and credit-based flow control
 // ------------------------------------------------------------------
-bool BtStack::send(std::uint32_t cid, const std::uint8_t* data, int len)
+bool BtStack::send(std::uint32_t cid, const std::uint8_t* data, int len, std::uint32_t timeoutMs)
 {
     std::uint8_t pkt[4 + 1096];
     const int total = len + 4;
@@ -222,7 +223,7 @@ bool BtStack::send(std::uint32_t cid, const std::uint8_t* data, int len)
     putLe16(pkt + 6, cid);
     std::memcpy(pkt + 8, data, len);
 
-    if (!m_transport.sendAcl(pkt, len + 8))
+    if (!m_transport.sendAcl(pkt, len + 8, timeoutMs))
     {
         return false;
     }
@@ -251,36 +252,36 @@ void BtStack::popInFlight()
     m_ifCount--;
 }
 
-// Credits > 0 and at most 5 unconfirmed packets in flight. A packet with no
-// completion report after 31 ms is assumed complete (completionsAssumed()).
+// Credits > 0 and at most 5 unconfirmed packets in flight (one under the
+// RTL8761BU's 6 buffers). A packet with no completion report after 150 ms is
+// assumed complete (completionsAssumed()).
 //
-// Limits of 3 unconfirmed packets and 100 ms would cap the stream near 40
-// packets/s. A 44.1/48 kHz stream needs 49-53, and on the Slim's controller
-// that dropped about 20 ms of audio every 10 s (measured: trimmed 5376 per
-// minute with those limits, 0 with the values above).
+// History: 6 in flight with completions assumed after 31 ms overfed the
+// RTL8761BU into 1 s ACL-out stalls and link loss (2026-11-24). Earlier,
+// 3 in flight / 100 ms capped the stream near 40 packets/s on the Slim's
+// controller (needs 49-53) and trimmed ~20 ms every 10 s. ponytail: 5 / 150 ms
+// sits between the two; watch "trimmed" and "completions assumed".
 bool BtStack::canSend()
 {
     const std::uint64_t now = m_clock.nowMs();
-    bool ok = true;
 
-    if (m_ifCount > 5)
+    while (m_ifCount >= 5 && now - m_inflight[m_ifHead] >= 150)
     {
-        do
+        popInFlight();
+        if (m_credits < m_creditsMax)
         {
-            if (now - m_inflight[m_ifHead] < 31)
-            {
-                break;
-            }
-            popInFlight();
-            if (m_credits < m_creditsMax)
-            {
-                m_credits++;
-            }
-            m_assumed++;
-        } while (m_ifCount > 5);
-        ok = m_ifCount < 6;
+            m_credits++;
+        }
+        m_assumed++;
+        m_assumedPending++; // the real report for it is still to come
+        // A report that never comes must not eat real ones forever: the
+        // controller cannot hold more unreported packets than it has buffers.
+        if (m_creditsMax > 0 && m_assumedPending > m_creditsMax)
+        {
+            m_assumedPending = m_creditsMax;
+        }
     }
-    return m_credits > 0 && ok;
+    return m_credits > 0 && m_ifCount < 5;
 }
 
 } // namespace bluev

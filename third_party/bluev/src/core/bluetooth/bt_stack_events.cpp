@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // the HCI event / ACL dispatcher (poll)
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -415,9 +416,13 @@ void BtStack::onCompletedPackets(const std::uint8_t* e, int n)
 
         if (m_connStatus == 0 && m_connDone && m_handle == (h & 0xfff))
         {
-            m_credits += cnt;
+            // reports for completions canSend() already assumed change nothing
+            const int late = std::min<int>(cnt, m_assumedPending);
+
+            m_assumedPending -= late;
+            m_credits += cnt - late;
             m_reported += cnt;
-            for (int j = 0; j < cnt; j++)
+            for (int j = late; j < cnt; j++)
             {
                 if (m_ifCount == 0)
                 {

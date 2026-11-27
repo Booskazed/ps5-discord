@@ -8,17 +8,20 @@
 extern "C" {
 #endif
 
-#define RS_TAPS 16 // per phase
+#define RS_TAPS 48 // prototype taps per rate factor
 #define RS_MAX_UP 6
+#define RS_MAX_DOWN 6
+#define RS_MAX_FACTOR (RS_MAX_UP > RS_MAX_DOWN ? RS_MAX_UP : RS_MAX_DOWN)
+#define RS_MAX_TAPS (RS_TAPS * RS_MAX_FACTOR)
 
 typedef struct {
-    int up, down, phase;
-    float coef[RS_MAX_UP * RS_TAPS];
-    float hist[RS_TAPS];
+    int up, down, phase, taps; // taps per phase
+    float coef[RS_MAX_TAPS + RS_MAX_UP - 1];
+    float hist[RS_MAX_TAPS];
     int pos; // next slot in hist
 } rs_state;
 
-// 0, or -1 when up is out of range.
+// 0, or -1 when up or down is out of range.
 int rs_init(rs_state *r, int up, int down);
 // Converts n input samples; writes at most cap outputs and returns how many it wrote.
 int rs_process(rs_state *r, const float *in, int n, float *out, int cap);

@@ -56,6 +56,12 @@ std::string initial(const std::string &name)
 
 } // namespace
 
+void chevron(DrawList &list, float x, float cy, Color c)
+{
+    list.line(x - 6.0f, cy - 10.0f, x + 4.0f, cy, 3.0f, c);
+    list.line(x + 4.0f, cy, x - 6.0f, cy + 10.0f, 3.0f, c);
+}
+
 void focus_outline(DrawList &list, const Rect &r, float radius, float strength)
 {
     if (strength <= 0.01f)
