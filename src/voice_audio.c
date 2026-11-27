@@ -1329,8 +1329,10 @@ static void system_mute_update(int muted)
         mute_update();
     pthread_mutex_unlock(&mu);
     // voice.c may take mu while holding its own lock; never notify under mu.
-    if (changed)
+    if (changed) {
+        LOG("voice audio: controller mute %s", muted ? "on" : "off");
         voice_set_system_mute(muted);
+    }
 }
 
 static void system_mute_poll(void)
