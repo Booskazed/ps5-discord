@@ -67,7 +67,7 @@ static char err_text[256];
 static char want_guild[IDS], want_channel[IDS]; // the call asked for (or current)
 static char guild[IDS], channel[IDS];         // the call Discord confirmed (VOICE_STATE_UPDATE)
 static char session_id[64], token[128], endpoint[256];
-static int mute = 1, deaf = 0;
+static int mute = 1, deaf = 0, system_mute;
 static int ping_ms, secure;
 static char refused[160];
 static int64_t joined_ms, since_ms;
@@ -292,6 +292,21 @@ int voice_set_flags(int m, int d)
     return in_call ? 0 : -1;
 }
 
+void voice_set_system_mute(int muted)
+{
+    pthread_mutex_lock(&lock);
+    if (system_mute != muted) {
+        system_mute = muted;
+        if (want_channel[0] && state != V_IDLE && state != V_ERROR && !op4_due) {
+            op4 = (voice_op4){.mute = mute, .deaf = deaf};
+            copy(op4.guild, sizeof op4.guild, want_guild);
+            copy(op4.channel, sizeof op4.channel, want_channel);
+            op4_due = 1;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 int voice_request_pending(void)
 {
     pthread_mutex_lock(&lock);
@@ -304,8 +319,10 @@ int voice_take_request(voice_op4 *out)
 {
     pthread_mutex_lock(&lock);
     int due = op4_due;
-    if (due)
+    if (due) {
         *out = op4;
+        out->system_mute = system_mute;
+    }
     if (due && state == V_JOINING)
         joined_ms = mono_ms(); // the join timeout counts from when Discord gets it, not from the queue
     op4_due = 0;
@@ -410,7 +427,7 @@ void voice_tick(void)
 char *voice_state_json(void)
 {
     char ids[8][VAU_ID];
-    int ns = vau_speaking(ids, 8); // before our lock: the engine never takes ours
+    int ns = vau_speaking(ids, 8); // before our lock: the engine reports UMM only with its mutex released
     pthread_mutex_lock(&lock);
     join_timeout_locked();
     cJSON *o = cJSON_CreateObject();
@@ -418,6 +435,7 @@ char *voice_state_json(void)
     cJSON_AddStringToObject(o, "channel", channel[0] ? channel : want_channel);
     cJSON_AddStringToObject(o, "guild", channel[0] ? guild : want_guild);
     cJSON_AddBoolToObject(o, "mute", mute);
+    cJSON_AddBoolToObject(o, "system_mute", system_mute);
     cJSON_AddBoolToObject(o, "deaf", deaf);
     cJSON_AddNumberToObject(o, "ping_ms", ping_ms);
     cJSON_AddBoolToObject(o, "secure", secure);

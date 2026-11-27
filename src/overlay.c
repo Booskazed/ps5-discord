@@ -557,7 +557,8 @@ static void compose(char *line, int cap, time_t *live_since)
     const char state = !st ? '-' : strcmp(st, "connected") == 0 ? 'c'
                        : strcmp(st, "idle") == 0 || strcmp(st, "error") == 0 ? '-' : 'j';
     const char me = cJSON_IsTrue(cJSON_GetObjectItem(v, "deaf")) ? 'd'
-                    : cJSON_IsTrue(cJSON_GetObjectItem(v, "mute")) ? 'm' : 'o';
+                    : (cJSON_IsTrue(cJSON_GetObjectItem(v, "mute")) ||
+                       cJSON_IsTrue(cJSON_GetObjectItem(v, "system_mute"))) ? 'm' : 'o';
     const double since = cJSON_GetNumberValue(cJSON_GetObjectItem(v, "since_ms"));
     chat_person people[MAX_PEOPLE];
     overlay_person shown[MAX_PEOPLE];

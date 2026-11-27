@@ -1183,6 +1183,65 @@ static void relay_picks(void)
     route_picks(0, 0);
 }
 
+// Exercise the real engine and voice state together, without a PS5 SDK or thread.
+static void universal_mute(void)
+{
+    int fds[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    relay_client.fd = fds[0];
+    relay_control = -1;
+    input_owner = output_owner = ROUTE_APP;
+    input_fd = output_fd = relay_client.fd;
+    attached = 1;
+    voice_join(NULL, "umm-test");
+    voice_op4 request;
+    assert(voice_set_flags(0, 0) == 0);
+    assert(voice_take_request(&request) && !request.mute && !request.system_mute);
+    assert(mic_wanted);
+
+    for (int user_mute = 0; user_mute <= 1; user_mute++) {
+        assert(voice_set_flags(user_mute, 0) == 0);
+        assert(voice_take_request(&request));
+        mic_count = 1;
+        system_mute_update(1);
+        assert(!mic_count);
+        assert(system_mute && !mic_wanted && mute == user_mute);
+        assert(voice_take_request(&request) && request.system_mute);
+        assert(request.mute == user_mute && (request.mute || request.system_mute));
+        char *text = voice_state_json();
+        cJSON *state = cJSON_Parse(text);
+        free(text);
+        assert(state && cJSON_IsTrue(cJSON_GetObjectItem(state, "system_mute")));
+        assert(cJSON_IsTrue(cJSON_GetObjectItem(state, "mute")) == user_mute);
+        cJSON_Delete(state);
+        relay_controls(); relay_flush();
+        uint8_t wire[4];
+        assert(recv(fds[1], wire, sizeof wire, MSG_WAITALL) == 4);
+        assert(wire[0] == 'C' && wire[1] == 1); // Speaker stays on, mic off.
+        system_mute_update(1);
+        assert(!voice_request_pending()); // No repeated voice update for an unchanged UMM.
+
+        system_mute_update(0);
+        assert(!system_mute && mic_wanted == !user_mute && mute == user_mute);
+        assert(voice_take_request(&request) && !request.system_mute);
+        assert((request.mute || request.system_mute) == user_mute);
+        relay_controls(); relay_flush();
+        if (!user_mute) {
+            assert(recv(fds[1], wire, sizeof wire, MSG_WAITALL) == 4);
+            assert(wire[0] == 'C' && wire[1] == 3);
+        } else {
+            assert(recv(fds[1], wire, sizeof wire, MSG_DONTWAIT) == -1);
+            assert(errno == EAGAIN || errno == EWOULDBLOCK);
+        }
+    }
+    voice_leave();
+    voice_take_request(&request);
+    attached = 0;
+    relay_drop();
+    close(fds[1]);
+    input_fd = output_fd = -1;
+}
+
 int main(void)
 {
     char directory[] = "/tmp/ps5-discord-pcm-test-XXXXXX";
@@ -1190,6 +1249,7 @@ int main(void)
     const unsigned char raw[32] = {0};
     assert(core_key_make(directory, raw) == 0);
     prefs_load(directory, 1);
+    universal_mute();
     speech_onsets();
     speaking_wakeup();
     automatic_routes();

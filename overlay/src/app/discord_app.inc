@@ -34,7 +34,7 @@
 // The core's line (src/overlay.c), at most 2047 bytes, fields split by '|':
 //   3|<state>|<me>|<glance>|<live>|<viewers>|<call>|<timer>|<quality>|<settings>|<headsets>|<people>|<audio>
 //   state  c in a call, j joining, - none, x the core quit (nothing opens)
-//   me     o mic on, m muted, d deafened
+//   me     o mic on, m muted (user or system UMM), d deafened
 //   glance 1 show the talking card               live  Go Live's time, "" when off
 //   settings  the kSettings values, dot-separated (anything after them is ignored)     headsets  on~connected addr~addr^name;...
 //   people id~avatar~name~flag,...  (talking first; flag t talking, m muted, d deafened, -)

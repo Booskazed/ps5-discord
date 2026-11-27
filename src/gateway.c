@@ -349,7 +349,7 @@ static int send_voice_state(gateway *g, const voice_op4 *v)
     cJSON *d = cJSON_CreateObject();
     cJSON_AddItemToObject(d, "guild_id", v->guild[0] ? cJSON_CreateString(v->guild) : cJSON_CreateNull());
     cJSON_AddItemToObject(d, "channel_id", v->channel[0] ? cJSON_CreateString(v->channel) : cJSON_CreateNull());
-    cJSON_AddBoolToObject(d, "self_mute", v->mute);
+    cJSON_AddBoolToObject(d, "self_mute", v->mute || v->system_mute);
     cJSON_AddBoolToObject(d, "self_deaf", v->deaf);
     cJSON_AddFalseToObject(d, "self_video");
     cJSON_AddNumberToObject(d, "flags", 2);
@@ -414,7 +414,7 @@ static int send_pending(gateway *g)
     voice_op4 v;
     if (voice_take_request(&v)) {
         if (v.leave_first) { // otherwise a join of the channel Discord has us in brings no reply
-            voice_op4 leave = {.mute = v.mute, .deaf = v.deaf};
+            voice_op4 leave = {.mute = v.mute, .deaf = v.deaf, .system_mute = v.system_mute};
             if (send_voice_state(g, &leave) != 0)
                 return -1;
         }

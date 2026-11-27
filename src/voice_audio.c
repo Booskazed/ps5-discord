@@ -28,6 +28,13 @@
 #endif
 #include "prefs.h"
 #include "voice_proto.h"
+#include "voice.h"
+
+#ifdef __PROSPERO__
+int32_t sceShellCoreUtilGetUmmStatus(int32_t user, void *out8);
+int sceUserServiceInitialize(void *params);
+int sceUserServiceGetForegroundUser(int32_t *user);
+#endif
 
 #define RMS_THRESHOLD 150 // speech frame RMS (DualSense mic: ~20-50 in quiet, hundreds+ in speech)
 #define HANG_FRAMES 40    // 800 ms after the last speech frame: no drop-outs between words
@@ -297,7 +304,7 @@ static char self_id[VAU_ID];
 static DAVESessionHandle session;
 static int dave_version, dave_ready, dave_dirty;
 static DAVEEncryptorHandle encryptor;
-static int mute = 1, deaf = 0;
+static int mute = 1, deaf = 0, system_mute;
 static int mic_wanted;
 static int64_t app_mic_ms, mic_wanted_ms;
 static peer peers[MAX_PEERS];
@@ -501,7 +508,7 @@ static void mic_state_reset(void);
 
 static void mic_wanted_update(void)
 {
-    int wanted = attached && !mute && !deaf;
+    int wanted = attached && !mute && !system_mute && !deaf;
     if (wanted && !mic_wanted) mic_wanted_ms = now_ms();
     mic_wanted = wanted;
 }
@@ -608,7 +615,7 @@ static void relay_controls(void)
 {
     if (relay_client.fd < 0) return;
     int flags = (attached && !deaf && output_owner == ROUTE_APP && output_fd == relay_client.fd ? 1 : 0)
-              | (attached && !mute && !deaf && input_owner == ROUTE_APP && input_fd == relay_client.fd ? 2 : 0);
+              | (attached && !mute && !system_mute && !deaf && input_owner == ROUTE_APP && input_fd == relay_client.fd ? 2 : 0);
     if (relay_control != flags && relay_queue('C', (uint8_t)flags, NULL, 0)) {
         relay_control = flags;
     }
@@ -976,7 +983,7 @@ static void pending_push(const int16_t *pcm)
 
 static void pending_flush(uint8_t *scratch)
 {
-    if (!attached || mute || deaf || !audio_ok || !enc_opus || udp_dead ||
+    if (!attached || mute || system_mute || deaf || !audio_ok || !enc_opus || udp_dead ||
         (dave_version > 0 && (!encryptor || !dave_ready)))
         return;
     while (pending_count) {
@@ -1088,7 +1095,7 @@ static void mic_frame(const int16_t *in, uint8_t *scratch)
 
 static void tx(void)
 {
-    if (mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
+    if (mute || system_mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
         if (vad_on)
             speak_stop();
         onset_clear();
@@ -1297,6 +1304,66 @@ static void read_ext_mic(void)
     }
 }
 
+// mu held. Both mute sources discard queued speech before another frame can leave.
+static void mute_update(void)
+{
+    mic_wanted_update();
+    if (mute || system_mute || deaf) {
+        if (vad_on)
+            speak_stop();
+        onset_clear();
+        vad.hang = onset_abandoned = 0;
+        mic_count = 0;
+        mic_skip = mic_carry >= 0 || mic_skip;
+        mic_carry = -1;
+    }
+}
+
+// Engine thread (or deterministic host checks), never called with mu held.
+static void system_mute_update(int muted)
+{
+    pthread_mutex_lock(&mu);
+    int changed = system_mute != muted;
+    system_mute = muted;
+    if (changed)
+        mute_update();
+    pthread_mutex_unlock(&mu);
+    // voice.c may take mu while holding its own lock; never notify under mu.
+    if (changed)
+        voice_set_system_mute(muted);
+}
+
+static void system_mute_poll(void)
+{
+    static int64_t next;
+    int64_t now = now_ms();
+    if (now < next)
+        return;
+    next = now + 250;
+    int muted = 0;
+#ifdef __PROSPERO__
+    static int initialized, logged;
+    if (!initialized) {
+        sceUserServiceInitialize(NULL); // Already initialized is fine.
+        initialized = 1;
+    }
+    int32_t user = -1;
+    uint8_t status[8] = {0};
+    int32_t rc = sceUserServiceGetForegroundUser(&user);
+    if (rc == 0)
+        rc = sceShellCoreUtilGetUmmStatus(user, status);
+    if (rc != 0) {
+        if (!logged) {
+            LOG("voice audio: UMM status failed rc=0x%x, treating as unmuted", (unsigned)rc);
+            logged = 1;
+        }
+    } else {
+        muted = status[0] == 2;
+    }
+#endif
+    system_mute_update(muted);
+}
+
 static void tick(void)
 {
     accept_client();
@@ -1332,6 +1399,7 @@ static void *engine_main(void *arg)
             usleep((useconds_t)left * 1000);
         else if (left < -100) // far behind (suspended): start again from now
             next = now_ms();
+        system_mute_poll(); // IPC stays outside the audio mutex.
         pthread_mutex_lock(&mu);
         tick();
         pthread_mutex_unlock(&mu);
@@ -1459,16 +1527,7 @@ void vau_set_flags(int m, int d)
     pthread_mutex_lock(&mu);
     mute = m;
     deaf = d;
-    mic_wanted_update();
-    if (mute || deaf) {
-        if (vad_on)
-            speak_stop();
-        onset_clear();
-        vad.hang = onset_abandoned = 0;
-        mic_count = 0;
-        mic_skip = mic_carry >= 0 || mic_skip;
-        mic_carry = -1;
-    }
+    mute_update();
     pthread_mutex_unlock(&mu);
 }
 

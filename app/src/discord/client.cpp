@@ -1414,6 +1414,7 @@ void Client::poll_voice()
         voice.channel_id = text(v, "channel");
         voice.guild_id = text(v, "guild");
         voice.muted = flag(v, "mute", false);
+        voice.system_mute = flag(v, "system_mute", false);
         voice.deafened = flag(v, "deaf", false);
         voice.ping_ms = static_cast<int>(num(v, "ping_ms", 0.0));
         voice.secure = flag(v, "secure", false);

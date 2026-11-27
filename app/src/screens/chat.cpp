@@ -1762,9 +1762,9 @@ void Chat::draw_channel_list(const discord::Snapshot &s, DrawList &list) const
         for (int b = 0; b < kDockButtons; ++b)
         {
             const float cx = d.x + 75.0f + 150.0f * static_cast<float>(b), cy = d.y + 226.0f;
-            const bool lit = b == 0 ? v.muted : b == 1 ? v.deafened : false;
+            const bool lit = b == 0 ? (v.muted || v.system_mute) : b == 1 ? v.deafened : false;
             list.circle(cx, cy, 36.0f, b == 2 ? kDnd : lit ? kCoral : kRaisedHigh);
-            if (b == 0 && v.muted)
+            if (b == 0 && (v.muted || v.system_mute))
                 mic_off(list, cx, cy, 34.0f, kText);
             else if (b == 0)
                 mic(list, cx, cy, 34.0f, kText);
@@ -1772,7 +1772,7 @@ void Chat::draw_channel_list(const discord::Snapshot &s, DrawList &list) const
                 headphones(list, cx, cy, 34.0f, kText, v.deafened);
             else
                 hang_up(list, cx, cy, 32.0f, kText);
-            const char *label = b == 0 ? (v.muted ? "Unmute" : "Mute") : b == 1 ? (v.deafened ? "Undeafen" : "Deafen")
+            const char *label = b == 0 ? ((v.muted || v.system_mute) ? "Unmute" : "Mute") : b == 1 ? (v.deafened ? "Undeafen" : "Deafen")
                                                                                  : "Leave";
             ui::text(list, ink_.fonts.semibold, label, cx, cy + 70.0f, 21.0f, kText, gfx::Align::center);
             if (list_index_ == n + b)

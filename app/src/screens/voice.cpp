@@ -450,6 +450,7 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
 void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
 {
     const discord::Voice &v = s.voice;
+    const bool muted = v.muted || v.system_mute;
     const std::string channel = v.active() ? v.channel_id : channel_;
     const bool dm = v.active() ? v.dm() : call_in(s, channel) != nullptr;
     list.rounded_rect({0, 0, 1920, 1080}, 0.0f, kGround);
@@ -473,7 +474,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
             // The meter sits after the line: "Mic" then the bar.
             const float x = kMargin + 28.0f + ink_.fonts.regular.measure(line, 28.0f) + 40.0f;
             ui::text(list, ink_.fonts.regular, "Mic", x, 150.0f, 24.0f, kDim);
-            mic_meter(list, x + 66.0f, 143.0f, 200.0f, v.mic_level, v.muted);
+            mic_meter(list, x + 66.0f, 143.0f, 200.0f, v.mic_level, muted);
         }
     }
     else
@@ -542,7 +543,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     {
         const float x = kCtrlX[c];
         const bool share = false;
-        const bool lit = c == kMute ? v.muted : c == kDeafen ? v.deafened : c == kShare ? v.broadcast == "live" : false;
+        const bool lit = c == kMute ? muted : c == kDeafen ? v.deafened : c == kShare ? v.broadcast == "live" : false;
         const float alpha = share || (!usable && c != kLeave) ? 0.4f : 1.0f;
         list.push_opacity(alpha);
         Color fill = kRaised;
@@ -554,7 +555,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         switch (c)
         {
         case kMute:
-            if (v.muted)
+            if (muted)
                 mic_off(list, x, kCtrlY, 56.0f, kDnd);
             else
                 mic(list, x, kCtrlY, 56.0f, kOnline);
@@ -578,7 +579,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
             hang_up(list, x, kCtrlY, 52.0f, kText);
             break;
         }
-        const char *label = c == kMute ? (v.muted ? "Unmute" : "Mute")
+        const char *label = c == kMute ? (muted ? "Unmute" : "Mute")
                             : c == kDeafen ? (v.deafened ? "Undeafen" : "Deafen")
                             : c == kAudio ? "Audio"
                             : c == kShare ? (v.broadcast == "live" || v.broadcast == "starting" ? "Stop live" : "Go Live")

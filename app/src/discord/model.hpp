@@ -273,6 +273,7 @@ struct Voice
     std::string guild_name;
     int member_count = 0;
     bool muted = false;
+    bool system_mute = false;
     bool deafened = false;
     int ping_ms = 0;           // voice gateway heartbeat, 0 when unknown
     bool secure = false;       // the DAVE session is up

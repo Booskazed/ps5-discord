@@ -332,10 +332,10 @@ float voice_pill(DrawList &list, const Ink &ink, const discord::Voice &voice, fl
 {
     if (!voice.active())
         return 0.0f;
-    const std::string text = voice_status(voice) + (voice.muted && voice.state == discord::VoiceState::connected ? " · muted" : "");
+    const std::string text = voice_status(voice) + ((voice.muted || voice.system_mute) && voice.state == discord::VoiceState::connected ? " · muted" : "");
     const float right = 1920.0f - style::kMargin;
     const float tw = ink.fonts.regular.measure(text, 24.0f);
-    const bool muted = voice.muted && voice.state == discord::VoiceState::connected;
+    const bool muted = (voice.muted || voice.system_mute) && voice.state == discord::VoiceState::connected;
     const float w = tw + (muted ? 120.0f : 84.0f);
     const Rect pill{right - w, y, w, h};
     list.rounded_rect(pill, pill.h * 0.5f, kRaised);
@@ -409,7 +409,7 @@ void voice_dock(DrawList &list, const Ink &ink, const discord::Snapshot &s, floa
     if (!voice.active())
         return;
     const std::string text = voice_status(voice);
-    const bool muted = voice.muted && voice.state == discord::VoiceState::connected;
+    const bool muted = (voice.muted || voice.system_mute) && voice.state == discord::VoiceState::connected;
     const auto seats = s.seats.find(voice.channel_id);
     const std::size_t people = seats == s.seats.end() ? 0 : seats->second.size();
     // Faces: up to four, overlapping; a "+N" chip for the rest.
