@@ -238,8 +238,9 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
     if (s.overlay_pick.seq != relay_seen_)
     {
         relay_seen_ = s.overlay_pick.seq;
+        // Only a pick this app sent: the core keeps the last result for its whole run.
+        if (relay_wait_ && s.overlay_pick.result == "failed") relay_notice_ = 5.0f;
         relay_wait_ = false;
-        if (s.overlay_pick.result == "failed") relay_notice_ = 5.0f;
     }
     if (relay_wait_ && s.relay_pick_reply != relay_reply_ && !s.relay_pick_error.empty())
     {
