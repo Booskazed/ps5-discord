@@ -86,11 +86,14 @@ void notify_message(const char *context, const char *text, const char *icon)
 }
 
 // Separate from chat bursts: never counted as a new message.
-void notify_tv_muted(const char *device)
+void notify_tv(int muted, const char *device)
 {
     pthread_once(&pacer_once, start_pacer);
     pthread_mutex_lock(&lock);
-    snprintf(tv_notice, sizeof tv_notice, "TV muted · Sound on %s", device);
+    if (muted)
+        snprintf(tv_notice, sizeof tv_notice, "TV sound muted.\nCurrent source: %s", device);
+    else
+        snprintf(tv_notice, sizeof tv_notice, "TV sound unmuted.");
     pthread_cond_signal(&wake);
     pthread_mutex_unlock(&lock);
 }

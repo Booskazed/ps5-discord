@@ -37,23 +37,6 @@ namespace
 {
 
 using Clock = std::chrono::steady_clock;
-// Called only for mute transitions. Remember every device across headset switches.
-struct TvMuteNotice
-{
-    struct Entry { std::string device; Clock::time_point at; };
-    std::vector<Entry> recent;
-    bool allow(const std::string& device, Clock::time_point now)
-    {
-        recent.erase(std::remove_if(recent.begin(), recent.end(), [&](const Entry& e) {
-            return now - e.at >= std::chrono::minutes(10);
-        }), recent.end());
-        for (const Entry& e : recent)
-            if (e.device == device) return false;
-        recent.push_back({device, now});
-        return true;
-    }
-};
-
 #ifndef GA_TEST
 std::string tvHeadsetName()
 {
@@ -351,9 +334,17 @@ class GameAudio
         const std::string device = want && rc == 0 ? tvHeadsetName() : std::string();
         lock.lock();
         GA_LOG(want ? "tv audio: muted (headset has game audio)" : "tv audio: unmuted");
-        if (!device.empty() && m_tvNotice.allow(device, now))
+        // Every real change is shown; an unmute only after a mute we announced (the
+        // forced unmute at start and quit is not news).
+        if (!device.empty())
         {
-            notify_tv_muted(device.c_str());
+            notify_tv(1, device.c_str());
+            m_tvNoticed = true;
+        }
+        else if (!want && rc == 0 && m_tvNoticed)
+        {
+            notify_tv(0, nullptr);
+            m_tvNoticed = false;
         }
         if (rc != 0 || init != 0)
         {
@@ -519,7 +510,7 @@ class GameAudio
     int m_holders = 0, m_failures = 0;
     State m_state = State::Closed;
 #ifndef GA_TEST
-    TvMuteNotice m_tvNotice;
+    bool m_tvNoticed = false; // a "TV sound muted" notification is showing its state
     bool m_tvMuted = false, m_tvOff = false;
     Clock::time_point m_tvPlayed{}; // when a headset last played the game sound
     std::mutex m_tvCall; // serialises the mute calls (taken before m_mutex, never while holding it)
