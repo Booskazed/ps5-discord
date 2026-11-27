@@ -8,7 +8,7 @@
 #include <unistd.h>
 namespace overlay {
 constexpr std::uint64_t magic=0x31434f504c564f44ULL;
-constexpr unsigned version=11;
+constexpr unsigned version=12;
 constexpr const char* parent_dir="/data/discord-overlay-poc";
 constexpr const char* worker_dir="/user/data/discord-overlay-poc";
 enum Function:unsigned {RootDomain,ThreadAttach,ThreadDetach,AssemblyOpen,AssemblyImage,ClassFromName,
@@ -23,6 +23,8 @@ enum Function:unsigned {RootDomain,ThreadAttach,ThreadDetach,AssemblyOpen,Assemb
     // holding a game while it is over it: the game's app id, the "system UI is over you"
     // status (games that can pause, pause), and controller focus (Request::shell_app).
     RunningBigApp,SetImposeStatus,SetControllerFocus,
+    // Lab-only audio probe; appended so existing optional/required boundaries stay fixed.
+    AudioOutInit,AudioOutOpen,AudioOutOutput,AudioOutClose,AudioInOpen,AudioInInput,AudioInClose,UserGetForegroundUser,
     FunctionCount};
 constexpr bool optional(unsigned i){return i>=RunningBigApp;}
 inline constexpr const char* symbols[FunctionCount]={"mono_get_root_domain","mono_thread_attach","mono_thread_detach",
@@ -35,11 +37,13 @@ inline constexpr const char* symbols[FunctionCount]={"mono_get_root_domain","mon
     "mono_signature_get_params","mono_type_get_name","mono_class_from_mono_type","mono_class_get_fields",
     "mono_field_get_name","mono_field_get_type","mono_field_get_offset","mono_class_get_properties","mono_property_get_name",
     "mono_class_get_methods","mono_method_get_name",
-    "sceSystemServiceGetAppIdOfRunningBigApp","sceShellCoreUtilSetImposeStatusFlag","sceLncUtilSetControllerFocus"};
+    "sceSystemServiceGetAppIdOfRunningBigApp","sceShellCoreUtilSetImposeStatusFlag","sceLncUtilSetControllerFocus",
+    "sceAudioOutInit","sceAudioOutOpen","sceAudioOutOutput","sceAudioOutClose",
+    "sceAudioInOpen","sceAudioInInput","sceAudioInClose","sceUserServiceGetForegroundUser"};
 // Service is Widget without the 60 s window: it runs while the loader keeps
 // keepalive.bin fresh (Keepalive), and tears down within seconds when it stops.
-enum class Mode:std::uint32_t {Resolve=0,Observe=1,Widget=2,Input=3,Service=5};
-inline bool known(Mode m){return m==Mode::Resolve||m==Mode::Observe||m==Mode::Widget||m==Mode::Input||m==Mode::Service;}
+enum class Mode:std::uint32_t {Resolve=0,Observe=1,Widget=2,Input=3,Service=5,AudioProbe=6};
+inline bool known(Mode m){return m==Mode::Resolve||m==Mode::Observe||m==Mode::Widget||m==Mode::Input||m==Mode::Service||m==Mode::AudioProbe;}
 inline bool draws(Mode m){return m==Mode::Widget||m==Mode::Service;}
 // Managed Sce.PlayStation.Core.Input.GamePadData layout (value type, 36 bytes).
 struct PadData {
@@ -81,8 +85,9 @@ inline std::uint64_t now_ms(){timespec t{};if(clock_gettime(CLOCK_MONOTONIC,&t))
 inline bool address(std::uint64_t p){return p>=0x10000&&p<0x800000000000ULL;}
 inline bool valid(const Request& r,int pid,std::uint64_t build,std::uint64_t epoch,std::uint64_t now){
     if(r.signature!=magic||r.protocol!=version||r.size!=sizeof r||r.pid!=pid||r.build!=build||r.epoch!=epoch||!r.epoch||!r.token||
-       !known(r.mode)||r.deadline_ms<=now||r.deadline_ms-now>120000)return false;
-    for(unsigned i=0;i<FunctionCount;i++)if(!address(r.functions[i])&&!(optional(i)&&!r.functions[i]))return false;
+       !known(r.mode)||r.deadline_ms<=now||r.deadline_ms-now>(r.mode==Mode::AudioProbe?150000U:120000U))return false;
+    // Lab-only worker never calls the Mono/hook entries; leave them zero.
+    for(unsigned i=0;i<FunctionCount;i++)if(!address(r.functions[i])&&!((optional(i)||r.mode==Mode::AudioProbe)&&!r.functions[i]))return false;
     return true;
 }
 inline bool path(char* out,std::size_t n,const char* dir,const char* file){int rc=std::snprintf(out,n,"%s/%s",dir,file);return rc>=0&&std::size_t(rc)<n;}

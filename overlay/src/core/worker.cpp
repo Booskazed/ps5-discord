@@ -818,7 +818,68 @@ void publish(State state){
     s.double_presses=double_presses.load();s.last_buttons=last_buttons.load();
     (void)write_file(worker_dir,"status.bin",s);
 }
+// Lab-only: no Mono, hooks, focus calls or Observing status heartbeat.
+State run_audio_probe(){
+    using Open=int(*)(int,int,int,unsigned,unsigned,unsigned);
+    using Output=int(*)(int,const void*);using Input=int(*)(int,void*);using Close=int(*)(int);
+    for(unsigned i=AudioOutInit;i<=AudioOutClose;i++)if(!request.functions[i]){
+        note("AUDIOPROBE missing %s",symbols[i]);return State::Refused;}
+    const int init=fn<int(*)()>(AudioOutInit)();note("AUDIOPROBE init rc=0x%08x",unsigned(init));
+    if(init!=0&&init!=static_cast<int>(0x8026000e))return State::Failed;
+    const int out=fn<Open>(AudioOutOpen)(0xff,0,0,256,48000,1);
+    note("AUDIOPROBE out open user=0xff type=0 grain=256 rate=48000 param=1 rc=0x%08x",unsigned(out));
+    if(out<0)return State::Failed;
+    alignas(64) std::int16_t tone[512],samples[256];
+    int mic=-1,mic_rc=-1,user=-1,user_rc=-1,last_out=0,last_in=0,peak=0;
+    std::uint64_t passes=0,out_errors=0,in_errors=0,count=0,next_open=0;
+    const auto began=now_ms();auto last_log=began;double phase=0,squares=0;
+    const bool have_mic=request.functions[AudioInOpen]&&request.functions[AudioInInput]&&
+        request.functions[AudioInClose]&&request.functions[UserGetForegroundUser];
+    if(!have_mic)note("AUDIOPROBE mic functions missing; tone-only, rc=-1 means unavailable/not called");
+    auto foreground=[&]{user=-1;user_rc=request.functions[UserGetForegroundUser]?
+        fn<int(*)(int*)>(UserGetForegroundUser)(&user):-1;};
+    auto report=[&]{
+        foreground();int app=-1,app_rc=-1;
+        if(request.functions[RunningBigApp])app_rc=fn<int(*)(int*)>(RunningBigApp)(&app);
+        const double peak_db=peak?20*std::log10(double(peak)/32768.0):-INFINITY;
+        const double rms_db=count&&squares>0?10*std::log10(squares/double(count)/(32768.0*32768.0)):-INFINITY;
+        note("AUDIOPROBE elapsed=%.1fs passes=%llu out_fail=%llu out_rc=0x%08x mic=%d mic_open_rc=0x%08x "
+             "peak=%.1fdBFS rms=%.1fdBFS samples=%llu in_fail=%llu in_rc=0x%08x user=0x%x user_rc=0x%08x app=0x%x app_rc=0x%08x",
+             double(now_ms()-began)/1000,(unsigned long long)passes,(unsigned long long)out_errors,unsigned(last_out),
+             mic,unsigned(mic_rc),peak_db,rms_db,(unsigned long long)count,(unsigned long long)in_errors,
+             unsigned(last_in),unsigned(user),unsigned(user_rc),unsigned(app),unsigned(app_rc));
+        peak=0;squares=0;count=0;last_log=now_ms();};
+    char stop[256];path(stop,sizeof stop,worker_dir,"stop-probe");
+    note("AUDIOPROBE start 440Hz -20dBFS peak; stop=%s deadline=%llu",stop,(unsigned long long)request.deadline_ms);
+    while(now_ms()<request.deadline_ms){
+        if(access(stop,F_OK)==0){note("AUDIOPROBE stop-probe found");break;}
+        const auto now=now_ms();
+        if(mic<0&&now>=next_open){next_open=now+5000;foreground();
+            mic_rc=have_mic&&user_rc==0?fn<Open>(AudioInOpen)(user,0,0,256,48000,1):-1;
+            note("AUDIOPROBE mic open user=0x%x user_rc=0x%08x type=0 grain=256 rate=48000 param=1 rc=0x%08x",
+                unsigned(user),unsigned(user_rc),unsigned(mic_rc));
+            if(mic_rc>=0)mic=mic_rc;}
+        for(unsigned i=0;i<256;i++){
+            const auto sample=std::int16_t(std::sin(phase)*3276.7);tone[2*i]=sample;tone[2*i+1]=sample;
+            phase+=2*3.141592653589793*440/48000;if(phase>=2*3.141592653589793)phase-=2*3.141592653589793;}
+        // Keep capture and blocking playback in step: exactly one grain each per pass.
+        last_out=fn<Output>(AudioOutOutput)(out,tone);++passes;if(last_out<0)++out_errors;
+        if(mic>=0){last_in=fn<Input>(AudioInInput)(mic,samples);
+            if(last_in<0){++in_errors;note("AUDIOPROBE input rc=0x%08x close rc=0x%08x",unsigned(last_in),
+                    unsigned(fn<Close>(AudioInClose)(mic)));mic=-1;next_open=now_ms()+5000;}
+            else {for(int sample:samples){int a=sample<0?-sample:sample;if(a>peak)peak=a;squares+=double(sample)*sample;}count+=256;}}
+        if(last_out<0)usleep(5333); // failed output must not spin at full CPU
+        if(now_ms()-last_log>=1000)report();
+    }
+    report();
+    if(mic>=0)note("AUDIOPROBE mic close rc=0x%08x",unsigned(fn<Close>(AudioInClose)(mic)));
+    const int drained=fn<Output>(AudioOutOutput)(out,nullptr);note("AUDIOPROBE drain rc=0x%08x",unsigned(drained));
+    const int closed=fn<Close>(AudioOutClose)(out);note("AUDIOPROBE out close rc=0x%08x",unsigned(closed));
+    const State result=passes&&!out_errors&&drained>=0&&closed>=0?State::Passed:State::Failed;
+    note("AUDIOPROBE final state=%d (output API result; inspect mic metrics and listen for tone)",int(result));return result;
+}
 State run(){
+    if(request.mode==Mode::AudioProbe)return run_audio_probe();
     domain=fn<void*(*)()>(RootDomain)();if(!domain){note("REFUSED root domain missing");return State::Refused;}
     void* thread=fn<void*(*)(void*)>(ThreadAttach)(domain);if(!thread){note("REFUSED Mono thread attach");return State::Refused;}
     State result=State::Refused;
@@ -897,7 +958,10 @@ State run(){
 extern "C" __attribute__((visibility("default"))) void* elf_main(void*){
     char p[256];if(!path(p,sizeof p,worker_dir,"worker.lock"))return nullptr;
     int lock=open(p,O_CREAT|O_RDWR,0600);if(lock<0)return nullptr;
-    if(flock(lock,LOCK_EX|LOCK_NB)){close(lock);return nullptr;}
+    if(flock(lock,LOCK_EX|LOCK_NB)){
+        Request pending;if(read_file(worker_dir,"request.bin",pending)&&pending.mode==Mode::AudioProbe)
+            note("AUDIOPROBE refused: worker.lock busy; turn visual overlay off");
+        close(lock);return nullptr;}
     if(!read_file(worker_dir,"request.bin",request)||!valid(request,getpid(),OVERLAY_BUILD,request.epoch,now_ms())){
         close(lock);return nullptr;}
     note("START build=%016llx mode=%u",(unsigned long long)request.build,unsigned(request.mode));

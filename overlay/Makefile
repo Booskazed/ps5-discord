@@ -12,7 +12,7 @@ FLAGS := -O2 -g -march=znver2 -fPIC -std=c++20 -fno-exceptions -fno-rtti -fno-th
 LAB_FLAGS := $(filter-out -DOVERLAY_BUILD=%,$(FLAGS)) -DOVERLAY_BUILD=0x$(LAB_BUILD_ID)ULL -DOVERLAY_APP_LAB
 VENDOR := vendor/shellui-loader
 OBJECTS := build/pt.o build/loader.o build/injector.o build/remote-call.o build/blob.o
-.PHONY: all test inspect clean preview pill-lab lab-preview
+.PHONY: all test inspect clean preview pill-lab lab-preview audioprobe
 all: build/overlay-resolve.elf build/overlay-observe.elf build/overlay-widget.elf build/overlay-input.elf build/overlay-restart.elf build/overlay-service.elf inspect
 # The build id is baked into both halves (worker and loader): any change to it rebuilds both,
 # or the loader's request carries an id the embedded worker refuses.
@@ -66,6 +66,13 @@ build/parent-service.o: src/core/parent.cpp src/core/protocol.hpp $(HASH_SOURCES
 build/overlay-service.elf: build/parent-service.o $(OBJECTS)
 	$(CXX_PS5) $(FLAGS) $^ -o $@
 	printf '%s' $(BUILD_ID) > build/overlay.build # the core compares it with the running one's
+# Lab-only audio probe: opt-in; app/tools/build.sh copies only service/restart ELFs.
+audioprobe: build/overlay-audioprobe.elf
+build/parent-audioprobe.o: src/core/parent.cpp src/core/protocol.hpp $(HASH_SOURCES) Makefile
+	@mkdir -p build
+	$(CXX_PS5) $(FLAGS) -DOVERLAY_MODE=6 -c $< -o $@
+build/overlay-audioprobe.elf: build/parent-audioprobe.o $(OBJECTS)
+	$(CXX_PS5) $(FLAGS) $^ -o $@
 # Standalone lab: explicit opt-in, never linked into the app package or normal blobs.
 pill-lab: build/pill-lab.elf
 	python3 tools/check_elf.py build/pill-lab-worker.elf
