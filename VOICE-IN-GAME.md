@@ -1,7 +1,7 @@
 # Voice in game: SceShellUI audio relay (issue #11)
 
 Handoff notes for this worktree. Status as of 2026-11-27: 13.00 hardware probe passed; core/worker relay implemented
-and host-tested. Integrated relay has not been tested on hardware. Changes are uncommitted.
+and host-tested. First integrated console test found the mic-sharing conflict recorded below; fixes await console retest.
 
 ## Where things are
 
@@ -52,7 +52,10 @@ Pitfalls they hit, worth keeping:
 
 1. Choice 1 is **TV / Controller**, the existing `ROUTE_APP` owner with two transports.
    Output uses the authenticated relay whenever connected, otherwise the app PCM socket.
-   Input uses the relay unless it reports mic unavailable, otherwise the app socket.
+   Input uses the app socket whenever connected. Only with no app socket does it use the
+   connected relay, provided the relay has not reported mic unavailable. Relay control keeps
+   mic=0 while the app is the input transport; app loss enables relay capture, app return disables
+   it again through the existing switch/stale-discard path.
    Playback goes to one transport only. `call_volume` applies; `headset_volume` does not,
    because PS5 system volume controls this output.
 2. Automatic retains its existing priority. Its last fallback, `ROUTE_APP`, therefore uses
@@ -204,14 +207,18 @@ Results:
 After the probe, turn the overlay on and press Reload overlay. That restarts the home screen and
 clears the probe's leftover mapping.
 
+## First integrated console test: mic sharing (2026-11-27, firmware 13.00)
+
+SceShellUI AudioIn returned pure zeros while the app held its mic; capture worked alone.
+The app opens its mic whenever in a call and unmuted, regardless of Input choice
+(`app/src/main.cpp:530`). ROUTE_APP input therefore prefers the connected app; the relay
+captures only after app disconnection. The new handover rule is host-tested; console retest pending.
+
 ## Still open
 
 1. Integrated relay alongside visual hooks needs hardware validation, including game foreground,
    reconnects, mic failure, queue occupancy and drift logs. The lab result below proves audio
    APIs survive a game, not the integrated service.
-2. App and SceShellUI holding mic during an actual call remains untested. The probe opened
-   capture while the app was open; the app probably was not in a call.
-3. App/overlay picker labels and load dialog are task 2. Core endpoint/status are ready.
-4. 13.60 support remains out of scope; the visual hook refuses there.
-5. A blocked AudioIn call can outlive worker teardown. Its static context and mapping remain
+2. 13.60 support remains out of scope; the visual hook refuses there.
+3. A blocked AudioIn call can outlive worker teardown. Its static context and mapping remain
    valid; the next SceShellUI restart clears it.

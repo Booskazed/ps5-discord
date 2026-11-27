@@ -21,6 +21,8 @@ static int local_hour(void);
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static char latest_title[160], latest_body[200], latest_icon[160];
+static char tv_notice[200];
+static pthread_once_t pacer_once = PTHREAD_ONCE_INIT;
 static int waiting; // messages since the last alert
 static time_t next_ok;
 
@@ -29,12 +31,22 @@ static void *pacer(void *arg)
     (void)arg;
     pthread_mutex_lock(&lock);
     for (;;) {
-        while (!waiting)
+        while (!waiting && !tv_notice[0])
             pthread_cond_wait(&wake, &lock);
         time_t now = time(NULL);
         if (now < next_ok) {
             struct timespec until = {.tv_sec = next_ok};
             pthread_cond_timedwait(&wake, &lock, &until);
+            continue;
+        }
+        if (tv_notice[0]) {
+            char body[200];
+            snprintf(body, sizeof body, "%s", tv_notice);
+            tv_notice[0] = 0;
+            next_ok = now + GAP_SECONDS;
+            pthread_mutex_unlock(&lock);
+            notify_system("Discord", body, NULL);
+            pthread_mutex_lock(&lock);
             continue;
         }
         char title[200], body[200], icon[160];
@@ -63,13 +75,22 @@ static void start_pacer(void)
 
 void notify_message(const char *context, const char *text, const char *icon)
 {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, start_pacer);
+    pthread_once(&pacer_once, start_pacer);
     pthread_mutex_lock(&lock);
     snprintf(latest_title, sizeof latest_title, "%s", context);
     snprintf(latest_body, sizeof latest_body, "%s", text);
     snprintf(latest_icon, sizeof latest_icon, "%s", icon ? icon : "");
     waiting++;
+    pthread_cond_signal(&wake);
+    pthread_mutex_unlock(&lock);
+}
+
+// Separate from chat bursts: never counted as a new message.
+void notify_tv_muted(const char *device)
+{
+    pthread_once(&pacer_once, start_pacer);
+    pthread_mutex_lock(&lock);
+    snprintf(tv_notice, sizeof tv_notice, "TV muted · Sound on %s", device);
     pthread_cond_signal(&wake);
     pthread_mutex_unlock(&lock);
 }

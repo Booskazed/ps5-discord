@@ -499,7 +499,7 @@ static void mic_state_reset(void);
 
 static pcm_client *route_client_dir(int owner, int input)
 {
-    return owner == ROUTE_APP ? (relay_client.fd >= 0 && (!input || !(relay_status_flags & 4))
+    return owner == ROUTE_APP ? (relay_client.fd >= 0 && (!input || (audio_clients.app.fd < 0 && !(relay_status_flags & 4)))
                                 ? &relay_client : &audio_clients.app)
            : owner == ROUTE_CONTROLLER ? &audio_clients.controller : NULL;
 }

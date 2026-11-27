@@ -10,6 +10,8 @@ void notify_system(const char *context, const char *text, const char *icon);
 // For a message, paced: a burst becomes one "N new messages" notification with the
 // latest, at most one every couple of seconds.
 void notify_message(const char *context, const char *text, const char *icon);
+// Queued on the notification worker; caller applies the per-device rate limit.
+void notify_tv_muted(const char *device);
 int notify_quiet_now(void); // inside the quiet hours (prefs quiet_hours)
 // The console user whose Discord account runs: notifications go to them, and only while
 // they are the one on screen.

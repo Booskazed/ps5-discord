@@ -147,6 +147,20 @@ bool increasing(const std::vector<unsigned>& v)
 int main()
 {
     int cases = 0;
+    {
+        TvMuteNotice notice;
+        const auto start = Clock::now();
+        assert(notice.allow("AirPods", start));
+        assert(!notice.allow("AirPods", start + std::chrono::seconds(6)));
+        assert(notice.allow("USB DAC", start + std::chrono::seconds(7)));
+        assert(!notice.allow("AirPods", start + std::chrono::minutes(9)));
+        assert(notice.allow("AirPods", start + std::chrono::minutes(10)));
+        assert(!notice.allow("USB DAC", start + std::chrono::minutes(10)));
+        assert(notice.allow("USB DAC", start + std::chrono::minutes(10) + std::chrono::seconds(7)));
+        assert(notice.allow("headset", start + std::chrono::minutes(11)));
+        cases++;
+    }
+
 
     // Queue snapshots count unread frames, preserve pending gaps, and are per consumer.
     {

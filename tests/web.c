@@ -94,6 +94,10 @@ static void usb_prefs_api(void)
 
 static void relay_api(const char *key)
 {
+    cJSON *ready = cJSON_Parse("{\"user\":{\"id\":\"123\",\"username\":\"Tester\"}}");
+    chat_dispatch("READY", ready);
+    cJSON_Delete(ready);
+    char me[32]; assert(chat_me_id(me, sizeof me));
     char directory[] = "/tmp/web-relay-prefs-XXXXXX";
     assert(mkdtemp(directory));
     prefs_load(directory, 1);
@@ -117,6 +121,7 @@ static void relay_api(const char *key)
         assert(n > 0); response[n] = 0;
         assert(strstr(response, i < 2 ? "403 Forbidden" : i < 4 ? "400 Bad Request" : "202 Accepted"));
     }
+    chat_reset();
     text = voice_json(); json = cJSON_Parse(text); free(text);
     overlay = cJSON_GetObjectItemCaseSensitive(json, "overlay");
     cJSON *pick = cJSON_GetObjectItemCaseSensitive(overlay, "pick");

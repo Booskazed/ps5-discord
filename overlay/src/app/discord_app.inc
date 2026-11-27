@@ -64,6 +64,7 @@ const Color kWhite{1,1,1,1};
 const Color kText{0.93f,0.94f,0.96f,1};
 const Color kDim{0.62f,0.65f,0.70f,1};
 const Color kCoral{1.0f,0.478f,0.349f,1};
+const Color kOnline{61.0f/255,220.0f/255,132.0f/255,1}; // App online token (#3ddc84).
 const Color kLeaveInk{1.0f,0.42f,0.37f,1};
 
 // GamePadButtons bits, read on 13.00 (worker.log "PAD down=", 2026-11-02/03).
@@ -1065,6 +1066,7 @@ void render(Builder& b){
     }
     const bool muted=st.me=='m'||st.me=='d';
     art(b,tile_icon[0],muted?"mic_off":"mic");
+    b.set_tint(tile_icon[0],muted?kLeaveInk:kOnline);
     art(b,tile_icon[1],st.me=='d'?"headphones_off":"headphones");
     b.set_text(tile_label[0],muted?"Unmute":"Mute");
     b.set_text(tile_label[1],st.me=='d'?"Undeafen":"Deafen");

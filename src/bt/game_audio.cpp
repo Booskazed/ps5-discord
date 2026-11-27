@@ -10,6 +10,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -21,6 +22,9 @@
 #include "platform/ps5/avcap_library.hpp"
 extern "C" {
 #include "log.h"
+#include "notify.h"
+#include "headset.h"
+#include "usb_headset.h"
 #include "prefs.h"
 #include "voice_audio.h"
 int sceAudioOutInit(void);
@@ -33,6 +37,46 @@ namespace
 {
 
 using Clock = std::chrono::steady_clock;
+// Called only for mute transitions. Remember every device across headset switches.
+struct TvMuteNotice
+{
+    struct Entry { std::string device; Clock::time_point at; };
+    std::vector<Entry> recent;
+    bool allow(const std::string& device, Clock::time_point now)
+    {
+        recent.erase(std::remove_if(recent.begin(), recent.end(), [&](const Entry& e) {
+            return now - e.at >= std::chrono::minutes(10);
+        }), recent.end());
+        for (const Entry& e : recent)
+            if (e.device == device) return false;
+        recent.push_back({device, now});
+        return true;
+    }
+};
+
+#ifndef GA_TEST
+std::string tvHeadsetName()
+{
+    if (vau_ext_selected_out(VAU_EXT_BT))
+    {
+        cJSON* state = hs_state_json();
+        const cJSON* headset = cJSON_GetObjectItemCaseSensitive(state, "headset");
+        const char* name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(headset, "name"));
+        std::string result = name && name[0] ? name : "headset";
+        cJSON_Delete(state);
+        return result;
+    }
+    if (vau_ext_selected_out(VAU_EXT_USB))
+    {
+        std::vector<usb_headset_device> devices(usb_headset_devices(nullptr, 0));
+        usb_headset_devices(devices.data(), devices.size());
+        for (const auto& device : devices)
+            if (device.active_out && device.name[0]) return device.name;
+    }
+    return "headset";
+}
+#endif
+
 constexpr int kSlots = 4;
 constexpr int kRecordBytes = 0x2000;       // the most one capture read returns
 constexpr std::size_t kQueueFrames = 24000; // 500 ms per consumer; older records are dropped
@@ -303,8 +347,14 @@ class GameAudio
             init = once;
             rc = sceAudioOutSetAllMute(want ? 1 : 0);
         }
+        // Headset and USB state take their own locks: read the name before m_mutex.
+        const std::string device = want && rc == 0 ? tvHeadsetName() : std::string();
         lock.lock();
         GA_LOG(want ? "tv audio: muted (headset has game audio)" : "tv audio: unmuted");
+        if (!device.empty() && m_tvNotice.allow(device, now))
+        {
+            notify_tv_muted(device.c_str());
+        }
         if (rc != 0 || init != 0)
         {
             GA_LOG("tv audio: sceAudioOut init %d, mute %d", init, rc);
@@ -469,6 +519,7 @@ class GameAudio
     int m_holders = 0, m_failures = 0;
     State m_state = State::Closed;
 #ifndef GA_TEST
+    TvMuteNotice m_tvNotice;
     bool m_tvMuted = false, m_tvOff = false;
     Clock::time_point m_tvPlayed{}; // when a headset last played the game sound
     std::mutex m_tvCall; // serialises the mute calls (taken before m_mutex, never while holding it)

@@ -1028,6 +1028,7 @@ static void alive(int fd)
 
 static void relay_transports(void)
 {
+    attached = 1; mute = deaf = 0;
     route_picks(1, 1);
     int app = accept_pair(0);
     assert(output_fd == audio_clients.app.fd && input_fd == audio_clients.app.fd);
@@ -1036,9 +1037,9 @@ static void relay_transports(void)
     out_push(pcm);
     assert(out_len == sizeof pcm);
     int relay = accept_pair(2);
-    assert(output_fd == relay_client.fd && input_fd == relay_client.fd && !out_len);
+    assert(output_fd == relay_client.fd && input_fd == audio_clients.app.fd && !out_len);
     uint8_t wire[4096];
-    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C');
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 1);
     partial_fd = relay_client.fd; partial_left = 3;
     out_push(pcm); out_flush(); // Split the P header, retaining its payload and alignment.
     assert(relay_tx_len == 1 + sizeof pcm);
@@ -1059,11 +1060,23 @@ static void relay_transports(void)
     assert(recv(relay, wire, 8 + sizeof pcm, MSG_WAITALL) == 8 + sizeof pcm);
     assert(wire[0] == 'P' && wire[4 + sizeof pcm] == 'C' && !relay_tx_len);
     route_picks(1, 1); vau_ext_release(VAU_EXT_BT);
+    close(app); read_mic(); // App killed by a game: relay opens capture.
+    assert(input_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 3);
+    app = accept_pair(0); // App returns: it owns capture again, relay mic closes.
+    assert(input_fd == audio_clients.app.fd && output_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 1);
+    close(app); read_mic();
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
     // Fragmented mic frame, unknown frame, then status: no raw PCM alignment.
     const uint8_t mic_wire[] = {'?',0,1,0,99,'M',0,4,0,1,0,2,0};
     assert(send(relay, mic_wire, 7, 0) == 7); relay_read(); assert(!mic_count);
     assert(send(relay, mic_wire + 7, sizeof mic_wire - 7, 0) == sizeof mic_wire - 7);
     relay_read(); assert(mic_count == 2);
+    app = accept_pair(0);
     const uint8_t status[] = {'S',5,0,0};
     assert(send(relay, status, sizeof status, 0) == sizeof status);
     relay_read(); external_select();
@@ -1071,9 +1084,11 @@ static void relay_transports(void)
     attached = 1; mute = deaf = 0;
     relay_controls(); relay_flush();
     assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 1);
-    // Restore mic capability, then hand input away and back with a partial stale M frame.
+    // Healthy relay still cannot take the app mic; drop the app before testing relay capture.
     const uint8_t healthy[] = {'S',3,0,0};
     assert(send(relay, healthy, 4, 0) == 4); relay_read(); external_select();
+    assert(input_fd == audio_clients.app.fd);
+    close(app); read_mic();
     assert(input_fd == relay_client.fd);
     relay_controls(); relay_flush();
     assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
@@ -1091,10 +1106,12 @@ static void relay_transports(void)
     assert(send(relay, stale + 5, 3, 0) == 3); relay_read(); assert(mic_count == 0);
     vau_ext_release(VAU_EXT_BT);
     assert(send(relay, status, sizeof status, 0) == sizeof status); relay_read(); external_select();
+    assert(input_fd == -1); // No app, relay mic unavailable: no capture transport.
     attached = 0; mute = 1;
     int extra = accept_pair(2); // Second authenticated relay gets no ACK.
     assert(recv(extra, wire, sizeof wire, MSG_DONTWAIT) == 0); close(extra);
-    // Automatic's last fallback also selects relay output, app input when unavailable.
+    app = accept_pair(0);
+    // Automatic's last fallback also selects relay output, app input when connected.
     route_picks(0, 0);
     assert(output_fd == relay_client.fd && input_fd == audio_clients.app.fd);
     close(relay); relay_read();

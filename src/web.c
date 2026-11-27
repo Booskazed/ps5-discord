@@ -869,6 +869,16 @@ static void handle(int c, int local)
         api_dm(c, body);
     } else if (get && strcmp(path, "/api/voice") == 0) {
         reply_json(c, voice_json());
+    } else if (post && strcmp(path, "/api/voice/relay_pick") == 0) { // before the /api/voice/ prefix
+        cJSON *json = cJSON_Parse(body);
+        const cJSON *dir = cJSON_GetObjectItemCaseSensitive(json, "dir");
+        if (!cJSON_IsString(dir) || (strcmp(dir->valuestring, "output") && strcmp(dir->valuestring, "input")))
+            refuse(c, "400 Bad Request", "Expected dir output or input.");
+        else if (vau_relay_pick(strcmp(dir->valuestring, "input") == 0) != 0)
+            refuse(c, "409 Conflict", "A relay pick is pending.");
+        else
+            reply_ok(c);
+        cJSON_Delete(json);
     } else if (post && strncmp(path, "/api/voice/", 11) == 0 && signed_in(c)) {
         if (strcmp(path, "/api/voice/join") == 0)
             api_voice_join(c, body);
@@ -897,16 +907,6 @@ static void handle(int c, int local)
         reply_json(c, cJSON_PrintUnformatted(bt));
         cJSON_Delete(bt);
     }
-    } else if (post && strcmp(path, "/api/voice/relay_pick") == 0) {
-        cJSON *json = cJSON_Parse(body);
-        const cJSON *dir = cJSON_GetObjectItemCaseSensitive(json, "dir");
-        if (!cJSON_IsString(dir) || (strcmp(dir->valuestring, "output") && strcmp(dir->valuestring, "input")))
-            refuse(c, "400 Bad Request", "Expected dir output or input.");
-        else if (vau_relay_pick(strcmp(dir->valuestring, "input") == 0) != 0)
-            refuse(c, "409 Conflict", "A relay pick is pending.");
-        else
-            reply_ok(c);
-        cJSON_Delete(json);
     } else if (post && strcmp(path, "/api/overlay/reload") == 0) {
         if (overlay_reload() == 0)
             reply_ok(c);

@@ -2012,7 +2012,7 @@ void Client::handle(const Request &request)
         {
             std::lock_guard<std::mutex> lock(mutex_);
             ++snapshot_.relay_pick_reply;
-            snapshot_.relay_pick_error = reply.status == 202 ? "" : "Couldn’t turn on in-game voice. Try again.";
+            snapshot_.relay_pick_error = reply.status == 202 ? "" : "Couldn’t load the overlay. Try again.";
             publish();
         }
         last_voice_ms_ = 0;

@@ -555,9 +555,9 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         {
         case kMute:
             if (v.muted)
-                mic_off(list, x, kCtrlY, 56.0f, kText);
+                mic_off(list, x, kCtrlY, 56.0f, kDnd);
             else
-                mic(list, x, kCtrlY, 56.0f, kText);
+                mic(list, x, kCtrlY, 56.0f, kOnline);
             break;
         case kDeafen:
             headphones(list, x, kCtrlY, 56.0f, kText, v.deafened);
@@ -642,14 +642,15 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     }
 
     if (relay_wait_ || s.overlay_pick.result == "pending")
-        ui::text(list, ink_.fonts.regular, "Turning on in-game voice…", right, 150.0f, 24.0f, kDim, gfx::Align::right);
+        ui::text(list, ink_.fonts.regular, "Loading the overlay…", right, 150.0f, 24.0f, kDim, gfx::Align::right);
     else if (relay_notice_ > 0.0f)
         ui::text(list, ink_.fonts.regular,
-                 s.relay_pick_error.empty() ? "In-game voice didn’t start. Source unchanged." : s.relay_pick_error,
+                 s.relay_pick_error.empty() ? "The overlay didn’t load. Source unchanged." : s.relay_pick_error,
                  right, 150.0f, 24.0f, kDnd, gfx::Align::right);
     if (relay_prompt_)
-        confirm_card(list, ink_, "Turn on in-game voice?",
-                     "Needs the in-game overlay. The PS5 home screen restarts to load it.", "Turn on", "Ignore");
+        confirm_card(list, ink_, "Overlay needs to be loaded",
+                     "To capture your mic and send call audio to the TV or controller while the app is paused or a game is running, "
+                     "the app loads the in-game overlay. The home screen restarts.", "Load overlay", "Dismiss");
 
     if (need_pair_ && v.backend == "remote_play") // Remote Play needs pairing: Cross goes there
     {
