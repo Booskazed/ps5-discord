@@ -15,7 +15,7 @@ and host-tested. First integrated console test found the mic-sharing conflict re
 
 ## The idea (from Booskazed, issue #11)
 
-- When a game starts, the Discord app is killed, not suspended. The kernel log shows
+- When a game starts, the Discord app is suspended; its PCM socket stays connected. The kernel log shows
   `KillApp() ... withSuspend=1`. The core keeps the call.
 - Audio an ordinary app plays loses its output when a game takes the screen and sound. The
   system background-music sink (the one Spotify uses) has the same problem for us.
@@ -52,10 +52,12 @@ Pitfalls they hit, worth keeping:
 
 1. Choice 1 is **TV / Controller**, the existing `ROUTE_APP` owner with two transports.
    Output uses the authenticated relay whenever connected, otherwise the app PCM socket.
-   Input uses the app socket whenever connected. Only with no app socket does it use the
-   connected relay, provided the relay has not reported mic unavailable. Relay control keeps
-   mic=0 while the app is the input transport; app loss enables relay capture, app return disables
-   it again through the existing switch/stale-discard path.
+   Input uses the app while live: its socket is connected, plus either mic bytes arrived within
+   500 ms or capture became wanted less than 1000 ms ago. Capture is wanted while attached, unmuted
+   and not deafened; each transition to wanted renews the first-byte grace. Otherwise input uses
+   a connected relay with an available mic, falling back to the app socket if none is available.
+   Both read and discarded app bytes refresh liveness, so resumed app capture takes input back
+   through the existing switch/stale-discard path. Relay control keeps mic=0 while app input wins.
    Playback goes to one transport only. `call_volume` applies; `headset_volume` does not,
    because PS5 system volume controls this output.
 2. Automatic retains its existing priority. Its last fallback, `ROUTE_APP`, therefore uses
@@ -108,7 +110,10 @@ Pitfalls they hit, worth keeping:
   grain. Empty playback produces silence. Audio open/close results, controls, and five-second
   playback/underrun/queue/ratio/mic/error counters go to worker.log. Mic failure latches
   unavailable for that connection, preventing rapid open/fallback loops.
-- Stereo queue caps at 9600 frames (200 ms), dropping oldest at the cap. Above 2048 frames,
+- Stereo queue caps at 9600 frames (200 ms), dropping oldest at the cap. Start/clear and a fully
+  empty queue wait for 1536 frames (32 ms) before playback; idle priming outputs silence.
+  Only a primed stream running out mid-grain counts as an underrun; `primes` counts playback
+  restarts in each five-second log interval. Above 2048 frames,
   smoothed Q16 linear interpolation consumes about 1.005..1.013 source frames per output frame
   (output/input ratio about 0.995..0.987). Below target it consumes 1:1; fractional phase survives
   grains. No floating-point drift processing or new libm functions.
@@ -209,10 +214,12 @@ clears the probe's leftover mapping.
 
 ## First integrated console test: mic sharing (2026-11-27, firmware 13.00)
 
-SceShellUI AudioIn returned pure zeros while the app held its mic; capture worked alone.
+SceShellUI AudioIn was intermittent while the app held its mic: RMS stayed 0.0 for stretches
+of 5–10 seconds, but speech came through at other times. Capture worked alone.
 The app opens its mic whenever in a call and unmuted, regardless of Input choice
-(`app/src/main.cpp:530`). ROUTE_APP input therefore prefers the connected app; the relay
-captures only after app disconnection. The new handover rule is host-tested; console retest pending.
+(`app/src/main.cpp:530`). A game suspends the app (`KillApp() ... withSuspend=1`) without
+closing its 9042 socket; mic bytes stop. ROUTE_APP input therefore uses the live-app rule above,
+with a 500 ms byte timeout and 1000 ms unmute grace. The new rule is host-tested; console retest pending.
 
 ## Still open
 

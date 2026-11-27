@@ -1028,6 +1028,7 @@ static void alive(int fd)
 
 static void relay_transports(void)
 {
+    attached = 0; external_select();
     attached = 1; mute = deaf = 0;
     route_picks(1, 1);
     int app = accept_pair(0);
@@ -1060,7 +1061,37 @@ static void relay_transports(void)
     assert(recv(relay, wire, 8 + sizeof pcm, MSG_WAITALL) == 8 + sizeof pcm);
     assert(wire[0] == 'P' && wire[4 + sizeof pcm] == 'C' && !relay_tx_len);
     route_picks(1, 1); vau_ext_release(VAU_EXT_BT);
-    close(app); read_mic(); // App killed by a game: relay opens capture.
+    // Socket survives game suspension; fresh app bytes, not connection, own capture.
+    int16_t speech = 123;
+    assert(send(app, &speech, sizeof speech, 0) == sizeof speech);
+    read_mic(); external_select();
+    assert(input_fd == audio_clients.app.fd && app_mic_ms);
+    mic_wanted_ms = now_ms() - 1001;
+    app_mic_ms = now_ms() - 501;
+    external_select();
+    assert(audio_clients.app.fd >= 0 && input_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    assert(send(app, &speech, sizeof speech, 0) == sizeof speech);
+    read_mic(); external_select(); // Discarded app bytes also prove it resumed.
+    assert(input_fd == audio_clients.app.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 1);
+    vau_set_flags(1, 0); external_select();
+    app_mic_ms = 0;
+    vau_set_flags(0, 0); external_select();
+    assert(mic_wanted && input_fd == audio_clients.app.fd);
+    mic_wanted_ms = now_ms() - 900; external_select();
+    assert(input_fd == audio_clients.app.fd);
+    mic_wanted_ms = now_ms() - 1001; external_select();
+    assert(input_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    // No bytes yet on reconnection either; renew the unmute grace for this path.
+    vau_set_flags(1, 0); vau_set_flags(0, 0); external_select();
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 1);
+    close(app); read_mic(); // Disconnection also falls back to relay.
     assert(input_fd == relay_client.fd);
     relay_controls(); relay_flush();
     assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 3);

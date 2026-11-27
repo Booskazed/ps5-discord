@@ -43,12 +43,15 @@ static inline void pcm_clients_drop(pcm_clients *c, int usb)
     *socket = (pcm_client)PCM_CLIENT_INIT;
 }
 
-static inline void pcm_clients_discard(pcm_client *c)
+/* Returns bytes drained so callers can observe liveness even while unselected. */
+static inline size_t pcm_clients_discard(pcm_client *c)
 {
     char bytes[4096];
+    size_t drained = 0;
     for (int budget = 0; c->fd >= 0 && budget < 256; ++budget) {
         ssize_t n = recv(c->fd, bytes, sizeof bytes, MSG_DONTWAIT);
         if (n > 0) {
+            drained += (size_t)n;
             c->mic_phase ^= (unsigned)(n & 1);
             continue;
         }
@@ -58,7 +61,7 @@ static inline void pcm_clients_discard(pcm_client *c)
             close(c->fd);
             *c = (pcm_client)PCM_CLIENT_INIT;
         }
-        return;
+        return drained;
     }
     /* A live sender exhausted the 1 MiB drain budget. Reconnect rather than
      * select a socket that still contains stale mic audio. */
@@ -66,6 +69,7 @@ static inline void pcm_clients_discard(pcm_client *c)
         close(c->fd);
         *c = (pcm_client)PCM_CLIENT_INIT;
     }
+    return drained;
 }
 
 /* 1: admitted/replaced, -1: controller busy (caller retains fd). */

@@ -11,7 +11,7 @@ struct RelayWorker {
     RelayAudio audio;
     std::uint8_t tx[8192]{};
     unsigned tx_len=0;
-    std::uint64_t grains=0,underruns=0,mic_grains=0,mic_errors=0,last_log=0;
+    std::uint64_t grains=0,underruns=0,primes=0,mic_grains=0,mic_errors=0,last_log=0;
     using Open=int(*)(int,int,int,unsigned,unsigned,unsigned);
     using Close=int(*)(int);
     using Output=int(*)(int,const void*);
@@ -126,7 +126,9 @@ struct RelayWorker {
             if(ok){
                 // Exactly one playback and one capture grain per pass.
                 std::int16_t playback[512],mic[256];
-                if(out>=0){if(!audio.render(playback))++underruns;
+                if(out>=0){const bool primed=audio.primed;
+                    if(!audio.render(playback))++underruns;
+                    if(!primed&&audio.primed)++primes;
                     int rc=fn<Output>(AudioOutOutput)(out,playback);++grains;
                     if(rc<0){note("RELAY AudioOut output rc=0x%x",unsigned(rc));ok=false;}}
                 if(in>=0){int rc=fn<Input>(AudioInInput)(in,mic);
@@ -136,10 +138,10 @@ struct RelayWorker {
                 if(out<0&&in<0){pollfd p{fd,short(POLLIN|(tx_len?POLLOUT:0)),0};if(fn<Poll>(RelayPoll)(&p,1,20)<0&&error()!=EINTR)ok=false;}
             }
             if(now_ms()-last_log>=5000){
-                note("RELAY grains=%llu underruns=%llu queue=%u ratio_q16=%u mic=%llu errors=%llu",
-                    (unsigned long long)grains,(unsigned long long)underruns,audio.count,audio.ratio(),
+                note("RELAY grains=%llu underruns=%llu primes=%llu queue=%u ratio_q16=%u mic=%llu errors=%llu",
+                    (unsigned long long)grains,(unsigned long long)underruns,(unsigned long long)primes,audio.count,audio.ratio(),
                     (unsigned long long)mic_grains,(unsigned long long)mic_errors);
-                grains=underruns=mic_grains=mic_errors=0;last_log=now_ms();
+                grains=underruns=primes=mic_grains=mic_errors=0;last_log=now_ms();
             }
             if(!ok){close_audio();close(fd);fd=-1;wanted=0;unavailable=false;tx_len=0;parser={};note("RELAY disconnected");
                 for(unsigned i=0;i<50&&!stop.load();i++)usleep(20000);}

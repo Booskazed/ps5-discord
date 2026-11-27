@@ -298,6 +298,8 @@ static DAVESessionHandle session;
 static int dave_version, dave_ready, dave_dirty;
 static DAVEEncryptorHandle encryptor;
 static int mute = 1, deaf = 0;
+static int mic_wanted;
+static int64_t app_mic_ms, mic_wanted_ms;
 static peer peers[MAX_PEERS];
 
 // our stream: counters never reset, so a key is never reused with a nonce
@@ -497,9 +499,30 @@ static void mic_push(const uint8_t *b, size_t n)
 static void external_select(void);
 static void mic_state_reset(void);
 
+static void mic_wanted_update(void)
+{
+    int wanted = attached && !mute && !deaf;
+    if (wanted && !mic_wanted) mic_wanted_ms = now_ms();
+    mic_wanted = wanted;
+}
+
+static int app_mic_live(void)
+{
+    int64_t now = now_ms();
+    return audio_clients.app.fd >= 0 &&
+           ((app_mic_ms && now - app_mic_ms < 500) ||
+            (mic_wanted && now - mic_wanted_ms < 1000));
+}
+
+static void client_discard(pcm_client *socket)
+{
+    if (pcm_clients_discard(socket) && socket == &audio_clients.app)
+        app_mic_ms = now_ms();
+}
+
 static pcm_client *route_client_dir(int owner, int input)
 {
-    return owner == ROUTE_APP ? (relay_client.fd >= 0 && (!input || (audio_clients.app.fd < 0 && !(relay_status_flags & 4)))
+    return owner == ROUTE_APP ? (relay_client.fd >= 0 && (!input || (!app_mic_live() && !(relay_status_flags & 4)))
                                 ? &relay_client : &audio_clients.app)
            : owner == ROUTE_CONTROLLER ? &audio_clients.controller : NULL;
 }
@@ -673,6 +696,7 @@ static void client_flags(void)
 static void client_drop_role(int usb)
 {
     pcm_clients_drop(&audio_clients, usb);
+    if (!usb) app_mic_ms = 0;
     client_flags();
     external_select();
 }
@@ -760,6 +784,7 @@ static void check_pending(void)
         pending_drop();
         return;
     }
+    if (!pending_usb) app_mic_ms = 0;
     client_flags();
     external_select();
     pending_fd = -1;
@@ -804,7 +829,7 @@ static void read_mic(void)
         pcm_client *socket = pcm_clients_socket(&audio_clients, usb);
         if (socket != route_client_dir(input_owner, 1)) {
             socket->mic_stale = 1;
-            pcm_clients_discard(socket);
+            client_discard(socket);
             client_flags();
             external_select();
             continue;
@@ -812,6 +837,7 @@ static void read_mic(void)
         for (int i = 0; i < 8 && socket->fd >= 0; ++i) {
             ssize_t r = recv(socket->fd, buf, sizeof buf, MSG_DONTWAIT);
             if (r > 0) {
+                if (!usb) app_mic_ms = now_ms();
                 socket->mic_phase ^= (unsigned)(r & 1);
                 size_t skip = mic_skip ? 1u : 0u;
                 mic_skip = 0;
@@ -1392,6 +1418,7 @@ void vau_attach(int fd, const uint8_t k[32], uint32_t ssrc, const char *self, in
     my_ssrc = ssrc;
     snprintf(self_id, sizeof self_id, "%s", self ? self : "");
     attached = 1;
+    mic_wanted_update();
     memset(&st_mic, 0, sizeof st_mic);
     st_at = now_ms();
     dave_dirty = 1;
@@ -1405,6 +1432,7 @@ void vau_detach(void)
 {
     pthread_mutex_lock(&mu);
     attached = 0;
+    mic_wanted_update();
     udp = -1;
     session = NULL;
     dave_version = dave_ready = 0;
@@ -1431,6 +1459,7 @@ void vau_set_flags(int m, int d)
     pthread_mutex_lock(&mu);
     mute = m;
     deaf = d;
+    mic_wanted_update();
     if (mute || deaf) {
         if (vad_on)
             speak_stop();
@@ -1578,6 +1607,7 @@ static int picked_owner(int choice, int input, int automatic, int *fallback)
 
 static void external_select(void)
 {
+    mic_wanted_update();
     // Read prefs here, never via a prefs notification while its mutex is held.
     speaker_choice = prefs_get("speaker");
     microphone_choice = prefs_get("microphone");
@@ -1601,7 +1631,7 @@ static void external_select(void)
         }
         if (next_input && next_input->fd >= 0 && next_input->mic_stale) {
             // Before resuming a retained socket, discard its unselected backlog.
-            pcm_clients_discard(next_input);
+            client_discard(next_input);
             client_flags();
             if (next_input->fd < 0)
                 continue;
