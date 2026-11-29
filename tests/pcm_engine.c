@@ -1300,14 +1300,18 @@ static void universal_mute(void)
     assert(system_set_calls == calls && system_mute);
     system_mute_update(0);
     voice_take_request(&request);
-    // The switch "works" but the console reads back unmuted: fall back to the Discord mute.
+    // A new call starts muted on the console's mute (the controller light shows it).
     voice_join(NULL, "umm-test");
+    assert(system_set_calls == calls + 1 && system_set_muted == 1 && system_mute && !mute && !mic_wanted);
+    assert(voice_take_request(&request) && !request.mute && request.system_mute);
+    voice_leave(); // and ending it unmutes the console
+    assert(system_set_calls == calls + 2 && system_set_muted == 0 && !system_mute);
     voice_take_request(&request);
+    // The switch "works" but the console reads back unmuted: the start mute stays Discord-only.
     system_mute_readback = 0;
-    assert(voice_set_flags(1, -1) == 0);
-    assert(system_set_calls == calls + 1 && mute && !system_mute && !mic_wanted);
-    voice_take_request(&request);
-    assert(request.mute && !request.system_mute);
+    voice_join(NULL, "umm-test");
+    assert(system_set_calls == calls + 3 && mute && !system_mute && !mic_wanted);
+    assert(voice_take_request(&request) && request.mute && !request.system_mute);
     system_mute_readback = -1;
     system_mute_set_hook = NULL;
     voice_leave();

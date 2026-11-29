@@ -180,6 +180,7 @@ void voice_join(const char *guild_id, const char *channel_id)
     int here = (state == V_CONNECTING || state == V_SECURING || state == V_CONNECTED) &&
                strcmp(channel, channel_id) == 0;
     if (!here) { // already in it: nothing to send
+        mute = 1; // every call starts muted
         copy(want_guild, sizeof want_guild, guild_id);
         copy(want_channel, sizeof want_channel, channel_id);
         op4 = (voice_op4){.mute = mute, .deaf = deaf, .leave_first = !cur && listed[0]};
@@ -191,6 +192,20 @@ void voice_join(const char *guild_id, const char *channel_id)
         set_state_locked(V_JOINING);
     }
     pthread_mutex_unlock(&lock);
+    if (here)
+        return;
+    // The start mute goes on the console's mute (outside lock: IPC), so the controller light shows
+    // it; if that fails the Discord-only mute above stays.
+    int system_set = vau_system_mute_set(1) == 0;
+    pthread_mutex_lock(&lock);
+    if (system_set) {
+        mute = 0;
+        if (op4_due)
+            op4.mute = 0; // the join not sent yet: system_mute is added when it is taken
+    }
+    int now_mute = mute, now_deaf = deaf;
+    pthread_mutex_unlock(&lock);
+    vau_set_flags(now_mute, now_deaf);
 }
 
 static char session_file[256]; // our last gateway session id, to spot our own ghost
