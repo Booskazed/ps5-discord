@@ -321,13 +321,13 @@ SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/png_circle.c s
 build/host/selftest: $(patsubst %.c,build/host/%.o,$(SELFTEST_SRC)) | build/build_config.h
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
 
 # pcm_engine.c includes the engine for deterministic routing/partial-write checks.
 build/host/tests/pcm_engine.o: src/voice_audio.c
 build/host/pcm-engine-test: build/host/tests/pcm_engine.o $(filter-out build/host/tests/selftest.o build/host/src/voice_audio.o,$(patsubst %.c,build/host/%.o,$(SELFTEST_SRC))) | build/build_config.h
 	@mkdir -p $(@D)
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
 
 # A development core (CORE_LAN=1: make stop can reach it). The console must then run this
 # build: a core that kept the port (a release build answers only the console) makes the new
