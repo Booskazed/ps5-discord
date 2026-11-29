@@ -1,0 +1,81 @@
+name: sanitizers
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, develop]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  asan-ubsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Cache the pinned sources
+        uses: actions/cache@v6
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('tools/deps.sh') }}
+      - run: make deps
+      - run: make test HOST_SAN=1
+
+  tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: voice-audio
+            directory: .
+            target: build/host-tsan/pcm-engine-test
+          - name: capture-backend
+            directory: .
+            target: build/host-tsan/capture-test
+          - name: capture-helper
+            directory: capture
+            target: build/host-tsan/helper-test
+          - name: game-audio
+            directory: .
+            target: build/host-tsan/game-audio-tsan-test
+          # Existing overlay tests exercise worker/relay code deterministically;
+          # neither starts the production relay thread. This is a coverage gap,
+          # not evidence that concurrent overlay execution is race-free.
+          - name: overlay-worker
+            directory: overlay
+            target: build/host-tsan/worker-test
+          - name: overlay-relay
+            directory: overlay
+            target: build/host-tsan/relay-test
+    name: tsan (${{ matrix.name }})
+    env:
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Cache the pinned sources
+        uses: actions/cache@v6
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('tools/deps.sh') }}
+      - run: make deps
+      - name: Build host test with TSan
+        working-directory: ${{ matrix.directory }}
+        env:
+          TEST_TARGET: ${{ matrix.target }}
+        run: make "$TEST_TARGET" HOST_SAN=thread
+      - name: Run host test with TSan
+        working-directory: ${{ matrix.directory }}
+        env:
+          TEST_TARGET: ${{ matrix.target }}
+        run: './"$TEST_TARGET"'

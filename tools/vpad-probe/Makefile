@@ -5,6 +5,8 @@ SDK := $(abspath $(PS5_PAYLOAD_SDK))
 export LLVM_CONFIG ?= $(or $(shell command -v llvm-config),$(abspath ../llvm-config))
 PS5_CC := $(SDK)/bin/prospero-clang
 HOST_CC ?= cc
+include ../host-sanitizers.mk
+HOST_TEST = $(if $(HOST_SAN),build/host$(HOST_SAN_SUFFIX)/usb-forward-test,usb-forward-test)
 
 .PHONY: all game orphan delete-handle usb audio call restore call-restore service test clean
 all: vpad-probe.elf
@@ -50,8 +52,9 @@ $(USB_TARGETS): $(USB_SOURCES) $(USB_HEADERS) ../ds5-usb-bridge/pcm_stream.c Mak
 		-I../ds5-usb-bridge -o $@ $(USB_SOURCES) $(CALL_SOURCE) -lkernel_sys -lSceUserService -lpthread
 
 test: test_usb_forward.c ../../tests/usb_owner.c ../ds5-usb-bridge/ds5_usb_owner.c ../ds5-usb-bridge/ds5_usb_owner.h usb_forward_report.h usb_test_tone.h ../ds5-usb-bridge/ds5_usb.h ../ds5-usb-bridge/ds5_usb_pcm.h ../ds5-usb-bridge/ds5_usb_format.h
-	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I../ds5-usb-bridge -o usb-forward-test test_usb_forward.c ../../tests/usb_owner.c ../ds5-usb-bridge/ds5_usb_owner.c -lpthread -lm
-	./usb-forward-test
+	@mkdir -p $(dir $(HOST_TEST))
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_LDFLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -I../ds5-usb-bridge -o $(HOST_TEST) test_usb_forward.c ../../tests/usb_owner.c ../ds5-usb-bridge/ds5_usb_owner.c -lpthread -lm
+	./$(HOST_TEST)
 
 clean:
 	rm -f vpad-probe.elf vpad-game-probe.elf vpad-orphan-probe.elf vpad-delete-handle-probe.elf vpad-usb-probe.elf vpad-usb-audio-probe.elf vpad-usb-call-probe.elf vpad-usb-restore-probe.elf vpad-usb-call-restore-probe.elf controller-audio.elf usb-forward-test
