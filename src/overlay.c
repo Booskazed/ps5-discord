@@ -27,6 +27,7 @@
 #include "notify.h"
 #include "png_circle.h"
 #include "voice.h"
+#include "voice_audio.h"
 
 // The overlay engine's data folder (overlay/src/core/protocol.hpp parent_dir).
 #define OVERLAY_DIR "/data/discord-overlay-poc"
@@ -162,14 +163,36 @@ done:
 
 // Trailing audio field: out_vid.out_pid.in_vid.in_pid;in:selected:choice.vid.pid~name,...;out:selected:...
 // Names are UTF-8 bytes percent-escaped into ASCII; six options per direction.
+// Choice 0 includes the effective device, up to 39 bytes; other names use up to 28.
 int overlay_audio_field(char *out, int cap, int controller, const char *bt_name, int bt_mic,
-                        const usb_headset_device *usb, int count, int speaker, int microphone, int out_vid, int out_pid, int in_vid, int in_pid)
+                        const usb_headset_device *usb, int count, int speaker, int microphone, int out_vid, int out_pid, int in_vid, int in_pid,
+                        const char *output_owner, const char *input_owner)
 {
     if (cap < 32) { if (cap > 0) out[0] = 0; return 0; }
     int at = snprintf(out, (size_t)cap, "%d.%d.%d.%d", out_vid, out_pid, in_vid, in_pid);
     for (int input = 1; input >= 0; input--) {
         const int vid = input ? in_vid : out_vid, pid = input ? in_pid : out_pid;
-        struct { int choice, vid, pid; const char *name; } options[6] = {{0, 0, 0, "Default"}};
+        struct { int choice, vid, pid; const char *name; } options[6] = {{0, 0, 0, "Automatic"}};
+        char automatic[40] = "Automatic", usb_name[32];
+        const char *owner = input ? input_owner : output_owner;
+        const char *active = NULL;
+        if (owner && !strcmp(owner, "app")) active = "TV / Controller";
+        else if (owner && (!strcmp(owner, "controller") || !strcmp(owner, "remote_play"))) active = "USB controller";
+        else if (owner && !strcmp(owner, "bluetooth")) active = bt_name;
+        else if (owner && !strcmp(owner, "usb_headset"))
+            for (int i = 0; i < count; i++)
+                if (input ? usb[i].active_in : usb[i].active_out) {
+                    snprintf(usb_name, sizeof usb_name, "USB audio %04x:%04x", usb[i].vid, usb[i].pid);
+                    active = usb[i].name[0] ? usb[i].name : usb_name;
+                    break;
+                }
+        if (active && *active) {
+            int bytes = (int)strlen(active);
+            if (bytes > 27) bytes = 27; // 39 bytes minus "Automatic (" and ')'.
+            while (bytes && ((unsigned char)active[bytes] & 0xc0) == 0x80) bytes--;
+            snprintf(automatic, sizeof automatic, "Automatic (%.*s)", bytes, active);
+        }
+        options[0].name = automatic;
         int n = 1, selected = 0;
         options[n].choice = 1; options[n++].name = "TV / Controller";
         if (bt_name && *bt_name && (!input || bt_mic)) {
@@ -193,7 +216,8 @@ int overlay_audio_field(char *out, int cap, int controller, const char *bt_name,
                             i ? "," : "", options[i].choice, options[i].vid, options[i].pid);
             const unsigned char *name = (const unsigned char *)options[i].name;
             int bytes = (int)strlen(options[i].name);
-            if (bytes > 28) bytes = 28;
+            const int max_bytes = i == 0 ? 39 : 28;
+            if (bytes > max_bytes) bytes = max_bytes;
             while (bytes && (name[bytes] & 0xc0) == 0x80) bytes--;
             for (int j = 0; j < bytes; j++) {
                 const unsigned char c = name[j];
@@ -635,10 +659,12 @@ static void compose(char *line, int cap, time_t *live_since)
     cJSON *headset = cJSON_GetObjectItem(hs, "headset");
     const char *bt_name = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "name"));
     const char *mic = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "mic"));
+    vau_route_status speaker, microphone;
+    vau_routes(&speaker, &microphone);
     overlay_audio_field(audio, sizeof audio, cv_available(), bt_name,
         mic && strcmp(mic, "failed") && strcmp(mic, "console"), usb, usb_count,
         prefs_get("speaker"), prefs_get("microphone"), prefs_get("usb_out_vid"), prefs_get("usb_out_pid"),
-        prefs_get("usb_in_vid"), prefs_get("usb_in_pid"));
+        prefs_get("usb_in_vid"), prefs_get("usb_in_pid"), speaker.effective, microphone.effective);
     cJSON_Delete(hs);
     overlay_line(line, cap - 1, state, me, glance, live, live[0] ? stream_viewers() : 0, call, timer, quality, settings,
                  &bt, shown, count, outdated() ? "" : audio);

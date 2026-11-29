@@ -884,21 +884,34 @@ static void test_overlay_line(void)
     snprintf(usb[0].name, sizeof usb[0].name, "Mic|,;:~%% é");
     usb[1].vid = 4660; usb[1].pid = 22137; usb[1].can_play = 1;
     snprintf(usb[1].name, sizeof usb[1].name, "DAC");
-    const int audio_len = overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 4, 4, 4660, 22136, 4660, 22136);
+    const int audio_len = overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 4, 4, 4660, 22136, 4660, 22136, NULL, NULL);
     assert(audio_len == (int)strlen(line));
-    assert(!strcmp(line, "4660.22136.4660.22136;in:4:0.0.0~Default,1.0.0~TV / Controller,3.0.0~AirPods,2.0.0~USB controller,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Default,1.0.0~TV / Controller,3.0.0~AirPods,2.0.0~USB controller,4.4660.22137~DAC"));
-    overlay_audio_field(line, sizeof line, 0, "", 0, usb, 3, 4, 4, 4660, 22137, 4660, 22136);
+    assert(!strcmp(line, "4660.22136.4660.22136;in:4:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods,2.0.0~USB controller,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods,2.0.0~USB controller,4.4660.22137~DAC"));
+    overlay_audio_field(line, sizeof line, 0, "", 0, usb, 3, 4, 4, 4660, 22137, 4660, 22136, NULL, NULL);
     assert(strstr(line, "4660.22137.4660.22136;in:2:") && strstr(line, ";out:2:"));
-    overlay_audio_field(line, sizeof line, 0, "AirPods", 0, usb, 0, 3, 3, 0, 0, 0, 0);
-    assert(!strcmp(line, "0.0.0.0;in:0:0.0.0~Default,1.0.0~TV / Controller;out:2:0.0.0~Default,1.0.0~TV / Controller,3.0.0~AirPods"));
-    assert(!overlay_audio_field(line, 32, 0, "", 0, usb, 0, 0, 0, 0, 0, 0, 0) && !line[0]);
+    overlay_audio_field(line, sizeof line, 0, "AirPods", 0, usb, 0, 3, 3, 0, 0, 0, 0, NULL, NULL);
+    assert(!strcmp(line, "0.0.0.0;in:0:0.0.0~Automatic,1.0.0~TV / Controller;out:2:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods"));
+    assert(!overlay_audio_field(line, 32, 0, "", 0, usb, 0, 0, 0, 0, 0, 0, 0, NULL, NULL) && !line[0]);
+    usb[0].active_in = 1; usb[1].active_out = 1;
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 9, 9, 8, 8, "usb_headset", "usb_headset");
+    assert(strstr(line, ";out:0:0.0.0~Automatic (DAC),"));
+    assert(strstr(line, ";in:0:0.0.0~Automatic (Mic%7C%2C%3B%3A%7E%25 %C3%A9),"));
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 0, 0, 0, 0, "bluetooth", "app");
+    assert(strstr(line, ";out:0:0.0.0~Automatic (AirPods),"));
+    assert(strstr(line, ";in:0:0.0.0~Automatic (TV / Controller),"));
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 0, 0, 0, 0, "controller", "remote_play");
+    assert(strstr(line, ";in:0:0.0.0~Automatic (USB controller),"));
+    assert(strstr(line, ";out:0:0.0.0~Automatic (USB controller),"));
+    const char *long_bt = "xxxxxxxxxxxxxxxxxxxxxxxxxxé long"; // 26 ASCII bytes, then a split UTF-8 character.
+    overlay_audio_field(line, sizeof line, 0, long_bt, 1, usb, 0, 0, 0, 0, 0, 0, 0, "bluetooth", "bluetooth");
+    assert(strstr(line, "0.0.0~Automatic (xxxxxxxxxxxxxxxxxxxxxxxxxx),"));
     usb_headset_device many_usb[8] = {{0}};
     for (int i = 0; i < 8; i++) {
         many_usb[i].vid = 1; many_usb[i].pid = i + 1;
         many_usb[i].can_record = many_usb[i].can_play = 1;
         snprintf(many_usb[i].name, sizeof many_usb[i].name, "Device %d", i);
     }
-    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, many_usb, 8, 4, 4, 1, 8, 1, 8);
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, many_usb, 8, 4, 4, 1, 8, 1, 8, NULL, NULL);
     assert(strstr(line, ";in:4:") && strstr(line, ";out:4:") && strstr(line, "4.1.8~Device 7"));
     int commas = 0;
     for (const char *p = line; *p; p++) commas += *p == ',';
@@ -915,7 +928,7 @@ static void test_overlay_line(void)
         for (int j = 0; j < 40; ++j) strcat(many_usb[i].name, "’");
     }
     char audio[1440];
-    const int full_audio_len = overlay_audio_field(audio, sizeof audio, 1, airpods, 1, many_usb, 8, 4, 4, 1, 1, 1, 3);
+    const int full_audio_len = overlay_audio_field(audio, sizeof audio, 1, airpods, 1, many_usb, 8, 4, 4, 1, 1, 1, 3, NULL, NULL);
     assert(full_audio_len == (int)strlen(audio) && full_audio_len < (int)sizeof audio);
     assert(strstr(audio, "Abhiram%E2%80%99s AirPods") && strstr(audio, "Headphone Zone x ddHiFi DAC") &&
            strstr(audio, "Jabra Evolve2 30 SE") && strstr(audio, "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"));
@@ -950,8 +963,11 @@ static void test_overlay_line(void)
     }
     // All-escaped names and maximum IDs still fit the audio encoder's local buffers.
     for (int i = 0; i < 8; ++i) many_usb[i].vid = many_usb[i].pid = 65535;
-    overlay_audio_field(audio, sizeof audio, 0, many_usb[3].name, 1, many_usb + 3, 5, 4, 4, 65535, 65535, 65535, 65535);
-    assert(strstr(audio, "%E2%80%99%E2%80%99"));
+    many_usb[3].active_out = many_usb[3].active_in = 1;
+    const int escaped_len = overlay_audio_field(audio, sizeof audio, 0, many_usb[3].name, 1,
+        many_usb + 3, 5, 0, 0, 65535, 65535, 65535, 65535, "usb_headset", "usb_headset");
+    assert(escaped_len > 0 && escaped_len == (int)strlen(audio) && escaped_len < (int)sizeof audio);
+    assert(strstr(audio, "~Automatic (%E2%80%99%E2%80%99"));
 }
 
 // send.bin: the overlay's typed message, and the JSON body it is posted with.

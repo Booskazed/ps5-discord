@@ -39,7 +39,7 @@ int main()
     assert(requests[2].content == "microphone" && requests[2].value == 4);
     for (const auto& request : requests) s.prefs.set(request.content, request.value);
     requests.clear();
-    move(hui::Direction::down); // Output device: Default, TV, controller, DAC.
+    move(hui::Direction::down); // Output device: Automatic, TV, controller, DAC.
     assert(press(hui::Action::confirm));
     move(hui::Direction::down); move(hui::Direction::down); move(hui::Direction::down);
     assert(press(hui::Action::confirm));
@@ -87,8 +87,9 @@ int main()
         s.prefs.speaker = s.prefs.microphone = 0;
         requests.clear();
         open_list();
-        press(hui::Action::confirm); // Default saves without a dialog.
+        press(hui::Action::confirm); // Automatic saves without a dialog.
         assert(requests.size() == 1 && requests[0].kind == discord::Request::Kind::set_pref);
+        assert(requests[0].value == 0);
         requests.clear();
         open_list(); move(hui::Direction::down);
         press(hui::Action::confirm); // TV opens the dialog; no preference request.
