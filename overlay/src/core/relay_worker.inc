@@ -48,8 +48,11 @@ struct RelayWorker {
         if(!(wanted&2)&&in>=0){note("RELAY AudioIn close rc=0x%x",unsigned(fn<Close>(AudioInClose)(in)));in=-1;if(!report())return false;}
         if((wanted&1)&&out<0){
             int rc=fn<int(*)()>(AudioOutInit)();note("RELAY AudioOut init rc=0x%x",unsigned(rc));
+            // PERSONAL may reach the DualSense speaker without a jack headset (issue #6).
+            // SDK stubs export sceAudioOutGetPortState, but SDK headers provide no
+            // verified state layout or jack bit. Fail safe: MAIN only, never PERSONAL.
             out=fn<Open>(AudioOutOpen)(0xff,0,0,256,48000,1);
-            note("RELAY AudioOut open rc=0x%x",unsigned(out));
+            note("RELAY AudioOut open MAIN rc=0x%x",unsigned(out));
             if(!report()||out<0)return false;
         }
         if((wanted&2)&&in<0&&!unavailable){

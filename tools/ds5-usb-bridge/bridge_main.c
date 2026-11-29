@@ -173,6 +173,8 @@ static int worker(void)
 
 int main(void)
 {
+    // parked: remove this gate together with core cv_usb_audio_enabled() to re-enable the bridge.
+    return 1;
     // Packaging build is bounded to five minutes by default. Embedded callers
     // use ds5_usb_run directly with their own call lifecycle and supervision.
     if (!DS5_BRIDGE_DURATION_MS || DS5_BRIDGE_DURATION_MS > 3600000u)

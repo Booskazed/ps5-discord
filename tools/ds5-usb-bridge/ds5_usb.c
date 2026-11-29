@@ -174,7 +174,7 @@ static int submit_route(int fd)
     g.sent_headphones = g.headphones;
     g.sent_muted = g.muted;
     g.route_dirty = 0;
-    log_line("route requested: %s mic %s (%s)", g.headphones ? "headphones" : "speaker",
+    log_line("route requested: %s mic %s (%s)", g.headphones ? "headphones" : "silent (no verified headset)",
              g.muted ? "muted" : "live",
              g.headset_mic ? "headset mic detected, built-in mic not forced" : "built-in mic forced");
     return submit(fd, HID_OUT);
@@ -261,15 +261,16 @@ static int process_mic(unsigned slot)
 
 static int submit_output(int fd, unsigned slot)
 {
-    int headphones = g.applied >= 0 ? g.applied : g.headphones;
+    int headphones = ds5_usb_headphone_playback(g.config.audio_only, g.initial,
+                                               g.observed, g.headphones, g.applied);
     int16_t stereo[2 * DS5_USB_OUTPUT_FRAMES] = {0};
     size_t supplied = g.callbacks.playback ? g.callbacks.playback(g.user, stereo, DS5_USB_OUTPUT_FRAMES) : 0;
     if (supplied > DS5_USB_OUTPUT_FRAMES)
         return -1;
     // Only declared frames may be used, even if a callback touched its whole buffer.
     memset(stereo + 2 * supplied, 0, (DS5_USB_OUTPUT_FRAMES - supplied) * 2 * sizeof *stereo);
-    g.silence_frames += DS5_USB_OUTPUT_FRAMES - supplied;
-    uint32_t gain = headphones ? g.config.headphone_gain_q15 : g.config.speaker_gain_q15;
+    g.silence_frames += headphones ? DS5_USB_OUTPUT_FRAMES - supplied : DS5_USB_OUTPUT_FRAMES;
+    uint32_t gain = g.config.headphone_gain_q15;
     for (unsigned f = 0; f < FRAMES; f++) {
         ds5_usb_output_packet(g.data[slot][f], stereo + f * 96, headphones, gain);
         for (unsigned s = 0; s < 48; s++)
@@ -282,8 +283,7 @@ static int submit_output(int fd, unsigned slot)
     }
     if (headphones)
         g.headphone_frames += FRAMES * 48;
-    else
-        g.speaker_frames += FRAMES * 48;
+
     return submit(fd, slot);
 }
 
@@ -503,7 +503,7 @@ static int run_usb(void)
     }
     if (g.config.audio_only) {
         g.initial = 0;
-        g.applied = 1; // stereo: the console picks speaker or headphones
+        g.applied = -1; // No HID jack evidence: microphone only, playback stays silent.
     } else if (submit(fd, HID_IN))
         goto cleanup;
     uint64_t deadline = now_ms() + 1000;
@@ -529,7 +529,7 @@ static int run_usb(void)
             if (g.eps[HID_OUT].aFrames != 1 || g.lengths[HID_OUT][0] != 63)
                 goto cleanup;
             g.applied = g.sent_headphones;
-            log_line("initial route applied: %s mic %s", g.applied ? "headphones" : "speaker",
+            log_line("initial route applied: %s mic %s", g.applied == 1 ? "headphones" : "silent (no verified headset)",
                      g.sent_muted ? "muted" : "live");
             if (g.callbacks.route)
                 g.callbacks.route(g.user, g.applied, g.sent_muted);
@@ -597,9 +597,9 @@ static int run_usb(void)
                 g.handoffs++;
                 g.applied = g.sent_headphones;
                 notify(g.applied ? "DS5 audio moved to headphones."
-                                 : "DS5 audio moved to controller speaker.");
+                                 : "DS5 headphones unplugged; playback silenced.");
             }
-            log_line("route applied: %s mic %s", g.sent_headphones ? "headphones" : "speaker",
+            log_line("route applied: %s mic %s", g.sent_headphones ? "headphones" : "silent (no verified headset)",
                      g.sent_muted ? "muted" : "live");
             if (g.callbacks.route)
                 g.callbacks.route(g.user, g.sent_headphones, g.sent_muted);
@@ -614,7 +614,7 @@ static int run_usb(void)
         if (now_ms() - last_log >= 1000) {
             log_line("t=%us mic %u OUT %u HID %u route %s mute %d peak IN/OUT %u/%u silent-OUT %llu frames",
                 (unsigned)((now_ms() - start) / 1000), g.mic_transfers, g.output_transfers, g.hid_reports,
-                g.applied ? "headphones" : "speaker", g.muted, g.input_peak, g.output_peak,
+                g.applied == 1 ? "headphones" : "silent (no verified headset)", g.muted, g.input_peak, g.output_peak,
                 (unsigned long long)g.silence_frames);
             last_log = now_ms();
         }

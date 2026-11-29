@@ -235,7 +235,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
         heard.key = "call_volume";
         heard.percent = 20;
         Row headphones{Kind::slider, "Headphone volume",
-                       "Bluetooth, USB and controller headphones. TV / Controller uses the PS5 volume.", "",
+                       "Bluetooth and USB headphones. TV / Controller uses the PS5 volume.", "",
                        s.prefs.headset_volume, false, false, Act::pref};
         headphones.key = "headset_volume";
         const char *controller_help = "Use its mic and speaker in calls. USB cable required.";
@@ -280,8 +280,9 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
         rows.insert(rows.end(), {mic, sensitivity, heard, headphones,
                     choice_row("Game audio in calls", "USB and Bluetooth headsets. Lowered turns the game down while people talk.",
                                "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
-                    toggle_row("Mute TV with a headset", "Game sound only in your Bluetooth or USB headset.", "mute_tv", s.prefs.mute_tv),
-                    toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio)});
+                    toggle_row("Mute TV with a headset", "Game sound only in your Bluetooth or USB headset.", "mute_tv", s.prefs.mute_tv)});
+        // parked: enable this row with core cv_usb_audio_enabled() to restore USB controller audio.
+        if (false) rows.push_back(toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio));
         return rows;
     }
     case 2: {
@@ -289,13 +290,15 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
             choice_row("Quality", "From the next Go Live on. Above 720p · 30 fps may need Nitro.",
                        "golive_quality", kQualities, s.prefs.golive_quality),
             bitrate_row(s.prefs.golive_quality, s.prefs.golive_bitrate),
-            choice_row("Capture method", s.prefs.golive_method == 1
+        };
+        // parked: restore this block and core backend/prefs gates to re-enable Remote Play.
+        if (false) {
+            rows.push_back(choice_row("Capture method", s.prefs.golive_method == 1
                            ? "Remote Play needs a USB controller and pairing."
                            : "Leaves the controller alone. No USB or pairing needed.",
-                       "golive_method", kCaptureMethods, s.prefs.golive_method),
-        };
-        if (s.prefs.golive_method == 1)
+                       "golive_method", kCaptureMethods, s.prefs.golive_method));
             rows.push_back(go_live_pair(v, s));
+        }
         return rows;
     }
     case 3: {

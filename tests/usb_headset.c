@@ -85,7 +85,7 @@ static void lease_actions(void)
         const uint16_t ids[] = {0x0ce6, 0x0df2};
         for (unsigned i = 0; i < 2; i++) {
             assert(!strcmp(usb_audio_policy_reason(USB_AUDIO_ALWAYS, 0, 0,
-                0x054c, ids[i], &d, kernel), "Use Controller audio for this device"));
+                0x054c, ids[i], &d, kernel), "Console handles controller audio"));
             assert(!usb_audio_inventory_visible(0x054c, ids[i]));
         }
     }

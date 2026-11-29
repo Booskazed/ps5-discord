@@ -16,7 +16,7 @@ typedef struct {
 
 static pref prefs[] = {
     {"golive_quality", 0, 3, 0, 0}, // broadcast.h bc_profile: 720p30, 720p60, 1080p30, 1080p60
-    {"golive_method", 0, 1, 0, 0}, // broadcast.c: 0 hardware encoder, 1 Remote Play (legacy)
+    {"golive_method", 0, 1, 0, 0}, // parked: effective_value forces 0; restore it and broadcast.c to enable Remote Play
     {"golive_bitrate", 0, 19, 0, 0}, // broadcast.c bitrate_for: 0 recommended, n: n + 1 Mbit/s (wireless)
     {"mic_gain", 0, 10, 5, 5},      // 5 = as captured, 10 = twice
     {"mic_sensitivity", 0, 10, 5, 5}, // 5 = RMS 150, 2 dB more sensitive per step
@@ -45,7 +45,7 @@ static pref prefs[] = {
     {"overlay_glance", 0, 2, 1, 1}, // in-game overlay's glance card: 0 off, 1 while someone talks, 2 always
     {"overlay_pill_corner", 0, 3, 1, 1}, // 0 top left, 1 top right, 2 bottom left, 3 bottom right
     {"overlay_card_corner", 0, 3, 1, 1}, // independent talking-card corner; same order
-    {"overlay", 0, 1, 0, 0},        // in-game overlay (overlay/, loaded into the system UI): off until tested
+    {"overlay", 0, 1, 1, 1},        // in-game overlay (overlay/, loaded into the system UI): enabled by default
     {"overlay_pos", 0, 5, 0, 0},    // legacy position, retained for older overlays
     {"overlay_hold", 0, 12, 3, 3},  // holding Options 0.3 s + this many tenths opens the panel
     {"overlay_autoload", 0, 1, 0, 0}, // the core starts and the overlay is not loaded: reload the home screen
@@ -100,11 +100,20 @@ void prefs_load(const char *data_dir, int32_t user)
     pthread_mutex_unlock(&lock);
 }
 
+// parked: remove these read overrides to restore legacy methods, opt-in and choice 2.
+// Keep saved integers and accepted ranges for compatibility with older clients.
+static int effective_value(const pref *p)
+{
+    if (!strcmp(p->key, "golive_method") || !strcmp(p->key, "controller_audio")) return 0;
+    if ((!strcmp(p->key, "speaker") || !strcmp(p->key, "microphone")) && p->value == 2) return 1;
+    return p->value;
+}
+
 int prefs_get(const char *key)
 {
     pthread_mutex_lock(&lock);
     pref *p = find(key);
-    int value = p ? p->value : 0;
+    int value = p ? effective_value(p) : 0;
     pthread_mutex_unlock(&lock);
     return value;
 }
@@ -137,7 +146,7 @@ cJSON *prefs_json(void)
     cJSON *o = cJSON_CreateObject();
     pthread_mutex_lock(&lock);
     for (int i = 0; i < COUNT; i++)
-        cJSON_AddNumberToObject(o, prefs[i].key, prefs[i].value);
+        cJSON_AddNumberToObject(o, prefs[i].key, effective_value(&prefs[i]));
     pthread_mutex_unlock(&lock);
     return o;
 }

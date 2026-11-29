@@ -308,7 +308,7 @@ struct capture {
     intptr_t fn[FUNCTION_COUNT];
     uint64_t video, remote_frame, startup_deadline;
     int startup_done, video_unknown;
-    int initialized, callback, video_open, video_start_attempted, cleanup, failed, cleanup_failed;
+    int initialized, callback, arbitrator_running, video_open, video_start_attempted, cleanup, failed, cleanup_failed;
     uint32_t output_mode, final_mode;
 };
 
@@ -436,6 +436,17 @@ static void cleanup(struct capture *c)
                 log_line("HDMI mode before=0x%x after=0x%x", c->output_mode, after);
             }
         }
+        // Release the encoder budget on every firmware; from Booskazed's fork (94fada3).
+        if (c->arbitrator_running) {
+            static const char stop[] = "STOP";
+            c->arbitrator_running = 0;
+            // ponytail: log-only until a 13.00 console shows STOP returning 0; then a failure may fail cleanup.
+            if (sl_inject_write_at(&c->ctx, c->ctx.scratch + 0x600, stop, sizeof stop))
+                log_line("arbitrator STOP not sent");
+            else
+                log_line("arbitrator STOP returned 0x%llx",
+                         (unsigned long long)REMOTE(c, CHANGE_STATE, FEATURE, c->ctx.scratch + 0x600));
+        }
         if (c->callback && !good(REMOTE(c, CLEAR_CALLBACK, FEATURE))) c->failed = c->cleanup_failed = 1;
         if (c->initialized && !good(REMOTE(c, TERMINATE))) c->failed = c->cleanup_failed = 1;
     } else {
@@ -452,6 +463,9 @@ static void cleanup(struct capture *c)
 static void why(const char *text) { if (!segment.why[0]) snprintf(segment.why, sizeof segment.why, "%s", text); }
 
 enum session_end { SESS_STOPPED, SESS_RECOVERABLE, SESS_FAILED };
+
+// Retry empty reads until the picture guard, then use bounded recovery; from Booskazed's fork (44d3c28).
+static int recoverable_read_error(uint32_t e) { return e == 0x81950009u || e == 0x81950002u; }
 
 // One capture session: attach, open the encoder, stream until the core stops it or something
 // fails, then tear everything down. `may_recover` lets the 0x81950009 path wait for a stable
@@ -501,8 +515,9 @@ static enum session_end capture_session(const struct start_req *req, int may_rec
     c.callback = 1;
     static const char running[] = "RUNNING";
     if (sl_inject_write_at(&c.ctx, base + 0x600, running, sizeof running) ||
-        !good(REMOTE(&c, CHANGE_STATE, FEATURE, base + 0x600)) ||
-        !good(REMOTE(&c, ENABLE_SCAN))) goto done;
+        !good(REMOTE(&c, CHANGE_STATE, FEATURE, base + 0x600))) goto done;
+    c.arbitrator_running = 1;
+    if (!good(REMOTE(&c, ENABLE_SCAN))) goto done;
     uint8_t video[0x2e8];
     video_params(video, mode, req);
     if (sl_inject_write_at(&c.ctx, base, video, sizeof video) ||
@@ -565,6 +580,7 @@ static enum session_end capture_session(const struct start_req *req, int may_rec
     uint64_t last_picture = segment.begin_ms;
     uint32_t observed_mode = c.output_mode;
     unsigned mode_misses = 0;
+    int read_nothing = 0;
     while (!quit && !net_dead && !stop_requested) {
         net_poll(NULL, &(int){1}, 0);
         if (net_dead || stop_requested) break;
@@ -602,14 +618,26 @@ static enum session_end capture_session(const struct start_req *req, int may_rec
             last_key = now_ms();
             if (!good(REMOTE(&c, KEYFRAME, c.video))) goto done;
         }
-        if (now_ms() - last_picture >= NO_PICTURE_MS) { why("The picture stopped."); goto done; }
+        if (now_ms() - last_picture >= NO_PICTURE_MS) {
+            if (read_nothing && may_recover && segment.frames && !c.ctx.quarantined) {
+                segment.api_error = 0x81950002u;
+                net_state(CAP_RECOVERING, "");
+                (void)wait_stable_mode(&c, &segment.stable_mode, MODE_WAIT_MS);
+            }
+            why("The picture stopped."); goto done;
+        }
         int64_t n = REMOTE(&c, READ_VIDEO, c.video, c.remote_frame, FRAME_CAP, base + 0x300, 0);
+        read_nothing = n != SL_CALL_ERROR && (int32_t)n == (int32_t)0x81950002u;
+        if (read_nothing) {
+            usleep(1000);
+            continue;
+        }
         if (n == SL_CALL_ERROR || n < 0 || n > FRAME_CAP) {
             log_line("ReadVideo failed: 0x%llx", (unsigned long long)n);
             if (n != SL_CALL_ERROR && (int32_t)n < 0) segment.api_error = (uint32_t)n;
             // Only the observed API error is a recovery candidate. Oversize frames, unknown
             // errors and quarantined transport never are.
-            if (may_recover && segment.frames && segment.api_error == 0x81950009u && !c.ctx.quarantined) {
+            if (may_recover && segment.frames && recoverable_read_error(segment.api_error) && !c.ctx.quarantined) {
                 net_state(CAP_RECOVERING, "");
                 (void)wait_stable_mode(&c, &segment.stable_mode, MODE_WAIT_MS);
             }
@@ -670,7 +698,7 @@ done:
     // the setup; only a failed cleanup makes it a failure.
     if (end == SESS_STOPPED || quit || net_dead || stop_requested)
         return segment.cleanup_ok ? SESS_STOPPED : SESS_FAILED;
-    if (segment.api_error == 0x81950009u && may_recover && segment.cleanup_ok && !segment.transport_failed &&
+    if (recoverable_read_error(segment.api_error) && may_recover && segment.cleanup_ok && !segment.transport_failed &&
         segment.stable_mode && (segment.stable_mode != 0x40 || ALLOW_MODE_40) && segment.frames)
         return SESS_RECOVERABLE;
     if (segment.stable_mode == 0x40 && !ALLOW_MODE_40)
@@ -744,6 +772,9 @@ static int watchdog_state(uint64_t idle)
     return idle >= WATCHDOG_HARD_MS ? 2 : idle >= WATCHDOG_SOFT_MS ? 1 : 0;
 }
 
+// Read heartbeat before the clock and clamp future beats; from Booskazed's fork (6d50702).
+static uint64_t idle_ms(uint64_t heartbeat, uint64_t now) { return now > heartbeat ? now - heartbeat : 0; }
+
 static sl_broker supervisor;
 struct supervision { pid_t child; int lock_fd; };
 static void *supervise(void *arg)
@@ -761,7 +792,8 @@ static void *supervise(void *arg)
             while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
             worker_failed = 1; break;
         }
-        int watchdog = watchdog_state(now_ms() - atomic_load(&progress->heartbeat_ms));
+        const uint64_t heartbeat = atomic_load(&progress->heartbeat_ms);
+        int watchdog = watchdog_state(idle_ms(heartbeat, now_ms()));
         if (!term_sent && (quit || watchdog >= 1)) {
             log_line("watchdog requesting graceful cleanup");
             kill(child, SIGTERM); term_sent = 1; term_deadline = now_ms() + TERM_GRACE_MS;

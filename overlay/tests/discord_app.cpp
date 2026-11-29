@@ -232,6 +232,9 @@ int main(){
     assert(!std::strcmp(w(title)->text,"Settings"));
     assert(shows("Go Live"));
     assert(shows("Quality"));
+    assert(!shows("Capture method") && !shows("Controller audio"));
+    for (const auto &setting : kSettings)
+        assert(std::strcmp(setting.key,"golive_method") && std::strcmp(setting.key,"controller_audio"));
     assert(w(set_focus)->visible);
     assert(!w(tile[0])->visible);
     assert(shows("720p \xc2\xb7 30 fps")&&!shows("Category")&&!w(hint_icon[2])->visible&&w(set_chevron[0])->visible);

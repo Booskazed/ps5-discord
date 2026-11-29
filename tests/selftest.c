@@ -511,7 +511,10 @@ static void test_voice_state(void)
     assert(voice_take_request(&op) == 0);
 
     voice_set_self("1");
+    assert(voice_call_id() == 0);
     voice_join(NULL, "55"); // a DM call
+    const unsigned first_call = voice_call_id();
+    assert(first_call != 0);
     assert(voice_take_request(&op) == 1 && strcmp(op.channel, "55") == 0 && op.guild[0] == 0 && op.mute == 1);
     assert(voice_take_request(&op) == 0); // sent once
     j = parse_free(voice_state_json());
@@ -524,6 +527,7 @@ static void test_voice_state(void)
     cJSON_Delete(vs);
     vs = cJSON_Parse("{\"user_id\":\"1\",\"channel_id\":\"55\",\"session_id\":\"abc\",\"guild_id\":null}");
     voice_on_state(vs); // our state: joining until the server details arrive
+    assert(voice_call_id() == first_call);
     cJSON_Delete(vs);
     j = parse_free(voice_state_json());
     assert(strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "state")), "joining") == 0);
@@ -561,9 +565,12 @@ static void test_voice_state(void)
     cJSON_Delete(ready);
     assert(voice_take_request(&op) == 1 && op.channel[0] == 0 && strcmp(op.guild, "9") == 0);
     voice_join("9", "56");
+    const unsigned next_call = voice_call_id();
+    assert(next_call != 0 && next_call != first_call);
     voice_take_request(&op);
     ready = cJSON_Parse("{\"session_id\":\"D\",\"guilds\":[]}");
     voice_on_ready(ready); // reconnected mid-call: rejoin
+    assert(voice_call_id() == next_call);
     cJSON_Delete(ready);
     assert(voice_take_request(&op) == 1 && strcmp(op.channel, "56") == 0 && strcmp(op.guild, "9") == 0);
     char file[64];
@@ -886,7 +893,7 @@ static void test_overlay_line(void)
     snprintf(usb[1].name, sizeof usb[1].name, "DAC");
     const int audio_len = overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 4, 4, 4660, 22136, 4660, 22136, NULL, NULL);
     assert(audio_len == (int)strlen(line));
-    assert(!strcmp(line, "4660.22136.4660.22136;in:4:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods,2.0.0~USB controller,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods,2.0.0~USB controller,4.4660.22137~DAC"));
+    assert(!strcmp(line, "4660.22136.4660.22136;in:3:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods,4.4660.22137~DAC"));
     overlay_audio_field(line, sizeof line, 0, "", 0, usb, 3, 4, 4, 4660, 22137, 4660, 22136, NULL, NULL);
     assert(strstr(line, "4660.22137.4660.22136;in:2:") && strstr(line, ";out:2:"));
     overlay_audio_field(line, sizeof line, 0, "AirPods", 0, usb, 0, 3, 3, 0, 0, 0, 0, NULL, NULL);
@@ -902,8 +909,10 @@ static void test_overlay_line(void)
     overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 1, 0, 0, 0, 0, 0, "bluetooth", "app");
     assert(strstr(line, ";out:1:0.0.0~Automatic,")); // a device picked: Automatic names nothing
     overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 0, 0, 0, 0, "controller", "remote_play");
-    assert(strstr(line, ";in:0:0.0.0~Automatic (USB controller),"));
-    assert(strstr(line, ";out:0:0.0.0~Automatic (USB controller),"));
+    assert(strstr(line, ";in:0:0.0.0~Automatic (TV / Controller),"));
+    assert(strstr(line, ";out:0:0.0.0~Automatic (TV / Controller),"));
+    overlay_audio_field(line, sizeof line, 1, "", 0, usb, 0, 2, 2, 0, 0, 0, 0, "app", "app");
+    assert(strstr(line, ";in:1:") && strstr(line, ";out:1:") && !strstr(line, "USB controller"));
     const char *long_bt = "xxxxxxxxxxxxxxxxxxxxxxxxxxé long"; // 26 ASCII bytes, then a split UTF-8 character.
     overlay_audio_field(line, sizeof line, 0, long_bt, 1, usb, 0, 0, 0, 0, 0, 0, 0, "bluetooth", "bluetooth");
     assert(strstr(line, "0.0.0~Automatic (xxxxxxxxxxxxxxxxxxxxxxxxxx),"));
@@ -914,7 +923,7 @@ static void test_overlay_line(void)
         snprintf(many_usb[i].name, sizeof many_usb[i].name, "Device %d", i);
     }
     overlay_audio_field(line, sizeof line, 1, "AirPods", 1, many_usb, 8, 4, 4, 1, 8, 1, 8, NULL, NULL);
-    assert(strstr(line, ";in:4:") && strstr(line, ";out:4:") && strstr(line, "4.1.8~Device 7"));
+    assert(strstr(line, ";in:3:") && strstr(line, ";out:3:") && strstr(line, "4.1.8~Device 7"));
     int commas = 0;
     for (const char *p = line; *p; p++) commas += *p == ',';
     assert(commas == 10); // Six per direction, with saved device retained despite inventory order.

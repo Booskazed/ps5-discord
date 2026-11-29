@@ -899,9 +899,7 @@ int main(void)
     check_stopped_clean();
     cases++;
 
-    // Only the capture method chooses the backend. USB and pairing never override the
-    // hardware encoder default. Remote Play on the host fails with its own message,
-    // proving that the encoder helper was never launched for that method.
+    // Hardware encoder is mandatory. Saved method, USB and pairing never override it.
     pref_method = 0;
     for (int setup = 0; setup < 3; setup++) {
         usb_on = setup != 0;
@@ -917,21 +915,17 @@ int main(void)
         assert(usb_probes == 0); // even a paired USB pad is never probed for the encoder
     }
 
-    pref_method = 1;
-    assert(bc_needs_pairing());
+    pref_method = 1; // Saved Remote Play method is ignored even without USB or pairing.
+    assert(!bc_needs_pairing());
     rp_paired = -1;
-    reset(H_NORMAL);
-    assert(bc_start() == -1 && strstr(bc_error(), "not paired") && launches == 0);
-    rp_paired = 5;
     usb_on = 0;
     bc_set_usb_probe(usb_probe);
-    assert(bc_start() == -1 && !strcmp(bc_error(), "Remote Play needs a DualSense connected by USB.") && launches == 0);
-    usb_on = 1;
-    bc_set_usb_probe(usb_probe);
+    reset(H_NORMAL);
     assert(bc_start() == 0);
-    WAIT(!strcmp(bc_state(), "error"), 3000);
-    assert(!strcmp(bc_error(), "Broadcasting needs the console.") && launches == 0); // Remote Play's run()
-    WAIT(alerts == 1, 1000);
+    WAIT(!strcmp(bc_state(), "live"), 5000);
+    assert(launches == 1 && usb_probes == 0 && !bc_holds_controller());
+    bc_stop();
+    check_stopped_clean();
 
     pref_method = 0;
     usb_on = 0;
@@ -940,7 +934,7 @@ int main(void)
     reset(H_NORMAL);
     assert(bc_start() == 0);
     WAIT(!strcmp(bc_state(), "live"), 5000);
-    pref_method = 1; // changing the method affects the next Go Live, not this running encoder
+    pref_method = 1; // Saved method changes cannot switch either running or future Go Live.
     usb_on = 1;
     rp_paired = 5;
     bc_set_usb_probe(usb_probe);
@@ -948,11 +942,16 @@ int main(void)
     assert(bc_start() == 0 && launches == 1);
     bc_stop();
     check_stopped_clean();
-    assert(bc_needs_pairing()); // stopped: the next Go Live uses the new method
+    assert(!bc_needs_pairing()); // Stopped: the next Go Live still uses the encoder.
+    reset(H_RECOVER_ERROR); // Saved Remote Play must not hide the encoder's failure.
+    assert(bc_start() == 0);
+    WAIT(!strcmp(bc_state(), "error"), 5000);
+    assert(!strcmp(bc_error(), "The encoder could not reopen.") && launches == 1 && usb_probes == 0);
+    check_stopped_clean();
     pref_method = 0;
     usb_on = 0;
     rp_paired = -1;
-    cases += 7;
+    cases += 6;
 
     printf("PASS: wireless backend: %d scenarios against a replayed console recording\n", cases);
     return 0;

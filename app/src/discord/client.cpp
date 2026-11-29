@@ -1493,7 +1493,7 @@ void Client::poll_voice()
             prefs.quiet_hours = std::clamp(static_cast<int>(num(p, "quiet_hours", 0.0)), 0, 4);
             prefs.share_game = num(p, "share_game", 1.0) != 0.0;
             prefs.bt_handsfree = num(p, "bt_handsfree", 0.0) != 0.0;
-            prefs.overlay = num(p, "overlay", 0.0) != 0.0;
+            prefs.overlay = num(p, "overlay", 1.0) != 0.0;
             prefs.overlay_autoload = num(p, "overlay_autoload", 0.0) != 0.0;
             prefs.overlay_glance = std::clamp(static_cast<int>(num(p, "overlay_glance", 1.0)), 0, 2);
             prefs.overlay_pill_corner = std::clamp(static_cast<int>(num(p, "overlay_pill_corner", 1.0)), 0, 3);

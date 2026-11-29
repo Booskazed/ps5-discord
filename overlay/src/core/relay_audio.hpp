@@ -5,7 +5,8 @@
 namespace overlay {
 // 200 ms cap, stereo frames. Q16 source phase survives grain boundaries.
 struct RelayAudio {
-    static constexpr unsigned capacity=9600,target=2048,prime=1536;
+    // 53 ms before playing: remote voices reach the core unevenly; 32 ms ran dry mid-speech.
+    static constexpr unsigned capacity=9600,target=3584,prime=2560;
     std::int16_t pcm[capacity*2]{};
     unsigned head=0,count=0,phase=0,step=65536;
     bool primed=false;

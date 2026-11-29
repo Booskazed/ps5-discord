@@ -20,7 +20,32 @@ static void test_mapping(void)
         for (unsigned i = 0; i < 48; i++) {
             int left = stereo[2 * i], right = stereo[2 * i + 1];
             assert(ds5_usb_sample(packet + 8 * i) == (headphones ? left : 0));
-            assert(ds5_usb_sample(packet + 8 * i + 2) == (headphones ? right : (left + right) / 2));
+            assert(ds5_usb_sample(packet + 8 * i + 2) == (headphones ? right : 0));
+            assert(ds5_le16(packet + 8 * i + 4) == 0 && ds5_le16(packet + 8 * i + 6) == 0);
+        }
+    }
+    // Real transition sequence: startup, disconnected, insert, apply, unplug, reinsert.
+    const struct { int audio_only, initial, observed, connected, applied, audible; } routes[] = {
+        {0, 1, 0, 0, -1, 0}, // No HID report yet.
+        {0, 0, 0, 0, 0, 0},   // No headset.
+        {0, 0, 1, 0, 0, 0},   // Insertion still debouncing.
+        {0, 0, 1, 1, 0, 0},   // Route request not completed.
+        {0, 0, 1, 1, 1, 1},   // Headphone playback ready.
+        {0, 0, 0, 1, 1, 0},   // First unplug observation, old route still applied.
+        {0, 0, 0, 0, 0, 0},   // Unplug settled.
+        {0, 0, 1, 1, 1, 1},   // Reinserted and route applied.
+        {0, 0, 1, 1, -1, 0},  // Unknown route fails closed.
+        {1, 0, 1, 1, 1, 0},   // Audio-only cannot verify HID state.
+    };
+    for (size_t r = 0; r < sizeof routes / sizeof *routes; r++) {
+        int allowed = ds5_usb_headphone_playback(routes[r].audio_only, routes[r].initial,
+            routes[r].observed, routes[r].connected, routes[r].applied);
+        assert(allowed == routes[r].audible);
+        memset(packet, 0xff, sizeof packet);
+        ds5_usb_output_packet(packet, stereo, allowed, 32768);
+        for (unsigned i = 0; i < 48; i++) {
+            assert(ds5_usb_sample(packet + 8 * i) == (routes[r].audible ? stereo[2 * i] : 0));
+            assert(ds5_usb_sample(packet + 8 * i + 2) == (routes[r].audible ? stereo[2 * i + 1] : 0));
             assert(ds5_le16(packet + 8 * i + 4) == 0 && ds5_le16(packet + 8 * i + 6) == 0);
         }
     }
@@ -54,11 +79,18 @@ static void test_mapping(void)
         .speaker_volume = 0x64, .speaker_pre_gain = 2};
     uint8_t output[63];
     ds5_usb_route_report(output, &config, 0, 0);
-    assert(output[5] == 0 && output[6] == 0x64 && output[7] == 0x20 && output[8] == 0x31);
+    assert(output[5] == 0 && output[6] == 0 && output[7] == 0x20 && output[8] == 1);
     ds5_usb_route_report(output, &config, 1, 1);
     assert(output[5] == 0x7f && output[6] == 0 && output[8] == 1 && output[9] == 1 && output[10] == 0x10);
     assert(output[3] == 0 && output[4] == 0 && output[11] == 0 && output[22] == 0);
     assert((output[2] & 0x14) == 0x14 && output[44] == 0x04 && output[45] == 0 && output[46] == 0xc8);
+    // Headset mic selection and built-in mic remain independent of speaker suppression.
+    for (int headphones = 0; headphones < 2; headphones++) {
+        ds5_usb_route_report_mic(output, &config, headphones, 0, 1);
+        assert(output[6] == 0 && output[7] == 0x20 && output[8] == 0);
+        assert(output[9] == 0 && output[10] == 0);
+        assert(output[3] == 0 && output[4] == 0 && output[11] == 0 && output[22] == 0);
+    }
     config.audio_only = 1; // the system's driver keeps the lights
     ds5_usb_route_report(output, &config, 1, 1);
     assert(output[2] == 0x83 && output[39] == 0 && output[44] == 0);
@@ -148,6 +180,6 @@ int main(void)
     test_format();
     test_pcm_fragments();
     test_pcm_socket();
-    puts("DS5 bridge: controller mapping, normal speaker gain, haptic silence, descriptors, fragmented PCM, backpressure, mute and disconnect passed");
+    puts("DS5 bridge: controller mapping, headphone-only PCM, speaker silence, haptic silence, descriptors, fragmented PCM, backpressure, mute and disconnect passed");
     return 0;
 }

@@ -247,7 +247,7 @@ static unsigned relay_open_out,relay_open_in,relay_close_out,relay_close_in;
 static int relay_input_result=22;
 static int relay_init(){return 0;}
 static int relay_out_open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
-    assert(user==0xff&&type==0&&index==0&&grain==256&&rate==48000&&format==1);++relay_open_out;return 11;}
+    assert(user==0xff&&type==0&&index==0&&grain==256&&rate==48000&&format==1);++relay_open_out;return 11;} // MAIN only: no verified jack detector
 static int relay_in_open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
     assert(user==7&&type==0&&index==0&&grain==256&&rate==48000&&format==1);++relay_open_in;return relay_input_result;}
 static int relay_out_close(int handle){assert(handle==11);++relay_close_out;return 0;}

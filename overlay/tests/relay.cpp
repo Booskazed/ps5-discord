@@ -4,6 +4,71 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
+#include <atomic>
+#include <cstdarg>
+#include <cerrno>
+#include <string>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include "../src/core/protocol.hpp"
+namespace relay_test {
+using namespace overlay;
+static Request request;
+template<class T>T fn(Function which){return reinterpret_cast<T>(request.functions[which]);}
+static std::vector<std::string> logs;
+static void note(const char* format,...){
+    char text[256];va_list args;va_start(args,format);
+    std::vsnprintf(text,sizeof text,format,args);va_end(args);logs.emplace_back(text);
+}
+#include "../src/core/relay_worker.inc"
+static unsigned personal_opens,main_opens,closes;
+static int user_rc,foreground_user,personal_rc,main_rc;
+static int init(){return 0;}
+static int foreground(int* user){*user=foreground_user;return user_rc;}
+static int open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
+    assert(index==0&&grain==256&&rate==48000&&format==1);
+    if(type==3){assert(user==foreground_user);++personal_opens;return personal_rc;}
+    assert(type==0&&user==0xff);++main_opens;return main_rc;
+}
+static int close(int handle){assert(handle==17||handle==18);++closes;return 0;}
+static ssize_t send(int,const void* bytes,size_t n,int){
+    auto* frame=static_cast<const std::uint8_t*>(bytes);
+    assert(n==4&&frame[0]=='S'&&frame[1]==relay_worker.status());return ssize_t(n);
+}
+static void ports(){
+    static_assert(optional(UserGetForegroundUser)&&optional(AudioOutOpen));
+    request.functions[AudioOutInit]=reinterpret_cast<std::uintptr_t>(init);
+    request.functions[AudioOutOpen]=reinterpret_cast<std::uintptr_t>(open);
+    request.functions[AudioOutClose]=reinterpret_cast<std::uintptr_t>(close);
+    request.functions[UserGetForegroundUser]=reinterpret_cast<std::uintptr_t>(foreground);
+    request.functions[RelaySend]=reinterpret_cast<std::uintptr_t>(send);
+    auto& r=relay_worker;r.fd=42;r.wanted=1;
+    // Even a working PERSONAL port and foreground user must not enable it:
+    // without a verified jack detector, either jack state must stay on MAIN.
+    for(unsigned test=0;test<5;test++){
+        personal_opens=main_opens=closes=0;logs.clear();
+        foreground_user=test==3?-1:7;user_rc=test==2?-1:0;
+        personal_rc=17;main_rc=test==4?-1:18;
+        assert(r.update_audio()==(test!=4));
+        assert(personal_opens==0&&main_opens==1);
+        assert(r.out==(test==4?-1:18));
+        if(test!=4){
+            assert(logs.back().find("MAIN")!=std::string::npos);
+            assert(r.update_audio()); // An open port is retained.
+            assert(personal_opens==0&&main_opens==1);
+            r.close_audio();assert(r.out==-1&&closes==1);
+        }
+    }
+    // Failed MAIN never falls back to PERSONAL; retry and reopen remain on MAIN.
+    main_rc=18;assert(r.update_audio()&&r.out==18&&personal_opens==0);
+    r.wanted=0;assert(r.update_audio()&&r.out==-1);
+    r.wanted=1;assert(r.update_audio()&&r.out==18&&personal_opens==0);
+    r.close_audio();r.fd=-1;
+}
+}
 static unsigned frames,play_bytes;
 static int frame(void*,std::uint8_t type,std::uint8_t flags,const std::uint8_t*,unsigned n){
     ++frames;
@@ -37,8 +102,8 @@ static std::vector<std::uint8_t> ramp(unsigned n){
 static void drift(){
     overlay::RelayAudio audio;
     auto bytes=ramp(12000);std::int16_t out[512];
-    audio.push(bytes.data(),1536*4);
-    assert(audio.render(out)&&audio.ratio()==65536&&audio.count==1280);
+    audio.push(bytes.data(),2560*4);
+    assert(audio.render(out)&&audio.ratio()==65536&&audio.count==2304);
     for(unsigned i=0;i<256;i++){assert(out[2*i]==int(i));assert(out[2*i+1]==-int(i));}
     audio.clear();audio.push(bytes.data(),6000*4);
     std::int16_t previous=-1;bool fractional=false;
@@ -66,27 +131,27 @@ static void drift(){
     for(auto sample:out)assert(sample==0);
 }
 static void priming(){
-    overlay::RelayAudio audio;auto bytes=ramp(3000);std::int16_t out[512];
-    audio.push(bytes.data(),1535*4);
-    assert(audio.render(out)&&!audio.primed&&audio.count==1535);
+    overlay::RelayAudio audio;auto bytes=ramp(3000);std::int16_t out[512]; // ramp covers the 2560-frame prime
+    audio.push(bytes.data(),2559*4);
+    assert(audio.render(out)&&!audio.primed&&audio.count==2559);
     for(auto sample:out)assert(sample==0);
     audio.push(bytes.data(),4);
-    assert(audio.render(out)&&audio.primed&&audio.count==1280);
+    assert(audio.render(out)&&audio.primed&&audio.count==2304);
     assert(out[2]==1);
-    for(unsigned i=0;i<5;i++)assert(audio.render(out));
+    for(unsigned i=0;i<9;i++)assert(audio.render(out));
     assert(!audio.count&&!audio.primed); // Exact grain boundary: no dropout.
     audio.push(bytes.data(),960*4);
     assert(audio.render(out)&&!audio.primed&&audio.count==960);
     for(auto sample:out)assert(sample==0);
-    audio.push(bytes.data(),600*4);
-    for(unsigned i=0;i<6;i++)assert(audio.render(out));
+    audio.push(bytes.data(),1700*4);
+    for(unsigned i=0;i<10;i++)assert(audio.render(out));
     assert(!audio.render(out)&&!audio.primed&&!audio.count); // One mid-grain dropout.
     assert(audio.render(out)); // Idle silence does not count again.
-    audio.push(bytes.data(),1536*4);assert(audio.render(out)&&audio.primed);
+    audio.push(bytes.data(),2560*4);assert(audio.render(out)&&audio.primed);
     audio.clear();assert(!audio.primed);
     // Fractional drift phase must not strand the last frame and prevent re-priming.
-    audio.push(bytes.data(),1536*4);audio.phase=32768;
-    for(unsigned i=0;i<6;i++)assert(audio.render(out));
+    audio.push(bytes.data(),2560*4);audio.phase=32768;
+    for(unsigned i=0;i<11;i++)assert(audio.render(out));
     assert(!audio.count&&!audio.primed);
 }
 static void jitter(){
@@ -105,4 +170,4 @@ static void jitter(){
     }
     assert(played>1800&&primes==1);
 }
-int main(){framing();drift();priming();jitter();puts("PASS: relay fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}
+int main(){relay_test::ports();framing();drift();priming();jitter();puts("PASS: relay MAIN-only safety, failure and reopen, fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}
