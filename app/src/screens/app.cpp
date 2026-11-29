@@ -124,6 +124,9 @@ constexpr app::TourStep kTour[] = {
     {0.4f, 0, Direction::down}, // Overlay button
     {0.4f, 0, Direction::down}, // Button hold time
     {0.4f, 0, Direction::down}, // Speaker card
+    {0.4f, action_bit(Action::confirm)},
+    {0.6f, 0, Direction::none, "settings-overlay-dropdown"},
+    {0.4f, action_bit(Action::back)}, // close without changing the speaker card
     {0.4f, 0, Direction::down}, // Speaker card position
     {0.4f, 0, Direction::down}, // Live badge position
     {0.4f, 0, Direction::down}, // Load when Dcord starts

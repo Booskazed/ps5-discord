@@ -8,6 +8,68 @@
 
 int main()
 {
+    // Exercise the same pending-choice state used by SettingsScreen. Browsing
+    // never applies a value: only picked asks the caller to save option.
+    {
+        using Event = screens::SettingsDropdown::Event;
+        screens::SettingsDropdown drop;
+        hui::InputFrame input;
+        auto nav = [&](hui::Direction direction, int count = 3) {
+            input = {};
+            input.nav = direction;
+            return drop.handle(input, count);
+        };
+        auto press = [&](hui::Action action, int count = 3) {
+            input = {};
+            input.pressed = hui::action_bit(action);
+            return drop.handle(input, count);
+        };
+        assert(!drop.open && press(hui::Action::confirm) == Event::none);
+        drop.begin(1);
+        assert(drop.open && drop.option == 1);
+        assert(nav(hui::Direction::down) == Event::moved && drop.option == 2);
+        assert(nav(hui::Direction::down) == Event::moved && drop.option == 0);
+        assert(nav(hui::Direction::up) == Event::moved && drop.option == 2);
+        assert(nav(hui::Direction::left) == Event::none && drop.option == 2 && drop.open);
+        assert(nav(hui::Direction::right) == Event::none && drop.option == 2 && drop.open);
+        assert(press(hui::Action::back) == Event::closed && !drop.open);
+        drop.begin(1); // reopening starts at saved value, discards cancelled highlight
+        assert(drop.option == 1);
+        assert(nav(hui::Direction::down) == Event::moved);
+        assert(press(hui::Action::confirm) == Event::picked && !drop.open && drop.option == 2);
+        drop.begin(2);
+        assert(press(hui::Action::confirm) == Event::picked && drop.option == 2); // unchanged pick
+        drop.begin(19);
+        assert(nav(hui::Direction::down, 20) == Event::moved && drop.option == 0);
+        for (int i = 1; i < 20; ++i) {
+            assert(nav(hui::Direction::down, 20) == Event::moved && drop.option == i);
+        }
+        assert(press(hui::Action::confirm, 10) == Event::picked && drop.option == 9); // quality changed
+        drop.begin(0);
+        assert(nav(hui::Direction::up, 1) == Event::moved && drop.option == 0);
+        assert(press(hui::Action::confirm, 0) == Event::closed && !drop.open);
+        drop.begin(1);
+        drop = {}; // SettingsScreen::open resets pending state
+        assert(!drop.open && drop.option == 0);
+    }
+    // Screen-space placement accounts for the row viewport's scroll transform.
+    // Long bitrate menus expose every option through a bounded visible window.
+    for (int count : {2, 3, 4, 13, 20}) {
+        for (float y : {282.0f, 498.0f, 714.0f, 870.0f}) {
+            const hui::gfx::Rect anchor{224.0f, y, 1176.0f, 96.0f};
+            for (int option = 0; option < count; ++option) {
+                const auto drop = screens::dropdown_layout(anchor, count, option);
+                assert(drop.rect.y >= screens::kRowY);
+                assert(drop.rect.y + drop.rect.h <= screens::kPanelY + screens::kPanelH - 16);
+                assert(drop.rect.x >= anchor.x && drop.rect.x + drop.rect.w <= anchor.x + anchor.w);
+                assert(drop.visible > 0 && drop.visible <= count && drop.visible <= 8);
+                assert(drop.first >= 0 && drop.first + drop.visible <= count);
+                assert(option >= drop.first && option < drop.first + drop.visible);
+                if (y == 282.0f) assert(drop.rect.y > anchor.y + anchor.h);
+                if (y == 870.0f) assert(drop.rect.y + drop.rect.h < anchor.y);
+            }
+        }
+    }
     discord::Snapshot s;
     hui::Settings app;
     assert(s.prefs.overlay && s.prefs.overlay_open == 0 && s.prefs.overlay_combo == 0);
@@ -191,5 +253,5 @@ int main()
     s.bt.name = std::string(26, 'x') + "é long"; // UTF-8 crosses the device-name limit.
     const auto label = discord::audio_devices(s, false)[0].name;
     assert(label == "Automatic (" + std::string(26, 'x') + ")" && label.size() < 40);
-    puts("Audio settings: route choices/fallbacks, dynamic call devices, USB direction fallback, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
+    puts("Audio settings: dropdown pending/pick/cancel/wrap/resize and placement, route choices/fallbacks, dynamic call devices, USB direction fallback, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
 }

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,6 +21,37 @@ namespace screens
 inline constexpr const char *kQuitText =
     "The core stops: no calls or alerts until you open the app again. To keep alerts while you play, close "
     "the app with the PS button instead.";
+
+// Pending choice stays separate from the saved value until Cross accepts it.
+struct SettingsDropdown
+{
+    enum class Event { none, moved, picked, closed };
+    bool open = false;
+    int option = 0;
+
+    void begin(int current) { open = true; option = current; }
+    Event handle(const hui::InputFrame &input, int count)
+    {
+        if (!open) return Event::none;
+        if (count <= 0 || input.is_pressed(hui::Action::back))
+        {
+            open = false;
+            return Event::closed;
+        }
+        option = std::clamp(option, 0, count - 1);
+        if (input.nav == hui::Direction::up || input.nav == hui::Direction::down)
+        {
+            option = (option + (input.nav == hui::Direction::down ? 1 : count - 1)) % count;
+            return Event::moved;
+        }
+        if (input.is_pressed(hui::Action::confirm))
+        {
+            open = false;
+            return Event::picked;
+        }
+        return Event::none;
+    }
+};
 
 class SettingsScreen
 {
@@ -42,6 +74,7 @@ class SettingsScreen
     int section_ = 0;
     int row_ = 0;
     bool in_rows_ = false; // focus is on the rows, not the sections
+    SettingsDropdown dropdown_;
     hui::ui::ScrollArea sections_scroll_, rows_scroll_;
     enum class Confirm
     {

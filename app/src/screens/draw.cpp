@@ -291,7 +291,7 @@ void row_label(DrawList &list, const Ink &ink, float baseline, const std::string
 void mic_off(DrawList &list, float cx, float cy, float s, Color c)
 {
     list.rounded_rect({cx - s * 0.18f, cy - s * 0.5f, s * 0.36f, s * 0.62f}, s * 0.18f, c);
-    list.arc(cx, cy - s * 0.05f, s * 0.34f, s * 0.07f, 0.0f, 3.14159f, c);
+    list.arc(cx, cy - s * 0.05f, s * 0.34f, s * 0.07f, 1.5708f, 3.14159f, c); // arc angles start at 12 o'clock: the U under the capsule
     list.line(cx, cy + s * 0.3f, cx, cy + s * 0.48f, s * 0.07f, c);
     list.line(cx - s * 0.42f, cy - s * 0.5f, cx + s * 0.42f, cy + s * 0.42f, s * 0.08f, c);
 }
@@ -504,8 +504,44 @@ void headphones(DrawList &list, float cx, float cy, float s, Color c, bool slash
 void mic(DrawList &list, float cx, float cy, float s, Color c)
 {
     list.rounded_rect({cx - s * 0.18f, cy - s * 0.5f, s * 0.36f, s * 0.62f}, s * 0.18f, c);
-    list.arc(cx, cy - s * 0.05f, s * 0.34f, s * 0.07f, 0.0f, 3.14159f, c);
+    list.arc(cx, cy - s * 0.05f, s * 0.34f, s * 0.07f, 1.5708f, 3.14159f, c); // arc angles start at 12 o'clock: the U under the capsule
     list.line(cx, cy + s * 0.3f, cx, cy + s * 0.48f, s * 0.07f, c);
+}
+
+void speaker(DrawList &list, float cx, float cy, float s, Color c)
+{
+    const float t = s * 0.10f;
+    list.rounded_rect({cx - s * 0.45f, cy - s * 0.14f, s * 0.18f, s * 0.28f}, t, c);
+    list.line(cx - s * 0.28f, cy - s * 0.14f, cx, cy - s * 0.36f, t, c);
+    list.line(cx, cy - s * 0.36f, cx, cy + s * 0.36f, t, c);
+    list.line(cx, cy + s * 0.36f, cx - s * 0.28f, cy + s * 0.14f, t, c);
+    curve(list, cx, cy, s * 0.24f, -0.8f, 0.8f, t, c);
+    curve(list, cx, cy, s * 0.44f, -0.8f, 0.8f, t, c);
+}
+
+void broadcast(DrawList &list, float cx, float cy, float s, Color c)
+{
+    const float t = s * 0.10f;
+    list.circle(cx, cy, s * 0.10f, c);
+    for (float r : {s * 0.28f, s * 0.47f})
+    {
+        curve(list, cx, cy, r, -0.8f, 0.8f, t, c);
+        curve(list, cx, cy, r, 3.14159f - 0.8f, 3.14159f + 0.8f, t, c);
+    }
+}
+
+void shield(DrawList &list, float cx, float cy, float s, Color c)
+{
+    // Sloping shoulders and tapered sides meet at a pointed base.
+    const float points[][2] = {{0, -0.46f}, {0.36f, -0.30f}, {0.30f, 0.12f},
+                               {0.18f, 0.32f}, {0, 0.47f}, {-0.18f, 0.32f},
+                               {-0.30f, 0.12f}, {-0.36f, -0.30f}, {0, -0.46f}};
+    const float t = s * 0.10f;
+    for (int i = 1; i < 9; ++i)
+        list.line(cx + points[i - 1][0] * s, cy + points[i - 1][1] * s,
+                  cx + points[i][0] * s, cy + points[i][1] * s, t, c);
+    list.line(cx - s * 0.14f, cy, cx - s * 0.03f, cy + s * 0.11f, t, c);
+    list.line(cx - s * 0.03f, cy + s * 0.11f, cx + s * 0.16f, cy - s * 0.12f, t, c);
 }
 
 // The handset: an arch with its two ends turned down.

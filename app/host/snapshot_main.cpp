@@ -437,6 +437,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "no design named '%s'\n", only.c_str());
         return 2;
     }
+    bool settings_dropdown_captured = false;
     long frames = 0;
     while (!tour.finished() && frames < 60 * 60 * 60)
     {
@@ -457,12 +458,19 @@ int main(int argc, char **argv)
         {
             discord::sample_picture(snapshot, tour.capture()); // states only the input cannot reach
             render(tour.capture());
+            if (tour.capture() == "01-Dcord-settings-overlay-dropdown")
+                settings_dropdown_captured = true;
             tour.capture_done();
         }
         else
         {
             shell.rehearse(); // as on the console, every frame is drawn
         }
+    }
+    if ((only.empty() || only == "Dcord") && !settings_dropdown_captured)
+    {
+        std::fprintf(stderr, "tour missed 01-Dcord-settings-overlay-dropdown.png\n");
+        ok = false;
     }
     std::fprintf(stderr, "tour: %ld frames simulated\n", frames);
     return ok ? 0 : 1;

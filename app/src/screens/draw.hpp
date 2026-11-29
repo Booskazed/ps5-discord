@@ -81,6 +81,9 @@ void mic_off(DrawList &list, float cx, float cy, float s, Color c);
 // The call's controls in line: a microphone (mic_off slashes the same shape), headphones
 // (slashed when deafened) and the hang-up handset; s is the icon's size, centred on (cx, cy).
 void mic(DrawList &list, float cx, float cy, float s, Color c);
+void speaker(DrawList &list, float cx, float cy, float s, Color c);
+void broadcast(DrawList &list, float cx, float cy, float s, Color c);
+void shield(DrawList &list, float cx, float cy, float s, Color c);
 void headphones(DrawList &list, float cx, float cy, float s, Color c, bool slash);
 void hang_up(DrawList &list, float cx, float cy, float s, Color c);
 

@@ -1514,7 +1514,7 @@ void Client::poll_voice()
             prefs.overlay_card_corner = std::clamp(static_cast<int>(num(p, "overlay_card_corner", 1.0)), 0, 3);
             prefs.overlay_pos = std::clamp(static_cast<int>(num(p, "overlay_pos", 0.0)), 0, 5);
             prefs.overlay_open = std::clamp(static_cast<int>(num(p, "overlay_open", 0.0)), 0, 1);
-            prefs.overlay_combo = std::clamp(static_cast<int>(num(p, "overlay_combo", 0.0)), 0, 65535);
+            prefs.overlay_combo = std::clamp(static_cast<int>(num(p, "overlay_combo", 0.0)), 0, 1048575); // 20 bits: Touchpad is 0x40000
             prefs.overlay_hold = std::clamp(static_cast<int>(num(p, "overlay_hold", 3.0)), 0, 12);
         }
         snapshot_.overlay_state =

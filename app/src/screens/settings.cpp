@@ -5,7 +5,7 @@
 // wider rows and contextual help; descriptions never appear inside rows.
 // Controls are cards; facts (who is signed in, the version) stay plain text.
 // Every row can receive focus for help. D-pad up/down moves, right (or Cross) enters the rows, left or Circle
-// leaves them; on a slider or a choice left/right change it. Circle on the sections
+// leaves them; on a slider or a choice left/right change it. Cross opens choices. Circle on the sections
 // leaves the screen.
 
 #include "screens/settings.hpp"
@@ -446,6 +446,28 @@ Rect row_rect(int index, bool in_rows = false)
     return {kScrollMargin, kScrollMargin + index * (kRowH + kRowGap), settings_layout(in_rows).row_width, kRowH};
 }
 
+constexpr float kOptionH = 52.0f, kDropPadding = 8.0f, kDropGap = 8.0f;
+struct DropdownLayout
+{
+    Rect rect;
+    int visible, first;
+};
+
+DropdownLayout dropdown_layout(const Rect &anchor, int count, int option)
+{
+    const float top = kRowY, bottom = kPanelY + kPanelH - 16.0f;
+    const float below = std::max(0.0f, bottom - anchor.y - anchor.h - kDropGap);
+    const float above = std::max(0.0f, anchor.y - kDropGap - top);
+    const float wanted = std::min(count, 8) * kOptionH + 2 * kDropPadding;
+    const bool upwards = wanted > below && above > below;
+    const float room = upwards ? above : below;
+    const int visible = std::min({count, 8, std::max(1, static_cast<int>((room - 2 * kDropPadding) / kOptionH))});
+    const float height = visible * kOptionH + 2 * kDropPadding;
+    const float y = upwards ? anchor.y - kDropGap - height : anchor.y + anchor.h + kDropGap;
+    return {{anchor.x + anchor.w - 440.0f, std::clamp(y, top, bottom - height), 408.0f, height},
+            visible, std::clamp(option - visible + 1, 0, count - visible)};
+}
+
 // Wrap at word boundaries. An unusually long single word is scaled to fit,
 // never cut or ellipsized. Returns the next baseline.
 float help_paragraph(DrawList &list, const hui::ui::FontRef &font, const std::string &text,
@@ -483,13 +505,10 @@ void section_icon(DrawList &list, int section, float cx, float cy, Color c)
         list.rounded_rect({cx - 15.0f, cy + 4.0f, 30.0f, 16.0f}, 8.0f, c);
         break;
     case 1:
-        speaking_bars(list, cx, cy, 28.0f, c);
+        mic(list, cx, cy, 36.0f, c);
         break;
-    case 3: // a screen, live
-        list.rounded_rect({cx - 18.0f, cy - 13.0f, 36.0f, 24.0f}, 5.0f, c);
-        list.rounded_rect({cx - 14.0f, cy - 9.0f, 28.0f, 16.0f}, 3.0f, Color::rgb(0x2a2e36));
-        list.circle(cx, cy - 1.0f, 4.0f, c);
-        list.rounded_rect({cx - 9.0f, cy + 14.0f, 18.0f, 4.0f}, 2.0f, c);
+    case 3:
+        broadcast(list, cx, cy, 40.0f, c);
         break;
     case 2:
         headphones(list, cx, cy, c);
@@ -504,14 +523,11 @@ void section_icon(DrawList &list, int section, float cx, float cy, Color c)
         list.rounded_rect({cx - 16.0f, cy + 6.0f, 32.0f, 6.0f}, 3.0f, c);
         list.circle(cx, cy + 16.0f, 4.0f, c);
         break;
-    case 6: // a brush
-        list.line(cx + 12.0f, cy - 14.0f, cx - 4.0f, cy + 4.0f, 6.0f, c);
-        list.circle(cx - 8.0f, cy + 9.0f, 7.0f, c);
+    case 6:
+        speaker(list, cx, cy, 40.0f, c);
         break;
-    case 7: // a shield
-        list.rounded_rect({cx - 13.0f, cy - 15.0f, 26.0f, 22.0f}, 5.0f, c);
-        list.line(cx - 13.0f, cy + 4.0f, cx, cy + 17.0f, 6.0f, c);
-        list.line(cx + 13.0f, cy + 4.0f, cx, cy + 17.0f, 6.0f, c);
+    case 7:
+        shield(list, cx, cy, 40.0f, c);
         break;
     default: // i
         list.circle(cx, cy - 11.0f, 3.5f, c);
@@ -580,6 +596,7 @@ void SettingsScreen::open()
     section_ = 0;
     row_ = 0;
     in_rows_ = false;
+    dropdown_ = {};
     confirm_ = Confirm::none;
     pair_ = Pair::none;
     bt_open_ = false;
@@ -982,6 +999,20 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
     if (row_ >= static_cast<int>(rows.size()) || !focusable(rows[row_]))
         row_ = std::max(0, first_row());
     const Row &row = rows[row_];
+    if (dropdown_.open)
+    {
+        const auto event = dropdown_.handle(input, row.kind == Kind::choice ? row.count : 0);
+        if (event == SettingsDropdown::Event::picked)
+        {
+            if (dropdown_.option != row.level) set_pref(row.key, dropdown_.option);
+            feedback.play(hui::audio::Cue::select);
+        }
+        else if (event == SettingsDropdown::Event::closed)
+            feedback.play(hui::audio::Cue::modal_close);
+        else if (event == SettingsDropdown::Event::moved)
+            feedback.play(hui::audio::Cue::focus);
+        return true; // row and help remain fixed; left/right cannot change a pending choice
+    }
     const bool is_slider = row.kind == Kind::slider || row.kind == Kind::choice;
     if (input.is_pressed(Action::back) || (input.nav == Direction::left && !is_slider))
     {
@@ -1041,10 +1072,10 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
                 set_pref(row.key, row.on ? 0 : 1);
                 feedback.play(hui::audio::Cue::toggle);
             }
-            else if (row.kind == Kind::choice) // Cross steps through them too
+            else if (row.kind == Kind::choice && row.count > 0)
             {
-                set_pref(row.key, (row.level + 1) % row.count);
-                feedback.play(hui::audio::Cue::slider);
+                dropdown_.begin(row.level);
+                feedback.play(hui::audio::Cue::modal_open);
             }
             break;
         case Act::update:
@@ -1167,14 +1198,11 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
                 chevron(list, right - 6.0f, cy, kDim);
             break;
         }
-        case Kind::choice: { // ‹ value ›, each arrow faint at its end
-            const float w = 400.0f;
-            ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, row.value, 26.0f, w - 48.0f),
-                     right - w * 0.5f, cy + 9.0f, 26.0f, kText,
-                     gfx::Align::center);
-            chevron(list, right - 6.0f, cy, row.level < row.count - 1 ? kDim : kLine);
-            list.line(right - w + 6.0f, cy - 10.0f, right - w - 4.0f, cy, 3.0f, row.level > 0 ? kDim : kLine);
-            list.line(right - w - 4.0f, cy, right - w + 6.0f, cy + 10.0f, 3.0f, row.level > 0 ? kDim : kLine);
+        case Kind::choice: {
+            ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, row.value, 26.0f, 352.0f),
+                     right - 36.0f, cy + 9.0f, 26.0f, kText, gfx::Align::right);
+            list.line(right - 20.0f, cy - 5.0f, right - 10.0f, cy + 5.0f, 3.0f, kDim);
+            list.line(right - 10.0f, cy + 5.0f, right, cy - 5.0f, 3.0f, kDim);
             break;
         }
         case Kind::toggle:
@@ -1200,6 +1228,39 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
     rows_scroll_.end(canvas);
     rows_scroll_.draw(canvas);
 
+    // Outside the row viewport's clip, inside the panel: never cover the help pane or icon rail.
+    if (dropdown_.open && in_rows_ && row_ >= 0 && row_ < static_cast<int>(rows.size()) &&
+        rows[row_].kind == Kind::choice && rows[row_].count > 0)
+    {
+        const Row &row = rows[row_];
+        const int option = std::clamp(dropdown_.option, 0, row.count - 1);
+        const auto drop = dropdown_layout(rows_scroll_.to_screen(row_rect(row_, true)), row.count, option);
+        list.shadow({drop.rect.x, drop.rect.y + 6.0f, drop.rect.w, drop.rect.h}, 16.0f, 24.0f, Color::rgb(0, 0.5f));
+        list.rounded_rect(drop.rect, 16.0f, kRaisedHigh);
+        for (int i = drop.first; i < drop.first + drop.visible; ++i)
+        {
+            const Rect r{drop.rect.x + kDropPadding, drop.rect.y + kDropPadding + (i - drop.first) * kOptionH,
+                         drop.rect.w - 2 * kDropPadding, kOptionH};
+            if (i == option)
+                list.rounded_rect(r, 10.0f, kCoral);
+            const Color color = i == option ? kOnCoral : kText;
+            if (i == row.level)
+            {
+                list.line(r.x + 13, r.cy(), r.x + 19, r.cy() + 6, 3.0f, color);
+                list.line(r.x + 19, r.cy() + 6, r.x + 30, r.cy() - 7, 3.0f, color);
+            }
+            ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, row.options[i], 25.0f, r.w - 64.0f),
+                     r.x + 44.0f, r.cy() + 9.0f, 25.0f, color);
+        }
+        if (drop.visible < row.count)
+        {
+            const float track = drop.rect.h - 2 * kDropPadding;
+            const float thumb = track * drop.visible / row.count;
+            const float y = drop.rect.y + kDropPadding + (track - thumb) * drop.first / (row.count - drop.visible);
+            list.rounded_rect({drop.rect.x + drop.rect.w - 5.0f, y, 3.0f, thumb}, 1.5f, kDim);
+        }
+    }
+
     if (in_rows_ && !rows.empty()) {
         const Row &row = rows[std::clamp(row_, 0, static_cast<int>(rows.size()) - 1)];
         const SettingHelp *help = setting_help_entry(row.help_id);
@@ -1221,9 +1282,9 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
 
     const bool on_slider = in_rows_ && row_ < static_cast<int>(rows.size()) &&
                            (rows[row_].kind == Kind::slider || rows[row_].kind == Kind::choice);
-    const ui::Hint hints[] = {{ui::Button::dpad, on_slider ? "Adjust" : "Move"},
+    const ui::Hint hints[] = {{ui::Button::dpad, !dropdown_.open && on_slider ? "Adjust" : "Move"},
                               {ui::Button::cross, "Select"},
-                              {ui::Button::circle, "Back"}};
+                              {ui::Button::circle, dropdown_.open ? "Close" : "Back"}};
     ui::HintLayout layout;
     layout.size = 34.0f;
     layout.text_size = 23.0f;
