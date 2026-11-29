@@ -75,6 +75,7 @@ struct Row
     int count = 0;
 };
 
+constexpr const char *kOverlayOpen[] = {"Hold Options", "Custom buttons"};
 // Prefs::golive_quality. Remote Play streams 1080p at most; Discord wants H.264.
 constexpr const char *kQualities[] = {"720p · 30 fps", "720p · 60 fps", "1080p · 30 fps", "1080p · 60 fps"};
 // Prefs::golive_method: how Go Live gets the picture.
@@ -359,7 +360,11 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
                        s.prefs.overlay_pill_corner),
             choice_row("Card corner", "Where the talking card sits.", "overlay_card_corner", kCorners,
                        s.prefs.overlay_card_corner),
-            choice_row("Hold Options", "Opens the panel; most games pause first. L3+R3 works too.", "overlay_hold",
+            choice_row("Open with", s.prefs.overlay_open
+                       ? "Set the buttons in the overlay: open it, then Settings, Set custom buttons."
+                       : "Hold Options to open the panel; most games pause first.",
+                       "overlay_open", kOverlayOpen, s.prefs.overlay_open),
+            choice_row("Hold time", "How long to hold Options or your custom buttons.", "overlay_hold",
                        kHold, s.prefs.overlay_hold),
             toggle_row("Load at start", "If it isn't loaded when Dcord starts, the home screen reloads after a notice.",
                        "overlay_autoload", s.prefs.overlay_autoload),

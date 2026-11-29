@@ -636,7 +636,7 @@ static void compose(char *line, int cap, time_t *live_since)
     static const char *const keys[] = {"golive_quality", "mic_gain",     "call_volume",   "overlay_glance",
                                        "overlay_pos",    "overlay_hold", "notify_dm",     "notify_server",
                                        "notify_system",  "quiet_hours",  "bt_handsfree",
-                                       "overlay_pill_corner", "overlay_card_corner", "headset_volume"};
+                                       "overlay_pill_corner", "overlay_card_corner", "headset_volume", "overlay_open", "overlay_combo"};
     char settings[96];
     int n = 0;
     for (size_t i = 0; i < sizeof keys / sizeof *keys; i++)
@@ -1050,7 +1050,7 @@ static void run_command(const char *what)
                                               "overlay_pos",    "overlay_hold", "notify_dm",     "notify_server",
                                               "notify_system",  "quiet_hours",  "bt_handsfree",
                                               "overlay_pill_corner", "overlay_card_corner", "headset_volume",
-                                              "speaker", "microphone", "usb_out_vid", "usb_out_pid", "usb_in_vid", "usb_in_pid"};
+                                              "speaker", "microphone", "usb_out_vid", "usb_out_pid", "usb_in_vid", "usb_in_pid", "overlay_open", "overlay_combo"};
         char key[32];
         int value = 0, known = 0;
         if (sscanf(what + 4, "%31s %d", key, &value) == 2)

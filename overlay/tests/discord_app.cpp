@@ -22,11 +22,11 @@ struct Widget {
     int valign=0,weight=0,align=0;float size=0;
     oui::Color tint{},ink{};
 };
-Widget widgets[192];
+Widget widgets[224];
 int used=0;
 
 void* add(bool label,bool image,const oui::Rect* r,const char* text){
-    assert(used<192); // the engine's limit
+    assert(used<224); // the engine's limit
     Widget& w=widgets[used++];
     w=Widget{};w.label=label;w.image=image;w.r=*r;
     std::snprintf(image?w.path:w.text,image?160:2200,"%s",text?text:"");
@@ -53,10 +53,18 @@ char sent_text[9000]="",sent_channel[32]="";int sent_texts=0;
 bool send_text(void*,const char* t,const char* c){std::snprintf(sent_text,sizeof sent_text,"%s",t);std::snprintf(sent_channel,sizeof sent_channel,"%s",c);++sent_texts;return true;}
 float text_width(void*,void* l){return 15.f*float(std::strlen(static_cast<Widget*>(l)->text));} // 15 px a byte
 bool set_valign(void*,void* l,int v){static_cast<Widget*>(l)->valign=v;return true;}
+std::uint32_t fake_held=0;
+std::uint64_t fake_now=100000;
+std::uint32_t configured_mask=0x100;
+bool recorder_active=false;
+bool set_open(void*,int mode,std::uint32_t combo){configured_mask=oui::open_buttons(mode,combo);return true;}
+bool set_recording(void*,bool on){recorder_active=on;return true;}
+std::uint32_t held_buttons(void*){return fake_held;}
+std::uint64_t clock_ms(void*){return fake_now;}
 float sw(void*){return 1920;}
 float sh(void*){return 1080;}
 const oui::Builder::Vt vt{add_panel,add_label,set_text,set_visible,set_color,sw,sh,set_capture,send,
-                          add_image,set_image,set_tint,set_style,set_rect,set_hold,send_text,text_width,set_valign};
+                          add_image,set_image,set_tint,set_style,set_rect,set_hold,send_text,text_width,set_valign,set_open,set_recording,held_buttons,clock_ms};
 
 Widget* w(void* p){return static_cast<Widget*>(p);}
 bool shows(const char* text){
@@ -167,7 +175,7 @@ int main(){
         FILE* f=std::fopen(path,"wb");assert(f);std::fputs("sentinel",f);assert(std::fclose(f)==0);};
     reset();
     assert(build(b));
-    assert(used==191&&used<=192);
+    assert(used==209&&used<=224);
     for(int i=0;i<used;i++)assert(!widgets[i].visible); // nothing before the core says anything
 
     // In a call, only talkers appear: no call title, self row, header or hints.
@@ -279,7 +287,7 @@ int main(){
     on_pad(0x40,0,0,b);
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     on_pad(0x800,0,0,b); // Card: Show, Pill corner, Card corner, Hold Options
-    assert(shows("Pill corner")&&shows("Card corner")&&shows("Hold Options"));
+    assert(shows("Pill corner")&&shows("Card corner")&&shows("Hold time"));
     on_pad(0x8,0,0,b);on_pad(0x80,0,0,b); // Pill corner: four choices, TR checked
     assert(shows("Bottom left")&&shows("Bottom right")&&!shows("Middle left")&&w(drop_check)->visible);
     assert(w(drop_check)->r.y==w(drop_bg)->r.y+6+48+10);
@@ -757,6 +765,32 @@ int main(){
     assert(s.set[kPillCorner]==1&&s.set[kCardCorner]==1);
     assert(parse("3|c|o|1||||||0.5.5.1.0.3.1.1.1.0.0.2.3|0~~|",s));
     assert(s.set[kPillCorner]==2&&s.set[kCardCorner]==3);
+    assert(s.set[kOpenMode]==0&&s.set[kOpenCombo]==0);
+    assert(parse("3|c|o|1||||||0.5.5.1.0.12.1.2.1.4.1.2.3.10.1.65535|0~~|",s));
+    assert(s.set[5]==12&&s.set[kHeadsetVolume]==10&&s.set[kOpenMode]==1&&s.set[kOpenCombo]==65535);
+    char combo_names[256];combo_text(0x4c0,combo_names,sizeof combo_names);
+    assert(!std::strcmp(combo_names,"Circle + Cross + L1"));
+    combo_text(kTouchpad|0x200,combo_names,sizeof combo_names);
+    assert(!std::strcmp(combo_names,"Touchpad + button 0x200"));
+    // Recorder uses monotonic milliseconds, not frame count; all bits stay held.
+    oui::ButtonRecorder r;
+    assert(!r.poll(kCross,1000)&&!r.armed);assert(!r.poll(0,1001)&&r.armed);
+    assert(!r.poll(kL1,1100)&&!r.poll(kL1,5000)); // one bit cannot save
+    assert(!r.poll(kL1|kR1,5100)&&!r.poll(kL1|kR1,7099));
+    assert(r.poll(kL1|kR1,7100)==int(kL1|kR1));
+    r=oui::ButtonRecorder{};r.poll(0,0);
+    r.poll(kL1|kR1,100);assert(!r.poll(kL1|kR1|kCircle,2000)); // adding resets timer
+    assert(!r.poll(kL1|kR1|kCircle,3999));
+    assert(r.poll(kL1|kR1|kCircle,4000)==int(kL1|kR1|kCircle)); // Circle in combo saves
+    r=oui::ButtonRecorder{};r.poll(0,0);r.poll(kL1|kR1,100);
+    r.poll(kL1,1500);assert(!r.poll(kL1|kR1,1600)&&!r.poll(kL1|kR1,3599));
+    assert(r.poll(kL1|kR1,3600)==int(kL1|kR1)); // releasing resets timer
+    r=oui::ButtonRecorder{};r.poll(0,0);r.poll(kCircle,100);
+    assert(!r.poll(kCircle,2099)&&r.poll(kCircle,2100)==-1);
+    r=oui::ButtonRecorder{};r.poll(0,0);
+    assert(!r.poll(kTouchpad|kCircle,100)&&r.poll(kTouchpad|kCircle,2100)==int(kTouchpad|kCircle)); // Touchpad fits
+    r=oui::ButtonRecorder{};r.poll(0,0);
+    assert(!r.poll(0x100000u|kCircle,100)&&!r.poll(0x100000u|kCircle,5000)); // beyond 20 bits: never truncated
     auto live_feed=[&](int mode,int glance,int pc,int cc,const char* people,const char* duration="12:34",int viewers=12,char me='o'){
         char line[1024];
         std::snprintf(line,sizeof line,"3|c|%c|%d|%s|%d|Raid Night|||0.5.5.%d.0.3.1.1.1.0.0.%d.%d|0~~|%s",
@@ -854,6 +888,40 @@ int main(){
     assert(!live_background_ready&&!w(live_background)->visible);
     assert(shows("12:34")&&shows("1")&&w(live_icon)->visible&&w(live_eye)->visible&&w(live_mic)->visible);
     assert(ends(w(live_mic)->path,"mic_off.png")&&w(live_mic)->tint.g==60.f/255);
+    // Full recording UI: navigation/gestures suppressed, release gate, ordered saves.
+    on_text("3|c|o|0||0|Raid Night|||0.5.5.1.0.3.1.1.1.0.0.1.1.10.0.0|0~~|",b);
+    if(!open)on_gesture(oui::Gesture::Chord,b);
+    on_pad(kOptionsButton,0,0,b);assert(settings);
+    on_pad(kR1,0,0,b);on_pad(kR1,0,0,b);assert(tab==2);
+    for(int i=0;i<5;i++)on_pad(kDown,0,0,b);
+    fake_held=kCross;on_pad(kCross,0,0,b);assert(recording&&recorder_active);
+    assert(shows("Hold 2 or more buttons for 2 seconds."));
+    on_gesture(oui::Gesture::Chord,b);on_pad(kOptionsButton|kCircle|kR1,0,0,b);
+    assert(open&&settings&&tab==2&&row==5);
+    on_tick(frame_now+1,b);assert(!recorder.armed);
+    fake_held=0;on_tick(frame_now+1,b);assert(recorder.armed);
+    fake_held=kCircle|kL1;fake_now=200000;on_tick(frame_now+1,b);
+    fake_now=201999;on_tick(frame_now+1,b);assert(recording);
+    fake_now=202000;on_tick(frame_now+1,b);
+    assert(!recording&&record_release&&combo_save==1&&recorder_active);
+    assert(!std::strcmp(sent,"set overlay_combo 1088"));
+    const auto before_save=std::string(sent);
+    on_tick(frame_now+1,b);assert(before_save==sent); // no second write before mask echo
+    on_text("3|c|o|0||0|Raid Night|||0.5.5.1.0.3.1.1.1.0.0.1.1.10.0.1088|0~~|",b);
+    assert(combo_save==2);on_tick(frame_now+1,b);assert(!std::strcmp(sent,"set overlay_open 1"));
+    on_text("3|c|o|0||0|Raid Night|||0.5.5.1.0.3.1.1.1.0.0.1.1.10.1.1088|0~~|",b);
+    assert(!combo_save&&configured_mask==1088&&shows("Custom buttons saved"));
+    fake_held=0;on_tick(frame_now+1,b);assert(!record_release&&!recorder_active);
+    // Circle alone cancels without changing either preference or writing a command.
+    fake_held=kCross;on_pad(kCross,0,0,b);fake_held=0;on_tick(frame_now+1,b);
+    fake_held=kCircle;fake_now=210000;on_tick(frame_now+1,b);
+    const auto before_cancel=std::string(sent);
+    fake_now=212000;on_tick(frame_now+1,b);
+    assert(!recording&&!combo_save&&before_cancel==sent&&shows("Recording cancelled"));
+    fake_held=0;on_tick(frame_now+1,b);
+    // Core disappearance always releases game capture, even during recording.
+    fake_held=kCross;on_pad(kCross,0,0,b);assert(recording);
+    on_text("3|x|o|0||0|||||0~~|",b);assert(!recording&&!recorder_active&&!capturing);
     // Bounded removal of this test's own flat temporary cache .
     DIR* dir=opendir(temp_dir);assert(dir);
     for(unsigned i=0;i<256;i++){

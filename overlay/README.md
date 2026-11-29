@@ -32,7 +32,8 @@ silently if they're missing.
 ## How it runs
 
 - The overlay is on by default; the core loads it and reloads the home screen if needed.
-- **L3+R3**, or holding **Options**, opens the panel.
+- Hold **Options**, or your custom buttons (Settings, Overlay), to open the panel.
+  In the panel, Settings, Overlay, **Set custom buttons** records two or more buttons held together for 2 seconds.
 - The core sends call state and chat through small files in `/data/dcord/overlay/`.
   If the core stops, the overlay goes idle.
 - Logs: `/data/dcord/logs/overlay-loader.log` and `overlay-worker.log`, rolling over

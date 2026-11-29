@@ -28,6 +28,10 @@ int main(void)
     char directory[] = "/tmp/controller-prefs-test-XXXXXX";
     assert(mkdtemp(directory));
     prefs_load(directory, 1);
+    assert(prefs_get("overlay_open") == 0 && prefs_get("overlay_combo") == 0 && prefs_get("overlay_hold") == 3);
+    assert(prefs_set("overlay_open", -1) == -1 && prefs_set("overlay_open", 2) == -1);
+    assert(prefs_set("overlay_combo", -1) == -1 && prefs_set("overlay_combo", 1048576) == -1);
+    assert(prefs_set("overlay_open", 1) == 0 && prefs_set("overlay_combo", 65535) == 0);
     assert(!cv_usb_audio_enabled() && prefs_get("overlay") == 1);
     assert(prefs_set("golive_method", 1) == 0 && prefs_get("golive_method") == 0);
     assert(prefs_set("speaker", 2) == 0 && prefs_set("microphone", 2) == 0);
@@ -66,6 +70,7 @@ int main(void)
     assert(prefs_set("controller_audio", 2) == -1);
     assert(prefs_set("controller_audio", -1) == -1);
     prefs_load(directory, 2);
+    assert(prefs_get("overlay_open") == 0 && prefs_get("overlay_combo") == 0);
     assert(prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
     assert(prefs_get("headset_volume") == 10);
     assert(prefs_get("controller_audio") == 0);
@@ -75,7 +80,10 @@ int main(void)
     assert(prefs_get("speaker") == 3 && prefs_get("microphone") == 4);
     assert(prefs_get("headset_volume") == 3);
     assert(prefs_get("controller_audio") == 0);
+    assert(prefs_get("overlay_open") == 1 && prefs_get("overlay_combo") == 65535);
     cJSON *json = prefs_json();
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "overlay_open")) == 1);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "overlay_combo")) == 65535);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "headset_volume")) == 3);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "controller_audio")) == 0);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "speaker")) == 3);

@@ -225,7 +225,9 @@ static void reset_runtime(){
     enabled.store(false);input_enabled.store(false);teardown.store(false);
     updates.store(0);pad_polls.store(0);scene_attempts.store(0);create_attempts.store(0);text_updates.store(0);
     share_events.store(0);chords.store(0);double_presses.store(0);last_buttons.store(0);last_share_at.store(0);
-    game_found.store(0);root_found.store(0);widgets_created.store(0);widget_removed.store(0);chord_held.store(false);
+    game_found.store(0);root_found.store(0);widgets_created.store(0);widget_removed.store(0);
+    opening_buttons.store(bit_options);recording_buttons.store(false);gesture_release.store(false);
+    options_since.store(0);options_fired.store(false);options_hold_ms.store(600);
     gesture_requested.store(false);oui::app::reset();last_text[0]=0;
     capture.store(false);pending_down.store(0);pad_logged.store(0);holding.store(false);
     for(auto&slot:widget_slots)slot=WidgetSlot{};
@@ -343,15 +345,39 @@ int main(){
         assert(pad_device_seen==3&&out.skip&&out.buttons==(bit_l3|128u)&&out.prev==0x11&&out.down==0x22&&
                out.up==0x33&&out.lx==0.25f&&out.ly==0.75f&&out.rx==-0.5f&&out.ry==0.5f);
         assert(pad_polls==1&&chords==0);
-        pad_buttons_next=bit_l3|bit_r3;pad_hook(0);assert(chords==1&&gesture_requested.load());
-        pad_hook(0);assert(chords==1); // held, no new edge
-        pad_buttons_next=0;pad_hook(0);pad_buttons_next=bit_l3|bit_r3;pad_hook(0);assert(chords==2);
-        // Hold Options 0.6 s: one gesture per hold, none for a press.
-        gesture_requested.store(false);pad_buttons_next=0;pad_hook(0);
-        pad_buttons_next=bit_options;pad_hook(0);pad_hook(0);assert(chords==2&&!gesture_requested.load());
-        usleep(650000);pad_hook(0);assert(chords==3&&gesture_requested.load());
-        pad_hook(0);assert(chords==3); // still held: no repeat
-        pad_buttons_next=0;pad_hook(0);gesture_requested.store(false);
+        // Default mode: L3+R3 never fires, even after the hold duration.
+        engine_set_open(nullptr,0,bit_l3|bit_r3);
+        poll_open_gesture(bit_l3|bit_r3,1000);poll_open_gesture(bit_l3|bit_r3,3000);
+        assert(chords==0&&!gesture_requested.load());
+        poll_open_gesture(0,3001);
+        // Hold Options: exact threshold, one gesture per hold, release rearms.
+        poll_open_gesture(bit_options,4000);poll_open_gesture(bit_options,4599);
+        assert(chords==0);poll_open_gesture(bit_options,4600);assert(chords==1&&gesture_requested.load());
+        poll_open_gesture(bit_options,5000);assert(chords==1);
+        poll_open_gesture(0,5001);gesture_requested=false;
+        // Custom mode: all bits held together, extras allowed; partial release resets.
+        engine_set_open(nullptr,1,0x480);poll_open_gesture(0,5002);
+        poll_open_gesture(0x400,6000);poll_open_gesture(0x400,7000);assert(chords==1);
+        poll_open_gesture(0x480,8000);poll_open_gesture(0x80,8500);
+        poll_open_gesture(0x480,9000);poll_open_gesture(0x480,9599);assert(chords==1);
+        poll_open_gesture(0x4c0,9600);assert(chords==2);
+        poll_open_gesture(0x480,11000);assert(chords==2);
+        // L3+R3 remains available when explicitly configured, with the same hold.
+        engine_set_open(nullptr,1,bit_l3|bit_r3);poll_open_gesture(0,11001);
+        poll_open_gesture(bit_l3|bit_r3,12000);poll_open_gesture(bit_l3|bit_r3,12600);assert(chords==3);
+        // Empty and one-bit masks fall back to Options, including a configured L3.
+        for(unsigned mask:{0u,bit_l3}){
+            engine_set_open(nullptr,1,mask);poll_open_gesture(0,13000);
+            const auto before=chords.load();
+            poll_open_gesture(bit_l3,14000);poll_open_gesture(bit_l3,15000);assert(chords==before);
+            poll_open_gesture(bit_options,16000);poll_open_gesture(bit_options,16600);assert(chords==before+1);
+        }
+        // Recorder suppresses gestures; finishing requires release before a new hold.
+        engine_set_recording(nullptr,true);poll_open_gesture(bit_options,17000);poll_open_gesture(bit_options,20000);
+        const auto before=chords.load();assert(!gesture_requested.load());
+        engine_set_recording(nullptr,false);poll_open_gesture(bit_options,22000);assert(chords==before);
+        poll_open_gesture(0,22001);poll_open_gesture(bit_options,23000);poll_open_gesture(bit_options,23600);
+        assert(chords==before+1);poll_open_gesture(0,23601);gesture_requested=false;
         note_share(1000);note_share(1150);assert(double_presses==1);
         note_share(3000);assert(double_presses==1);note_share(3100);assert(double_presses==2);
         assert(share_events==4);
@@ -373,7 +399,7 @@ int main(){
         assert(pad_hook(0).down==0x22); // released: ShellUI sees the pad again
         // Teardown never leaves it held.
         b.set_capture(true);release_game("test");assert(focus_now==0x60000001&&impose_now==0);
-        input_enabled.store(false);std::uint64_t before=pad_polls.load();pad_hook(0);assert(pad_polls==before);}
+        input_enabled.store(false);std::uint64_t polls_before=pad_polls.load();pad_hook(0);assert(pad_polls==polls_before);}
     // Input mode run(): hooks cannot prepare against the fake query, refusal stays clean.
     {scenario=0;reset_runtime();bind();request.mode=Mode::Input;
         State result=run();assert(result==State::Refused);assert(attaches==1&&detaches==1);}

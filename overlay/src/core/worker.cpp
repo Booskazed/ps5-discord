@@ -3,6 +3,7 @@
 #include "log_rotation.hpp"
 #include "hook.hpp"
 #include "../app/overlay_ui.hpp"
+#include "../app/overlay_buttons.hpp"
 #include "../app/overlay_app.cpp"
 #include <atomic>
 #include <cmath>
@@ -53,7 +54,8 @@ std::atomic<unsigned> scene_attempts{0},create_attempts{0},text_updates{0},share
 std::atomic<std::uint32_t> last_buttons{0};
 std::atomic<std::uint64_t> last_share_at{0};
 std::atomic<int> game_found{0},root_found{0},widgets_created{0},widget_removed{0};
-std::atomic<bool> chord_held{false},gesture_requested{false},options_fired{false};
+std::atomic<bool> gesture_requested{false},options_fired{false},recording_buttons{false},gesture_release{false};
+std::atomic<std::uint32_t> opening_buttons{bit_options};
 std::atomic<std::uint64_t> options_since{0};
 // Capture (the app's panel is open): pad_hook ORs newly pressed buttons in and keeps the
 // left stick; the UI thread hands them to app::on_pad.
@@ -80,10 +82,9 @@ char last_text[text_limit]{};                // UI thread only
 char last_chat[chat_limit]{};                // UI thread only
 float ui_screen_w=1920,ui_screen_h=1080;     // UI thread only
 struct WidgetSlot{std::uint32_t handle=0,asset=0;bool label=false;char path[160]{};};
-// 192: the Chat and Mentions tabs add 44 widgets (the Discord UI builds 170). A slot is a
-// 172-byte record, a pinned GC handle for the widget and one more for a picture's asset: 192 slots
-// are 33 KB and at most 384 handles, the same kind of cost as the 160 before.
-constexpr std::uint32_t widget_limit=192;
+// Bounded pool: Discord UI uses 209 widgets including the button recorder.
+// 224 slots cost about 38 KB plus at most 448 pinned handles.
+constexpr std::uint32_t widget_limit=224;
 WidgetSlot widget_slots[widget_limit];       // UI thread only, app-facing ids
 static_assert(std::atomic<Update>::is_always_lock_free&&std::atomic<PadCall>::is_always_lock_free&&
     std::atomic<ShareCall>::is_always_lock_free&&std::atomic<std::uint64_t>::is_always_lock_free);
@@ -503,10 +504,22 @@ bool engine_set_rect(void*,void* widget,const oui::Rect* r){
         prop_set_float(type,object,"Width",r->w)&&prop_set_float(type,object,"Height",r->h);}
 bool engine_set_hold(void*,int ms){
     options_hold_ms.store(std::uint64_t(ms<300?300:ms>1500?1500:ms),std::memory_order_relaxed);return true;}
+bool engine_set_open(void*,int mode,std::uint32_t combo){
+    const auto mask=oui::open_buttons(mode,combo);
+    if(opening_buttons.exchange(mask)!=mask)gesture_release.store(true);
+    return true;}
+bool engine_set_recording(void*,bool on){
+    recording_buttons.store(on,std::memory_order_release);
+    gesture_release.store(true,std::memory_order_release);
+    gesture_requested.store(false,std::memory_order_release);
+    pending_down.store(0,std::memory_order_release);
+    return true;}
+std::uint32_t engine_held_buttons(void*){return last_buttons.load(std::memory_order_relaxed);}
+std::uint64_t engine_now_ms(void*){return now_ms();}
 constexpr oui::Builder::Vt engine_vt{
     engine_add_panel,engine_add_label,engine_set_text,engine_set_visible,engine_set_color,
     engine_screen_w,engine_screen_h,engine_set_capture,engine_send,
-    engine_add_image,engine_set_image,engine_set_tint,engine_set_text_style,engine_set_rect,engine_set_hold,engine_send_text,engine_text_width,engine_set_text_valign};
+    engine_add_image,engine_set_image,engine_set_tint,engine_set_text_style,engine_set_rect,engine_set_hold,engine_send_text,engine_text_width,engine_set_text_valign,engine_set_open,engine_set_recording,engine_held_buttons,engine_now_ms};
 oui::Builder ui_builder(){return oui::Builder{&engine_vt,nullptr};}
 void refresh_text(){
     char text[text_limit];
@@ -662,26 +675,29 @@ void note_share(std::uint64_t at){
     if(n<=5||n%50==0)note("SHARE n=%u delta=%lldms buttons=%x",n,(long long)(prior?at-prior:0),
         last_buttons.load(std::memory_order_relaxed));
 }
+// Runs on the pad thread; timestamps are explicit for deterministic host tests.
+void poll_open_gesture(std::uint32_t buttons,std::uint64_t now){
+    const auto mask=opening_buttons.load(std::memory_order_relaxed);
+    if(recording_buttons.load(std::memory_order_acquire)||gesture_release.load(std::memory_order_acquire)){
+        options_since.store(0);options_fired.store(false);
+        if(!buttons&&!recording_buttons.load())gesture_release.store(false);
+        return;}
+    if((buttons&mask)==mask){
+        if(!options_since.load())options_since.store(now);
+        else if(now-options_since.load()>=options_hold_ms.load()&&!options_fired.exchange(true)){
+            chords.fetch_add(1);gesture_requested.store(true,std::memory_order_release);}}
+    else{options_since.store(0);options_fired.store(false);}
+}
 PadData pad_hook(int device){
     PadCall prior=pad_original.load(std::memory_order_acquire);
     PadData data{};
     if(prior)data=prior(device);
     if(!input_enabled.load(std::memory_order_acquire))return data;
     pad_polls.fetch_add(1,std::memory_order_relaxed);
-    std::uint32_t buttons=data.buttons;
+    // Intercepted is PSM metadata, not a held physical button.
+    std::uint32_t buttons=data.buttons&0x7fffffffu;
     last_buttons.store(buttons,std::memory_order_relaxed);
-    if((buttons&(bit_l3|bit_r3))==(bit_l3|bit_r3)){
-        if(!chord_held.exchange(true,std::memory_order_relaxed)){
-            chords.fetch_add(1,std::memory_order_relaxed);
-            gesture_requested.store(true,std::memory_order_release);}}
-    else chord_held.store(false,std::memory_order_relaxed);
-    if(buttons&bit_options){
-        const std::uint64_t now=now_ms(),since=options_since.load(std::memory_order_relaxed);
-        if(!since)options_since.store(now,std::memory_order_relaxed);
-        else if(now-since>=options_hold_ms.load(std::memory_order_relaxed)&&!options_fired.exchange(true,std::memory_order_relaxed)){
-            chords.fetch_add(1,std::memory_order_relaxed);
-            gesture_requested.store(true,std::memory_order_release);}}
-    else{options_since.store(0,std::memory_order_relaxed);options_fired.store(false,std::memory_order_relaxed);}
+    poll_open_gesture(buttons,now_ms());
     if(capture.load(std::memory_order_acquire)){
         std::uint32_t down=data.down&~(bit_l3|bit_r3);
         // Held D-pad, Square, L1 and R1 repeat, as in the system's own menus and keyboard:

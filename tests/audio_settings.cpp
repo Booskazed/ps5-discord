@@ -10,7 +10,25 @@ int main()
 {
     discord::Snapshot s;
     hui::Settings app;
-    assert(s.prefs.overlay);
+    assert(s.prefs.overlay && s.prefs.overlay_open == 0 && s.prefs.overlay_combo == 0);
+    s.prefs.set("overlay_combo", 1088);assert(s.prefs.overlay_combo == 1088);
+    s.overlay_state = "running"; // the Overlay page lists its rows only for a build with an overlay
+    for (int mode : {0, 1}) {
+        s.prefs.set("overlay_open", mode);
+        bool found_open = false, found_hold = false;
+        for (const auto &row : screens::rows_for(4, s, app, "test")) {
+            if (row.key && !std::strcmp(row.key, "overlay_open")) {
+                found_open = true;
+                assert(row.title == "Open with" && row.level == mode);
+                assert(row.value == (mode ? "Custom buttons" : "Hold Options"));
+                if (mode) assert(row.desc == "Set the buttons in the overlay: open it, then Settings, Set custom buttons.");
+            }
+            if (row.key && !std::strcmp(row.key, "overlay_hold")) {
+                found_hold = true;assert(row.title == "Hold time");
+            }
+        }
+        assert(found_open && found_hold);
+    }
     s.prefs.golive_method = 1;
     for (const auto &row : screens::rows_for(2, s, app, "test"))
         assert((!row.key || std::strcmp(row.key, "golive_method")) && row.title != "Pairing");

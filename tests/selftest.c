@@ -873,6 +873,9 @@ static void test_overlay_line(void)
     assert(strcmp(line, "3|c|o|1||0|Raid Night|42:10|720p|0.5.5|1~68:A5:93:5E:57:B2~68:A5:93:5E:57:B2^Air Pods ;"
                         "00:1B:66:00:00:02^Buds|3~3_cd~Mira~t,1~1_ab~Ana~m,2~~Ki m o ~-") == 0);
     overlay_headset none = {0};
+    const char *settings = "0.5.5.1.0.12.1.2.1.4.1.2.3.10.1.65535";
+    overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "Raid", "", "", settings, &none, p, 0, "");
+    assert(strstr(line, "|0.5.5.1.0.12.1.2.1.4.1.2.3.10.1.65535|0~~|"));
     // Live must not keep mode 1's card up when nobody talks.
     assert(!overlay_glance_enabled(1, 0));
     overlay_line(line, sizeof line, 'c', 'm', overlay_glance_enabled(1, 0), "18:42", 3, "R", "", "", "", &none, p, 0, "");

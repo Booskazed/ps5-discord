@@ -67,6 +67,11 @@ Discord's voice servers. Updates need `api.github.com`, `github.com` and
 
 ## Voice
 
+**Opening the in-game panel.** Hold Options, or your custom buttons (Settings, Overlay).
+Set buttons inside the overlay: Settings, Overlay, **Set custom buttons**.
+An empty or one-button custom combo falls back to Options. Touchpad cannot fit
+the saved 16-bit mask; choose other buttons.
+
 How calls work, step by step: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md).
 
 **Others can't hear you.** Calls start muted: press Square, or the controller's mute

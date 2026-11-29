@@ -55,8 +55,8 @@ volumes are in Settings, **Voice & audio**.
 ### The in-game overlay
 
 The overlay is on by default and carries TV / Controller audio while you play.
-Open its panel with **L3+R3** or by holding **Options**: call controls, audio,
-chat and mentions.
+Hold **Options**, or your custom buttons (Settings, Overlay), to open call controls,
+audio, chat and mentions.
 
 If it isn't loaded, the PS5 shows **Overlay not loaded** during a call, and
 TV / Controller works only with the app on screen. Load it from Settings,

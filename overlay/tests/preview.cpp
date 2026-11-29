@@ -4,6 +4,7 @@
 // overlay/tools/preview.py draws them with the real art and font:
 //   build/preview <dir> && python3 tools/preview.py <dir>
 #include "../src/app/overlay_ui.hpp"
+#include "../src/app/overlay_buttons.hpp"
 #ifdef OVERLAY_APP_LAB
 #include <cstdint>
 #include <sys/stat.h>
@@ -32,11 +33,11 @@ struct Widget {
     oui::Color tint{1,1,1,1}, ink{1,1,1,1};
     float size=20;int weight=0,align=0,valign=0;
 };
-Widget widgets[192];
+Widget widgets[224];
 int used=0;
 
 void* add(char kind,const oui::Rect* r,const char* s){
-    if(used>=192)return nullptr;
+    if(used>=224)return nullptr;
     Widget& w=widgets[used++];
     w.kind=kind;w.r=*r;
     std::snprintf(kind=='i'?w.path:w.text,kind=='i'?200:700,"%s",s?s:"");
@@ -59,10 +60,18 @@ bool send(void*,const char*){return true;}
 bool send_text(void*,const char*,const char*){return true;}
 bool set_hold(void*,int){return true;}
 bool set_valign(void*,void* w,int v){if(w)static_cast<Widget*>(w)->valign=v;return true;}
+std::uint32_t fake_held=0;
+std::uint64_t fake_now=100000;
+std::uint32_t configured_mask=0x100;
+bool recorder_active=false;
+bool set_open(void*,int mode,std::uint32_t combo){configured_mask=oui::open_buttons(mode,combo);return true;}
+bool set_recording(void*,bool on){recorder_active=on;return true;}
+std::uint32_t held_buttons(void*){return fake_held;}
+std::uint64_t clock_ms(void*){return fake_now;}
 float sw(void*){return 1920;}
 float sh(void*){return 1080;}
 const oui::Builder::Vt vt{add_panel,add_label,set_text,set_visible,set_color,sw,sh,set_capture,send,
-                          add_image,set_image,set_tint,set_style,set_rect,set_hold,send_text,nullptr,set_valign};
+                          add_image,set_image,set_tint,set_style,set_rect,set_hold,send_text,nullptr,set_valign,set_open,set_recording,held_buttons,clock_ms};
 
 void dump(const char* dir,const char* name){
     char path[300];std::snprintf(path,sizeof path,"%s/%s.txt",dir,name);
@@ -174,6 +183,16 @@ int main(int argc,char** argv){
     on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-headset-open");on_pad(0x40,0,0,b);
     std::snprintf(line,sizeof line,"3|c|o|1||0|Raid Night|42:10|720p|%s|0~~|%s",kSet,four);on_text(line,b);
     dump(dir,"settings-headset-off");
+    // Recorder preview: release the selection press, then show a held combo.
+    on_pad(0x400,0,0,b);on_pad(0x400,0,0,b); // Headset -> Overlay
+    dump(dir,"settings-overlay");
+    for(int i=0;i<5;i++)on_pad(0x8,0,0,b);
+    fake_held=0x80;on_pad(0x80,0,0,b);dump(dir,"settings-record-buttons");
+    fake_held=0;on_tick(frame_now+1,b);
+    fake_held=0x840;fake_now=100100;on_tick(frame_now+1,b);dump(dir,"settings-record-held");
+    fake_held=0x40;fake_now=100200;on_tick(frame_now+1,b);
+    fake_now=102200;on_tick(frame_now+1,b);dump(dir,"settings-record-cancelled");
+    fake_held=0;on_tick(frame_now+1,b);
     // The keyboard, from the call page.
     feed(four);on_gesture(oui::Gesture::Chord,b);on_gesture(oui::Gesture::Chord,b);
     on_pad(0x20,0,0,b);dump(dir,"kb-empty");
