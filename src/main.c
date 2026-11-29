@@ -6,6 +6,7 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
+#include <ucontext.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -264,11 +265,21 @@ static void *control_loop(void *arg)
     return NULL;
 }
 
-static void on_crash(int sig)
+int main(void);
+static void on_crash(int sig, siginfo_t *info, void *context)
 {
 #ifdef __PROSPERO__
     // Straight to klog: LOG's copy for the web view takes a lock the crashed thread may hold.
-    klog_printf("[discord] crashed: signal %d\n", sig);
+    // rip - main gives the offset into the core image, to look up with the build's symbols.
+    const ucontext_t *uc = context;
+    unsigned long rip = uc ? (unsigned long)uc->uc_mcontext.mc_rip : 0;
+    unsigned long rsp = uc ? (unsigned long)uc->uc_mcontext.mc_rsp : 0;
+    klog_printf("[discord] crashed: signal %d code %d addr %p rip %#lx rsp %#lx thread %p main %p (offset %#lx)\n",
+                sig, info ? info->si_code : 0, info ? info->si_addr : NULL, rip, rsp, (void *)pthread_self(),
+                (void *)main, rip - (unsigned long)main);
+#else
+    (void)info;
+    (void)context;
 #endif
     bc_rescue_controller();
     // Do not remove ds5-usb.taken here. Rescue cannot verify handback, nor reach a
@@ -289,7 +300,7 @@ int main(void)
     signal(SIGPIPE, SIG_IGN);
     // A crash while Go Live holds the controller would leave it dead until a reboot.
     // SA_ONSTACK: a thread with an alternate stack (the updater's) logs a stack overflow too.
-    struct sigaction crash = {.sa_handler = on_crash, .sa_flags = SA_ONSTACK};
+    struct sigaction crash = {.sa_sigaction = on_crash, .sa_flags = SA_ONSTACK | SA_SIGINFO};
     for (int i = 0; i < 5; i++)
         sigaction((int[]){SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE}[i], &crash, NULL);
     char token[256];
@@ -305,7 +316,9 @@ int main(void)
         close(control);
         return 1;
     }
-    if (log_init(DATA_DIR "/logs", "/mnt/sandbox/PPSA99072_000/download0/spt") != 0)
+    // No app.log copying from the app's sandbox for now: it is the main suspect for a launcher
+    // freeze on app open (console, 2026-11-29; unproven). The app can send its log to the core instead.
+    if (log_init(DATA_DIR "/logs", NULL) != 0)
         LOG("logs: file sink or app log copying unavailable");
     if (migrated & DATA_MIGRATED)
         LOG("data: moved /data/ps5-discord to %s", DATA_DIR);
@@ -335,26 +348,37 @@ int main(void)
         return 1;
     }
     LOG("starting, version %s", CORE_VERSION);
+#ifdef __PROSPERO__
+    // Startup breadcrumbs straight to klog (a crash after "starting" left no trace, 2026-11-29).
+#define BOOT_STEP(what) klog_printf("[discord] boot: %s\n", what)
+#else
+#define BOOT_STEP(what) ((void)0)
+#endif
     unsigned char raw[32];
     if (tls_random(NULL, raw, sizeof raw) != 0) {
         LOG("control: no random bytes for the key");
         return 1;
     }
+    BOOT_STEP("random ok");
     if (core_key_make(APP_DIR, raw) != 0)
         LOG("control: cannot write %s/control.key (errno %d): the app cannot reach the core", APP_DIR, errno);
+    BOOT_STEP("key written");
 #ifdef __PROSPERO__
     // Before the app is served: a swap a power cut ended is finished first.
     update_init(APP_DIR, "/data/homebrew/.PPSA99072.update", DATA_DIR "/update-bad");
+    BOOT_STEP("updater ready");
 #endif
     // Requests only once TLS, voice and Go Live are set up (the port is ours already).
     pthread_t t;
     pthread_create(&t, NULL, control_loop, (void *)(intptr_t)control);
+    BOOT_STEP("control thread started");
     // Started before anyone signed in to the console (elfldr at boot): wait for them, or
     // their sign-in would be read from token-ffffffff. A minute, in case nobody ever shows.
 #ifdef __PROSPERO__
     for (int i = 0; i < 60 && rp_foreground() < 0; i++)
         sleep(1);
 #endif
+    BOOT_STEP("console user known");
     pthread_t watcher;
     if (pthread_create(&watcher, NULL, watch_user, NULL) == 0)
         pthread_detach(watcher);

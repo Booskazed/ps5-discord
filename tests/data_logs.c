@@ -8,7 +8,16 @@
 #include <stdint.h>
 #include <sys/file.h>
 
-void status_log(const char *line) { (void)line; }
+extern int data_test_missing_eperm;
+extern unsigned data_test_missing_hits, data_test_link_calls;
+extern const char *data_test_fail_publish;
+
+static int publish_error_logged;
+void status_log(const char *line)
+{
+    if (strstr(line, "rollback renameat .rollback-copy-v1-stage to") && strstr(line, "errno 5"))
+        publish_error_logged = 1;
+}
 
 static void put(const char *directory, const char *name, const char *text)
 {
@@ -164,12 +173,18 @@ static void migration(const char *root)
     put(current, "prefs", "complete preferences");
     snprintf(path, sizeof path, "%s/.rollback-copy-v1-stage", current);
     assert(mkdir(path, 0700) == 0);
+    struct stat stage_before, stage_after, bt_before, bt_after;
+    assert(stat(path, &stage_before) == 0);
     put(path, "token", "partial");
     put(path, "capture.log", "stale excluded staging file");
     snprintf(bonds, sizeof bonds, "%s/.rollback-copy-v1-stage/bt", current);
     assert(mkdir(bonds, 0700) == 0);
     put(bonds, "partial.key", "partial bond");
     assert(chmod(bonds, 0500) == 0); // interrupted stage may already have preserved read-only modes
+    assert(stat(bonds, &bt_before) == 0);
+    snprintf(nested, sizeof nested, "%s/bt", current);
+    assert(mkdir(nested, 0700) == 0);
+    put(nested, "complete.key", "complete bond");
     snprintf(path, sizeof path, "%s/prefs-unsafe", current);
     assert(symlink("/missing-private-source", path) == 0);
     int flags = data_prepare(old, current);
@@ -177,10 +192,27 @@ static void migration(const char *root)
     assert(!present(current, ".rollback-copy-v1") && !present(root, "old"));
     same_text(current, "token", "complete sign-in");
     assert(unlink(path) == 0);
+    // Publication failure leaves the complete stage and receipt ready for retry.
+    publish_error_logged = 0;
+    data_test_fail_publish = old;
+    assert(data_prepare(old, current) == DATA_COPY_FAILED);
+    assert(publish_error_logged);
+    assert(present(current, ".rollback-copy-v1-pending"));
+    assert(!present(current, ".rollback-copy-v1") && !present(root, "old"));
+    snprintf(path, sizeof path, "%s/.rollback-copy-v1-stage", current);
+    assert(stat(path, &stage_after) == 0 && stage_after.st_ino == stage_before.st_ino);
+    same_text(path, "token", "complete sign-in");
+    same_text(path, "prefs", "complete preferences");
+    data_test_fail_publish = NULL;
     assert(data_prepare(old, current) == DATA_COPIED);
+    assert(stat(old, &stage_after) == 0 && stage_after.st_ino == stage_before.st_ino);
+    snprintf(bonds, sizeof bonds, "%s/bt", old);
+    assert(stat(bonds, &bt_after) == 0 && bt_after.st_ino == bt_before.st_ino);
+    same_text(bonds, "complete.key", "complete bond");
+    assert(!present(bonds, "partial.key"));
     same_text(old, "token", "complete sign-in");
     same_text(old, "prefs", "complete preferences");
-    assert(!present(old, "capture.log") && !present(old, "bt") && !present(current, ".rollback-copy-v1-stage"));
+    assert(!present(old, "capture.log") && present(old, "bt") && !present(current, ".rollback-copy-v1-stage"));
 
     // Simulate a crash after publishing the complete directory but before its marker.
     // An inode receipt can finish only our publication; never rewrite rollback writes.
@@ -356,7 +388,7 @@ static void protected_data(const char *data, const char *assets)
 
 static void cleanup(const char *root)
 {
-    char data[400], assets[400], probe[400], legacy[400], logs[512], path[600], other[600];
+    char data[400], assets[400], probe[400], legacy[400], logs[512], path[600];
     snprintf(data, sizeof data, "%s/cleanup-data", root);
     snprintf(assets, sizeof assets, "%s/assets", root);
     snprintf(probe, sizeof probe, "%s/old-probe", root);
@@ -444,14 +476,13 @@ static void cleanup(const char *root)
     assert(data_cleanup(data, probe, legacy, assets) == 0);
     assert(present(legacy, "after-marker"));
     protected_data(data, assets);
-    // Simulate interrupted cleanup: partial deletions, link made but old log not
-    // unlinked, and no general marker. Re-run safely, without replacing the log.
+    // Simulate interrupted cleanup with both log names present and no general
+    // marker. The existing destination wins without requiring hard links.
     snprintf(path, sizeof path, "%s/.cleanup-v1", data);
     assert(unlink(path) == 0);
     put(data, "capture.log.prev", "partially moved");
     snprintf(path, sizeof path, "%s/capture.log.prev", data);
-    snprintf(other, sizeof other, "%s/capture.prev.log", logs);
-    assert(unlink(other) == 0 && link(path, other) == 0);
+    put(logs, "capture.prev.log", "destination survives");
     put(data, "usb-audio-probe.log", "still pending");
     // A locked current helper also keeps general cleanup pending and keeps the lock inode.
     put(data, "vpad-probe.lock", "");
@@ -470,7 +501,7 @@ static void cleanup(const char *root)
     assert(present(data, "ds5-usb.lock") && present(data, "ds5-usb.handback"));
     close(held);
     assert(data_cleanup(data, probe, legacy, assets) == 0);
-    same_text(logs, "capture.prev.log", "partially moved");
+    same_text(logs, "capture.prev.log", "destination survives");
     assert(!present(data, "capture.log.prev") && !present(data, "usb-audio-probe.log"));
     assert(!present(data, "vpad-probe.log") && !present(data, "ds5-usb.handback"));
     protected_data(data, assets);
@@ -503,11 +534,22 @@ int main(void)
 {
     char directory[] = "/tmp/dcord-data-logs-XXXXXX";
     assert(mkdtemp(directory));
+    // Prove both hard-link seams are active; migration/cleanup must never call them.
+    assert(link("unused", "unused") == -1 && errno == ENOENT);
+    assert(linkat(AT_FDCWD, "unused", AT_FDCWD, "unused", 0) == -1 && errno == ENOENT);
+    data_test_link_calls = 0;
     migration(directory);
     rotation(directory);
     app_copy(directory);
     cleanup(directory);
+    assert(data_test_link_calls == 0);
+    // Repeat all migration/cleanup scenarios with the PS5 missing-path behavior.
+    data_test_missing_eperm = 1;
+    migration(directory);
+    cleanup(directory);
+    assert(data_test_missing_hits > 0 && data_test_link_calls == 0);
+    data_test_missing_eperm = 0;
     remove_all(directory);
-    puts("data/logs: migration, real rollback snapshot, rotation, contention, app tail cap/refresh, versioned cleanup and live-lock guards passed");
+    puts("data/logs: migration, real rollback snapshot, rotation, contention, app tail cap/refresh, versioned cleanup, live-lock guards, unavailable hard links and missing-path EPERM passed");
     return 0;
 }

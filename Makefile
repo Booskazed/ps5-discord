@@ -236,9 +236,10 @@ controller-audio-test:
 	$(MAKE) -C tools/vpad-probe test HOST_CC="$(HOST_CC)"
 
 # Startup migration and log handling, isolated from console and networking code.
-build/host/data-logs-test: tests/data_logs.c src/data_paths.c src/data_paths.h src/log.c src/log.h src/status.h
+build/host/data-logs-test: tests/data_logs.c tests/data_paths_fs.c src/data_paths.c src/data_paths.h src/log.c src/log.h src/status.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Werror -pthread -I$(CJSON) tests/data_logs.c src/data_paths.c -o $@
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Werror -pthread -I$(CJSON) tests/data_logs.c tests/data_paths_fs.c src/data_paths.c -o $@ \
+		$(foreach call,link linkat lstat fstatat open openat unlink unlinkat rmdir renameat,-Wl,--wrap=$(call))
 
 build/host/usb-owner-test: tests/usb_owner.c $(DS5)/ds5_usb_owner.c $(DS5)/ds5_usb_owner.h $(DS5)/ds5_usb.h
 	@mkdir -p $(@D)
