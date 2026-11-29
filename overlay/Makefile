@@ -151,8 +151,12 @@ analyze-console:
 	PS5_PAYLOAD_SDK=$(SDK) bash ../tools/ci/analyze-console.sh $(CXX_PS5) --analyze \
 		$(filter-out -Werror,$(FLAGS)) -Wconversion -Wshadow -fno-color-diagnostics \
 		-Xanalyzer -analyzer-output=text src/core/worker.cpp
+	PS5_PAYLOAD_SDK=$(SDK) bash ../tools/ci/analyze-console.sh $(CXX_PS5) -fsyntax-only \
+		$(filter-out -Werror,$(FLAGS)) -Wconversion -Wshadow -fno-color-diagnostics src/core/worker.cpp
 	@set -e; for mode in 0 1 2 3 4 5 6; do \
 		PS5_PAYLOAD_SDK=$(SDK) bash ../tools/ci/analyze-console.sh $(CXX_PS5) --analyze \
 			$(filter-out -Werror,$(FLAGS)) -DOVERLAY_MODE=$$mode -Wconversion -Wshadow -fno-color-diagnostics \
 			-Xanalyzer -analyzer-output=text src/core/parent.cpp; \
+		PS5_PAYLOAD_SDK=$(SDK) bash ../tools/ci/analyze-console.sh $(CXX_PS5) -fsyntax-only \
+			$(filter-out -Werror,$(FLAGS)) -DOVERLAY_MODE=$$mode -Wconversion -Wshadow -fno-color-diagnostics src/core/parent.cpp; \
 	done

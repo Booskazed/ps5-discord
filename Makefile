@@ -205,8 +205,6 @@ test: $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)
 		$(HOST_BUILD)/usb-owner-test $(HOST_BUILD)/headset-volume-test $(HOST_BUILD)/mic-agc-test $(HOST_BUILD)/bt-profile-test $(HOST_BUILD)/resample-test $(HOST_BUILD)/usb-headset-test $(HOST_BUILD)/call-mix-test $(HOST_BUILD)/uac-desc-test \
 		$(HOST_BUILD)/ds5-usb-test $(HOST_BUILD)/web-test $(HOST_BUILD)/gateway-test $(HOST_BUILD)/update-test $(HOST_DAVE_TEST) \
 		$(HOST_BUILD)/golive-opus-test $(HOST_BUILD)/game-audio-test $(HOST_BUILD)/game-audio-tsan-test $(HOST_BUILD)/capture-test $(HOST_BUILD)/capture-io-test capture-test controller-audio-test
-	# selftest writes fixtures here even when sanitizer binaries use a separate directory.
-	@mkdir -p build/host
 	./$(HOST_BUILD)/data-logs-test
 	./$(HOST_BUILD)/selftest
 	./$(HOST_BUILD)/pcm-clients-test
@@ -392,7 +390,8 @@ SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/png_circle.c s
 	$(HOST_DAVE_SRC) $(CJSON)/cJSON.c $(QRGEN)/qrcodegen.c $(ZLIB_SRC) $(ZLIB)/deflate.c $(ZLIB)/trees.c \
 	$(wildcard $(MBED)/library/*.c) build/ca_bundle.c
 $(HOST_BUILD)/selftest: $(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC)) | build/build_config.h
-	@mkdir -p $(@D)
+	# Fixtures retain their historical path even when sanitizer binaries live elsewhere.
+	@mkdir -p $(@D) build/host
 	@echo "  LD    $@"
 	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm $(HOST_LDFLAGS)
 
@@ -427,17 +426,22 @@ clean:
 
 # Analyze first-party translation units with console flags so __PROSPERO__ paths
 # are visible. Third-party headers are inputs; third-party sources are excluded.
+# The SDK suppresses compiler warnings under --analyze; check them separately.
 .PHONY: analyze-console
 analyze-console: build/build_config.h build/ca_bundle.c
 	@set -e; for source in $(APP_SRC) $(DS5)/ds5_usb.c $(DS5)/ds5_usb_owner.c $(DS5)/bridge_main.c src/platform/entropy_ps5.c; do \
 		PS5_PAYLOAD_SDK=$(abspath $(SDK)) bash tools/ci/analyze-console.sh $(PS5_CC) --analyze \
 			$(filter-out -Werror,$(PS5_CFLAGS)) -Wconversion -Wshadow -fno-color-diagnostics \
 			-Xanalyzer -analyzer-output=text "$$source"; \
+		PS5_PAYLOAD_SDK=$(abspath $(SDK)) bash tools/ci/analyze-console.sh $(PS5_CC) -fsyntax-only \
+			$(filter-out -Werror,$(PS5_CFLAGS)) -Wconversion -Wshadow -fno-color-diagnostics "$$source"; \
 	done
 	@set -e; for source in src/usb_headset.cpp $(wildcard src/bt/*.cpp); do \
 		PS5_PAYLOAD_SDK=$(abspath $(SDK)) bash tools/ci/analyze-console.sh $(PS5_CXX) --analyze \
 			$(filter-out -Werror,$(PS5_CXXFLAGS)) -Wconversion -Wshadow -fno-color-diagnostics \
 			-Xanalyzer -analyzer-output=text "$$source"; \
+		PS5_PAYLOAD_SDK=$(abspath $(SDK)) bash tools/ci/analyze-console.sh $(PS5_CXX) -fsyntax-only \
+			$(filter-out -Werror,$(PS5_CXXFLAGS)) -Wconversion -Wshadow -fno-color-diagnostics "$$source"; \
 	done
 	$(MAKE) -C capture analyze-console PS5_PAYLOAD_SDK=$(abspath $(SDK))
 	$(MAKE) -C overlay analyze-console PS5_PAYLOAD_SDK=$(abspath $(SDK))

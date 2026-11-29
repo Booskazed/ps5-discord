@@ -46,4 +46,6 @@ analyze-console:
 		PS5_PAYLOAD_SDK=$(SDK) bash ../tools/ci/analyze-console.sh $(CC_PS5) --analyze \
 			$(filter-out -Werror,$(CFLAGS)) -DSL_PS5 -Wconversion -Wshadow -fno-color-diagnostics \
 			-Xanalyzer -analyzer-output=text "$$source"; \
+		PS5_PAYLOAD_SDK=$(SDK) bash ../tools/ci/analyze-console.sh $(CC_PS5) -fsyntax-only \
+			$(filter-out -Werror,$(CFLAGS)) -DSL_PS5 -Wconversion -Wshadow -fno-color-diagnostics "$$source"; \
 	done
