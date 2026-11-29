@@ -261,13 +261,14 @@ void voice_refuse(const char *why)
 void voice_leave(void)
 {
     pthread_mutex_lock(&lock);
+    int was_call = state != V_IDLE && state != V_ERROR;
     stop_locked();
     queue_leave_locked();
     want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
     session_id[0] = token[0] = endpoint[0] = 0;
     err_text[0] = 0;
     set_state_locked(V_IDLE);
-    int was_muted = system_mute;
+    int was_muted = was_call && system_mute; // no call, no console mute of ours to undo
     pthread_mutex_unlock(&lock);
     // Leaving (app, overlay or Quit) gives the console its mic back: no orange light left behind.
     // ponytail: a call Discord ends on its own (kick, channel gone) keeps the mute; hook state changes if that matters.

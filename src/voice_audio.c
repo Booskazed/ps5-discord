@@ -1323,6 +1323,10 @@ static void mute_update(void)
 // Engine thread, mute requests or deterministic host checks; never called with mu held.
 static void system_mute_update(int muted)
 {
+    // The poller and mute requests both land here: one at a time, so the engine and voice.c
+    // always end on the same value. Order: sys_mu, then mu or voice.c's lock (never the reverse).
+    static pthread_mutex_t sys_mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&sys_mu);
     pthread_mutex_lock(&mu);
     int changed = system_mute != muted;
     system_mute = muted;
@@ -1334,6 +1338,7 @@ static void system_mute_update(int muted)
         LOG("voice audio: controller mute %s", muted ? "on" : "off");
         voice_set_system_mute(muted);
     }
+    pthread_mutex_unlock(&sys_mu);
 }
 
 #ifndef __PROSPERO__
