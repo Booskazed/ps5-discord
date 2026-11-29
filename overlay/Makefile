@@ -3,7 +3,7 @@ SDK := $(abspath $(PS5_PAYLOAD_SDK))
 CXX_PS5 := $(SDK)/bin/prospero-clang++
 CC_PS5 := $(SDK)/bin/prospero-clang
 export LLVM_CONFIG
-HASH_SOURCES := src/core/worker.cpp src/core/relay_worker.inc src/core/relay_audio.hpp ../src/voice_relay.h src/core/protocol.hpp src/core/hook.hpp src/core/parent.cpp src/core/log_rotation.hpp \
+HASH_SOURCES := src/core/hook_diagnostics.hpp src/core/worker.cpp src/core/relay_worker.inc src/core/relay_audio.hpp ../src/voice_relay.h src/core/protocol.hpp src/core/hook.hpp src/core/parent.cpp src/core/log_rotation.hpp \
              src/app/overlay_ui.hpp src/app/overlay_buttons.hpp ../src/settings_help.h ../src/settings_help_lookup.h src/app/overlay_app.cpp src/app/discord_app.inc src/app/live_pill.hpp vendor/shellui-loader/prologue.hpp
 LAB_SOURCES := $(filter-out src/app/discord_app.inc,$(HASH_SOURCES)) src/app/pill_lab.inc src/app/pill_lab_model.hpp
 LAB_BUILD_ID := $(shell cat $(LAB_SOURCES) | sha256sum | cut -c1-16)
@@ -93,14 +93,14 @@ inspect: build/dcord-overlay-worker.elf
 build/safety-test: tests/safety.cpp src/core/protocol.hpp src/core/hook.hpp
 	@mkdir -p build
 	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-sanitize=function -fno-omit-frame-pointer tests/safety.cpp -o $@
-build/worker-test: src/core/relay_worker.inc src/core/relay_audio.hpp ../src/voice_relay.h tests/worker.cpp src/core/worker.cpp src/core/protocol.hpp src/core/hook.hpp src/core/log_rotation.hpp src/app/demo_app.inc
+build/worker-test: src/core/hook_diagnostics.hpp src/core/relay_worker.inc src/core/relay_audio.hpp ../src/voice_relay.h tests/worker.cpp src/core/worker.cpp src/core/protocol.hpp src/core/hook.hpp src/core/log_rotation.hpp src/app/demo_app.inc
 	@mkdir -p build
 	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-sanitize=function -fno-omit-frame-pointer -DOVERLAY_APP_DEMO tests/worker.cpp -o $@
-build/discord-app-test: tests/discord_app.cpp ../src/settings_help.h ../src/settings_help_lookup.h src/app/discord_app.inc src/app/overlay_ui.hpp src/app/overlay_buttons.hpp src/app/live_pill.hpp
+build/discord-app-test: src/core/hook_diagnostics.hpp tests/discord_app.cpp ../src/settings_help.h ../src/settings_help_lookup.h src/app/discord_app.inc src/app/overlay_ui.hpp src/app/overlay_buttons.hpp src/app/live_pill.hpp
 	@mkdir -p build
 	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -DOVERLAY_BUILD=0x$(BUILD_ID)ULL tests/discord_app.cpp -o $@
 # The overlay's layout as pictures (tools/preview.py), for a look before a console run.
-build/preview: tests/preview.cpp ../src/settings_help_lookup.h ../src/settings_help.h src/app/discord_app.inc src/app/overlay_ui.hpp src/app/overlay_buttons.hpp src/app/live_pill.hpp
+build/preview: src/core/hook_diagnostics.hpp tests/preview.cpp ../src/settings_help_lookup.h ../src/settings_help.h src/app/discord_app.inc src/app/overlay_ui.hpp src/app/overlay_buttons.hpp src/app/live_pill.hpp
 	@mkdir -p build
 	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -DOVERLAY_BUILD=0x$(BUILD_ID)ULL tests/preview.cpp -o $@
 preview: build/preview
@@ -120,7 +120,7 @@ lab-preview: build/lab-preview
 	@mkdir -p build/lab-preview-out
 	./build/lab-preview build/lab-preview-out
 	python3 tools/preview.py build/lab-preview-out
-build/relay-test: tests/relay.cpp src/core/relay_worker.inc src/core/relay_audio.hpp src/core/protocol.hpp ../src/voice_relay.h
+build/relay-test: src/core/hook_diagnostics.hpp tests/relay.cpp src/core/relay_worker.inc src/core/relay_audio.hpp src/core/protocol.hpp ../src/voice_relay.h
 	@mkdir -p build
 	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-omit-frame-pointer tests/relay.cpp -o $@
 build/log-rotation-test: tests/log_rotation.cpp src/core/log_rotation.hpp

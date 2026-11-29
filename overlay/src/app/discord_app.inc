@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "overlay_buttons.hpp"
+#include "../core/hook_diagnostics.hpp"
 #include "../../../src/settings_help_lookup.h"
 // The Discord call overlay, laid out from the approved mockups (docs/overlay-plan.md,
 // .impeccable/mocks/overlay/a-dock.png and c-glance.png; their 1672 px measures x 1.148).
@@ -1678,7 +1679,9 @@ void on_text(const char* line,Builder& b){
     std::snprintf(seen,sizeof seen,"%s",now);
     if(same&&!combo_save&&st.state!='x'){alive_at=frame_now;return;}
     const int hold=st.set[5];
+    overlay::hook_diag::stage(overlay::hook_diag::text_feed,3); // state parse
     if(!parse(line,st))return;
+    overlay::hook_diag::stage(overlay::hook_diag::text_feed,4); // parsed; reconcile UI state
     // Only the actual core echo acknowledges a save, before optimistic values merge.
     if(combo_save==1&&st.set[kOpenCombo]==recorded_combo){combo_save=2;combo_next=0;}
     if(combo_save==2&&st.set[kOpenMode]==1){combo_save=0;combo_status="Custom buttons saved";}
@@ -1699,7 +1702,9 @@ void on_text(const char* line,Builder& b){
     b.set_open(st.set[kOpenMode],std::uint32_t(st.set[kOpenCombo]));
     if(st.state=='x')go_inert(b);
     if(st.state!='c'&&st.state!='j'&&!kb_channel[0])kb=false; // the draft stays
+    overlay::hook_diag::stage(overlay::hook_diag::text_feed,5); // widget updates
     render(b);
+    overlay::hook_diag::stage(overlay::hook_diag::text_feed,6); // widget updates returned
 }
 
 // A new chat feed: the chat's messages and the mentions. The view stays on what it showed.
@@ -1708,7 +1713,9 @@ void on_chat(const char* feed,Builder& b){
     if(scroll>0&&chat.n>scroll)std::snprintf(anchor,sizeof anchor,"%s",chat.msgs[chat.n-1-scroll].id);
     std::snprintf(sel,sizeof sel,"%s",men_id);
     char was_chan[24];std::snprintf(was_chan,sizeof was_chan,"%s",chat.chan);
+    overlay::hook_diag::stage(overlay::hook_diag::chat_feed,3); // chat parse
     if(!parse_chat(feed,chat))return;
+    overlay::hook_diag::stage(overlay::hook_diag::chat_feed,4); // parsed; reconcile selection
     if(std::strcmp(was_chan,chat.chan))scroll=0;
     else if(anchor[0]){
         scroll=0;
@@ -1723,7 +1730,9 @@ void on_chat(const char* feed,Builder& b){
     for(int i=0;i<chat.nmen;i++)if(!std::strcmp(chat.men[i].id,sel)){men_sel=i;break;}
     if(chat.nmen)std::snprintf(men_id,sizeof men_id,"%s",chat.men[men_sel].id);else men_id[0]=0;
     if(open&&page==2&&chat.unseen>0){chat.unseen=0;b.send("seen");} // read as they come in
+    overlay::hook_diag::stage(overlay::hook_diag::chat_feed,5); // widget updates
     render(b);
+    overlay::hook_diag::stage(overlay::hook_diag::chat_feed,6); // widget updates returned
 }
 
 void on_tick(std::uint64_t frame,Builder& b){

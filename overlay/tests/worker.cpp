@@ -181,11 +181,19 @@ static int munmap_fake(void*,std::size_t){return 0;}
 static void* object_class_fake(void* o){return o==ptr(c_root_scene_obj)?ptr(c_runtime_root):o?ptr(60):nullptr;}
 static const char* class_name_fake(void*){return "FakeException";}
 static void* class_parent_fake(void* c){return c==ptr(70)?nullptr:nullptr;}
-static void prior(void*){++prior_calls;}
-static PadData fake_pad(int device){pad_device_seen=device;
+static void prior(void*){
+    assert(hook_diag::counters[hook_diag::upd].in>hook_diag::counters[hook_diag::upd].out);
+    assert(hook_diag::counters[hook_diag::upd].stage==2);++prior_calls;
+}
+static PadData fake_pad(int device){
+    assert(hook_diag::counters[hook_diag::pad].in>hook_diag::counters[hook_diag::pad].out);
+    assert(hook_diag::counters[hook_diag::pad].stage==2);pad_device_seen=device;
     PadData d;d.skip=true;d.buttons=pad_buttons_next;d.prev=0x11;d.down=pad_down_next;d.up=0x33;
     d.lx=0.25f;d.ly=0.75f;d.rx=-0.5f;d.ry=0.5f;return d;}
-static void fake_share(void*){++share_orig_calls;}
+static void fake_share(void*){
+    assert(hook_diag::counters[hook_diag::share].in>hook_diag::counters[hook_diag::share].out);
+    assert(hook_diag::counters[hook_diag::share].stage==2);++share_orig_calls;
+}
 static void bind(){
     std::uint64_t values[]={reinterpret_cast<std::uintptr_t>(&root),reinterpret_cast<std::uintptr_t>(&attach),
         reinterpret_cast<std::uintptr_t>(&detach),reinterpret_cast<std::uintptr_t>(&assembly),
@@ -225,6 +233,8 @@ static void reset_runtime(){
     domain=nullptr;find_scene=nullptr;root_getter=nullptr;resolved_update_entry=nullptr;
     original.store(nullptr);pad_original.store(nullptr);share_original.store(nullptr);
     enabled.store(false);input_enabled.store(false);teardown.store(false);
+    for(auto& c:hook_diag::counters){c.in=0;c.out=0;c.stage=0;}
+    hook_diag::last_upd_ms=0;
     updates.store(0);pad_polls.store(0);scene_attempts.store(0);create_attempts.store(0);text_updates.store(0);
     share_events.store(0);chords.store(0);double_presses.store(0);last_buttons.store(0);last_share_at.store(0);
     game_found.store(0);root_found.store(0);widgets_created.store(0);widget_removed.store(0);
@@ -292,6 +302,8 @@ int main(){
         original=&prior;enabled=true;
         for(unsigned i=0;i<130;i++)update_hook(nullptr);
         enabled=false;update_hook(nullptr);assert(prior_calls==131&&updates.load()==130);
+        assert(hook_diag::counters[hook_diag::upd].in==131&&hook_diag::counters[hook_diag::upd].out==131);
+        assert(hook_diag::counters[hook_diag::upd].stage==0);
         assert(handles.empty());
         if(!scenario){assert(scene_attempts==1&&game_found&&root_found&&invokes==2);}
         else{assert(scene_attempts==3&&!root_found);assert(game_found==(scenario==8?1:0));}
@@ -315,7 +327,9 @@ int main(){
         assert(widget_removed==0&&!handles.empty()&&fake_appended==0);
         update_hook(ptr(88)); // next callback confirms not appended, frees handles
         assert(widget_removed==1&&handles.empty()&&!attached(panel)&&!attached(label));
-        assert(prior_calls==202&&create_attempts==1);}
+        assert(prior_calls==202&&create_attempts==1);
+        assert(hook_diag::counters[hook_diag::add_panel].in>0&&hook_diag::counters[hook_diag::add_label].in>0);
+        for(auto& c:hook_diag::counters)assert(c.in==c.out&&c.stage==0);}
     // Widget refusal: Label class missing, three bounded attempts, nothing attached.
     {scenario=10;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
         bind_widget_runtime();original=&prior;enabled=true;
@@ -402,7 +416,9 @@ int main(){
         assert(pad_hook(0).down==0x22); // released: ShellUI sees the pad again
         // Teardown never leaves it held.
         b.set_capture(true);release_game("test");assert(focus_now==0x60000001&&impose_now==0);
-        input_enabled.store(false);std::uint64_t polls_before=pad_polls.load();pad_hook(0);assert(pad_polls==polls_before);}
+        input_enabled.store(false);std::uint64_t polls_before=pad_polls.load();pad_hook(0);assert(pad_polls==polls_before);
+        assert(hook_diag::counters[hook_diag::share].in==1);
+        for(auto& c:hook_diag::counters)assert(c.in==c.out&&c.stage==0);}
     // Custom closing chord: fake pad presses cannot reach on_pad before the
     // hold completes; an abandoned chord delivers each member exactly once.
     {scenario=0;reset_runtime();bind();request.mode=Mode::Input;

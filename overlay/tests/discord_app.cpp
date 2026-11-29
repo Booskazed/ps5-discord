@@ -545,14 +545,14 @@ int main(){
     assert(w(title)->valign==1&&w(timer)->valign==1&&w(timer)->r.y==kTitleY+12&&w(title)->r.y==kTitleY);
     assert(!std::strcmp(w(timer_probe)->text,"8:88")&&w(timer)->r.x+w(timer)->r.w==kRowX+kRowW+7);
     for(int i=0;i<3;i++)on_tick(++frame,b); // the probe is read two frames after the panel opened
-    assert(w(timer)->r.w==15*4+8&&w(clock)->r.x==w(timer)->r.x-34); // 15 px a byte in this fake
-    {const float tx=w(timer)->r.x,cx=w(clock)->r.x,cy=w(clock)->r.y;
+    assert(w(timer)->r.w==15*4+8&&w(oui::app::clock)->r.x==w(timer)->r.x-34); // 15 px a byte in this fake
+    {const float tx=w(timer)->r.x,cx=w(oui::app::clock)->r.x,cy=w(oui::app::clock)->r.y;
      on_text("3|c|o|1||0|Raid Night|1:01|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|11~11_ab~Mira~t",b);
-     assert(!std::strcmp(w(timer)->text,"1:01")&&w(timer)->r.x==tx&&w(clock)->r.x==cx&&w(clock)->r.y==cy);
+     assert(!std::strcmp(w(timer)->text,"1:01")&&w(timer)->r.x==tx&&w(oui::app::clock)->r.x==cx&&w(oui::app::clock)->r.y==cy);
      on_text("3|c|o|1||0|Raid Night|10:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|11~11_ab~Mira~t",b); // a new format
      assert(!std::strcmp(w(timer_probe)->text,"88:88"));
      for(int i=0;i<3;i++)on_tick(++frame,b);
-     assert(w(timer)->r.w==15*5+8&&w(timer)->r.x+w(timer)->r.w==kRowX+kRowW+7&&w(clock)->r.x<cx);
+     assert(w(timer)->r.w==15*5+8&&w(timer)->r.x+w(timer)->r.w==kRowX+kRowW+7&&w(oui::app::clock)->r.x<cx);
      assert(cy>kTitleY&&cy+26<kTitleY+12+kTitleH); // the clock inside the title line
      on_text(kCall,b);for(int i=0;i<3;i++)on_tick(++frame,b);assert(w(timer)->r.x==tx);}
     // A tab switch: the page's rows show a frame later; the highlight slides over 8 frames.
