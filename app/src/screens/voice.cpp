@@ -114,9 +114,10 @@ std::string calling_who(const discord::Snapshot &s, const std::string &channel)
 std::string elapsed_text(std::int64_t ms)
 {
     const long total = static_cast<long>(std::max<std::int64_t>(0, ms) / 1000);
-    char out[16];
+    char out[32]; // GCC's format-truncation check needs room for any long; hours are capped too
     if (total >= 3600)
-        std::snprintf(out, sizeof out, "%ld:%02ld:%02ld", total / 3600, (total % 3600) / 60, total % 60);
+        std::snprintf(out, sizeof out, "%ld:%02ld:%02ld", std::min(total / 3600, 99999L), (total % 3600) / 60,
+                      total % 60);
     else
         std::snprintf(out, sizeof out, "%ld:%02ld", total / 60, total % 60);
     return out;
