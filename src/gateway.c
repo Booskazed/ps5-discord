@@ -151,9 +151,10 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
         status_note(NULL);
         g->ready = 1;
         status_attempt(0);
-        LOG("gateway: READY as %s, %d guilds, %d DMs, resume via %s", name ? name : "?",
+        LOG("gateway: READY as %s, %d guilds, %d DMs, resume via %.*s", name ? name : "?",
             cJSON_GetArraySize(cJSON_GetObjectItem(d, "guilds")),
-            cJSON_GetArraySize(cJSON_GetObjectItem(d, "private_channels")), g->resume_url);
+            cJSON_GetArraySize(cJSON_GetObjectItem(d, "private_channels")),
+            (int)strcspn(g->resume_url, "?#"), g->resume_url);
     } else if (strcmp(t, "RESUMED") == 0) {
         status_state("ready");
         status_note(NULL);

@@ -257,6 +257,6 @@ static int local_hour(void)
 
 void notify_system(const char *context, const char *text, const char *icon)
 {
-    LOG("notify: %s | %s | %s", context, text, icon ? icon : "-");
+    LOG("notify: %s | %s | %.*s", context, text, icon ? (int)strcspn(icon, "?#") : 1, icon ? icon : "-");
 }
 #endif

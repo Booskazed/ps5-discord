@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "protocol.hpp"
+#include "log_rotation.hpp"
 #include "hook.hpp"
 #include "../app/overlay_ui.hpp"
 #include "../app/overlay_app.cpp"
@@ -90,10 +91,17 @@ static_assert(sizeof(PadData)==36&&offsetof(PadData,buttons)==4&&offsetof(PadDat
     offsetof(PadData,lx)==20&&offsetof(PadData,ry)==32);
 template<class T>T fn(Function which){return reinterpret_cast<T>(request.functions[which]);}
 void note(const char* format,...){
-    char p[256];if(!path(p,sizeof p,worker_dir,"worker.log"))return;
-    FILE* f=std::fopen(p,"a");if(!f)return;
-    std::fprintf(f,"[overlay-worker pid=%d token=%llu ms=%llu] ",getpid(),(unsigned long long)request.token,(unsigned long long)now_ms());
-    va_list ap;va_start(ap,format);std::vfprintf(f,format,ap);va_end(ap);std::fputc('\n',f);std::fclose(f);
+    // The relay thread and the UI/pad hooks log concurrently: one writer at a time, so two
+    // writers can't both rotate and replace the backup. Spin lock: the worker imports no pthread.
+    static std::atomic_flag busy=ATOMIC_FLAG_INIT;
+    while(busy.test_and_set(std::memory_order_acquire)){}
+    char p[256];FILE* f=path(p,sizeof p,worker_dir,"worker.log")?std::fopen(p,"a"):nullptr;
+    if(f)f=rotate_log(f,p);
+    if(f){
+        std::fprintf(f,"[overlay-worker pid=%d token=%llu ms=%llu] ",getpid(),(unsigned long long)request.token,(unsigned long long)now_ms());
+        va_list ap;va_start(ap,format);std::vfprintf(f,format,ap);va_end(ap);std::fputc('\n',f);std::fclose(f);
+    }
+    busy.clear(std::memory_order_release);
 }
 void* invoke(Method* method,void* instance,void** args,bool& ok){
     void* exception=nullptr;void* result=fn<void*(*)(void*,void*,void**,void**)>(RuntimeInvoke)(method,instance,args,&exception);
