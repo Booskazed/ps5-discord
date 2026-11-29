@@ -30,7 +30,11 @@ int png_decode(const unsigned char *png, size_t n, unsigned char **rgba, int *w,
     unsigned char *idat = NULL;
     size_t idat_n = 0;
     int saw_ihdr = 0, saw_idat = 0;
-    for (size_t at = 8; n - at >= 12;) {
+    for (size_t at = 8; at < n;) {
+        if (n - at < 12) { // a partial chunk header: truncated image
+            free(idat);
+            return -1;
+        }
         const uint32_t len = be32(png + at);
         const unsigned char *kind = png + at + 4, *data = png + at + 8;
         if (len > n - at - 12) {
