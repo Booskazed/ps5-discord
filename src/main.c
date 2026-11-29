@@ -259,7 +259,9 @@ static void *control_loop(void *arg)
             usleep(100000);
         if (fd < 0) {
             LOG("control: another core has the port, quitting");
-            core_quit(0);
+            if (web_begin_quit())
+                core_quit(0);
+            return NULL; // another thread already owns teardown
         }
         LOG("control: listening again");
     }

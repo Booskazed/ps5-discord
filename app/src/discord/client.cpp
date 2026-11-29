@@ -57,6 +57,12 @@ std::int64_t now_ms()
         .count();
 }
 
+std::int64_t steady_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 std::uint64_t snowflake(const std::string &id)
 {
     std::uint64_t v = 0;
@@ -128,6 +134,7 @@ struct Reply
 {
     int status = -1;
     std::string body;
+    bool refused = false;
 };
 
 // Logs a failed exchange once per distinct cause, so a dead core does not flood klog.
@@ -222,13 +229,13 @@ std::atomic<bool> g_front{true}; // Client::set_front; every request tells the c
 constexpr std::size_t kReplyMax = 16u << 20, kChatMax = 256u << 20;
 
 Reply http(int port, const char *method, const std::string &path, const std::string &body = {},
-           std::size_t max = kReplyMax)
+           std::size_t max = kReplyMax, int timeout_ms = 8000)
 {
     Reply reply;
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
         return failed(reply, "socket");
-    timeval timeout{8, 0};
+    timeval timeout{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     sockaddr_in to{};
@@ -239,7 +246,10 @@ Reply http(int port, const char *method, const std::string &path, const std::str
     to.sin_port = htons(static_cast<std::uint16_t>(port));
     to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(fd, reinterpret_cast<sockaddr *>(&to), sizeof to) != 0)
+    {
+        reply.refused = errno == ECONNREFUSED;
         return failed(reply, "connect", fd);
+    }
     std::string request = std::string(method) + " " + path +
                           " HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
                           "X-Discord-Native: 1\r\nX-Core-Key: " + hui::ps5::core_key() +
@@ -266,6 +276,20 @@ Reply http(int port, const char *method, const std::string &path, const std::str
         return failed(reply, raw.empty() ? "recv (empty)" : "recv (no HTTP head)");
     reply.body = raw.substr(split + 4);
     return reply;
+}
+
+CoreConnection::Reply core_reply(const Reply &reply, const json &state)
+{
+    using CoreReply = CoreConnection::Reply;
+    if (state.is_object() && flag(state, "quitting", false))
+        return CoreReply::quitting;
+    if (reply.refused)
+        return CoreReply::refused;
+    if (reply.status < 0)
+        return CoreReply::failed;
+    if (reply.status == 200 && state.is_object() && !text(state, "state").empty())
+        return CoreReply::state;
+    return CoreReply::responding;
 }
 
 // ---- JSON to the model ---------------------------------------------------------
@@ -1101,7 +1125,7 @@ void Client::run()
     {
         guarded("client", [&] {
             const std::int64_t now = now_ms();
-            if (now - last_state >= 1000)
+            if (now - last_state >= (core_connection_.fast(steady_ms()) ? 200 : 1000))
             {
                 poll_state();
                 last_state = now;
@@ -1124,7 +1148,7 @@ void Client::run()
                                                        ov == "starting" ||
                                                        ov == "reloading"                    ? 1000
                                                                                             : 4000;
-            if (now - last_voice_ms_ >= voice_every)
+            if (core_connection_.has_state() && now - last_voice_ms_ >= voice_every)
                 poll_voice();
             for (;;)
             {
@@ -1139,35 +1163,39 @@ void Client::run()
                 handle(request);
             }
         });
-        usleep(250000);
+        usleep(core_connection_.fast(steady_ms()) ? 50000 : 250000);
     }
 }
 
 void Client::poll_state()
 {
     const Reply reply = http(port_, "GET", "/api/state");
-    if (reply.status > 0 && reply.status != 200) // it is there, only busy or unhappy
+    const json state = json::parse(reply.body, nullptr, false);
+    const bool quitting = state.is_object() && flag(state, "quitting", false);
+    using CoreReply = CoreConnection::Reply;
+    const CoreReply kind = core_reply(reply, state);
+    const auto decision = core_connection_.observe(kind, steady_ms());
+    if (reply.status > 0)
+        sends = 0;
+    if (kind == CoreReply::responding && !core_connection_.quitting())
     {
         hui::sys::log("[CLIENT] /api/state answered %d", reply.status);
         return;
     }
-    // One slow or lost reply is not a dead core: three in a row are. The ELF goes out
-    // without the lock, which the UI thread needs every frame.
-    state_failures_ = reply.status == 200 ? 0 : state_failures_ + 1;
-    core_seen_ |= reply.status == 200;
-    if (reply.status == 200)
-        sends = 0;
-    if (state_failures_ >= 3 || (!core_seen_ && reply.status != 200)) // at launch: no need to wait
+    // A first connection needs no failure backoff. An established core keeps the
+    // three-poll grace period. Neither path launches until connect is refused.
+    if (decision.launch)
         start_core();
     std::unique_lock<std::mutex> lock(mutex_);
-    if (reply.status != 200)
+    if (!decision.accept_state)
     {
-        if (state_failures_ < 3 && snapshot_.connection != Connection::starting)
+        if (!quitting && decision.reconnecting && core_connection_.failures() < 3 &&
+            snapshot_.connection != Connection::starting)
             return;
-        // Before the first sign-in this is the launch; after it, a drop like any other.
-        // A core this app replaced, or the sign-out, going away is no drop.
+        // No usable state yet means startup. A core this app replaced, or the
+        // sign-out, going away is also no drop.
         const bool updating = replaced_core_ && now_ms() - replaced_ms_ < 60000;
-        snapshot_.connection = been_ready_ ? Connection::reconnecting : Connection::starting;
+        snapshot_.connection = decision.reconnecting && !signing_out_ ? Connection::reconnecting : Connection::starting;
         snapshot_.waiting_title = signing_out_ ? "Signing out…" : updating ? "Updating…" : "";
         snapshot_.status_message = signing_out_ ? "Back to the QR code in a moment."
                                    : updating    ? "Starting the new Dcord core."
@@ -1177,9 +1205,6 @@ void Client::poll_state()
         publish();
         return;
     }
-    const json state = json::parse(reply.body, nullptr, false);
-    if (state.is_discarded())
-        return;
     snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     // A missing object is an older core (no update UI). Dev builds never look for an update
     // themselves; the launch check shows only an offer, never a failure.
@@ -1226,7 +1251,7 @@ void Client::poll_state()
     // The old one on its way out (Go Live gives the controller back first: up to 30 s).
     if (replaced_core_ && theirs == replaced_version_ && now_ms() - replaced_ms_ < 60000)
     {
-        core_seen_ = false;
+        core_connection_.restart();
         snapshot_.connection = Connection::starting;
         snapshot_.waiting_title = "Updating…";
         snapshot_.status_message = "Starting the new Dcord core.";
@@ -1250,7 +1275,7 @@ void Client::poll_state()
         replaced_core_ = true;
         replaced_version_ = theirs;
         replaced_ms_ = now_ms();
-        core_seen_ = false; // its port going quiet is the cue to start ours at once
+        core_connection_.restart(); // refusal is the cue to start ours at once
         snapshot_.connection = Connection::starting;
         snapshot_.waiting_title = "Updating…";
         snapshot_.status_message = "Starting the new Dcord core.";
@@ -2122,6 +2147,7 @@ void Client::handle(const Request &request)
         ready_ = false;
         been_ready_ = false; // the core going away is the sign-out, not a drop
         signing_out_ = true;
+        core_connection_.restart();
         events_next_ = -1; // the new core counts its events from the start
         chat_version_ = -1;
         publish();
@@ -2145,8 +2171,13 @@ void Client::handle(const Request &request)
 
 void ensure_core()
 {
-    if (http(9041, "GET", "/api/state").status < 0)
-        start_core();
+    ensure_core_started(
+        [] {
+            const Reply reply = http(9041, "GET", "/api/state", {}, kReplyMax, 200);
+            return core_reply(reply, json::parse(reply.body, nullptr, false));
+        },
+        [] { start_core(); }, [] { return steady_ms(); },
+        [](std::int64_t ms) { usleep(static_cast<useconds_t>(ms * 1000)); });
 }
 
 } // namespace discord

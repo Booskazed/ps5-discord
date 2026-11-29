@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -41,7 +42,14 @@
 #endif
 
 
-static void reply(int c, const char *status, const char *type, const void *body, size_t len)
+static atomic_int quitting;
+
+int web_begin_quit(void)
+{
+    return !atomic_exchange(&quitting, 1);
+}
+
+static void reply_raw(int c, const char *status, const char *type, const void *body, size_t len)
 {
     char head[256];
     int n = snprintf(head, sizeof head,
@@ -56,6 +64,29 @@ static void reply(int c, const char *status, const char *type, const void *body,
         p += w;
         len -= (size_t)w;
     }
+}
+
+static void reply(int c, const char *status, const char *type, const void *body, size_t len)
+{
+    // This also covers replies from requests already in flight when quit began.
+    if (atomic_load(&quitting)) {
+        static const char marker[] = "{\"quitting\":true}";
+        reply_raw(c, "503 Service Unavailable", "application/json", marker, sizeof marker - 1);
+        return;
+    }
+    reply_raw(c, status, type, body, len);
+}
+
+static int acknowledge_quit(int c)
+{
+    // Publish before acknowledging: the next app can start as soon as this reply
+    // reaches it. The listener stays bound until teardown releases all resources.
+    if (!web_begin_quit()) {
+        reply(c, "503 Service Unavailable", "application/json", "", 0);
+        return 0;
+    }
+    reply_raw(c, "200 OK", "application/json", "{\"ok\":true}", 11);
+    return 1; // only the winner may run core_quit
 }
 
 // Snowflake check: IDs go into Discord API paths, so digits only.
@@ -797,6 +828,10 @@ static void handle(int c, int local)
         *query++ = 0;
     const char *path = target;
     int get = strcmp(method, "GET") == 0, post = strcmp(method, "POST") == 0;
+    if (atomic_load(&quitting)) {
+        reply(c, "503 Service Unavailable", "application/json", "", 0);
+        return; // no new API work during teardown
+    }
     // A page in the console's own browser connects from 127.x too. Browsers always
     // send Host, so a name other than ours is DNS rebinding. The custom header makes
     // a cross-origin request need a preflight, which this server never grants. The key
@@ -929,9 +964,8 @@ static void handle(int c, int local)
             reply(c, "200 OK", "application/json", "{\"ok\":true}", 11);
         } else if (core_sign_out() != 0) {
             refuse(c, "502 Bad Gateway", "Could not reach Discord to sign out. Try again.");
-        } else {
+        } else if (acknowledge_quit(c)) {
             status_state("signing_out"); // not "ready" while the calls end: the app would go back
-            reply(c, "200 OK", "application/json", "{\"ok\":true}", 11);
             close(c);
             core_quit(1);
         }
@@ -963,10 +997,11 @@ static void handle(int c, int local)
         else
             reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);
     } else if (post && strcmp(path, "/api/quit") == 0) {
-        reply(c, "200 OK", "application/json", "{\"ok\":true}", 11);
-        LOG("quit requested");
-        close(c);
-        core_quit(0);
+        if (acknowledge_quit(c)) {
+            LOG("quit requested");
+            close(c);
+            core_quit(0);
+        }
     } else {
         reply(c, "404 Not Found", "text/plain", "not found", 9);
     }
