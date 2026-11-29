@@ -101,7 +101,7 @@ void render_editor(Builder& b){
     std::snprintf(text,sizeof text,"%d / %d    Range %.1f - %.1f    Step %.1f    L1/R1: %.1f",selected+1,lab::Count,
         double(p.min),double(p.max),double(p.step),double(p.step*10));
     b.set_text(range_label,text);
-    std::snprintf(text,sizeof text,"%s | %s",captured?"Controller captured":"Released: hold Options or L3+R3",status);
+    std::snprintf(text,sizeof text,"%s | %s",captured?"Controller captured":"Released: hold Options or custom buttons",status);
     b.set_text(status_label,text);visible_editor(b);
 }
 void style(Builder& b,void* label,float size,int weight,const Color& c,int align=0){

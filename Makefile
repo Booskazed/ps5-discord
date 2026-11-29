@@ -196,7 +196,7 @@ build/host/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
-test: build/host/data-logs-test build/host/aacp-control-test build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test build/host/audio-settings-test build/host/call-audio-test \
+test: build/host/data-logs-test build/host/aacp-control-test build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/client-core-connection-test build/host/gif-frames-test build/host/audio-settings-test build/host/call-audio-test \
 		build/host/pcm-clients-test build/host/pcm-engine-test build/host/controller-prefs-test \
 		build/host/usb-owner-test build/host/headset-volume-test build/host/mic-agc-test build/host/bt-profile-test build/host/resample-test build/host/usb-headset-test build/host/call-mix-test build/host/uac-desc-test \
 		build/host/ds5-usb-test build/host/web-test build/host/gateway-test build/host/update-test $(HOST_DAVE_TEST) \
@@ -226,6 +226,7 @@ test: build/host/data-logs-test build/host/aacp-control-test build/host/selftest
 	./build/host/update-test
 	./build/host/browser-storage-test
 	./build/host/client-read-state-test
+	./build/host/client-core-connection-test
 	./build/host/gif-frames-test
 	./build/host/audio-settings-test
 	./build/host/call-audio-test
@@ -329,14 +330,21 @@ build/host/client-read-state-test: tests/client_read_state.cpp app/src/discord/r
 	@mkdir -p $(@D)
 	$(CXX) -std=c++17 -Wall -Wextra -Iapp/src -isystem .deps/src -o $@ $<
 
+build/host/client-core-connection-test: tests/client_core_connection.cpp app/src/discord/core_connection.hpp
+	@mkdir -p $(@D)
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -Iapp/src -o $@ $<
+
 build/host/gif-frames-test: tests/gif_frames.cpp app/src/discord/gif.hpp
 	@mkdir -p $(@D)
 	$(CXX) -std=c++17 -Wall -Wextra -Iapp/src -o $@ $<
 
-build/host/audio-settings-test: tests/audio_settings.cpp app/src/screens/settings.cpp app/src/screens/settings.hpp app/src/discord/model.hpp app/src/discord/audio_devices.hpp
+AUDIO_SETTINGS_TEST_SUPPORT = app/src/core/save_file.cpp app/src/core/version.cpp \
+	app/src/ui/theme.cpp app/src/ui/components/component.cpp app/src/ui/components/scroll_area.cpp
+
+build/host/audio-settings-test: tests/audio_settings.cpp src/settings_help.h src/settings_help_lookup.h overlay/src/app/overlay_buttons.hpp app/src/screens/settings.cpp app/src/screens/settings.hpp app/src/discord/model.hpp app/src/discord/audio_devices.hpp $(AUDIO_SETTINGS_TEST_SUPPORT)
 	@mkdir -p $(@D)
 	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -ffunction-sections -fdata-sections \
-		-Iapp/src -Wl,--gc-sections -o $@ $<
+		-Iapp/src -Wl,--gc-sections -o $@ $< $(AUDIO_SETTINGS_TEST_SUPPORT)
 
 build/host/call-audio-test: tests/call_audio.cpp app/src/screens/voice.cpp app/src/screens/voice.hpp app/src/discord/audio_devices.hpp app/src/discord/model.hpp
 	@mkdir -p $(@D)

@@ -46,17 +46,17 @@ Pick **Audio** in the call, or the overlay's **Voice** tab.
   Works in games, with the controller on USB or Bluetooth. Voices never play from
   the controller's speaker.
 - **USB headsets and DACs**: plug into the PS5. Input and Output can be different devices.
-- **Bluetooth headsets**: through a USB Bluetooth adapter. Pair them in Settings, **Headset**.
+- **Bluetooth headsets**: through a USB Bluetooth adapter. Pair them in Settings, **Headsets**.
 
 With a USB or Bluetooth headset, the game sound plays there too and the TV is muted
-(Settings, Voice & audio, **Mute TV with a headset**). Mic gain, sensitivity and
-volumes are in Settings, **Voice & audio**.
+(Settings, Voice, **Mute TV when using a headset**). Microphone volume, sensitivity and
+volumes are in Settings, **Voice**.
 
 ### The in-game overlay
 
 The overlay is on by default and carries TV / Controller audio while you play.
-Open its panel with **L3+R3** or by holding **Options**: call controls, audio,
-chat and mentions.
+Hold **Options**, or your custom buttons (Settings, Overlay), to open call controls,
+audio, chat and mentions.
 
 If it isn't loaded, the PS5 shows **Overlay not loaded** during a call, and
 TV / Controller works only with the app on screen. Load it from Settings,
@@ -69,7 +69,7 @@ using the console's own video encoder. No cable or pairing needed.
 
 ### Start and stop
 
-1. Set **Quality** and **Bitrate** in Settings, **Go Live**.
+1. Set **Stream quality** and **Bitrate** in Settings, **Go Live**.
    720p at 30 fps is the baseline. Higher qualities may need Nitro or a boosted server.
 2. Join a voice room or DM call, then choose **Go Live**.
 3. Wait for **Live**, then open your game. The overlay's live pill shows status.

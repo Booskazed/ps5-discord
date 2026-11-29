@@ -1,18 +1,306 @@
 #include <cstring>
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Exercise the shipped row/picker builders without a renderer or PS5 SDK.
+// Exercise shipped Settings input, row/picker builders, and dropdowns without a renderer or PS5 SDK.
 #include "../app/src/screens/settings.cpp"
 #include "../app/src/discord/audio_devices.hpp"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 
 int main()
 {
+    // A request target is short-lived, never inferred from focus or a connected address.
+    {
+        discord::Bluetooth b;
+        const discord::Bluetooth::Device old_device{"old", "Old headset", true};
+        const discord::Bluetooth::Device new_device{"new", "New headset", false};
+        b.state = "connecting";
+        assert(screens::bt_pending_valid(b, "old", 1.0f, 20.0f));
+        assert(!screens::bt_pending_valid(b, "old", 20.0f, 20.0f));
+        assert(!screens::bt_pending_valid(b, "", 1.0f, 20.0f));
+        assert(screens::bt_row_connecting(b, old_device, "old"));
+        assert(!screens::bt_row_connecting(b, new_device, "old"));
+        b.addr = "new";
+        assert(!screens::bt_pending_valid(b, "old", 1.0f, 20.0f));
+        assert(!screens::bt_row_connecting(b, old_device, "old"));
+        b.addr.clear();
+        for (const char *state : {"off", "idle", "connected"}) {
+            b.state = state;
+            assert(!screens::bt_pending_valid(b, "old", 1.0f, 20.0f));
+            assert(!screens::bt_row_connecting(b, old_device, "old"));
+        }
+        b.state = "scanning";
+        assert(screens::bt_pending_valid(b, "old", 1.0f, 20.0f));
+        assert(!screens::bt_row_connecting(b, old_device, "old"));
+        b.state = "connecting";
+        assert(!screens::bt_row_connecting(b, old_device, "")); // later auto-connect has no old target
+        b.connecting_addr = "new"; // realistic tour target, with addr/name empty
+        assert(screens::bt_row_connecting(b, new_device, ""));
+        assert(!screens::bt_row_connecting(b, old_device, "old"));
+    }
+    // Three words: natural word advances plus stretched gaps fill the pane.
+    // Every wrapped line justifies; paragraph ends and one-word lines stay left-aligned.
+    {
+        const float words = 180.0f, space = 8.0f, width = 212.0f;
+        const float measured = words + 2.0f * space;
+        const float extra = screens::help_extra_space(measured, width, space, 2, false, true);
+        assert(extra > 0.0f);
+        assert(std::fabs(words + 2.0f * (space + extra) - width) < 0.001f);
+        assert(screens::help_extra_space(measured, width, space, 2, true, true) == 0.0f);
+        assert(screens::help_extra_space(measured, width, space, 2, false, false) == 0.0f);
+        assert(screens::help_extra_space(80.0f, width, space, 0, false, true) == 0.0f);
+        assert(screens::help_extra_space(100.0f, width, space, 1, false, true) == 112.0f);
+        assert(screens::help_extra_space(240.0f, width, space, 1, false, true) == 0.0f);
+        assert(screens::help_extra_space(100.0f, 113.0f, space, 1, false, true) == 13.0f); // no gap cap
+    }
+    // Exercise the same pending-choice state used by SettingsScreen. Browsing
+    // never applies a value: only picked asks the caller to save option.
+    {
+        using Event = screens::SettingsDropdown::Event;
+        screens::SettingsDropdown drop;
+        hui::InputFrame input;
+        auto nav = [&](hui::Direction direction, int count = 3) {
+            input = {};
+            input.nav = direction;
+            return drop.handle(input, "test_choice", count);
+        };
+        auto press = [&](hui::Action action, int count = 3) {
+            input = {};
+            input.pressed = hui::action_bit(action);
+            return drop.handle(input, "test_choice", count);
+        };
+        assert(!drop.open && press(hui::Action::confirm) == Event::none);
+        drop.begin("test_choice", 3, 1);
+        assert(drop.open && drop.option == 1);
+        assert(nav(hui::Direction::down) == Event::moved && drop.option == 2);
+        assert(nav(hui::Direction::down) == Event::moved && drop.option == 0);
+        assert(nav(hui::Direction::up) == Event::moved && drop.option == 2);
+        assert(nav(hui::Direction::left) == Event::none && drop.option == 2 && drop.open);
+        assert(nav(hui::Direction::right) == Event::none && drop.option == 2 && drop.open);
+        assert(press(hui::Action::back) == Event::closed && !drop.open);
+        drop.begin("test_choice", 3, 1); // reopening starts at saved value, discards cancelled highlight
+        assert(drop.option == 1);
+        assert(nav(hui::Direction::down) == Event::moved);
+        assert(press(hui::Action::confirm) == Event::picked && !drop.open && drop.option == 2);
+        drop.begin("test_choice", 3, 2);
+        assert(press(hui::Action::confirm) == Event::picked && drop.option == 2); // unchanged pick
+        drop.begin("test_choice", 20, 19);
+        assert(nav(hui::Direction::down, 20) == Event::moved && drop.option == 0);
+        for (int i = 1; i < 20; ++i) {
+            assert(nav(hui::Direction::down, 20) == Event::moved && drop.option == i);
+        }
+        assert(press(hui::Action::confirm, 10) == Event::closed && !drop.open); // option count changed
+        drop.begin("test_choice", 1, 0);
+        assert(nav(hui::Direction::up, 1) == Event::moved && drop.option == 0);
+        assert(press(hui::Action::confirm, 0) == Event::closed && !drop.open);
+        drop.begin("test_choice", 3, 1);
+        drop = {}; // SettingsScreen::open resets pending state
+        assert(!drop.open && drop.option == 0);
+    }
+    {
+        using Event = screens::SettingsDropdown::Event;
+        screens::SettingsDropdown drop;
+        hui::InputFrame cross;
+        cross.pressed = hui::action_bit(hui::Action::confirm);
+        char key[] = "bt_handsfree";
+        drop.begin(key, 2, 1);
+        key[0] = 'x'; // owns the identity, does not retain the caller's buffer
+        assert(drop.key == "bt_handsfree" && drop.count == 2);
+        assert(drop.handle(cross, "usb_headset", 4) == Event::closed && !drop.open);
+        drop.begin("bt_handsfree", 2, 1);
+        assert(drop.handle(cross, "overlay_open", 2) == Event::closed && !drop.open); // same count, different key
+        drop.begin("bt_handsfree", 2, 1);
+        assert(drop.handle(cross, nullptr, 0) == Event::closed && !drop.open);
+        drop.begin("golive_bitrate", 20, 19);
+        assert(drop.handle(cross, "golive_bitrate", 10) == Event::closed && !drop.open);
+        drop.begin("bt_handsfree", 2, 1);
+        assert(drop.handle(cross, "bt_handsfree", 2) == Event::picked);
+        assert(drop.key == "bt_handsfree" && drop.option == 1);
+    }
+    // Drive the actual screen state machine with simultaneous pad input and
+    // live snapshot changes. No draw path, fonts, or renderer is needed.
+    {
+        using hui::Action;
+        using hui::Direction;
+        hui::ui::Fonts fonts;
+        hui::app::ArtSet art;
+        screens::Ink ink{fonts, art};
+        screens::SettingsScreen screen(ink);
+        discord::Snapshot snapshot;
+        hui::Settings settings;
+        hui::ui::Feedback feedback;
+        std::vector<discord::Request> requests;
+        bool changed = false;
+        auto step = [&](Direction nav = Direction::none, std::uint32_t pressed = 0) {
+            hui::InputFrame input;
+            input.nav = nav;
+            input.pressed = pressed;
+            feedback.clear();
+            requests.clear();
+            assert(screen.update(snapshot, input, 0.0f, feedback, requests, settings, changed));
+            assert(!changed);
+        };
+        auto cross = [&] { step(Direction::none, hui::action_bit(Action::confirm)); };
+        auto back = [&] { step(Direction::none, hui::action_bit(Action::back)); };
+        auto has_cue = [&](hui::audio::Cue cue) {
+            return std::any_of(feedback.cues.begin(), feedback.cues.end(),
+                               [&](const auto &event) { return event.cue == cue; });
+        };
+        auto headsets = [&](bool manual) {
+            screen.open();
+            snapshot.prefs.usb_headset = manual ? 2 : 0;
+            snapshot.bt.state = "ready";
+            snapshot.bt.on = snapshot.bt.enabled = true;
+            step(Direction::down); // Voice
+            step(Direction::down); // Headsets
+            step(Direction::right); // USB headset
+            for (int i = 0; i < (manual ? 4 : 3); ++i) step(Direction::down);
+            cross(); // Bluetooth call mode
+            assert(has_cue(hui::audio::Cue::modal_open) && requests.empty());
+        };
+        for (bool manual : {false, true}) {
+            headsets(manual);
+            snapshot.bt.on = false; // opening row disappears beyond the new list's end
+            cross();
+            assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
+            cross(); // repaired focus opens USB headset, does not pick a stale option
+            assert(requests.empty() && has_cue(hui::audio::Cue::modal_open));
+            back();
+        }
+        headsets(true);
+        snapshot.prefs.usb_headset = 0; // Manual device row disappears; call mode moves 4 -> 3
+        cross();
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
+        headsets(false);
+        snapshot.prefs.usb_headset = 2; // old index 3 becomes Bluetooth headset (not a choice)
+        cross();
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
+        headsets(false);
+        step(Direction::down, hui::action_bit(Action::confirm)); // dropdown navigation wins over Cross
+        assert(requests.empty());
+        cross();
+        assert(requests.size() == 1 && requests[0].content == "bt_handsfree" && requests[0].value == 1);
+
+        screen.open();
+        snapshot.prefs.golive_quality = 0;
+        snapshot.prefs.golive_bitrate = 3;
+        // Section Down+Cross must only move, then a fresh Cross enters Voice.
+        step(Direction::down, hui::action_bit(Action::confirm));
+        cross();
+        step(Direction::right); // microphone gain slider, proving row focus was not entered early
+        assert(requests.size() == 1 && requests[0].content == "mic_gain");
+        back();
+        step(Direction::down); // Headsets
+        step(Direction::down); // Go Live
+        step(Direction::right);
+        step(Direction::down, hui::action_bit(Action::confirm)); // only move quality -> bitrate
+        assert(requests.empty() && !has_cue(hui::audio::Cue::modal_open));
+        cross(); // starts at bitrate 3, not old quality 0
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_open));
+        cross(); // same option -> no request
+        assert(requests.empty());
+        step(Direction::up); // quality
+        step(Direction::right, hui::action_bit(Action::confirm)); // quality warning only
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_open));
+        cross(); // must reach warning, not a simultaneously opened dropdown
+        assert(requests.size() == 1 && requests[0].content == "golive_quality" && requests[0].value == 1);
+        cross(); // a new Cross opens choices only after warning is gone
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_open));
+        back();
+        step(Direction::down); // bitrate
+        step(Direction::right, hui::action_bit(Action::confirm));
+        assert(requests.size() == 1 && requests[0].content == "golive_bitrate" && requests[0].value == 4);
+        assert(!has_cue(hui::audio::Cue::modal_open));
+        // A count change with the same key cancels before Cross can save.
+        snapshot.prefs.golive_quality = 2;
+        snapshot.prefs.golive_bitrate = 19;
+        cross();
+        assert(has_cue(hui::audio::Cue::modal_open));
+        snapshot.prefs.golive_quality = 0;
+        cross();
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
+    }
+    // Screen-space placement accounts for the row viewport's scroll transform.
+    // Long bitrate menus expose every option through a bounded visible window.
+    for (int count : {2, 3, 4, 13, 20}) {
+        for (float y : {282.0f, 498.0f, 714.0f, 870.0f}) {
+            const hui::gfx::Rect anchor{224.0f, y, 1176.0f, 96.0f};
+            for (int option = 0; option < count; ++option) {
+                const auto drop = screens::dropdown_layout(anchor, count, option);
+                assert(drop.rect.y >= screens::kRowY);
+                assert(drop.rect.y + drop.rect.h <= screens::kPanelY + screens::kPanelH - 16);
+                assert(drop.rect.x >= anchor.x && drop.rect.x + drop.rect.w <= anchor.x + anchor.w);
+                assert(drop.visible > 0 && drop.visible <= count && drop.visible <= 8);
+                assert(drop.first >= 0 && drop.first + drop.visible <= count);
+                assert(option >= drop.first && option < drop.first + drop.visible);
+                if (y == 282.0f) assert(drop.rect.y > anchor.y + anchor.h);
+                if (y == 870.0f) assert(drop.rect.y + drop.rect.h < anchor.y);
+            }
+        }
+    }
     discord::Snapshot s;
     hui::Settings app;
-    assert(s.prefs.overlay);
+    assert(s.prefs.overlay && s.prefs.overlay_open == 0 && s.prefs.overlay_combo == 0);
+    s.prefs.set("overlay_combo", 1088);assert(s.prefs.overlay_combo == 1088);
+    s.overlay_state = "running"; // the Overlay page lists its rows only for a build with an overlay
+    for (int mode : {0, 1}) {
+        s.prefs.set("overlay_open", mode);
+        bool found_open = false, found_hold = false;
+        for (const auto &row : screens::rows_for(4, s, app, "test")) {
+            if (row.key && !std::strcmp(row.key, "overlay_open")) {
+                found_open = true;
+                assert(row.title == "Overlay button" && row.level == mode);
+                assert(row.value == (mode ? "Circle + L1" : "Hold Options"));
+                assert(row.desc.empty());
+            }
+            if (row.key && !std::strcmp(row.key, "overlay_hold")) {
+                found_hold = true;assert(row.title == "Button hold time");
+            }
+        }
+        assert(found_open && found_hold);
+    }
+    assert(setting_help_text(nullptr) == nullptr);
+    assert(setting_help_text("missing") == nullptr);
+    assert(setting_help_text("mic_gain") == setting_help_entry("mic_gain")->text); // every row id resolves (below)
+    assert(!std::strcmp(setting_help_entry("mic_gain")->title, "Microphone volume"));
+    const char *sections[] = {"Account", "Voice", "Headsets", "Go Live", "Overlay", "Notifications",
+                              "Sounds and controls", "Privacy", "About"};
+    for (int i=0;i<screens::kSectionCount;++i) assert(!std::strcmp(screens::kSections[i].name,sections[i]));
+    const auto preview = screens::settings_layout(false), focused = screens::settings_layout(true);
+    assert(focused.section_width == 96 && focused.row_width > preview.row_width);
+    auto voice_rows = screens::rows_for(1, s, app, "test");
+    const char *voice[] = {"Microphone volume", "Microphone sensitivity", "Call volume", "Headset volume",
+                          "Game sound during calls", "Mute TV when using a headset"};
+    assert(voice_rows.size()==6);
+    for (unsigned i=0;i<voice_rows.size();++i) {
+        assert(voice_rows[i].title==voice[i] && voice_rows[i].desc.empty());
+        assert(voice_rows[i].help_id==voice_rows[i].key);
+    }
+    assert(screens::focusable(screens::rows_for(7,s,app,"test")[1])); // info rows have help too.
+    s.prefs.overlay_open=1;s.prefs.overlay_combo=0;
+    assert(screens::rows_for(4,s,app,"test")[1].value=="Not set");
+    s.prefs.overlay_combo=0xc00;
+    assert(screens::rows_for(4,s,app,"test")[1].value=="L1 + R1");
+    assert(screens::rows_for(4,s,app,"test")[0].desc=="Loaded and ready");
+    const char *overlay_keys[] = {"overlay", "overlay_open", "overlay_hold", "overlay_glance",
+                                  "overlay_card_corner", "overlay_pill_corner", "overlay_autoload"};
+    auto overlay_rows=screens::rows_for(4,s,app,"test");
+    assert(overlay_rows.size()==8 && !std::strcmp(overlay_rows.back().help_id,"reload_overlay"));
+    for(unsigned i=0;i<7;++i) assert(!std::strcmp(overlay_rows[i].key,overlay_keys[i]));
+    s.prefs.overlay=false;
+    assert(screens::rows_for(4,s,app,"test").size()==8);
+    s.prefs.overlay=true;
+    s.bt.state="ready";s.bt.enabled=true;s.bt.on=false;
+    auto headsets=screens::rows_for(2,s,app,"test");
+    assert(headsets.size()==2 && headsets.back().title=="Bluetooth");
+    s.bt.on=true;s.bt.adapter="USB adapter";s.bt.name="AirPods";s.bt.route="airpods";
+    headsets=screens::rows_for(2,s,app,"test");
+    assert(headsets.size()==4 && headsets[1].desc=="USB adapter");
+    assert(headsets[2].title=="Bluetooth headset" && headsets[2].desc=="Sound and mic in high quality");
+    assert(headsets[3].title=="Bluetooth call mode");
+    s.bt={};
     s.prefs.golive_method = 1;
-    for (const auto &row : screens::rows_for(2, s, app, "test"))
+    for (const auto &row : screens::rows_for(3, s, app, "test"))
         assert((!row.key || std::strcmp(row.key, "golive_method")) && row.title != "Pairing");
     s.prefs.speaker = s.prefs.microphone = 2;
     for (bool input : {false, true}) {
@@ -24,22 +312,22 @@ int main()
     s.prefs.microphone = 1;
     s.voice.speaker = {3, "bluetooth", false};
     s.voice.microphone = {1, "app", false};
-    auto rows = screens::rows_for(1, s, app, "test");
+    auto rows = screens::rows_for(2, s, app, "test");
     assert(rows[0].title == "USB headset");
     for (const auto &row : rows) assert(row.title != "Speaker" && row.title != "Microphone");
     for (int mode = 0; mode < 4; mode++) {
         s.prefs.set("usb_headset", mode);
-        rows = screens::rows_for(1, s, app, "test");
+        rows = screens::rows_for(2, s, app, "test");
         assert(rows[0].level == mode && rows[0].value == screens::kUsbModes[mode]);
-        assert(rows.size() == (mode == 2 ? 8u : 7u));
-        assert(rows.back().title == "Mute TV with a headset");
+        assert(rows.size() == (mode == 2 ? 3u : 2u));
+        assert(rows.back().title == "Bluetooth");
         for (const auto &row : rows) assert(!row.key || std::strcmp(row.key, "controller_audio"));
-        if (mode == 2) assert(rows[1].title == "USB device" && rows[1].value == "None");
+        if (mode == 2) assert(rows[1].title == "USB headset device" && rows[1].value == "None");
     }
     s.prefs.set("usb_headset", 2);
     s.prefs.set("usb_headset_vid", 0x1234);
     s.prefs.set("usb_headset_pid", 0x5678);
-    rows = screens::rows_for(1, s, app, "test");
+    rows = screens::rows_for(2, s, app, "test");
     assert(rows[1].value == "USB audio 1234:5678" && rows[1].desc == "Not connected");
     auto choices = screens::usb_choices(s);
     assert(choices.size() == 1 && choices[0].vid == 0x1234 && choices[0].pid == 0x5678);
@@ -47,15 +335,15 @@ int main()
                                  "PS5 is using it; taken during calls"});
     choices = screens::usb_choices(s);
     assert(choices.size() == 1); // Connected saved device appears once, even when PS5-owned.
-    rows = screens::rows_for(1, s, app, "test");
+    rows = screens::rows_for(2, s, app, "test");
     assert(rows[1].value == "Desk headset" && rows[1].desc == "PS5 is using it; taken during calls");
     s.voice.usb_devices[0].reason = "Replug to use again";
-    rows = screens::rows_for(1, s, app, "test");
+    rows = screens::rows_for(2, s, app, "test");
     assert(rows[1].desc == "Replug to use again");
     s.voice.usb_devices[0].ps5 = false;
     s.voice.usb_devices[0].active = true;
     s.voice.usb_devices[0].reason.clear();
-    rows = screens::rows_for(1, s, app, "test");
+    rows = screens::rows_for(2, s, app, "test");
     assert(rows[1].desc == "In use");
     s.prefs.set("usb_out_vid", 0x1234);
     s.prefs.set("usb_out_pid", 0x5678);
@@ -133,5 +421,5 @@ int main()
     s.bt.name = std::string(26, 'x') + "é long"; // UTF-8 crosses the device-name limit.
     const auto label = discord::audio_devices(s, false)[0].name;
     assert(label == "Automatic (" + std::string(26, 'x') + ")" && label.size() < 40);
-    puts("Audio settings: route choices/fallbacks, dynamic call devices, USB direction fallback, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
+    puts("Audio settings: dropdown identity/count invalidation, simultaneous input priority, pending/pick/cancel/wrap and placement, route choices/fallbacks, dynamic call devices, USB direction fallback, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
 }

@@ -1,9 +1,13 @@
+// Preview real authored help when present; isolated host checkouts use test prose.
+#if !__has_include("../../src/settings_help.h")
+#endif
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The overlay's layout on a PC: runs the Discord UI (discord_app.inc) through a recording
 // Builder for each scenario and writes every widget, back to front, to <dir>/<scenario>.txt.
 // overlay/tools/preview.py draws them with the real art and font:
 //   build/preview <dir> && python3 tools/preview.py <dir>
 #include "../src/app/overlay_ui.hpp"
+#include "../src/app/overlay_buttons.hpp"
 #ifdef OVERLAY_APP_LAB
 #include <cstdint>
 #include <sys/stat.h>
@@ -32,11 +36,11 @@ struct Widget {
     oui::Color tint{1,1,1,1}, ink{1,1,1,1};
     float size=20;int weight=0,align=0,valign=0;
 };
-Widget widgets[192];
+Widget widgets[224];
 int used=0;
 
 void* add(char kind,const oui::Rect* r,const char* s){
-    if(used>=192)return nullptr;
+    if(used>=224)return nullptr;
     Widget& w=widgets[used++];
     w.kind=kind;w.r=*r;
     std::snprintf(kind=='i'?w.path:w.text,kind=='i'?200:700,"%s",s?s:"");
@@ -59,10 +63,18 @@ bool send(void*,const char*){return true;}
 bool send_text(void*,const char*,const char*){return true;}
 bool set_hold(void*,int){return true;}
 bool set_valign(void*,void* w,int v){if(w)static_cast<Widget*>(w)->valign=v;return true;}
+std::uint32_t fake_held=0;
+std::uint64_t fake_now=100000;
+std::uint32_t configured_mask=0x100;
+bool recorder_active=false;
+bool set_open(void*,int mode,std::uint32_t combo){configured_mask=oui::open_buttons(mode,combo);return true;}
+bool set_recording(void*,bool on){recorder_active=on;return true;}
+std::uint32_t held_buttons(void*){return fake_held;}
+std::uint64_t clock_ms(void*){return fake_now;}
 float sw(void*){return 1920;}
 float sh(void*){return 1080;}
 const oui::Builder::Vt vt{add_panel,add_label,set_text,set_visible,set_color,sw,sh,set_capture,send,
-                          add_image,set_image,set_tint,set_style,set_rect,set_hold,send_text,nullptr,set_valign};
+                          add_image,set_image,set_tint,set_style,set_rect,set_hold,send_text,nullptr,set_valign,set_open,set_recording,held_buttons,clock_ms};
 
 void dump(const char* dir,const char* name){
     char path[300];std::snprintf(path,sizeof path,"%s/%s.txt",dir,name);
@@ -70,9 +82,14 @@ void dump(const char* dir,const char* name){
     for(int i=0;i<used;i++){
         const Widget& w=widgets[i];
         if(!w.visible)continue;
+        char escaped[1400];unsigned n=0;
+        for(const char* p=w.text;*p&&n+2<sizeof escaped;++p){
+            if(*p=='\n'){escaped[n++]='\\';escaped[n++]='n';}else escaped[n++]=*p;
+        }
+        escaped[n]=0;
         std::fprintf(f,"%c\t%.1f\t%.1f\t%.1f\t%.1f\t%s\t%.3f,%.3f,%.3f,%.3f\t%.1f\t%d\t%.3f,%.3f,%.3f,%.3f\t%d\t%s\t%d\n",
             w.kind,w.r.x,w.r.y,w.r.w,w.r.h,w.path,w.tint.r,w.tint.g,w.tint.b,w.tint.a,w.size,w.weight,
-            w.ink.r,w.ink.g,w.ink.b,w.ink.a,w.align,w.text,w.valign);}
+            w.ink.r,w.ink.g,w.ink.b,w.ink.a,w.align,escaped,w.valign);}
     std::fclose(f);
 }
 
@@ -160,20 +177,32 @@ int main(int argc,char** argv){
     feed(four);on_gesture(oui::Gesture::Chord,b);dump(dir,"call-four");
     feed(four,"12:34",kSet,'m');dump(dir,"call-four-muted");
     feed(four);
-    on_pad(0x100,0,0,b);dump(dir,"settings-golive");
-    on_pad(0x80,0,0,b);dump(dir,"settings-golive-open");
-    on_pad(0x8,0,0,b);dump(dir,"settings-golive-nitro");on_pad(0x40,0,0,b);
-    on_pad(0x800,0,0,b);dump(dir,"settings-voice");
-    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-voice-input");
-    on_pad(0x40,0,0,b);
-    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-voice-output");on_pad(0x40,0,0,b);
-    on_pad(0x800,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-card-open");on_pad(0x40,0,0,b);
-    on_pad(0x800,0,0,b);dump(dir,"settings-alerts");
-    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-alerts-open");
-    on_pad(0x40,0,0,b);on_pad(0x800,0,0,b);dump(dir,"settings-headset");
-    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-headset-open");on_pad(0x40,0,0,b);
+    on_pad(kOptionsButton,0,0,b);dump(dir,"settings-voice");
+    on_pad(kTriangle,0,0,b);dump(dir,"settings-help-microphone");on_pad(kCircle,0,0,b);
+    row=3;on_pad(kCross,0,0,b);dump(dir,"settings-voice-input");on_pad(kCircle,0,0,b);
+    row=4;on_pad(kCross,0,0,b);dump(dir,"settings-voice-output");on_pad(kCircle,0,0,b);
+    on_pad(kR1,0,0,b);dump(dir,"settings-golive");
+    on_pad(kTriangle,0,0,b);dump(dir,"settings-help-stream");on_pad(kCircle,0,0,b);
+    on_pad(kCross,0,0,b);dump(dir,"settings-golive-open");
+    on_pad(kDown,0,0,b);dump(dir,"settings-golive-nitro");on_pad(kCircle,0,0,b);
+    on_pad(kR1,0,0,b);dump(dir,"settings-overlay");
+    on_pad(kTriangle,0,0,b);dump(dir,"settings-help-overlay-button");on_pad(kCircle,0,0,b);
+    row=4;on_pad(kCross,0,0,b);dump(dir,"settings-card-open");on_pad(kCircle,0,0,b);
+    on_pad(kR1,0,0,b);dump(dir,"settings-alerts");
+    row=3;on_pad(kCross,0,0,b);dump(dir,"settings-alerts-open");on_pad(kCircle,0,0,b);
+    on_pad(kR1,0,0,b);dump(dir,"settings-headset");
+    on_pad(kCross,0,0,b);dump(dir,"settings-headset-open");on_pad(kCircle,0,0,b);
     std::snprintf(line,sizeof line,"3|c|o|1||0|Raid Night|42:10|720p|%s|0~~|%s",kSet,four);on_text(line,b);
     dump(dir,"settings-headset-off");
+    on_pad(kL1,0,0,b);on_pad(kL1,0,0,b);
+    row=1;render(b);on_pad(kTriangle,0,0,b);dump(dir,"settings-help-record-combo");on_pad(kCircle,0,0,b);
+    // Recorder preview: release the selection press, then show a held combo.
+    fake_held=0x80;on_pad(0x80,0,0,b);dump(dir,"settings-record-buttons");
+    fake_held=0;on_tick(frame_now+1,b);
+    fake_held=0x840;fake_now=100100;on_tick(frame_now+1,b);dump(dir,"settings-record-held");
+    fake_held=0x40;fake_now=100200;on_tick(frame_now+1,b);
+    fake_now=102200;on_tick(frame_now+1,b);dump(dir,"settings-record-cancelled");
+    fake_held=0;on_tick(frame_now+1,b);
     // The keyboard, from the call page.
     feed(four);on_gesture(oui::Gesture::Chord,b);on_gesture(oui::Gesture::Chord,b);
     on_pad(0x20,0,0,b);dump(dir,"kb-empty");

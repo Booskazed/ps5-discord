@@ -144,6 +144,7 @@ struct RelayWorker {
                 note("RELAY grains=%llu underruns=%llu primes=%llu queue=%u ratio_q16=%u mic=%llu errors=%llu",
                     (unsigned long long)grains,(unsigned long long)underruns,(unsigned long long)primes,audio.count,audio.ratio(),
                     (unsigned long long)mic_grains,(unsigned long long)mic_errors);
+                hook_diag::report(note); // relay thread only; hooks never log diagnostics
                 grains=underruns=primes=mic_grains=mic_errors=0;last_log=now_ms();
             }
             if(!ok){close_audio();close(fd);fd=-1;wanted=0;unavailable=false;tx_len=0;parser={};note("RELAY disconnected");

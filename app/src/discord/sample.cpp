@@ -452,7 +452,29 @@ void sample_picture(Snapshot &s, const std::string &picture)
         const std::string tail = std::string("-") + step;
         return picture.size() >= tail.size() && picture.compare(picture.size() - tail.size(), tail.size(), tail) == 0;
     };
-    if (is("voice-incoming")) // Theo rings us, from the DM, while we are in no call
+    if (is("settings-headset-scanning"))
+        s.bt.state = "scanning";
+    else if (is("settings-headset-found"))
+        s.bt.state = "idle";
+    else if (is("settings-headset-connecting"))
+    {
+        s.bt.connecting_addr = s.bt.addr;
+        s.bt.addr.clear();
+        s.bt.name.clear();
+        s.bt.state = "connecting";
+    }
+    else if (is("settings-headset-dialog-connected"))
+    {
+        for (const auto &device : s.bt.devices)
+            if (device.addr == s.bt.connecting_addr) {
+                s.bt.addr = device.addr;
+                s.bt.name = device.name;
+                break;
+            }
+        s.bt.connecting_addr.clear();
+        s.bt.state = "connected";
+    }
+    else if (is("voice-incoming")) // Theo rings us, from the DM, while we are in no call
     {
         s.voice = Voice{};
         s.calls = {Call{"dm-theo", "theo", {"me"}}};

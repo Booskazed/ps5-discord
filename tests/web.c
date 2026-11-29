@@ -189,8 +189,11 @@ int core_sign_out(void)
 {
     return -1;
 }
+static atomic_int quit_calls;
 void core_quit(int forget_token)
 {
+    assert(atomic_load(&quitting)); // published before teardown begins
+    atomic_fetch_add(&quit_calls, 1);
     (void)forget_token;
 }
 void core_end_calls(void)
@@ -220,6 +223,99 @@ static void rest_reply(int status, const char *body, char *out, size_t cap)
         n += (size_t)got;
     out[n] = 0;
     close(sv[1]);
+}
+
+static void quitting_api(const char *key)
+{
+    const char *targets[] = {"/api/quit", "/api/state", "/api/chat", "/api/voice",
+                             "/api/events?wait=20", "/api/reconnect", "/api/browser-login",
+                             "/api/prefs", "/api/quit"};
+    int preference = prefs_get("speaker");
+    for (size_t i = 0; i < sizeof targets / sizeof *targets; ++i) {
+        int sv[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+        char request[1024], response[2048];
+        int n = snprintf(request, sizeof request,
+                         "%s %s HTTP/1.0\r\nHost: localhost\r\nX-Discord-Native: 1\r\n"
+                         "X-Core-Key: %s\r\nContent-Length: 13\r\n\r\n{\"speaker\":4}",
+                         i == 0 || i >= 5 ? "POST" : "GET", targets[i], key);
+        assert(write(sv[1], request, (size_t)n) == n);
+        handle(sv[0], 1);
+        if (i != 0) // /api/quit closes its acknowledgement before core_quit
+            close(sv[0]);
+        size_t used = 0;
+        for (ssize_t got; (got = read(sv[1], response + used, sizeof response - used - 1)) > 0;)
+            used += (size_t)got;
+        response[used] = 0;
+        close(sv[1]);
+        if (i == 0)
+            assert(strstr(response, "200 OK") && strstr(response, "{\"ok\":true}"));
+        else
+            assert(strstr(response, "503 Service Unavailable") &&
+                   strstr(response, "Content-Length: 17\r\n") &&
+                   strstr(response, "\r\n\r\n{\"quitting\":true}"));
+        assert(quit_calls == 1 && prefs_get("speaker") == preference);
+    }
+    // A request dispatched before quit cannot send a late normal response.
+    char response[512];
+    rest_reply(200, "{\"state\":\"ready\"}", response, sizeof response);
+    assert(strstr(response, "503 Service Unavailable") && strstr(response, "{\"quitting\":true}"));
+    assert(!strstr(response, "ready"));
+}
+
+struct quit_racer {
+    int fd, forget_token, won;
+    pthread_barrier_t *gate;
+};
+
+static void *race_quit(void *arg)
+{
+    struct quit_racer *racer = arg;
+    pthread_barrier_wait(racer->gate);
+    // These requests already passed handle's initial quitting check. Exercise
+    // the same ownership gate used by both /api/quit and /api/signout.
+    racer->won = acknowledge_quit(racer->fd);
+    if (racer->won)
+        core_quit(racer->forget_token);
+    return NULL;
+}
+
+static void concurrent_quit(void)
+{
+    enum { COUNT = 3 }; // quit, sign-out, second quit
+    pthread_barrier_t gate;
+    pthread_t threads[COUNT];
+    struct quit_racer racers[COUNT];
+    int sockets[COUNT][2];
+    assert(pthread_barrier_init(&gate, NULL, COUNT) == 0);
+    for (int i = 0; i < COUNT; ++i) {
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets[i]) == 0);
+        racers[i] = (struct quit_racer){sockets[i][0], i == 1, 0, &gate};
+        assert(pthread_create(&threads[i], NULL, race_quit, &racers[i]) == 0);
+    }
+    int winners = 0;
+    for (int i = 0; i < COUNT; ++i) {
+        assert(pthread_join(threads[i], NULL) == 0);
+        winners += racers[i].won;
+        close(sockets[i][0]);
+        char response[512];
+        size_t used = 0;
+        for (ssize_t got; used + 1 < sizeof response &&
+             (got = read(sockets[i][1], response + used, sizeof response - used - 1)) > 0;)
+            used += (size_t)got;
+        response[used] = 0;
+        close(sockets[i][1]);
+        if (racers[i].won)
+            assert(strstr(response, "200 OK") && strstr(response, "{\"ok\":true}"));
+        else
+            assert(strstr(response, "503 Service Unavailable") && strstr(response, "{\"quitting\":true}"));
+    }
+    assert(winners == 1 && atomic_load(&quit_calls) == 1);
+    assert(!web_begin_quit()); // the teardown owner cannot be claimed again
+    assert(pthread_barrier_destroy(&gate) == 0);
+    // Isolate the next fixture; a real core never resets quitting.
+    atomic_store(&quit_calls, 0);
+    atomic_store(&quitting, 0);
 }
 
 int main(void)
@@ -316,6 +412,8 @@ int main(void)
     state = status_json(1, NULL);
     assert(strstr(state, "\"qr_url\":\"https://discord.com/ra/test\""));
     free(state);
-    puts("web: ids, queries, decoding, image allowlist, REST replies, core key, USB inventory, integer prefs API, protected relay pick and status passed");
+    concurrent_quit();
+    quitting_api(disk);
+    puts("web: ids, queries, decoding, image allowlist, REST replies, core key, USB inventory, integer prefs API, protected relay pick, status, concurrent quit ownership and quitting replies passed");
     return 0;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/core/relay_audio.hpp"
+#include "../src/core/hook_diagnostics.hpp"
 #include "../../src/voice_relay.h"
 #include <cassert>
 #include <cstdio>
@@ -20,10 +21,38 @@ static Request request;
 template<class T>T fn(Function which){return reinterpret_cast<T>(request.functions[which]);}
 static std::vector<std::string> logs;
 static void note(const char* format,...){
-    char text[256];va_list args;va_start(args,format);
+    char text[4096];va_list args;va_start(args,format);
     std::vsnprintf(text,sizeof text,format,args);va_end(args);logs.emplace_back(text);
 }
 #include "../src/core/relay_worker.inc"
+static void hook_diagnostics(){
+    using namespace overlay::hook_diag;
+    for(auto& c:counters){c.in=0;c.out=0;c.stage=0;}
+    last_upd_ms=0;logs.clear();
+    {
+        Scope update(upd);stage(upd,13);
+        {Scope text(set_text);stage(set_text,3);
+            report(note);
+            assert(logs.size()==2);
+            assert(logs[0]=="HOOKS upd_in=1 upd_out=0 upd_stage=13 h2_in=0 h2_out=0 h2_stage=0 share_in=0 share_out=0 share_stage=0 last_upd_ms=0");
+            assert(logs[1].find("set_text=1/0/3")!=std::string::npos);
+            assert(counters[upd].out==0&&counters[set_text].out==0);
+        }
+        assert(counters[set_text].in==1&&counters[set_text].out==1&&counters[set_text].stage==0);
+    }
+    auto early_return=[](){Scope pad_read(pad);stage(pad,2);return;};
+    early_return();
+    assert(counters[upd].in==1&&counters[upd].out==1&&counters[upd].stage==0);
+    assert(counters[pad].in==1&&counters[pad].out==1&&counters[pad].stage==0);
+    for(auto& c:counters){c.in=UINT64_MAX;c.out=UINT64_MAX;c.stage=~0u;}
+    last_upd_ms=UINT64_MAX;logs.clear();report(note);
+    assert(logs.size()==2);
+    assert(logs[0].find("last_upd_ms=18446744073709551615")!=std::string::npos);
+    for(unsigned i=add_panel;i<Count;i++)
+        assert(logs[1].find(std::string(names[i])+"=18446744073709551615/18446744073709551615/4294967295")!=std::string::npos);
+    for(auto& c:counters){c.in=0;c.out=0;c.stage=0;}
+    last_upd_ms=0;logs.clear();
+}
 static unsigned personal_opens,main_opens,closes;
 static int user_rc,foreground_user,personal_rc,main_rc;
 static int init(){return 0;}
@@ -170,4 +199,4 @@ static void jitter(){
     }
     assert(played>1800&&primes==1);
 }
-int main(){relay_test::ports();framing();drift();priming();jitter();puts("PASS: relay MAIN-only safety, failure and reopen, fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}
+int main(){relay_test::hook_diagnostics();relay_test::ports();framing();drift();priming();jitter();puts("PASS: relay MAIN-only safety, failure and reopen, fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}

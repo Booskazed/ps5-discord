@@ -21,6 +21,54 @@ messages to `send.bin`. A core heartbeat keeps the service active.
 The UI becomes inert when the core stops. Worker logging serializes writers
 before rotation so concurrent hooks and relay activity cannot replace a backup twice.
 
+## Hook stall diagnostics
+
+The loader starts `elf_main` on an injected pthread. That thread runs `run()`
+and writes `status.bin` every 200 ms; the loader's "worker stopped reporting"
+checks that file. The loader writes `keepalive.bin` in the other direction.
+Neither heartbeat proves that ShellUI's main thread is progressing.
+The audio relay is another pthread, whose five-second `RELAY grains` block
+also prints `HOOKS` and `HOOKCB` diagnostics while connected.
+
+Service installs `Application.Update` and `GamePad.GetData` hooks. Update
+runs scene probes, widget creation/removal, feed reads, and app build, text,
+chat, tick, gesture and pad dispatch synchronously on the UI thread.
+All 22 Builder callbacks run synchronously on their caller's thread (the
+Update/UI path in production). The engine documents GetData processing as
+pad-thread work; source alone does not establish its actual runtime thread
+identity. Input diagnostic mode installs GetData and `OnShareButton` instead
+of Update. Share's runtime thread identity is likewise not established here.
+
+`HOOKS` reports cumulative entries, exits and stage for Update (`upd`),
+GetData (`h2`) and Share (`share`). `HOOKCB` reports `name=in/out/stage` for
+each Builder callback and app dispatch. Stage 0 means returned, 1 means entry.
+Update stages: 2 original trampoline, 3 returned, 4 scene probe, 5 returned,
+6 application pin, 7 teardown/removal, 8 widget creation, 9 initial feeds,
+10 creation/feeds returned, 11 periodic feeds, 12 idle watchdog, 13 app tick,
+14 gesture, 15 pad dispatch, 16 pad dispatch returned.
+GetData stages: 2 original/pad read, 3 returned, 4 opening gesture,
+5 capture/repeat handling, 6 quiet-pad return handling.
+Share stages: 2 original, 3 share handling.
+Text/chat feed stages: 2 dispatch, 3 parse, 4 reconcile state, 5 widget updates,
+6 widget updates returned. Text setter stages: 2 string allocation, 3 managed
+setter. Other callback stages are documented at their instrumentation sites.
+
+Persistent entry/exit imbalance across samples identifies an unfinished call.
+Update stage 2 locates it inside the original trampoline; later stages locate
+our post-Update work. Nested callback counters narrow the operation further.
+Counters use independent relaxed atomic loads, so one sample is not a coherent
+snapshot. Stages are last-writer hints if calls overlap or recurse, not thread
+IDs or per-invocation stacks. A balanced snapshot alone cannot rule out a
+stall between hook calls.
+
+`last_upd_ms` reuses Update's existing idle-watchdog clock read, only while
+holding input and after widgets exist. It may be zero or stale during normal
+operation; the lab variant never sets it. No diagnostic clock reads, logging,
+locks, file writes or syscalls are added to hook execution. Existing hook-side
+logging and I/O remain unchanged. Only the relay formats diagnostic output.
+The counters are constant-initialized and statically required to be lock-free;
+no new external calls or protocol symbols are needed.
+
 ## TV / Controller relay
 
 The relay is part of the Service worker, not a separate injection.

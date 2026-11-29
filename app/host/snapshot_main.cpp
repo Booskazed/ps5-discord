@@ -188,6 +188,8 @@ int main(int argc, char **argv)
     hui::app::attach_text_engine(shaper, renderer, assets + "/fonts", {&regular, &semibold, &display, &mono});
     const hui::app::ArtSet art = hui::app::load_art(renderer, assets + "/art");
     discord::Snapshot snapshot = discord::sample_snapshot();
+    // Include the Updates row and its status in the About help snapshot.
+    snapshot.update.state = "none"; // Up to date; no check or download is requested.
     int quit_requests = 0;
     const std::function<void(const discord::Request &)> submit = [&snapshot, &quit_requests](const discord::Request &r) {
         if (r.kind == discord::Request::Kind::quit) ++quit_requests;
@@ -435,6 +437,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "no design named '%s'\n", only.c_str());
         return 2;
     }
+    bool settings_dropdown_captured = false;
     long frames = 0;
     while (!tour.finished() && frames < 60 * 60 * 60)
     {
@@ -455,12 +458,19 @@ int main(int argc, char **argv)
         {
             discord::sample_picture(snapshot, tour.capture()); // states only the input cannot reach
             render(tour.capture());
+            if (tour.capture() == "01-Dcord-settings-overlay-dropdown")
+                settings_dropdown_captured = true;
             tour.capture_done();
         }
         else
         {
             shell.rehearse(); // as on the console, every frame is drawn
         }
+    }
+    if ((only.empty() || only == "Dcord") && !settings_dropdown_captured)
+    {
+        std::fprintf(stderr, "tour missed 01-Dcord-settings-overlay-dropdown.png\n");
+        ok = false;
     }
     std::fprintf(stderr, "tour: %ld frames simulated\n", frames);
     return ok ? 0 : 1;

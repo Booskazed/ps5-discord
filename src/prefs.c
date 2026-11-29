@@ -47,7 +47,9 @@ static pref prefs[] = {
     {"overlay_card_corner", 0, 3, 1, 1}, // independent talking-card corner; same order
     {"overlay", 0, 1, 1, 1},        // in-game overlay (overlay/, loaded into the system UI): enabled by default
     {"overlay_pos", 0, 5, 0, 0},    // legacy position, retained for older overlays
-    {"overlay_hold", 0, 12, 3, 3},  // holding Options 0.3 s + this many tenths opens the panel
+    {"overlay_open", 0, 1, 0, 0}, // 0 hold Options, 1 custom buttons
+    {"overlay_combo", 0, 1048575, 0, 0}, // ShellUI GamePadButtons mask
+    {"overlay_hold", 0, 12, 3, 3},  // opening gesture: 0.3 s + this many tenths
     {"overlay_autoload", 0, 1, 0, 0}, // the core starts and the overlay is not loaded: reload the home screen
 };
 #define COUNT ((int)(sizeof prefs / sizeof *prefs))
