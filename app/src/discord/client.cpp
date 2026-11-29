@@ -1639,10 +1639,16 @@ bool Client::poll_events()
             const Message m = message_from(ev, snapshot_.me.id);
             const std::string guild = text(ev, "guild_id");
             const int kind = static_cast<int>(num(ev, "notify", 0.0));
-            if (kind > 0) // why a banner does or doesn't show (no message text logged)
-                hui::sys::log("[CLIENT] notice kind=%d front=%d age_ms=%lld channel=%s", kind, g_front ? 1 : 0,
-                              static_cast<long long>(m.time_ms ? now_ms() - m.time_ms : 0), channel.c_str());
-            if (kind > 0 && g_front && (m.time_ms == 0 || now_ms() - m.time_ms < 15000)) // else the PS5 alert
+            // Fresh = within 15 s of the newest message seen, measured past the console's clock
+            // offset: a raw age check dropped every banner on a console 27 s ahead (2026-11-29).
+            bool fresh = true;
+            if (m.time_ms)
+            {
+                const std::int64_t age = now_ms() - m.time_ms;
+                clock_skew_ms_ = std::min(clock_skew_ms_, age);
+                fresh = age - clock_skew_ms_ < 15000;
+            }
+            if (kind > 0 && g_front && fresh) // else the PS5 alert
             {
                 Notice n;
                 n.seq = ++notice_seq_;
