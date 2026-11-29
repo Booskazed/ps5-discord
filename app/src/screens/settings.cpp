@@ -919,6 +919,25 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
         r.value = value;
         requests.push_back(r);
     };
+    const std::vector<Row> rows = rows_for(section_, s, app, version_);
+    // Validate the original index before repairing focus after a dynamic row change.
+    // A removed/moved choice consumes this frame, including any simultaneous Cross.
+    if (dropdown_.open)
+    {
+        const Row *row = in_rows_ && row_ >= 0 && row_ < static_cast<int>(rows.size()) &&
+                         rows[row_].kind == Kind::choice && focusable(rows[row_]) ? &rows[row_] : nullptr;
+        const auto event = dropdown_.handle(input, row ? row->key : nullptr, row ? row->count : 0);
+        if (event == SettingsDropdown::Event::picked)
+        {
+            if (dropdown_.option != row->level) set_pref(dropdown_.key.c_str(), dropdown_.option);
+            feedback.play(hui::audio::Cue::select);
+        }
+        else if (event == SettingsDropdown::Event::closed)
+            feedback.play(hui::audio::Cue::modal_close);
+        else if (event == SettingsDropdown::Event::moved)
+            feedback.play(hui::audio::Cue::focus);
+        return true; // help stays on the opening row; pending choices ignore left/right
+    }
     if (confirm_ != Confirm::none)
     {
         if (input.is_pressed(Action::confirm) && confirm_ == Confirm::quality)
@@ -956,7 +975,6 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
         }
         return true;
     }
-    const std::vector<Row> rows = rows_for(section_, s, app, version_);
     auto first_row = [&]() {
         for (int i = 0; i < static_cast<int>(rows.size()); ++i)
             if (focusable(rows[i]))
@@ -980,6 +998,7 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
             }
             else
                 feedback.play(hui::audio::Cue::error, 1.0f, 0.0f, 0.5f);
+            return true;
         }
         if (input.nav == Direction::right || input.is_pressed(Action::confirm))
         {
@@ -996,23 +1015,10 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
         return true;
     }
 
-    if (row_ >= static_cast<int>(rows.size()) || !focusable(rows[row_]))
-        row_ = std::max(0, first_row());
+    if (row_ < 0 || row_ >= static_cast<int>(rows.size()) || !focusable(rows[row_]))
+        row_ = first_row();
+    if (row_ < 0) return true;
     const Row &row = rows[row_];
-    if (dropdown_.open)
-    {
-        const auto event = dropdown_.handle(input, row.kind == Kind::choice ? row.count : 0);
-        if (event == SettingsDropdown::Event::picked)
-        {
-            if (dropdown_.option != row.level) set_pref(row.key, dropdown_.option);
-            feedback.play(hui::audio::Cue::select);
-        }
-        else if (event == SettingsDropdown::Event::closed)
-            feedback.play(hui::audio::Cue::modal_close);
-        else if (event == SettingsDropdown::Event::moved)
-            feedback.play(hui::audio::Cue::focus);
-        return true; // row and help remain fixed; left/right cannot change a pending choice
-    }
     const bool is_slider = row.kind == Kind::slider || row.kind == Kind::choice;
     if (input.is_pressed(Action::back) || (input.nav == Direction::left && !is_slider))
     {
@@ -1033,9 +1039,11 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
         }
         else
             feedback.play(hui::audio::Cue::error, 1.0f, 0.0f, 0.5f);
+        return true;
     }
-    if (is_slider && (input.nav == Direction::left || input.nav == Direction::right))
+    if (input.nav == Direction::left || input.nav == Direction::right)
     {
+        if (!is_slider) return true;
         const int top = row.kind == Kind::choice ? row.count - 1 : 10;
         const int next = std::clamp(row.level + (input.nav == Direction::right ? 1 : -1), 0, top);
         if (next == row.level)
@@ -1051,6 +1059,7 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
                 set_pref(row.key, next);
             feedback.play(hui::audio::Cue::slider);
         }
+        return true;
     }
     if (input.is_pressed(Action::confirm))
     {
@@ -1074,7 +1083,7 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
             }
             else if (row.kind == Kind::choice && row.count > 0)
             {
-                dropdown_.begin(row.level);
+                dropdown_.begin(row.key, row.count, row.level);
                 feedback.play(hui::audio::Cue::modal_open);
             }
             break;
@@ -1230,7 +1239,7 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
 
     // Outside the row viewport's clip, inside the panel: never cover the help pane or icon rail.
     if (dropdown_.open && in_rows_ && row_ >= 0 && row_ < static_cast<int>(rows.size()) &&
-        rows[row_].kind == Kind::choice && rows[row_].count > 0)
+        rows[row_].kind == Kind::choice && dropdown_.matches(rows[row_].key, rows[row_].count))
     {
         const Row &row = rows[row_];
         const int option = std::clamp(dropdown_.option, 0, row.count - 1);

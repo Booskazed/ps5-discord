@@ -1,6 +1,6 @@
 #include <cstring>
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Exercise the shipped row/picker builders without a renderer or PS5 SDK.
+// Exercise shipped Settings input, row/picker builders, and dropdowns without a renderer or PS5 SDK.
 #include "../app/src/screens/settings.cpp"
 #include "../app/src/discord/audio_devices.hpp"
 #include <cassert>
@@ -17,15 +17,15 @@ int main()
         auto nav = [&](hui::Direction direction, int count = 3) {
             input = {};
             input.nav = direction;
-            return drop.handle(input, count);
+            return drop.handle(input, "test_choice", count);
         };
         auto press = [&](hui::Action action, int count = 3) {
             input = {};
             input.pressed = hui::action_bit(action);
-            return drop.handle(input, count);
+            return drop.handle(input, "test_choice", count);
         };
         assert(!drop.open && press(hui::Action::confirm) == Event::none);
-        drop.begin(1);
+        drop.begin("test_choice", 3, 1);
         assert(drop.open && drop.option == 1);
         assert(nav(hui::Direction::down) == Event::moved && drop.option == 2);
         assert(nav(hui::Direction::down) == Event::moved && drop.option == 0);
@@ -33,24 +33,147 @@ int main()
         assert(nav(hui::Direction::left) == Event::none && drop.option == 2 && drop.open);
         assert(nav(hui::Direction::right) == Event::none && drop.option == 2 && drop.open);
         assert(press(hui::Action::back) == Event::closed && !drop.open);
-        drop.begin(1); // reopening starts at saved value, discards cancelled highlight
+        drop.begin("test_choice", 3, 1); // reopening starts at saved value, discards cancelled highlight
         assert(drop.option == 1);
         assert(nav(hui::Direction::down) == Event::moved);
         assert(press(hui::Action::confirm) == Event::picked && !drop.open && drop.option == 2);
-        drop.begin(2);
+        drop.begin("test_choice", 3, 2);
         assert(press(hui::Action::confirm) == Event::picked && drop.option == 2); // unchanged pick
-        drop.begin(19);
+        drop.begin("test_choice", 20, 19);
         assert(nav(hui::Direction::down, 20) == Event::moved && drop.option == 0);
         for (int i = 1; i < 20; ++i) {
             assert(nav(hui::Direction::down, 20) == Event::moved && drop.option == i);
         }
-        assert(press(hui::Action::confirm, 10) == Event::picked && drop.option == 9); // quality changed
-        drop.begin(0);
+        assert(press(hui::Action::confirm, 10) == Event::closed && !drop.open); // option count changed
+        drop.begin("test_choice", 1, 0);
         assert(nav(hui::Direction::up, 1) == Event::moved && drop.option == 0);
         assert(press(hui::Action::confirm, 0) == Event::closed && !drop.open);
-        drop.begin(1);
+        drop.begin("test_choice", 3, 1);
         drop = {}; // SettingsScreen::open resets pending state
         assert(!drop.open && drop.option == 0);
+    }
+    {
+        using Event = screens::SettingsDropdown::Event;
+        screens::SettingsDropdown drop;
+        hui::InputFrame cross;
+        cross.pressed = hui::action_bit(hui::Action::confirm);
+        char key[] = "bt_handsfree";
+        drop.begin(key, 2, 1);
+        key[0] = 'x'; // owns the identity, does not retain the caller's buffer
+        assert(drop.key == "bt_handsfree" && drop.count == 2);
+        assert(drop.handle(cross, "usb_headset", 4) == Event::closed && !drop.open);
+        drop.begin("bt_handsfree", 2, 1);
+        assert(drop.handle(cross, "overlay_open", 2) == Event::closed && !drop.open); // same count, different key
+        drop.begin("bt_handsfree", 2, 1);
+        assert(drop.handle(cross, nullptr, 0) == Event::closed && !drop.open);
+        drop.begin("golive_bitrate", 20, 19);
+        assert(drop.handle(cross, "golive_bitrate", 10) == Event::closed && !drop.open);
+        drop.begin("bt_handsfree", 2, 1);
+        assert(drop.handle(cross, "bt_handsfree", 2) == Event::picked);
+        assert(drop.key == "bt_handsfree" && drop.option == 1);
+    }
+    // Drive the actual screen state machine with simultaneous pad input and
+    // live snapshot changes. No draw path, fonts, or renderer is needed.
+    {
+        using hui::Action;
+        using hui::Direction;
+        hui::ui::Fonts fonts;
+        hui::app::ArtSet art;
+        screens::Ink ink{fonts, art};
+        screens::SettingsScreen screen(ink);
+        discord::Snapshot snapshot;
+        hui::Settings settings;
+        hui::ui::Feedback feedback;
+        std::vector<discord::Request> requests;
+        bool changed = false;
+        auto step = [&](Direction nav = Direction::none, std::uint32_t pressed = 0) {
+            hui::InputFrame input;
+            input.nav = nav;
+            input.pressed = pressed;
+            feedback.clear();
+            requests.clear();
+            assert(screen.update(snapshot, input, 0.0f, feedback, requests, settings, changed));
+            assert(!changed);
+        };
+        auto cross = [&] { step(Direction::none, hui::action_bit(Action::confirm)); };
+        auto back = [&] { step(Direction::none, hui::action_bit(Action::back)); };
+        auto has_cue = [&](hui::audio::Cue cue) {
+            return std::any_of(feedback.cues.begin(), feedback.cues.end(),
+                               [&](const auto &event) { return event.cue == cue; });
+        };
+        auto headsets = [&](bool manual) {
+            screen.open();
+            snapshot.prefs.usb_headset = manual ? 2 : 0;
+            snapshot.bt.state = "ready";
+            snapshot.bt.on = snapshot.bt.enabled = true;
+            step(Direction::down); // Voice
+            step(Direction::down); // Headsets
+            step(Direction::right); // USB headset
+            for (int i = 0; i < (manual ? 4 : 3); ++i) step(Direction::down);
+            cross(); // Bluetooth call mode
+            assert(has_cue(hui::audio::Cue::modal_open) && requests.empty());
+        };
+        for (bool manual : {false, true}) {
+            headsets(manual);
+            snapshot.bt.on = false; // opening row disappears beyond the new list's end
+            cross();
+            assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
+            cross(); // repaired focus opens USB headset, does not pick a stale option
+            assert(requests.empty() && has_cue(hui::audio::Cue::modal_open));
+            back();
+        }
+        headsets(true);
+        snapshot.prefs.usb_headset = 0; // Manual device row disappears; call mode moves 4 -> 3
+        cross();
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
+        headsets(false);
+        snapshot.prefs.usb_headset = 2; // old index 3 becomes Bluetooth headset (not a choice)
+        cross();
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
+        headsets(false);
+        step(Direction::down, hui::action_bit(Action::confirm)); // dropdown navigation wins over Cross
+        assert(requests.empty());
+        cross();
+        assert(requests.size() == 1 && requests[0].content == "bt_handsfree" && requests[0].value == 1);
+
+        screen.open();
+        snapshot.prefs.golive_quality = 0;
+        snapshot.prefs.golive_bitrate = 3;
+        // Section Down+Cross must only move, then a fresh Cross enters Voice.
+        step(Direction::down, hui::action_bit(Action::confirm));
+        cross();
+        step(Direction::right); // microphone gain slider, proving row focus was not entered early
+        assert(requests.size() == 1 && requests[0].content == "mic_gain");
+        back();
+        step(Direction::down); // Headsets
+        step(Direction::down); // Go Live
+        step(Direction::right);
+        step(Direction::down, hui::action_bit(Action::confirm)); // only move quality -> bitrate
+        assert(requests.empty() && !has_cue(hui::audio::Cue::modal_open));
+        cross(); // starts at bitrate 3, not old quality 0
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_open));
+        cross(); // same option -> no request
+        assert(requests.empty());
+        step(Direction::up); // quality
+        step(Direction::right, hui::action_bit(Action::confirm)); // quality warning only
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_open));
+        cross(); // must reach warning, not a simultaneously opened dropdown
+        assert(requests.size() == 1 && requests[0].content == "golive_quality" && requests[0].value == 1);
+        cross(); // a new Cross opens choices only after warning is gone
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_open));
+        back();
+        step(Direction::down); // bitrate
+        step(Direction::right, hui::action_bit(Action::confirm));
+        assert(requests.size() == 1 && requests[0].content == "golive_bitrate" && requests[0].value == 4);
+        assert(!has_cue(hui::audio::Cue::modal_open));
+        // A count change with the same key cancels before Cross can save.
+        snapshot.prefs.golive_quality = 2;
+        snapshot.prefs.golive_bitrate = 19;
+        cross();
+        assert(has_cue(hui::audio::Cue::modal_open));
+        snapshot.prefs.golive_quality = 0;
+        cross();
+        assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
     }
     // Screen-space placement accounts for the row viewport's scroll transform.
     // Long bitrate menus expose every option through a bounded visible window.
@@ -253,5 +376,5 @@ int main()
     s.bt.name = std::string(26, 'x') + "é long"; // UTF-8 crosses the device-name limit.
     const auto label = discord::audio_devices(s, false)[0].name;
     assert(label == "Automatic (" + std::string(26, 'x') + ")" && label.size() < 40);
-    puts("Audio settings: dropdown pending/pick/cancel/wrap/resize and placement, route choices/fallbacks, dynamic call devices, USB direction fallback, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
+    puts("Audio settings: dropdown identity/count invalidation, simultaneous input priority, pending/pick/cancel/wrap and placement, route choices/fallbacks, dynamic call devices, USB direction fallback, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
 }

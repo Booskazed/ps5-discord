@@ -28,12 +28,24 @@ struct SettingsDropdown
     enum class Event { none, moved, picked, closed };
     bool open = false;
     int option = 0;
+    std::string key;
+    int count = 0;
 
-    void begin(int current) { open = true; option = current; }
-    Event handle(const hui::InputFrame &input, int count)
+    void begin(const char *row_key, int row_count, int current)
+    {
+        key = row_key;
+        count = row_count;
+        option = current;
+        open = true;
+    }
+    bool matches(const char *row_key, int row_count) const
+    {
+        return row_key && key == row_key && count > 0 && count == row_count;
+    }
+    Event handle(const hui::InputFrame &input, const char *row_key, int row_count)
     {
         if (!open) return Event::none;
-        if (count <= 0 || input.is_pressed(hui::Action::back))
+        if (!matches(row_key, row_count) || input.is_pressed(hui::Action::back))
         {
             open = false;
             return Event::closed;
