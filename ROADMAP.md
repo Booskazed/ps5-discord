@@ -1,142 +1,103 @@
 # Roadmap
 
-ps5-discord ships as one product: the **core** (a background payload that holds the Discord
-session) and the **app** (the native PS5 interface). They are versioned and released
-together.
+## Current status
 
-## Versioning
+The app, core, overlay and capture helper ship together as one release.
 
-The project follows [Semantic Versioning 2.0.0](https://semver.org).
+Text chat, calls, Go Live, notifications and signed updates work. Calls can use USB or
+Bluetooth headsets, or TV / Controller through the overlay while a game runs. Calls start
+muted and the mute matches the console's. Go Live uses the console's encoder.
 
-| Part | Before 1.0.0 | From 1.0.0 |
-|---|---|---|
-| MAJOR | `0` while the product is in development | Breaking change for users: stored data, install layout, or a required core and app pairing |
-| MINOR | A milestone below: a coherent set of user-facing capability | New capability, backwards compatible |
-| PATCH | Fixes and small improvements inside a milestone | Same |
+Firmware 13.00 is tested. 13.60 works in parts, from contributor reports; the overlay
+doesn't load there yet.
 
-**Pre-releases** carry a channel suffix and are tagged at the release branch's commit:
+Release history: [CHANGELOG.md](CHANGELOG.md).
 
-| Channel | Tag | Meaning |
-|---|---|---|
-| Alpha | `vX.Y.Z-alpha.N` | Milestone in progress; runs on a console, incomplete, may break |
-| Beta | `vX.Y.Z-beta.N` | Milestone scope complete; under console soak testing |
-| Release candidate | `vX.Y.Z-rc.N` | No known blocking issues; final verification |
-| Release | `vX.Y.Z` | Exit criteria met (below) |
+## Next release: voice, overlay and Go Live
 
-**Core API version.** The control API the app uses (`/api/*` on the core) carries its own
-integer `api_version`, reported by `GET /api/state`. It increases on any incompatible change.
-The app states the range it supports and refuses to run against a core outside it, with a
-clear message, instead of failing in odd ways.
+### Delivered
 
-**Build metadata.** Development builds identify themselves as `X.Y.Z-dev+g<commit>`.
+- Integrated overlay with call controls, settings, Chat, Mentions and a keyboard.
+- TV / Controller voice through SceShellUI, with app/relay microphone handover.
+- USB headset and DAC support, Bluetooth headsets, and separate Input/Output picks.
+- Automatic device selection, microphone gain and sensitivity, and game-audio mixing.
+- Two-way console mute sync, muted call starts and console unmute after leaving.
+- Hardware-encoder Go Live with bitrate choices, packet retransmission and recovery.
+- Login log privacy and bounded overlay logs.
 
-## Releases
+### Remaining acceptance
 
-Each release on GitHub contains:
+These are release checks, not a claim that every device and game has passed.
 
-- `ps5-discord-app-vX.Y.Z.zip`: the native app, with the core payload inside it (the app
-  starts the core itself)
-- `update.txt` and `update.sig`: what the app's updater checks, signed with the project's
-  offline keys
-- `SHA256SUMS`: checksums of the above
-- Release notes taken from [CHANGELOG.md](CHANGELOG.md)
+- Hold a two-way call with at least three people for 30 minutes. Join and leave cleanly.
+- Play for an hour in a call. Check app/game handover, mute from both ends,
+  relay reconnect, headset unplug/reconnect and separate Input/Output choices.
+- Stream for 30 minutes. Stop and start repeatedly without a reboot.
+  Check game launches, display changes, supported quality profiles and A/V sync.
+- Check network loss and recovery. Report clearly when a stream must be restarted.
+- Verify capture cleanup, including encoder STOP results and failed-helper recovery.
+- Run a two-hour session without a crash, growing memory use or lost gateway session.
+- Check unread/mention state against the official client after a long session.
+- Package from a fresh build with the core, overlay, helper, firmware and licenses.
+- Update between signed release packages, then roll back on a console.
 
-Work happens on `feat/*` and `fix/*` branches off `develop`. `develop` goes to `main` once it
-has been tested on a console (firmware 13.00), and a release is built and signed from a
-`release/vX.Y.Z` branch cut from `main`. From 0.5.0-alpha.1 on, consoles update from inside
-the app (Settings, About, Updates).
+## Beta hardening
 
-## Milestones
+- Set memory and frame-time budgets at 1080p and 4K.
+- Test repeated network loss, failed sign-in and the browser captcha fallback.
+- Improve failure messages and keep install, audio and recovery guides current.
+- Review logs for private data and verify log rotation during long sessions.
+- Maintain a firmware, headset, adapter and game compatibility matrix.
+- Require a week of daily tester use without crashes or data loss.
+- Verify updates between betas from inside the app.
 
-Every milestone lists its goal, scope, exit criteria and what it deliberately leaves out.
-Exit criteria are the definition of done; a milestone leaves alpha only when all are met.
+## Future features
 
-### 0.1.0: Session foundation (released 2026-10-19)
+- Push to talk and per-user call volume.
+- Uploads and threads.
+- Finish text-size and accessibility work across all screens.
+- Broader firmware support after component checks and console validation.
 
-**Goal.** Prove a native Discord session can live on the console.
+Scope and acceptance criteria should be agreed before assigning a release version.
 
-**Scope.** QR login (remote auth v2), gateway session over TLS with zlib-stream, heartbeat,
-resume, status web UI on the LAN.
+## Parked features
 
-**Exit criteria.** Met: QR login from the mobile app, READY on the console, session held with
-acknowledged heartbeats.
+The code stays in the repo, switched off at the marked `parked:` spots.
 
-### 0.2.0: Native app and text chat (0.2.0-alpha.1, 2026-10-20)
+- **Remote Play Go Live**: replaced by the console encoder. Bring back only with a clear
+  benefit, safe controller handling and repeated start/stop tests.
+- **USB controller audio**: replaced by TV / Controller, which needs no controller takeover.
+  Bring back only with full input forwarding (Create, motion, touch) and reliable handback.
+- **Game ducking on controller headphones**: system calls found but not working yet
+  (branch `lab/shellui-audio-scan`).
 
-**Goal.** Read and write Discord text on the TV with a controller, in the native app.
+## Stable 1.0 exit criteria
 
-**Delivered.** Native app on the ps5-homebrew-ui kit: QR sign-in, Home (All, Friends,
-Servers, Mentions), server pages, channel chat and DMs (read, send, reply, react, edit,
-delete), the PS5 system keyboard, avatars, icons and image previews, text in many scripts,
-the core API version check.
+- Text and voice work reliably in daily use, including while a game is running.
+- Supported firmware and devices have reproducible test evidence.
+- Install, updates, rollback and failure recovery are documented and tested.
+- The core API is stable, and incompatible app/core pairs fail with a clear message.
+- No known blocking crash, data-loss or sign-in privacy issue remains.
 
-### 0.5.0: Voice, Go Live and a daily app (0.5.0-alpha.1, 2026-10-31)
+## Release policy
 
-The planned 0.3.0 (presence and account), 0.4.0 (voice connection) and 0.5.0 (voice audio)
-were built together and shipped as one release.
+The project follows [Semantic Versioning](https://semver.org).
+Before 1.0, a minor release marks a coherent capability milestone.
+Patch releases contain fixes and small improvements. After 1.0, incompatible
+user-facing changes require a major version.
 
-**Goal.** Talk with friends from the PS5, show them the game, and keep the app up to date
-without a PC.
+Channels use `vX.Y.Z-alpha.N`, `-beta.N`, `-rc.N`, then `vX.Y.Z`.
+Alpha may be incomplete. Beta has its planned scope and is under soak testing.
+A release candidate has no known blockers. A release meets its exit criteria.
+Development builds identify themselves as `X.Y.Z-dev+g<commit>`.
 
-**Delivered.**
-- Voice: server voice channels and DM calls, DAVE end-to-end encryption, Opus both ways,
-  mute and deafen, mic gain and call volume.
-- Go Live: the game streamed into the call (Remote Play loopback, up to 1080p60 for Nitro),
-  with the USB DualSense as the headset.
-- Account: a sign-in per console user, encrypted to the console; sign out; unread and
-  mention state from Discord's read state.
-- Notifications in the app and as PS5 alerts, following Discord's mutes, with quiet hours.
-- Colour emoji, the emoji picker, reactions with any emoji, stickers, full-screen images.
-- "Playing" on Discord for the game in front.
-- Settings: account, voice & audio, notifications, appearance (reduced motion, swapped
-  Cross and Circle), privacy, about.
-- Signed updates from GitHub inside the app, with roll back to the previous version.
+The core reports an integer `api_version` through `GET /api/state`.
+Increase it for incompatible API changes. The app checks its supported range.
 
-**Exit criteria (open).**
-- A two-way conversation with three or more people for 30 minutes, joined and left cleanly.
-- Go Live for 30 minutes, started and stopped twice in a row without a reboot.
-- Unread and mention counts match the official client after a session.
-- A two-hour session without a crash, leak growth or lost gateway session.
-- An update from one release to the next and a roll back, on a console, from the release
-  build.
+Work branches start from `develop`. Tested work goes to `main`; release branches
+are cut from `main`. Tags identify the release commit. Each release includes
+the app archive, signed `update.txt` and `update.sig`, and `SHA256SUMS`.
+Release notes come from the changelog. The app archive bundles its payloads
+and required license files.
 
-### 0.6.0: Guides (0.6.0-alpha.2, 2026-10-31)
-
-**Delivered.** Guides for voice calls and Go Live and for troubleshooting, screenshots in the
-README, a shorter update offer; no Home on the old core after an update, and a clear
-"Signing out" screen.
-
-### 0.7.0: Voice and Go Live follow-ups
-
-**Goal.** Make calls and Go Live work the way people expect from the desktop app.
-
-**Scope.**
-- Voice while a game is in front without Go Live (the console gives the app the mic only
-  while it is on screen today).
-- Push to talk and per-user volume.
-- Go Live: no replug of the controller between streams, and a stream that resumes after a
-  network drop.
-
-**Exit criteria.** The open checks of 0.5.0 above, plus a game played for an hour in a call
-with Go Live on, without touching the cable.
-
-### 0.8.0: Beta hardening
-
-**Goal.** Ready for people other than the developers.
-
-**Scope.** Performance budgets at 1080p and 4K, memory ceilings, resilience to network loss,
-sign-in when Discord asks for a captcha, text size settings, uploads and threads, the
-troubleshooting and install guides kept current.
-
-**Exit criteria.** A week of daily use by testers with no crash or data loss, and updates
-between betas from inside the app.
-
-### 1.0.0: Stable
-
-Feature-complete daily driver for text and voice, documented install and update path, stable
-core API.
-
-## Tracking
-
-Each milestone is a GitHub milestone holding its issues. Bugs and requests:
-[GitHub issues](https://github.com/abhi245y/ps5-discord/issues).
+Track bugs and planned work in [GitHub issues](https://github.com/abhi245y/ps5-discord/issues).

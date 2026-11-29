@@ -38,7 +38,7 @@ namespace hui::ps5
 namespace
 {
 
-// As tools/audio-probe/app_mic_probe.cpp: foreground user, type 0 (voice),
+// Capture for the foreground console user: type 0 (voice),
 // 48 kHz, format 1 (S16 mono).
 constexpr int kPortType = 0;
 constexpr unsigned int kFrequency = 48000;

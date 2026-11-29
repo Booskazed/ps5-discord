@@ -1,26 +1,29 @@
 # discord-capture.elf
 
-The helper payload of the wireless Go Live backend. It borrows the console's hardware
-H.264 encoder (Avcap2) through calls made inside SceRemotePlay and sends the video, over a
-loopback socket, to the core (`src/capture_bc.c`; protocol in `src/capture_proto.h`). It starts no
+The helper payload for Go Live's only active capture backend: the console hardware encoder.
+It borrows the H.264 encoder (Avcap2) through calls inside SceRemotePlay and sends video
+over a loopback socket to the core (`../src/capture_bc.c`; protocol in
+`../src/capture_proto.h`). It starts no
 Remote Play client session, takes no controller and changes no display setting. The game's sound
-is captured by the core itself (`src/bt/game_audio.cpp`).
+is captured by the core itself (`../src/bt/game_audio.cpp`).
 
 It is a separate process to isolate capture failures from the core and keep the GPL-3.0-only
 code below out of the AGPL core binary. Socket closure requests cleanup, including during setup.
 The supervisor owns tracing and the restoration journal. The worker requests whole injector
 operations through a private inherited socketpair and a bounded shared transfer arena. A worker
 crash or watchdog kill leaves the tracer and recovery state alive; failed restoration retains
-ownership and retries instead of resuming the target with unverified state. Console acceptance
-is still required before deployment.
+ownership and retries instead of resuming the target with unverified state.
 
 ## License
 
-GPL-3.0-only (`LICENSE`). `src/inject.[ch]` derive from Glint
-(MiladRTX/Glint, commit e555d237f40901814949dd6132891ea870b5460a, GPL-3.0) with the PoC's local
-transport safety changes. `src/helper.c` follows the hardware-tested sequence of the encoder
-proof of concept (ps5-encoder-poc, `tools/encoder-probe/capture_record.c`, same license). The
-only file shared with the core is `src/capture_proto.h` (MIT).
+GPL-3.0-only ([LICENSE](LICENSE)). `src/inject.[ch]` derive from
+[MiladRTX/Glint](https://github.com/MiladRTX/Glint), commit
+`e555d237f40901814949dd6132891ea870b5460a`, with local transport safety changes.
+The predecessor encoder experiment, ps5-encoder-poc, supplied the initial
+hardware-tested sequence under the same license. That is historical provenance,
+not a separate build dependency. Its probe sources and research notes are not
+part of this checkout. The current protocol shared with the core is
+`../src/capture_proto.h` (MIT).
 
 ## Shape
 
@@ -32,22 +35,32 @@ only file shared with the core is `src/capture_proto.h` (MIT).
   retries if any restoration fails. Observed target death is terminal. There is no total duration.
 * The worker (2 MiB thread stack) reads `/data/ps5-discord/capture.conn` (port and token the core
   wrote, mode 0600), connects to the core on 127.0.0.1, presents the token, waits for
-  `CAP_START`, then runs the PoC sequence: Initialize, wait for a stable output mode, own
+  `CAP_START`, then runs the capture sequence: Initialize, wait for a stable output mode, own
   ResourceArbitrator callback, EnableScanInEncode, OpenVideo, bitrate (before Start, never
   changed), Start, real SPS/PPS, keyframe, read. Each injector operation executes entirely in
   the supervisor; the worker never becomes the target's tracer.
-* Socket closed either way (or `CAP_STOP`): Stop, Close, free, ClearCallback, Terminate, scratch
+* Socket closed either way (or `CAP_STOP`): Stop, Close, free, arbitrator STOP, ClearCallback, Terminate, scratch
   restored, detach, exit. Setup polls STOP/EOF between calls and header retries and has a shared
   absolute startup deadline. A successful OpenVideo with an unreadable handle reports uncertain
   ownership and failed cleanup instead of claiming success. Cleanup errors are reported to the
   core even after Stop, so the app can warn that a console restart may be needed. Original
   scratch bytes are saved on the first write to each range; unrelated bytes are never replayed
   from an old whole-page snapshot. Temporary tracing credentials are journaled and verified too.
-* Recovery (RECOVERY.md of the PoC): only video-read error 0x81950009; poll the output mode until
-  three equal nonzero readings (100 ms, 5 s), clean teardown, a fresh session, SPS/PPS read
-  again, IDR requested. A game launch changes the output twice about 3 s apart (console,
-  2026-11-09), so each reopened session that delivers frames may recover again, up to four
-  reopens a minute; beyond that the session ends with an error state.
+* Encoder release: cleanup requests ResourceArbitrator ChangeState STOP on every firmware.
+  The return value is logged only. A failed write or nonzero STOP result does not itself
+  mark cleanup failed. Return values still need validation on 13.00; other cleanup failures
+  retain their existing failure reporting.
+* Recovery: ReadVideo error 0x81950002 means no picture is available yet. Wait 1 ms and
+  re-read it instead of immediately ending the stream. If it persists until the picture
+  deadline, bounded recovery can take over after a session has delivered frames.
+  Error 0x81950009 can also trigger recovery. Poll the output mode for three equal,
+  nonzero readings, 100 ms apart, with a 5 s budget. Clean up, open a fresh session,
+  read SPS/PPS again and request an IDR. Each recovered session that delivers frames
+  can recover again, up to four reopens per minute. Unknown errors, bad frame sizes,
+  quarantined transport or failed cleanup do not take this path.
+* Watchdog timing: read the heartbeat before reading the current clock. This prevents a
+  fresh heartbeat from appearing to be a wrapped timeout. The watchdog, no-picture retry
+  and encoder STOP release fixes came from Booskazed's fork.
 * Mode guard: output mode 0x40 (the one Glint treats as 120 Hz) is refused at startup and polled
   once a second while streaming. Up to two API query misses are tolerated; transport failures
   remain fatal. Other mode changes are logged while reads continue, preserving
@@ -63,9 +76,11 @@ only file shared with the core is `src/capture_proto.h` (MIT).
 * The core uses bounded nonblocking loader uploads and one command writer. Eight concurrent
   HELLO candidates have independent deadlines; rejections never exhaust a global session budget.
   Complete PROFILE, HEADERS and IDR are required before going live. Independent first-picture,
-  progress and recovery deadlines in `src/capture_proto.h` bound an authenticated silent peer.
+  progress and recovery deadlines in `../src/capture_proto.h` bound an authenticated silent peer.
 
-## Build and test (on arlp-pc)
+## Build and test
+
+From `capture/`, with the SDK already installed:
 
     PS5_PAYLOAD_SDK=../.deps/ps5-payload-sdk make all
     make test CC=clang
@@ -73,8 +88,8 @@ only file shared with the core is `src/capture_proto.h` (MIT).
 Root `make all` builds this helper, root `make test` runs its sanitizer suites, and app packaging
 rebuilds it and requires both ELF and license. Root `make clean` removes its build output too.
 `make deploy` still sends only the core; update the packaged app assets to update the helper.
-All verification runs on arlp-pc; nothing in these commands deploys to the console. Hardware
-acceptance still includes a 1080p60 session, a 30-minute mode-polling soak, a display-mode change,
+These commands do not deploy to a console. Release acceptance includes a 1080p60 session,
+a 30-minute mode-polling soak, a display-mode change,
 Stop followed by restart, and confirmation that elfldr discards a reset/truncated upload.
 
 ## Recovery boundary and host evidence
@@ -122,7 +137,7 @@ remains, recovery holds rather than consuming its kernel siginfo or restoring re
 syscall return. That stop cannot advance during retries, so this liveness limit may require a
 console restart; the host test verifies persistent ownership rather than claiming recovery.
 On the console the opcode read at a stopped system thread fails (execute-only code, seen
-2026-11-09). With nothing of ours installed the stop is then borrowed unchecked, as the PoC did;
+2026-11-09). With nothing of ours installed the stop is then borrowed unchecked, as in the predecessor design;
 a stop on our own trap needs no read. A call that hangs inside the target still needs the read
 to restore, so it holds the tracer: that case may require a console restart.
 Once the journal and scratch are clean, detach requires only a collected stop

@@ -1,7 +1,7 @@
 # Troubleshooting
 
 Find what you see below. The app's version is in Settings (Options on Home), About; put it
-in any bug report. Tested on firmware 13.00 only.
+in any bug report.
 
 - [The app does not start](#the-app-does-not-start)
 - [Signing in](#signing-in)
@@ -32,7 +32,7 @@ the app again. If another payload already uses port 9041, the core cannot start:
 
 **"Updating the ps5-discord core..." for a long time.** After an update the old core is
 still running; the app stops it and starts its own. During a call or Go Live this waits for
-them to end (up to 30 s for Go Live to give the controller back).
+them to end and for capture cleanup to finish.
 
 **"This app needs core API ...".** The running core is too old or too new for this app.
 Settings, Account, **Quit** stops it; open the app again and it starts its own. Without the
@@ -69,40 +69,42 @@ Discord's voice servers. Updates need `api.github.com`, `github.com` and
 
 How calls work, step by step: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md).
 
-**Others cannot hear you.** The app's microphone works while the app is on screen. During a
-game the console does not give the mic to the app: use a Bluetooth headset through the USB
-adapter, or Remote Play (legacy) Go Live, where the USB DualSense is your headset. Check mute
-(the room's mic button) and Settings, Voice & audio, Mic gain.
+**Others can't hear you.** Calls start muted: press Square, or the controller's mute
+button. Check Input and Mic gain in the call's **Audio**.
 
-**You cannot hear the call.** Check deafen and Settings, Voice & audio, Call volume. With no
-Bluetooth headset or Remote Play USB takeover, the call plays while the app is on screen.
+**You can't hear the call.** Check Deafen, Call volume and Output. If *Automatic*
+picked the wrong device, pick yours by name.
 
-**Joining fails at once.** If you built the core yourself: voice needs libdave (`make
-dave`); without it every join fails with close code 4017. Release builds include it.
+**No call audio in a game with TV / Controller.** The overlay carries it while you
+play. If the PS5 shows **Overlay not loaded**, use Settings, Overlay, **Reload overlay**
+(the home screen restarts). Until then it works only with the app on screen.
+
+**A USB headset or DAC doesn't show up.** Check the cable and Settings, Voice & audio,
+**USB headset**. A mic-only device can be Input but not Output.
+
+**A Bluetooth headset won't connect, or has no mic.** Check the USB Bluetooth adapter and
+Settings, **Headset**. Mic support depends on the headset.
+
+**The TV is silent with a headset.** That's **Mute TV with a headset** (Settings, Voice &
+audio). The game plays on the headset you picked as Output.
+
+**Joining a call fails at once** (custom builds only). The build is missing libdave: run
+`make dave` and rebuild.
 
 ## Go Live
 
-**Go Live does not start.**
-- Settings, Go Live, **Capture method** defaults to **Hardware encoder**. No USB controller
-  or pairing is needed; the controller can stay wireless.
-- **Remote Play (legacy)** needs a DualSense plugged in by USB, Remote Play enabled
-  (PS5 Settings, System, Remote Play) for a user signed in to PSN, and pairing once in
-  Settings, Go Live, Pairing. Pair again if you removed the device from the PS5's Remote Play
-  list. Missing USB or pairing is an error; it does not switch to the hardware encoder.
-- The steps: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md#go-live).
-- Above 720p · 30 fps needs Nitro or a boosted server; 720p · 30 fps is the safe choice.
+How it works: [the Go Live guide](VOICE_AND_GO_LIVE.md#go-live).
 
-**The second Remote Play Go Live does not start.** After a Remote Play Go Live, unplug the
-controller and plug it back in (the app asks you to). Hardware encoder capture leaves it alone.
+**Go Live doesn't start.** Join a call first, and start with 720p at 30 fps (higher needs
+Nitro or a boosted server). 120 Hz output isn't supported: use a 60 Hz display mode.
 
-**Known issue: small motion hitches at 30 fps.** Some games (seen in 007 First Light at
-720p · 30 fps) show an occasional hitch in motion for viewers, while 60 fps looks smooth. The
-stream itself arrives evenly; the cause (the game's own frame rate dips, or how the PS5
-encoder picks 30 of the game's 60 frames) is not known yet. A 60 fps quality avoids it. If you
-see it, report it with the game and quality.
+**It stops when a game starts.** The stream usually survives the screen change. If it
+ends, note the game, display mode, quality and the message in the room, and report it.
 
-**The controller does not work after a Remote Play Go Live.** Unplug it and plug it back in.
-If the core was stopped while it held the controller, a reboot frees it.
+**A second Go Live won't start.** Restart the console, then report it with the message from
+the room.
+
+**Slight stutter at 30 fps.** Try 60 fps if your account allows it.
 
 ## Notifications
 
@@ -145,25 +147,18 @@ installing is safe; it also drops the Roll back.
 
 ## Logs
 
-The core and the app write to the console's kernel log: lines start with `[discord]` (the
-core) and `[CLIENT]` (the app). With a klog server payload running you can read it from a PC,
-for example `nc <ps5-ip> 3232`. Lines like these tell most of the story:
+The core and app write to the console's kernel log (lines start with `[discord]` and
+`[CLIENT]`). The overlay keeps its own logs in `/data/discord-overlay-poc/`.
 
-```
-[discord] starting, version 0.5.0-alpha.1
-[discord] update: check: Could not reach GitHub
-[discord] tls: connect to release-assets.githubusercontent.com (185.199.109.133, 1 of 4) failed: Operation timed out
-[discord] crashed: signal 11
-```
-
-A log can hold names and message text from your chats: read it before you post it.
+Logs never contain your token, the login QR code or message text, but they do contain
+names and IDs. Check them before sharing, and never share files from `/data/ps5-discord`.
 
 ## Starting over or removing the app
 
 With the app closed (and the core stopped: Settings, Account, Quit, or a reboot), delete by
 FTP:
 
-- `/data/ps5-discord`: every PS5 user's sign-in, settings and the Remote Play pairing.
+- `/data/ps5-discord`: every PS5 user's sign-in, settings and any saved legacy pairing data.
   Deleting it signs everyone out; the app starts at the QR code.
 - `/data/homebrew/.PPSA99072.update`: updates in progress and the previous version.
 - `/data/homebrew/PPSA99072`: the app itself.
