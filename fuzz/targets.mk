@@ -57,7 +57,7 @@ build/fuzz/png_decode: fuzz/png_decode.c src/png_circle.c src/png_circle.h build
 	@mkdir -p $(@D)
 	$(FUZZ_CC) $(FUZZ_CFLAGS) $< build/fuzz/libz.a -o $@ $(FUZZ_LINK)
 
-build/fuzz/core_json: fuzz/core_json.cpp fuzz/support/client_images.cpp app/src/discord/client.cpp app/src/discord/emoji.cpp app/src/discord/sample.cpp $(wildcard app/src/discord/*.hpp) app/src/third_party/stb/stb_image.h
+build/fuzz/core_json: fuzz/core_json.cpp fuzz/support/client_images.cpp app/src/discord/client.cpp app/src/discord/emoji.cpp app/src/discord/sample.cpp $(wildcard app/src/discord/*.hpp) app/src/third_party/stb/stb_image.h .deps/src/nlohmann/json.hpp
 	@mkdir -p $(@D)
 	$(FUZZ_CXX) $(FUZZ_CXXFLAGS) $< fuzz/support/client_images.cpp app/src/discord/emoji.cpp app/src/discord/sample.cpp -o $@ $(FUZZ_LINK) -pthread
 

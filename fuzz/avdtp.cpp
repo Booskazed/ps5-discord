@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
 #include "core/audio/avdtp.hpp"
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
@@ -11,12 +12,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     const int n = static_cast<int>(size);
     bluev::avdtp::Header header;
     bluev::avdtp::PeerConfig config;
-    bluev::avdtp::Endpoint endpoints[16];
     uint32_t caps = 0;
     (void)bluev::avdtp::parseHeader(data, n, header);
     (void)bluev::avdtp::parseSetConfiguration(data, n, config);
-    for (int capacity : {0, 1, 16}) {
-        int used = bluev::avdtp::parseEndpoints(data, n, endpoints, capacity);
+    int used = bluev::avdtp::parseEndpoints(data, n, nullptr, 0);
+    assert(used == 0);
+    for (int capacity : {1, 16}) {
+        auto endpoints = std::make_unique<bluev::avdtp::Endpoint[]>(capacity);
+        used = bluev::avdtp::parseEndpoints(data, n, endpoints.get(), capacity);
         assert(used >= 0 && used <= capacity);
     }
     (void)bluev::avdtp::findSbcCapabilities(data, n, caps);
