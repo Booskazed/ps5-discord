@@ -659,17 +659,22 @@ static void relay_read(void)
 // Engine mutex held. Call intent survives voice reconnects; reset only after leaving.
 static unsigned relay_call_active;
 static int relay_call_notified, relay_call_seen;
-static int64_t relay_call_deadline;
+static int64_t relay_call_deadline, relay_next_check;
 static void relay_notice_tick(unsigned call, int64_t now)
 {
-    if (!call) { relay_call_active = relay_call_notified = relay_call_seen = 0; return; }
+    if (!call) { relay_call_active = relay_call_notified = relay_call_seen = 0; relay_next_check = 0; return; }
     if (relay_call_active != call) {
         relay_call_active = call;
         relay_call_notified = relay_call_seen = 0;
         relay_call_deadline = now + 90000;
+        relay_next_check = 0;
     }
     if (relay_client.fd >= 0) relay_call_seen = 1;
-    if (relay_call_notified || (output_owner != ROUTE_APP && input_owner != ROUTE_APP)) return;
+    // The relay connected, or already warned: nothing to check. Otherwise overlay_state() reads
+    // files, so look at most once a second (this runs on the audio engine thread).
+    if (relay_call_seen || relay_call_notified || (output_owner != ROUTE_APP && input_owner != ROUTE_APP) ||
+        now < relay_next_check) return;
+    relay_next_check = now + 1000;
     const char *state = overlay_state();
     // "stopped" also shows while the overlay is still loading: only the deadline covers it.
     if (!strcmp(state, "failed") || !strcmp(state, "error") || !strcmp(state, "off") ||
