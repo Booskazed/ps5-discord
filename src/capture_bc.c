@@ -70,11 +70,9 @@ void capture_set_media_timeouts(int first_ms, int progress_ms, int recover_ms)
 static int send_helper(const capture_params *p, uint64_t deadline)
 {
     const char *path = APP_ASSETS "/" CAP_ELF_NAME;
+    // No fallback to an old discord-capture.elf: it reads its connection file from the old
+    // data folder and would only time out.
     FILE *f = fopen(path, "rb");
-    if (!f) { // Accept an older helper left in the installed app's assets.
-        path = APP_ASSETS "/discord-capture.elf";
-        f = fopen(path, "rb");
-    }
     if (!f)
         return -2; // distinguish a missing asset from a loader/upload failure
     fseek(f, 0, SEEK_END);

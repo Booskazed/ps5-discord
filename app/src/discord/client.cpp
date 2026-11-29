@@ -161,6 +161,8 @@ void start_core()
     FILE *f = nullptr;
     if (++sends >= 4) {
         f = std::fopen("/app0/assets/dcord.prev.elf", "rb");
+        // ponytail: a pre-Dcord fallback core runs without overlay or Go Live (it asks for the old
+        // asset names); it only has to get the user back in to update or roll back.
         if (!f) // Updaters through v0.6.0-alpha.2 keep the old core under this name.
             f = std::fopen("/app0/assets/ps5-discord.prev.elf", "rb");
     }
