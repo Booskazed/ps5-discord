@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "png_circle.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -28,17 +29,35 @@ int png_decode(const unsigned char *png, size_t n, unsigned char **rgba, int *w,
     memset(palette, 255, sizeof palette);
     unsigned char *idat = NULL;
     size_t idat_n = 0;
-    for (size_t at = 8; at + 12 <= n;) {
+    int saw_ihdr = 0, saw_idat = 0;
+    for (size_t at = 8; at < n;) {
+        if (n - at < 12) { // a partial chunk header: truncated image
+            free(idat);
+            return -1;
+        }
         const uint32_t len = be32(png + at);
         const unsigned char *kind = png + at + 4, *data = png + at + 8;
-        if (len > n - at - 12)
-            break;
-        if (!memcmp(kind, "IHDR", 4) && len >= 13) {
-            width = (int)be32(data);
-            height = (int)be32(data + 4);
-            type = data[9];
-            if (data[8] != 8 || data[12] != 0 || width <= 0 || height <= 0 || width > 1024 || height > 1024)
-                break; // only 8-bit, not interlaced, small
+        if (len > n - at - 12) {
+            free(idat);
+            return -1;
+        }
+        if (!memcmp(kind, "IHDR", 4)) {
+            if (saw_ihdr || saw_idat || len != 13) {
+                free(idat);
+                return -1;
+            }
+            const uint32_t new_width = be32(data), new_height = be32(data + 4);
+            const int new_type = data[9];
+            if (data[8] != 8 || data[10] != 0 || data[11] != 0 || data[12] != 0 ||
+                new_width == 0 || new_height == 0 || new_width > 1024 || new_height > 1024 ||
+                !(new_type == 0 || new_type == 2 || new_type == 3 || new_type == 4 || new_type == 6)) {
+                free(idat);
+                return -1; // only 8-bit, not interlaced, small
+            }
+            width = (int)new_width;
+            height = (int)new_height;
+            type = new_type;
+            saw_ihdr = 1;
         } else if (!memcmp(kind, "PLTE", 4)) {
             for (uint32_t i = 0; i < len / 3 && i < 256; i++)
                 memcpy(palette + i * 4, data + i * 3, 3);
@@ -46,23 +65,50 @@ int png_decode(const unsigned char *png, size_t n, unsigned char **rgba, int *w,
             for (uint32_t i = 0; i < len && i < 256; i++)
                 palette[i * 4 + 3] = data[i];
         } else if (!memcmp(kind, "IDAT", 4)) {
+            if (!saw_ihdr || len > SIZE_MAX - idat_n) {
+                free(idat);
+                return -1;
+            }
+            saw_idat = 1;
+            if (len == 0) {
+                at += 12;
+                continue;
+            }
             unsigned char *grown = realloc(idat, idat_n + len);
-            if (!grown)
-                break;
+            if (!grown) {
+                free(idat);
+                return -1;
+            }
             idat = grown;
             memcpy(idat + idat_n, data, len);
             idat_n += len;
         } else if (!memcmp(kind, "IEND", 4))
             break;
-        at += 12 + len;
+        at += (size_t)len + 12;
     }
     channels = type == 6 ? 4 : type == 2 ? 3 : type == 4 ? 2 : type == 0 || type == 3 ? 1 : 0;
-    if (!idat || !channels) {
+    if (!saw_ihdr || !idat || !channels) {
         free(idat);
         return -1;
     }
-    const size_t stride = (size_t)width * channels, raw_n = (stride + 1) * (size_t)height;
-    unsigned char *raw = malloc(raw_n), *out = malloc((size_t)width * height * 4);
+    if ((size_t)width > (SIZE_MAX - 1) / (size_t)channels ||
+        (size_t)width > SIZE_MAX / 4) {
+        free(idat);
+        return -1;
+    }
+    const size_t stride = (size_t)width * (size_t)channels;
+    const size_t rgba_stride = (size_t)width * 4;
+    if ((size_t)height > SIZE_MAX / (stride + 1) || (size_t)height > SIZE_MAX / rgba_stride) {
+        free(idat);
+        return -1;
+    }
+    const size_t raw_n = (stride + 1) * (size_t)height;
+    const size_t rgba_n = rgba_stride * (size_t)height;
+    if (idat_n > UINT_MAX || raw_n > UINT_MAX) {
+        free(idat);
+        return -1;
+    }
+    unsigned char *raw = malloc(raw_n), *out = malloc(rgba_n);
     z_stream z = {0};
     int ok = raw && out && inflateInit(&z) == Z_OK;
     if (ok) {

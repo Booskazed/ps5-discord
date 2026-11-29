@@ -78,8 +78,8 @@ int ga_acquire(void) { ga_acquired++; return 3; }
 void ga_release(int id) { assert(id == 3); ga_released++; }
 int ga_live(void) { return 1; }
 static int ga_disc_at = -1; // flag a discontinuity on this 1024-frame record
-static size_t ga_record;
-static unsigned ga_stale_seen;
+static _Atomic size_t ga_record; // written on the capture audio thread, reset by main
+static _Atomic unsigned ga_stale_seen; // written on the capture audio thread, read by main (TSan, R0-3)
 int ga_read2(int id, float *out, unsigned max, unsigned stale_ms, int *disc)
 {
     assert(id == 3);

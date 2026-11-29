@@ -69,7 +69,9 @@ Left out: `service/`, `app/`, the web page, the home screen entry, the settings 
 - `core/bluetooth/bt_stack_l2cap.cpp`, `bt_stack.hpp`: three inbound PSMs (RFCOMM too)
   and eight channels.
 - `core/bluetooth/sdp_server.cpp`: a hands-free audio gateway record (HFP 1.8, RFCOMM
-  channel 1, wideband speech).
+  channel 1, wideband speech). Local security patch: bound all DataElement
+  lengths and header-plus-length advances by the remaining input, preventing
+  integer wrap and endless walks on malformed SDP requests (R0-6).
 - `platform/ps5/ugen_device.{cpp,hpp}`, `core/hfp/iso.hpp` (new): the adapter's
   isochronous endpoints (interface 1, alternate setting 1, chosen before the transfer
   table exists) for the voice link.

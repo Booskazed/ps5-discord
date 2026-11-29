@@ -41,6 +41,18 @@ jobs:
         run: make -C overlay -j2 all PS5_PAYLOAD_SDK="$GITHUB_WORKSPACE/.deps/ps5-payload-sdk"
       - name: Build controller audio service
         run: make -C tools/vpad-probe service
+      - name: Analyze console-only first-party code (warnings are advisory)
+        shell: bash
+        run: |
+          mkdir -p reports
+          make analyze-console 2>&1 | tee reports/console-analysis.log
+      - name: Upload console analyzer diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: console-analysis
+          path: reports/console-analysis.log
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: payload-elfs

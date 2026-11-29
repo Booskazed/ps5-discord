@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static size_t malloc_calls, largest_realloc;
+static void *idat_allocation;
+
+static void *test_malloc(size_t n)
+{
+    malloc_calls++;
+    return malloc(n);
+}
+
+static void *test_realloc(void *p, size_t n)
+{
+    if (n > largest_realloc)
+        largest_realloc = n;
+    void *grown = realloc(p, n);
+    if (grown)
+        idat_allocation = grown;
+    return grown;
+}
+
+static void test_free(void *p)
+{
+    if (p == idat_allocation)
+        idat_allocation = NULL;
+    free(p);
+}
+
+#define malloc test_malloc
+#define realloc test_realloc
+#define free test_free
+#include "../src/png_circle.c"
+#undef malloc
+#undef realloc
+#undef free
+
+static size_t fixture(const char *path, unsigned char *data, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    assert(f);
+    const size_t n = fread(data, 1, cap, f);
+    assert(!ferror(f) && n < cap && feof(f));
+    assert(fclose(f) == 0);
+    return n;
+}
+
+static void reject(const unsigned char *png, size_t n)
+{
+    unsigned char *rgba = NULL;
+    int w = 7, h = 9;
+    malloc_calls = largest_realloc = 0;
+    assert(png_decode(png, n, &rgba, &w, &h) == -1);
+    assert(!rgba && w == 7 && h == 9);
+    // IDAT accumulation is allowed; invalid IHDR must never reach image allocation.
+    assert(malloc_calls == 0 && largest_realloc <= n && !idat_allocation);
+}
+
+int main(void)
+{
+    unsigned char png[8192];
+    size_t n = fixture("tests/data/png-r0-4.bin", png, sizeof png);
+    assert(n == 87);
+    reject(png, n);
+
+    // Reuse the existing avatar asset for the successful decode and header mutations.
+    n = fixture("app/assets/overlay/avatar_none.png", png, sizeof png);
+    unsigned char *rgba = NULL;
+    int w = 0, h = 0;
+    assert(png_decode(png, n, &rgba, &w, &h) == 0 && w == 106 && h == 106);
+    free(rgba);
+    assert(!idat_allocation);
+
+    // Duplicate IHDR before IDAT, then after IDAT, even with valid dimensions.
+    unsigned char duplicate[sizeof png + 25];
+    memcpy(duplicate, png, 33);
+    memcpy(duplicate + 33, png + 8, 25);
+    memcpy(duplicate + 58, png + 33, n - 33);
+    reject(duplicate, n + 25);
+    memcpy(duplicate, png, n - 12);
+    memcpy(duplicate + n - 12, png + 8, 25);
+    memcpy(duplicate + n + 13, png + n - 12, 12);
+    reject(duplicate, n + 25);
+
+    // The old len >= 13 check accepted an oversized IHDR. Preserve chunk framing
+    // and CRC so rejection depends on the exact 13-byte IHDR requirement.
+    memcpy(duplicate, png, 29); // signature, length, type, 13-byte IHDR data
+    put32(duplicate + 8, 14);
+    duplicate[29] = 0;
+    put32(duplicate + 30, (uint32_t)crc32(0, duplicate + 12, 18));
+    memcpy(duplicate + 34, png + 33, n - 33);
+    reject(duplicate, n + 1);
+
+    // Length 12, oversized dimensions, bit depth, unsupported type and interlace
+    // mutations already failed on the old decoder. Keep the new checks only:
+    // the old decoder ignored nonzero compression (26) and filter (27) methods.
+    const size_t fields[] = {26, 27};
+    for (size_t i = 0; i < sizeof fields / sizeof *fields; i++) {
+        png[fields[i]] = 1;
+        put32(png + 29, (uint32_t)crc32(0, png + 12, 17));
+        reject(png, n);
+        png[fields[i]] = 0;
+    }
+    put32(png + 29, (uint32_t)crc32(0, png + 12, 17));
+
+    // The old decoder accepted IDAT before IHDR when a later IHDR supplied valid
+    // dimensions. Keep that IHDR: omitting it also failed on the old decoder.
+    // Reorder the existing asset's chunks as [signature][IDAT][IHDR][IEND].
+    assert(be32(png + 33) == n - 57 && !memcmp(png + 37, "IDAT", 4));
+    memcpy(duplicate, png, 8);
+    memcpy(duplicate + 8, png + 33, n - 45);
+    memcpy(duplicate + n - 37, png + 8, 25);
+    memcpy(duplicate + n - 12, png + n - 12, 12);
+    reject(duplicate, n);
+    puts("png decode ok");
+    return 0;
+}
