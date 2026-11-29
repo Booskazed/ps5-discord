@@ -122,6 +122,9 @@ class SettingsScreen
     // The headset dialog: paired and found headsets; connect, disconnect, forget, search.
     bool bt_open_ = false;
     int bt_at_ = 0;
+    std::string bt_connecting_addr_; // request target, independent of row focus while connecting
+    float bt_connect_deadline_ = 0.0f;
+    float time_ = 0.0f;
     bool usb_open_ = false;
     int usb_at_ = 0;
 
@@ -131,10 +134,10 @@ class SettingsScreen
     void draw_usb(const discord::Snapshot &snapshot, DrawList &list) const;
     void update_usb(const discord::Snapshot &snapshot, const hui::InputFrame &input, hui::ui::Feedback &feedback,
                     std::vector<discord::Request> &requests);
-    void draw_bt(const discord::Snapshot &snapshot, DrawList &list) const;
+    void draw_bt(const discord::Snapshot &snapshot, DrawList &list, float animation_time) const;
     void update_bt(const discord::Snapshot &snapshot, const hui::InputFrame &input, hui::ui::Feedback &feedback,
                    std::vector<discord::Request> &requests);
-    void draw_pair(const discord::Snapshot &snapshot, DrawList &list) const;
+    void draw_pair(const discord::Snapshot &snapshot, DrawList &list, float animation_time) const;
     void update_pair(const discord::Snapshot &snapshot, const hui::InputFrame &input, hui::ui::Feedback &feedback,
                      std::vector<discord::Request> &requests);
     void start_pin();

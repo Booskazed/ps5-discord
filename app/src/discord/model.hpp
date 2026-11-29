@@ -371,6 +371,7 @@ struct Bluetooth
     bool airpods = false;   // Apple's mic stream: Call mode's High quality
     int delay_ms = -1;      // what the headset says it adds, -1 when it does not say
     std::vector<Device> devices; // paired first, then found by the last search
+    std::string connecting_addr; // optional known target (host fixtures); live requests track it in Settings
 };
 
 // The settings kept by the core (its /api/voice "prefs"), so they outlast the app.

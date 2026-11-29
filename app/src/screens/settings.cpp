@@ -281,7 +281,7 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
             return {{Kind::info, "Overlay", "Not in this build.", ""}};
         Row on = toggle_row("Overlay",
                             !s.prefs.overlay      ? "Off"
-                            : st == "running"     ? "Ready in your games."
+                            : st == "running"     ? "Loaded and ready"
                             : st == "outdated"    ? "An update is ready. Reload it below."
                             : st == "starting"    ? "Loading…"
                             : st == "reloading"   ? "Reloading the home screen…"
@@ -468,31 +468,57 @@ DropdownLayout dropdown_layout(const Rect &anchor, int count, int option)
             visible, std::clamp(option - visible + 1, 0, count - visible)};
 }
 
+// Additional space per word gap. Sparse lines and paragraph ends keep their natural spacing.
+float help_extra_space(float measured, float width, float space, std::size_t gaps,
+                       bool paragraph_end, bool justify)
+{
+    if (!justify || paragraph_end || gaps == 0 || measured >= width || space <= 0.0f)
+        return 0.0f;
+    const float extra = (width - measured) / static_cast<float>(gaps);
+    return space + extra <= 2.5f * space ? extra : 0.0f;
+}
+
 // Wrap at word boundaries. An unusually long single word is scaled to fit,
 // never cut or ellipsized. Returns the next baseline.
 float help_paragraph(DrawList &list, const hui::ui::FontRef &font, const std::string &text,
-                     float x, float y, float size, float width, Color color)
+                     float x, float y, float size, float width, Color color, bool justify = false)
 {
     std::string line;
-    auto draw = [&]() {
+    auto draw = [&](bool paragraph_end) {
         const float measured = font.measure(line, size);
         const float actual = measured > width ? size * width / measured : size;
-        ui::text(list, font, line, x, y, actual, color);
+        const float extra = help_extra_space(measured, width, font.measure(" ", size),
+                                             std::count(line.begin(), line.end(), ' '), paragraph_end, justify);
+        if (extra > 0.0f) {
+            std::size_t at = 0, gap = 0;
+            while (at < line.size()) {
+                const auto end = line.find(' ', at);
+                const auto word = line.substr(at, end == std::string::npos ? end : end - at);
+                // Measure the original prefix to retain natural advances between words.
+                const float offset = font.measure(std::string_view(line).substr(0, at), size) + gap * extra;
+                ui::text(list, font, word, x + offset, y, actual, color);
+                if (end == std::string::npos) break;
+                at = end + 1;
+                ++gap;
+            }
+        } else {
+            ui::text(list, font, line, x, y, actual, color);
+        }
         y += size * 1.4f;
         line.clear();
     };
     for (std::size_t at = 0; at < text.size();) {
-        if (text[at] == '\n') { draw(); ++at; continue; }
+        if (text[at] == '\n') { draw(true); ++at; continue; }
         if (text[at] == ' ') { ++at; continue; }
         const auto end = text.find_first_of(" \n", at);
         const auto word = text.substr(at, end == std::string::npos ? end : end - at);
         const auto candidate = line.empty() ? word : line + " " + word;
-        if (!line.empty() && font.measure(candidate, size) > width) draw();
+        if (!line.empty() && font.measure(candidate, size) > width) draw(false);
         if (!line.empty()) line += " ";
         line += word;
         at += word.size();
     }
-    if (!line.empty()) draw();
+    if (!line.empty()) draw(true);
     return y;
 }
 
@@ -600,6 +626,8 @@ void SettingsScreen::open()
     confirm_ = Confirm::none;
     pair_ = Pair::none;
     bt_open_ = false;
+    bt_connecting_addr_.clear();
+    bt_connect_deadline_ = 0.0f;
     usb_open_ = false;
     sections_scroll_.scroll_to(0.0f, 0.0f, true);
     rows_scroll_.scroll_to(0.0f, 0.0f, true);
@@ -800,6 +828,24 @@ void SettingsScreen::update_pair(const discord::Snapshot &s, const hui::InputFra
     }
 }
 
+namespace
+{
+bool bt_pending_valid(const discord::Bluetooth &b, const std::string &addr, float now, float deadline)
+{
+    return !addr.empty() && now < deadline &&
+           (b.state == "connecting" || b.state == "scanning") &&
+           (b.addr.empty() || b.addr == addr);
+}
+
+bool bt_row_connecting(const discord::Bluetooth &b, const discord::Bluetooth::Device &device,
+                       const std::string &pending)
+{
+    const std::string &target = b.connecting_addr.empty() ? pending : b.connecting_addr;
+    return b.state == "connecting" && !target.empty() && device.addr == target &&
+           (b.addr.empty() || b.addr == target);
+}
+} // namespace
+
 // The headset dialog. One headset at a time: while one is connected, the others wait.
 void SettingsScreen::update_bt(const discord::Snapshot &s, const hui::InputFrame &input, hui::ui::Feedback &feedback,
                                std::vector<discord::Request> &requests)
@@ -816,10 +862,12 @@ void SettingsScreen::update_bt(const discord::Snapshot &s, const hui::InputFrame
     };
     bt_at_ = std::clamp(bt_at_, 0, std::max(0, n - 1));
     const discord::Bluetooth::Device *d = bt_at_ < n ? &b.devices[bt_at_] : nullptr;
-    const bool this_one = d && d->addr == b.addr;
+    const bool this_one = b.state != "connecting" && d && d->addr == b.addr;
     if (input.is_pressed(Action::back) || !b.on)
     {
         bt_open_ = false;
+        bt_connecting_addr_.clear();
+        bt_connect_deadline_ = 0.0f;
         feedback.play(hui::audio::Cue::modal_close);
     }
     else if ((input.nav == Direction::up || input.nav == Direction::down) && n > 0)
@@ -833,8 +881,12 @@ void SettingsScreen::update_bt(const discord::Snapshot &s, const hui::InputFrame
             send("disconnect"), feedback.play(hui::audio::Cue::toggle);
         else if (busy || !b.addr.empty())
             feedback.play(hui::audio::Cue::error);
-        else
-            send("connect", d->addr), feedback.play(hui::audio::Cue::select);
+        else {
+            bt_connecting_addr_ = d->addr;
+            bt_connect_deadline_ = time_ + 20.0f;
+            send("connect", d->addr);
+            feedback.play(hui::audio::Cue::select);
+        }
     }
     else if (input.is_pressed(Action::west))
     {
@@ -855,7 +907,12 @@ void SettingsScreen::update_bt(const discord::Snapshot &s, const hui::InputFrame
 bool SettingsScreen::update(const discord::Snapshot &s, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback,
                       std::vector<discord::Request> &requests, hui::Settings &app, bool &changed)
 {
+    time_ += dt;
     sent_time_ += dt;
+    if (!bt_open_ || !bt_pending_valid(s.bt, bt_connecting_addr_, time_, bt_connect_deadline_)) {
+        bt_connecting_addr_.clear();
+        bt_connect_deadline_ = 0.0f;
+    }
     const int previous_section = section_;
     const bool stay = handle_input(s, input, feedback, requests, app, changed);
 
@@ -1125,6 +1182,8 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
         case Act::bt_devices:
             bt_open_ = true;
             bt_at_ = 0;
+            bt_connecting_addr_.clear();
+            bt_connect_deadline_ = 0.0f;
             feedback.play(hui::audio::Cue::modal_open);
             break;
         case Act::restore:
@@ -1286,7 +1345,7 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
             y += 44.0f;
         }
         if (help && setting_help_text(row.help_id))
-            help_paragraph(list, ink_.fonts.regular, help->text, x, y, 25.0f, width, kDim);
+            help_paragraph(list, ink_.fonts.regular, help->text, x, y, 25.0f, width, kDim, true);
     }
 
     const bool on_slider = in_rows_ && row_ < static_cast<int>(rows.size()) &&
@@ -1302,9 +1361,9 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
     ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 3, 1920.0f - kMargin, true, layout);
 
     if (pair_ != Pair::none)
-        draw_pair(s, list);
+        draw_pair(s, list, app.reduced_motion ? 0.0f : time_);
     if (bt_open_)
-        draw_bt(s, list);
+        draw_bt(s, list, app.reduced_motion ? 0.0f : time_);
     if (usb_open_)
         draw_usb(s, list);
     if (confirm_ == Confirm::sign_out)
@@ -1405,7 +1464,7 @@ void SettingsScreen::draw_usb(const discord::Snapshot &s, DrawList &list) const
     ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 3, card.x + card.w - 48.0f, true, layout);
 }
 
-void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list) const
+void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list, float animation_time) const
 {
     list.rounded_rect({0, 0, 1920, 1080}, 0.0f, Color::rgb(0x0d0e12, 0.78f));
     const Rect card{410.0f, 150.0f, 1100.0f, 780.0f};
@@ -1415,12 +1474,18 @@ void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list) const
     const float left = card.x + 58.0f, width = card.w - 116.0f;
     ui::text(list, ink_.fonts.display, "Headsets", card.x + 56.0f, card.y + 92.0f, 50.0f, kText);
     const bool failed = b.state == "idle" && !b.message.empty() && std::isupper(static_cast<unsigned char>(b.message[0]));
+    const bool linking = b.state == "connecting";
+    const bool busy = b.state == "scanning" || linking;
     const std::string status = b.state == "scanning"     ? "Searching for 30 seconds…"
                                : b.state == "connecting" ? "Connecting…"
                                : failed                  ? b.message
                                : !b.name.empty()         ? "Disconnect this one to use another."
                                                          : "Select one to connect it.";
-    ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, status, 25.0f, width), left, card.y + 146.0f, 25.0f,
+    if (busy)
+        spinner(list, left + 14.0f, card.y + 137.0f, 12.0f, animation_time);
+    const float status_indent = busy ? 42.0f : 0.0f;
+    ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, status, 25.0f, width - status_indent),
+             left + status_indent, card.y + 146.0f, 25.0f,
              failed ? kDnd : kDim);
     const int n = std::min(5, static_cast<int>(b.devices.size()));
     if (n == 0)
@@ -1428,22 +1493,22 @@ void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list) const
     for (int i = 0; i < n; ++i)
     {
         const discord::Bluetooth::Device &d = b.devices[i];
-        const bool connected = d.addr == b.addr;
+        const bool connecting = bt_row_connecting(b, d, bt_connecting_addr_);
+        const bool connected = !linking && d.addr == b.addr;
         const Rect r{card.x + 56.0f, card.y + 180.0f + i * 84.0f, card.w - 112.0f, 72.0f};
         list.rounded_rect(r, kCardRadius, kRaisedHigh);
         ui::text(list, ink_.fonts.semibold, fit(ink_.fonts.semibold, d.name.empty() ? d.addr : d.name, 28.0f, r.w - 300.0f),
                  r.x + 28.0f, r.cy() + 10.0f, 28.0f, kText);
-        ui::text(list, ink_.fonts.regular, connected ? "Connected" : d.paired ? "Paired" : "New", r.x + r.w - 28.0f,
+        if (connecting)
+            spinner(list, r.x + r.w - 40.0f, r.cy(), 12.0f, animation_time);
+        ui::text(list, ink_.fonts.regular, connecting ? (d.paired ? "Connecting…" : "Pairing…")
+                                          : connected ? "Connected" : d.paired ? "Paired" : "New",
+                 r.x + r.w - (connecting ? 68.0f : 28.0f),
                  r.cy() + 9.0f, 24.0f, connected ? kOnline : kDim, gfx::Align::right);
         if (i == bt_at_)
             focus_outline(list, r, kCardRadius, 1.0f);
     }
-    ui::paragraph(list, ink_.fonts.regular,
-                  "To add one, put it in pairing mode (AirPods: in the open case, hold the button on the back), "
-                  "then search. Keep it close to the adapter.",
-                  left, card.y + 620.0f, 22.0f, width, 30.0f, kFaint, 2, gfx::Align::left);
-    const bool busy = b.state == "scanning" || b.state == "connecting";
-    const bool on_connected = bt_at_ < n && b.devices[bt_at_].addr == b.addr;
+    const bool on_connected = !linking && bt_at_ < n && b.devices[bt_at_].addr == b.addr;
     std::vector<ui::Hint> hints;
     if (n > 0 && (on_connected || (!busy && b.name.empty())))
         hints.push_back({ui::Button::cross, on_connected ? "Disconnect" : "Connect"});
@@ -1460,7 +1525,7 @@ void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list) const
                    card.x + card.w - 48.0f, true, layout);
 }
 
-void SettingsScreen::draw_pair(const discord::Snapshot &s, DrawList &list) const
+void SettingsScreen::draw_pair(const discord::Snapshot &s, DrawList &list, float animation_time) const
 {
     list.rounded_rect({0, 0, 1920, 1080}, 0.0f, Color::rgb(0x0d0e12, 0.78f));
     const Rect card{410.0f, 150.0f, 1100.0f, 780.0f};
@@ -1540,7 +1605,11 @@ void SettingsScreen::draw_pair(const discord::Snapshot &s, DrawList &list) const
             status = "Paired.", tone = kOnline;
         else if (!fresh && v.pair_state == "error")
             status = v.pair_error.empty() ? "Pairing failed." : v.pair_error, tone = kDnd;
-        ui::paragraph(list, ink_.fonts.regular, status, left, card.y + 180.0f, 28.0f, width, 38.0f, tone, 4,
+        const bool pairing = !done && (fresh || v.pair_state != "error");
+        if (pairing)
+            spinner(list, left + 14.0f, card.y + 170.0f, 12.0f, animation_time);
+        const float indent = pairing ? 42.0f : 0.0f;
+        ui::paragraph(list, ink_.fonts.regular, status, left + indent, card.y + 180.0f, 28.0f, width - indent, 38.0f, tone, 4,
                       gfx::Align::left);
         ui::paragraph(list, ink_.fonts.regular,
                       "The app asks the PS5 for a pairing code itself; nothing to type.", left, card.y + 340.0f, 24.0f,
@@ -1582,8 +1651,12 @@ void SettingsScreen::draw_pair(const discord::Snapshot &s, DrawList &list) const
             else
                 status = "Pairing with the console…";
         }
+        const bool pairing = pin_sent_ && !done && (fresh || v.pair_state != "error");
+        if (pairing)
+            spinner(list, left + 14.0f, card.y + 410.0f, 12.0f, animation_time);
+        const float indent = pairing ? 42.0f : 0.0f;
         if (!status.empty())
-            ui::paragraph(list, ink_.fonts.regular, status, left, card.y + 420.0f, 26.0f, width, 34.0f, tone, 2,
+            ui::paragraph(list, ink_.fonts.regular, status, left + indent, card.y + 420.0f, 26.0f, width - indent, 34.0f, tone, 2,
                           gfx::Align::left);
         hints = {{ui::Button::cross, done ? "Done" : "Pair"}, {ui::Button::circle, "Back"}};
     }

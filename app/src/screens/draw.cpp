@@ -290,9 +290,7 @@ void row_label(DrawList &list, const Ink &ink, float baseline, const std::string
 
 void mic_off(DrawList &list, float cx, float cy, float s, Color c)
 {
-    list.rounded_rect({cx - s * 0.18f, cy - s * 0.5f, s * 0.36f, s * 0.62f}, s * 0.18f, c);
-    list.arc(cx, cy - s * 0.05f, s * 0.34f, s * 0.07f, 1.5708f, 3.14159f, c); // arc angles start at 12 o'clock: the U under the capsule
-    list.line(cx, cy + s * 0.3f, cx, cy + s * 0.48f, s * 0.07f, c);
+    mic(list, cx, cy, s, c);
     list.line(cx - s * 0.42f, cy - s * 0.5f, cx + s * 0.42f, cy + s * 0.42f, s * 0.08f, c);
 }
 

@@ -4,10 +4,56 @@
 #include "../app/src/screens/settings.cpp"
 #include "../app/src/discord/audio_devices.hpp"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 
 int main()
 {
+    // A request target is short-lived, never inferred from focus or a connected address.
+    {
+        discord::Bluetooth b;
+        const discord::Bluetooth::Device old_device{"old", "Old headset", true};
+        const discord::Bluetooth::Device new_device{"new", "New headset", false};
+        b.state = "connecting";
+        assert(screens::bt_pending_valid(b, "old", 1.0f, 20.0f));
+        assert(!screens::bt_pending_valid(b, "old", 20.0f, 20.0f));
+        assert(!screens::bt_pending_valid(b, "", 1.0f, 20.0f));
+        assert(screens::bt_row_connecting(b, old_device, "old"));
+        assert(!screens::bt_row_connecting(b, new_device, "old"));
+        b.addr = "new";
+        assert(!screens::bt_pending_valid(b, "old", 1.0f, 20.0f));
+        assert(!screens::bt_row_connecting(b, old_device, "old"));
+        b.addr.clear();
+        for (const char *state : {"off", "idle", "connected"}) {
+            b.state = state;
+            assert(!screens::bt_pending_valid(b, "old", 1.0f, 20.0f));
+            assert(!screens::bt_row_connecting(b, old_device, "old"));
+        }
+        b.state = "scanning";
+        assert(screens::bt_pending_valid(b, "old", 1.0f, 20.0f));
+        assert(!screens::bt_row_connecting(b, old_device, "old"));
+        b.state = "connecting";
+        assert(!screens::bt_row_connecting(b, old_device, "")); // later auto-connect has no old target
+        b.connecting_addr = "new"; // realistic tour target, with addr/name empty
+        assert(screens::bt_row_connecting(b, new_device, ""));
+        assert(!screens::bt_row_connecting(b, old_device, "old"));
+    }
+    // Three words: natural word advances plus stretched gaps fill the pane.
+    // Only wrapped lines justify; paragraph ends and sparse lines stay left-aligned.
+    {
+        const float words = 180.0f, space = 8.0f, width = 212.0f;
+        const float measured = words + 2.0f * space;
+        const float extra = screens::help_extra_space(measured, width, space, 2, false, true);
+        assert(extra > 0.0f);
+        assert(std::fabs(words + 2.0f * (space + extra) - width) < 0.001f);
+        assert(screens::help_extra_space(measured, width, space, 2, true, true) == 0.0f);
+        assert(screens::help_extra_space(measured, width, space, 2, false, false) == 0.0f);
+        assert(screens::help_extra_space(80.0f, width, space, 0, false, true) == 0.0f);
+        assert(screens::help_extra_space(100.0f, width, space, 1, false, true) == 0.0f);
+        assert(screens::help_extra_space(240.0f, width, space, 1, false, true) == 0.0f);
+        assert(screens::help_extra_space(100.0f, 112.0f, space, 1, false, true) == 12.0f); // 2.5x total gap
+        assert(screens::help_extra_space(100.0f, 113.0f, space, 1, false, true) == 0.0f);
+    }
     // Exercise the same pending-choice state used by SettingsScreen. Browsing
     // never applies a value: only picked asks the caller to save option.
     {
@@ -236,7 +282,7 @@ int main()
     assert(screens::rows_for(4,s,app,"test")[1].value=="Not set");
     s.prefs.overlay_combo=0xc00;
     assert(screens::rows_for(4,s,app,"test")[1].value=="L1 + R1");
-    assert(screens::rows_for(4,s,app,"test")[0].desc=="Ready in your games.");
+    assert(screens::rows_for(4,s,app,"test")[0].desc=="Loaded and ready");
     const char *overlay_keys[] = {"overlay", "overlay_open", "overlay_hold", "overlay_glance",
                                   "overlay_card_corner", "overlay_pill_corner", "overlay_autoload"};
     auto overlay_rows=screens::rows_for(4,s,app,"test");
