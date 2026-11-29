@@ -11,12 +11,20 @@
 extern int data_test_missing_eperm;
 extern unsigned data_test_missing_hits, data_test_link_calls;
 extern const char *data_test_fail_publish;
+extern const char *data_test_fail_lstat, *data_test_fail_mkdir;
+extern int data_test_fail_errno;
+extern unsigned data_test_unsupported_at_calls;
 
 static int publish_error_logged;
+static const char *unknown_call, *unknown_path;
+static int unknown_error_logged;
 void status_log(const char *line)
 {
-    if (strstr(line, "rollback renameat .rollback-copy-v1-stage to") && strstr(line, "errno 5"))
+    if (strstr(line, "rollback rename .rollback-copy-v1-stage to") && strstr(line, "errno 5"))
         publish_error_logged = 1;
+    if (unknown_call && unknown_path && strstr(line, unknown_call) &&
+        strstr(line, unknown_path) && strstr(line, "errno unknown"))
+        unknown_error_logged = 1;
 }
 
 static void put(const char *directory, const char *name, const char *text)
@@ -232,6 +240,79 @@ static void migration(const char *root)
     assert(lstat(old, &legacy) == 0 && S_ISDIR(legacy.st_mode));
     remove_all(old);
     remove_all(current);
+}
+
+static void unknown_errors(const char *root)
+{
+    char old[400], current[400], path[600], probe[400], overlay[400], assets[400];
+    snprintf(old, sizeof old, "%s/unknown-old", root);
+    snprintf(current, sizeof current, "%s/unknown-new", root);
+    snprintf(probe, sizeof probe, "%s/unknown-probe", root);
+    snprintf(overlay, sizeof overlay, "%s/unknown-overlay", root);
+    snprintf(assets, sizeof assets, "%s/unknown-assets", root);
+    assert(mkdir(current, 0700) == 0 && mkdir(assets, 0700) == 0);
+    put(current, "token", "keep primary sign-in");
+    data_test_fail_errno = 0;
+    unknown_path = path;
+
+    // Unknown marker lookup failure must defer, even with stale ENOENT.
+    snprintf(path, sizeof path, "%s/.rollback-copy-v1", current);
+    data_test_fail_lstat = path;
+    unknown_call = "lstat marker";
+    unknown_error_logged = 0;
+    errno = ENOENT;
+    assert(data_prepare(old, current) == DATA_COPY_FAILED && unknown_error_logged);
+    data_test_fail_lstat = NULL;
+    assert(!present(root, "unknown-old") && !present(current, ".rollback-copy-v1"));
+
+    // Unknown mkdir failure must not be mistaken for EEXIST or publish anything.
+    snprintf(path, sizeof path, "%s/.rollback-copy-v1-stage", current);
+    data_test_fail_mkdir = path;
+    unknown_call = "mkdir stage";
+    unknown_error_logged = 0;
+    errno = EEXIST;
+    assert(data_prepare(old, current) == DATA_COPY_FAILED && unknown_error_logged);
+    data_test_fail_mkdir = NULL;
+    assert(!present(root, "unknown-old") && !present(current, ".rollback-copy-v1-stage"));
+
+    // Failed rename retains stage/receipt; retry publishes once, then stays idempotent.
+    data_test_fail_publish = old;
+    unknown_path = old;
+    unknown_call = "rename .rollback-copy-v1-stage to";
+    unknown_error_logged = 0;
+    assert(data_prepare(old, current) == DATA_COPY_FAILED && unknown_error_logged);
+    data_test_fail_publish = NULL;
+    assert(present(current, ".rollback-copy-v1-pending") && !present(current, ".rollback-copy-v1"));
+    assert(!present(root, "unknown-old"));
+    assert(data_prepare(old, current) == DATA_COPIED);
+    assert(data_prepare(old, current) == DATA_BOTH_EXIST);
+    same_text(old, "token", "keep primary sign-in");
+
+    snprintf(path, sizeof path, "%s/.cleanup-v1", current);
+    data_test_fail_lstat = path;
+    unknown_path = path;
+    unknown_call = "lstat marker";
+    unknown_error_logged = 0;
+    assert(data_cleanup(current, probe, overlay, assets) == 1 && unknown_error_logged);
+    data_test_fail_lstat = NULL;
+    assert(!present(current, ".cleanup-v1"));
+    assert(data_cleanup(current, probe, overlay, assets) == 0);
+    assert(data_cleanup(current, probe, overlay, assets) == 0);
+    same_text(current, "token", "keep primary sign-in");
+
+    // Logger mkdir uses the same strict return-value check, never stale EEXIST.
+    snprintf(path, sizeof path, "%s/unknown-logs", root);
+    data_test_fail_mkdir = path;
+    errno = EEXIST;
+    assert(log_init(path, NULL) == -1);
+    data_test_fail_mkdir = NULL;
+    assert(!present(root, "unknown-logs"));
+
+    unknown_call = unknown_path = NULL;
+    data_test_fail_errno = EIO;
+    remove_all(old);
+    remove_all(current);
+    remove_all(assets);
 }
 
 static void *write_lines(void *unused)
@@ -536,20 +617,23 @@ int main(void)
     assert(mkdtemp(directory));
     // Prove both hard-link seams are active; migration/cleanup must never call them.
     assert(link("unused", "unused") == -1 && errno == ENOENT);
-    assert(linkat(AT_FDCWD, "unused", AT_FDCWD, "unused", 0) == -1 && errno == ENOENT);
+    assert(linkat(AT_FDCWD, "unused", AT_FDCWD, "unused", 0) == -1 && errno == 0);
     data_test_link_calls = 0;
+    data_test_unsupported_at_calls = 0;
     migration(directory);
+    unknown_errors(directory);
     rotation(directory);
     app_copy(directory);
     cleanup(directory);
-    assert(data_test_link_calls == 0);
+    assert(data_test_link_calls == 0 && data_test_unsupported_at_calls == 0);
     // Repeat all migration/cleanup scenarios with the PS5 missing-path behavior.
     data_test_missing_eperm = 1;
     migration(directory);
+    unknown_errors(directory);
     cleanup(directory);
-    assert(data_test_missing_hits > 0 && data_test_link_calls == 0);
+    assert(data_test_missing_hits > 0 && data_test_link_calls == 0 && data_test_unsupported_at_calls == 0);
     data_test_missing_eperm = 0;
     remove_all(directory);
-    puts("data/logs: migration, real rollback snapshot, rotation, contention, app tail cap/refresh, versioned cleanup, live-lock guards, unavailable hard links and missing-path EPERM passed");
+    puts("data/logs: migration, real rollback snapshot, rotation, contention, app tail cap/refresh, versioned cleanup, live-lock guards, unsupported *at avoidance, unknown errno retry and missing-path EPERM passed");
     return 0;
 }

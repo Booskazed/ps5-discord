@@ -30,6 +30,25 @@ static char pending[64][512];
 static unsigned queue_head, queue_count;
 static void file_line(const char *line);
 
+// Keep filesystem failures separate from LOG/the sink: either may already hold
+// a logging lock. Some PS5 libc failures provide no errno at all.
+#define LOG_FS_CALL(call) (errno = 0, (call))
+static void log_io_error(const char *call, const char *path)
+{
+    int error = errno;
+    char line[640];
+    if (error)
+        snprintf(line, sizeof line, "logs: %s %s (errno %d)", call, path, error);
+    else
+        snprintf(line, sizeof line, "logs: %s %s (errno unknown)", call, path);
+#ifdef __PROSPERO__
+    klog_printf("[discord] %s\n", line);
+#else
+    fprintf(stderr, "[discord] %s\n", line);
+#endif
+    errno = error;
+}
+
 static void *file_loop(void *unused)
 {
     (void)unused;
@@ -63,11 +82,18 @@ static void queue_line(const char *line)
 // keeps interrupted copies from exposing partial output or damaging the previous copy.
 int log_copy_tail(const char *source, const char *destination)
 {
-    int in = open(source, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+    int in = LOG_FS_CALL(open(source, O_RDONLY | O_NONBLOCK | O_NOFOLLOW));
     struct stat st;
-    if (in < 0)
+    if (in < 0) {
+        if (errno != ENOENT && errno != EPERM) log_io_error("open", source);
         return -1;
-    if (fstat(in, &st) != 0 || !S_ISREG(st.st_mode)) {
+    }
+    if (LOG_FS_CALL(fstat(in, &st)) != 0) {
+        log_io_error("fstat", source);
+        close(in);
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
         close(in);
         return -1;
     }
@@ -76,25 +102,29 @@ int log_copy_tail(const char *source, const char *destination)
         close(in);
         return -1;
     }
-    int out = mkstemp(temp), ok = out >= 0;
+    int out = LOG_FS_CALL(mkstemp(temp)), ok = out >= 0;
+    if (!ok) log_io_error("mkstemp", temp);
     off_t left = st.st_size > LOG_FILE_LIMIT ? LOG_FILE_LIMIT : st.st_size;
     off_t offset = st.st_size - left;
     char buffer[16384];
     while (ok && left > 0) {
         size_t want = left < (off_t)sizeof buffer ? (size_t)left : sizeof buffer;
-        ssize_t n = pread(in, buffer, want, offset);
+        ssize_t n = LOG_FS_CALL(pread(in, buffer, want, offset));
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0) { // source truncated during the copy: try again on the next poll
+            if (n < 0) log_io_error("pread", source);
             ok = 0;
             break;
         }
         ssize_t at = 0;
         while (at < n) {
-            ssize_t w = write(out, buffer + at, (size_t)(n - at));
+            ssize_t w = LOG_FS_CALL(write(out, buffer + at, (size_t)(n - at)));
             if (w < 0 && errno == EINTR)
                 continue;
             if (w <= 0) {
+                if (!w) errno = EIO;
+                log_io_error("write", temp);
                 ok = 0;
                 break;
             }
@@ -103,13 +133,20 @@ int log_copy_tail(const char *source, const char *destination)
         offset += n;
         left -= n;
     }
-    close(in);
-    if (out >= 0 && close(out) != 0)
+    if (LOG_FS_CALL(close(in)) != 0) {
+        log_io_error("close", source);
         ok = 0;
-    if (ok && rename(temp, destination) == 0)
-        return 0;
-    if (out >= 0)
-        unlink(temp);
+    }
+    if (out >= 0 && LOG_FS_CALL(close(out)) != 0) {
+        log_io_error("close", temp);
+        ok = 0;
+    }
+    if (ok) {
+        if (LOG_FS_CALL(rename(temp, destination)) == 0) return 0;
+        log_io_error("rename", destination);
+    }
+    if (out >= 0 && LOG_FS_CALL(unlink(temp)) != 0 && errno != ENOENT && errno != EPERM)
+        log_io_error("unlink", temp);
     return -1;
 }
 
@@ -124,8 +161,10 @@ static void copy_app_logs(void)
         struct stat st;
         snprintf(source, sizeof source, "%s/%s", app_dir, names[i]);
         snprintf(destination, sizeof destination, "%s/%s", logs_dir, names[i]);
-        if (stat(source, &st) != 0)
+        if (LOG_FS_CALL(stat(source, &st)) != 0) {
+            if (errno != ENOENT && errno != EPERM) log_io_error("stat", source);
             continue;
+        }
         const struct stat *was = &copied[i].info;
         if (copied[i].valid && was->st_dev == st.st_dev && was->st_ino == st.st_ino &&
             was->st_size == st.st_size && was->st_mtim.tv_sec == st.st_mtim.tv_sec &&
@@ -163,12 +202,16 @@ int log_init(const char *directory, const char *app_source)
 {
     // Called once at startup, before other threads log. NULL source disables copying
     // for standalone host runs/tests, which have no console sandbox.
-    if (snprintf(logs_dir, sizeof logs_dir, "%s", directory) >= (int)sizeof logs_dir ||
-        (mkdir(directory, 0700) != 0 && errno != EEXIST))
+    if (snprintf(logs_dir, sizeof logs_dir, "%s", directory) >= (int)sizeof logs_dir)
         return -1;
+    if (LOG_FS_CALL(mkdir(directory, 0700)) != 0 && errno != EEXIST) {
+        log_io_error("mkdir", directory);
+        return -1;
+    }
     snprintf(core_path, sizeof core_path, "%s/core.log", logs_dir);
     snprintf(previous_path, sizeof previous_path, "%s/core.prev.log", logs_dir);
-    file_fd = open(core_path, O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK | O_NOFOLLOW, 0600);
+    file_fd = LOG_FS_CALL(open(core_path, O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK | O_NOFOLLOW, 0600));
+    if (file_fd < 0) log_io_error("open", core_path);
     pthread_t writer;
     int file_ok = file_fd >= 0 && pthread_create(&writer, NULL, file_loop, NULL) == 0;
     if (file_ok) {
@@ -201,22 +244,34 @@ static void file_line_locked(const char *line)
         char output[544];
         int n = snprintf(output, sizeof output, "[discord] %s\n", line);
         struct stat st;
-        int ok = fstat(file_fd, &st) == 0 && S_ISREG(st.st_mode);
+        int ok = LOG_FS_CALL(fstat(file_fd, &st)) == 0;
+        if (!ok) log_io_error("fstat", core_path);
+        else ok = S_ISREG(st.st_mode);
         if (ok && st.st_size + n > LOG_FILE_LIMIT) {
-            ok = rename(core_path, previous_path) == 0;
+            ok = LOG_FS_CALL(rename(core_path, previous_path)) == 0;
+            if (!ok) log_io_error("rename", core_path);
             if (ok) {
-                close(file_fd);
-                file_fd = open(core_path, O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK | O_NOFOLLOW, 0600);
+                int old_fd = file_fd;
+                file_fd = -1;
+                if (LOG_FS_CALL(close(old_fd)) != 0) {
+                    log_io_error("close", previous_path);
+                    return;
+                }
+                file_fd = LOG_FS_CALL(open(core_path, O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK | O_NOFOLLOW, 0600));
+                if (file_fd < 0) log_io_error("open", core_path);
             }
         }
         if (ok && file_fd >= 0) {
             size_t at = 0;
             while (at < (size_t)n) {
-                ssize_t w = write(file_fd, output + at, (size_t)n - at);
+                ssize_t w = LOG_FS_CALL(write(file_fd, output + at, (size_t)n - at));
                 if (w < 0 && errno == EINTR)
                     continue;
-                if (w <= 0)
+                if (w <= 0) {
+                    if (!w) errno = EIO;
+                    log_io_error("write", core_path);
                     break;
+                }
                 at += (size_t)w;
             }
         }

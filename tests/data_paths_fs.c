@@ -10,16 +10,27 @@
 int data_test_missing_eperm;
 unsigned data_test_missing_hits;
 unsigned data_test_link_calls;
+unsigned data_test_unsupported_at_calls;
 const char *data_test_fail_publish;
+const char *data_test_fail_lstat;
+const char *data_test_fail_mkdir;
+int data_test_fail_errno = EIO;
 
 int __real_lstat(const char *, struct stat *);
-int __real_fstatat(int, const char *, struct stat *, int);
+int __real_mkdir(const char *, mode_t);
 int __real_open(const char *, int, ...);
 int __real_openat(int, const char *, int, ...);
 int __real_unlink(const char *);
 int __real_unlinkat(int, const char *, int);
 int __real_rmdir(const char *);
-int __real_renameat(int, const char *, int, const char *);
+int __real_rename(const char *, const char *);
+
+static int unsupported_at(void)
+{
+    data_test_unsupported_at_calls++;
+    errno = 0; // PS5 stubs can fail without providing errno.
+    return -1;
+}
 
 static int missing(int result)
 {
@@ -47,18 +58,55 @@ int __wrap_linkat(int from, const char *name, int to, const char *target, int fl
     (void)target;
     (void)flags;
     data_test_link_calls++;
-    errno = ENOENT;
-    return -1;
+    return unsupported_at();
 }
 
 int __wrap_lstat(const char *path, struct stat *st)
 {
+    if (data_test_fail_lstat && !strcmp(path, data_test_fail_lstat)) {
+        errno = data_test_fail_errno;
+        return -1;
+    }
     return missing(__real_lstat(path, st));
 }
 
 int __wrap_fstatat(int dir, const char *name, struct stat *st, int flags)
 {
-    return missing(__real_fstatat(dir, name, st, flags));
+    (void)dir; (void)name; (void)st; (void)flags;
+    return unsupported_at();
+}
+
+int __wrap_mkdirat(int dir, const char *name, mode_t mode)
+{
+    (void)dir; (void)name; (void)mode;
+    return unsupported_at();
+}
+
+int __wrap_fchmodat(int dir, const char *name, mode_t mode, int flags)
+{
+    (void)dir; (void)name; (void)mode; (void)flags;
+    return unsupported_at();
+}
+
+int __wrap_symlinkat(const char *target, int dir, const char *name)
+{
+    (void)target; (void)dir; (void)name;
+    return unsupported_at();
+}
+
+ssize_t __wrap_readlinkat(int dir, const char *name, char *out, size_t size)
+{
+    (void)dir; (void)name; (void)out; (void)size;
+    return unsupported_at();
+}
+
+int __wrap_mkdir(const char *path, mode_t mode)
+{
+    if (data_test_fail_mkdir && !strcmp(path, data_test_fail_mkdir)) {
+        errno = data_test_fail_errno;
+        return -1;
+    }
+    return __real_mkdir(path, mode);
 }
 
 int __wrap_open(const char *path, int flags, ...)
@@ -102,10 +150,18 @@ int __wrap_rmdir(const char *path)
 
 int __wrap_renameat(int from, const char *name, int to, const char *target)
 {
+    (void)from; (void)name; (void)to; (void)target;
+    return unsupported_at();
+}
+
+int __wrap_rename(const char *source, const char *target)
+{
+    const char *name = strrchr(source, '/');
+    name = name ? name + 1 : source;
     if (data_test_fail_publish && !strcmp(name, ".rollback-copy-v1-stage") &&
         !strcmp(target, data_test_fail_publish)) {
-        errno = EIO;
+        errno = data_test_fail_errno;
         return -1;
     }
-    return __real_renameat(from, name, to, target);
+    return __real_rename(source, target);
 }
