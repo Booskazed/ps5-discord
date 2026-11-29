@@ -6,96 +6,74 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed
-- Call audio popup and overlay Input/Output pickers list connected devices by name; saved USB devices are preferred in Automatic/Always.
-- Overlay Voice tab now has Mic gain, Call volume, Input and Output; Headphone volume moves to Headset.
-- Settings keeps USB mode/Manual device selection; USB picker's Saved status is centred.
-
 ### Added
-- Separate Speaker and Microphone choices, mic-driven Bluetooth profiles, and USB headset
-  modes with a Manual device picker and mic-only support.
-- Experimental call-scoped takeover of PS5-supported USB audio in Always/Manual, with verified handback and replug lockout on failure.
-- Headphone volume for Bluetooth, USB headsets/DACs and app-driven controller audio, with mute and smooth attenuation.
-- Experimental USB headset/DAC support for devices the PS5 cannot use itself.
-- Bluetooth game audio in calls: Off, Lowered while people talk (default), or Full, with peak limiting.
-- Voice sensitivity setting for quieter speech or noisier microphones.
-- Settings, Voice & audio: opt-in **Controller audio**, saved per console user. Calls
-  automatically capture the USB DualSense microphone and speaker while forwarding
-  controller input to the console through a virtual controller (no Remote Play session);
-  disabling it or ending the call releases USB. Press PS afterward. It shares the USB
-  controller safely with Remote Play (legacy) Go Live through one owner lock and recovers the
-  controller after a crash; the app shows who holds call audio (app, Bluetooth, controller,
-  Remote Play).
-- Settings lists scroll with focus (the Overlay page no longer overflows).
-- Wireless Go Live: the picture from the console's own hardware encoder through a helper payload
-  (`capture/`, GPL-3.0-only), the sound from the core's game-audio capture, shared with the
-  Bluetooth headset (`src/bt/game_audio.cpp`). The controller is left alone. Settings, Go Live,
-  Capture method: Hardware encoder (default) or Remote Play (legacy, needs USB + pairing).
-- Go Live has its own settings page (quality, bitrate, capture, pairing). Bitrate: Recommended
-  (4/6/6/8 Mbit/s for 720p30/720p60/1080p30/1080p60) or a custom value up to 10 (720p) or 20 Mbit/s
-  (1080p).
-- Lost video packets are resent (RTX, RFC 4588) when viewers ask; Discord's loss reports, resends
-  and keyframe requests are logged every 5 s.
-- In-game overlay: a live pill (live time, viewers, mic state) in its own corner, shown whenever
-  Go Live is on, and a talking card that lists only who is talking (Always lists the call). Each
-  has its own corner setting. The pill is drawn at 2x at run time from the values tuned on a 4K TV
-  with the new standalone pill lab (`overlay/`, `make pill-lab`).
+
+- **In-game overlay**: call controls, who is talking, the Go Live status, chat with a
+  keyboard, mentions and settings, on top of any game. Opens with L3+R3 or by holding Options.
+- **Voice while you play**: the **TV / Controller** audio option keeps the call going in
+  games, with the controller on USB or Bluetooth. Thanks to Booskazed for the idea (#11).
+- **Bluetooth headsets** through a USB Bluetooth adapter, with mic and volume control.
+- **USB headsets and DACs**, including mic-only devices and separate Input and Output.
+- **Go Live through the console's encoder**, with game sound and quality and bitrate settings.
+- Mic sensitivity, automatic mic level, headphone volume and game-audio mixing settings.
+
+### Changed
+
+- The app is now called Dcord; the repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/dcord).
+  After updating, the app asks once to delete it from the home screen so ShadowMount adds it
+  back under the new name. Sign-in and settings are kept.
+- All app data lives in `/data/dcord`, and every log in `/data/dcord/logs`, ready to share.
+- Private data moves to `/data/dcord`; shareable logs live together in `/data/dcord/logs/`.
+- The overlay is on by default.
+- Calls start muted. The app's Mute, the controller's mute button and the PS menu's mic
+  toggle stay in sync, and leaving a call unmutes the console.
+- The audio pickers show devices by name, and **Automatic** shows the device in use.
+- Game sound follows the headset you pick, and the TV can mute while a headset plays it.
+- Settings lists scroll with the focus.
 
 ### Fixed
-- USB DAC playback prefers the highest usable valid-bit precision, dithers S16, queues 16 ms of USB audio, primes/fades game audio after gaps, preserves game-only dynamics, and reports playback quality telemetry.
-- Voice keeps 200 ms of speech pre-roll so quieter sentence starts reach the call.
-- Clearer headset call audio with stronger filtering when converting to hands-free sample rates.
-- Controller audio forwards the physical PS button so the console can open its
-  control center while USB microphone and speaker capture stays active.
-- Wireless Go Live keeps streaming through a game launch (each HDMI change recovers), attaches
-  when Remote Play's code cannot be read, and paces video (80 Mbit/s bursts, no Nagle delay on the
-  helper link) so keyframes no longer cause hitches. 1080p loss came from too high a bitrate.
-- The capture helper's processes are named (discord-capture-supervisor.elf / -worker.elf).
-- Wireless Go Live: loader upload and commands handle short writes, backpressure and cancellation;
-  concurrent handshake candidates and media deadlines prevent a stalled helper holding the session.
-- Go Live with a USB controller: a headset plugged into the DualSense jack is now used for the mic.
-  The built-in mic is only forced when the controller reports no headset mic, so friends no longer
-  hear the controller's mic (button clicks). The mute button still works. (#8)
-- Voice: the start of a sentence after a pause is no longer delayed by up to 500 ms; the voice thread
-  now waits 20 ms instead of 500 ms before sending SPEAKING. (#9)
-- Capture setup observes Stop and disconnected cores between stages; the 120 Hz guard also runs
-  during streaming, while other display transitions preserve the existing recovery path.
-- Capture SPS timing matches the requested 30/60 fps, validated against saved console recordings.
-  An unreadable handle after OpenVideo reports uncertain cleanup ownership.
-- Clean builds and app packaging build and require the capture helper and its license; root host
-  CI runs helper lifecycle and SPS sanitizer tests alongside socket fault tests.
-- Injector restoration: the supervisor owns tracing and completes whole worker requests, so a
-  worker crash preserves its private recovery journal. Detach requires verified restoration of
-  owned state; failed recovery retains the tracer and retries. Scratch cleanup restores only
-  written ranges. Restoration pins the actual LWP, preserves AVX state, and requeues asynchronous
-  signals before detach; target exit and credential rollback failures have explicit paths.
-- Recovery deadlines also bound immediately-ready stops. Clean detach avoids syscall-boundary
-  checks, transient signal-info failures can recover, and AIO/kernel signal payloads retain metadata.
 
-These changes have not been deployed and do not complete wireless capture's hardware acceptance.
-The original injector WIP remains preserved on `wip/capture-inject-restore`.
+- In-app message banners show again on consoles whose clock has drifted from Discord's.
+- Go Live keeps running through the screen change when a game starts, and no longer stops
+  on a brief encoder error or a watchdog timing bug. A second Go Live can start without a
+  restart. These fixes come from Booskazed's fork.
+- The start of a sentence is no longer cut off after a pause (#9). Thanks to Booskazed (#10).
+- Call voices never play from the controller's speaker, which caused echo.
+- No more short dropouts in TV / Controller audio.
+- Bluetooth and USB headsets reconnect and play more reliably.
+- Logs no longer contain the login QR code or Discord's responses, and the overlay's logs
+  no longer grow without limit.
+
+### Removed
+
+- Remote Play Go Live and USB controller audio. Go Live uses the console's encoder, and
+  TV / Controller replaces USB controller audio.
 
 ## [0.6.0-alpha.2] - 2026-10-31
 
 ### Fixed
+
 - After an update, Home no longer shows for a moment on the old core and then drops to
   "Reconnecting": the app swaps in its own core first, under "Updating…".
 - Signing out says "Signing out…", not "Starting…".
 
 ## [0.6.0-alpha.1] - 2026-10-31
 
-### Changed
-- The update offer says only which version is new, not which one you have.
-
 ### Added
+
 - Guides: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md) (calls and Go Live, step by step) and
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md); screenshots in the README; the roadmap as it went.
+
+### Changed
+
+- The update offer says only which version is new, not which one you have.
 
 ## [0.5.0-alpha.1] - 2026-10-31
 
 Voice, Go Live, notifications and updates in the app.
 
 ### Added
+
 - Voice: join server voice channels and DM calls (DAVE end-to-end encryption), mute and
   deafen, two-way audio with the app on screen; the call stays up while a game runs.
 - Go Live: the voice room's Go Live button streams the game into the call (720p30 H.264 and
@@ -142,6 +120,7 @@ Voice, Go Live, notifications and updates in the app.
   SHA256SUMS.
 
 ### Changed
+
 - Chat: what you write waits in the message bar; the keyboard's R2 is Done, R2 in the chat
   sends it. Triangle edits it again; a reply shows above the bar meanwhile. The quick replies
   are gone, and the bar's plus (it did nothing) is an emoji face for L3.
@@ -172,29 +151,8 @@ Voice, Go Live, notifications and updates in the app.
   change (audit M26, deferred: changes are now rarer); a host test of Go Live teardown
   (it needs the console's Remote Play and USB, checked there).
 
-### Security
-- The app and core share a key made at each core start (the app reads it from its own
-  install folder, which other homebrew and the console's browser do not see): every control
-  request and the call's audio link carry it, so another payload or a web page cannot read
-  chats, speak or listen in the call, or knock the app off it. `make stop` reads the key
-  over FTP. The control API is version 5.
-- Voice: the account joining voice on another device (a phone) ends the call here instead
-  of being taken for a join of this console's.
-- The core trusts one pinned set of root certificates (curl's extract of Mozilla's,
-  2026-10-20), the same on every build machine.
-- A sign-in file cut short or holding junk is refused instead of read as an old plain one.
-- The Discord sign-in is stored encrypted to the console (AES-256-GCM, key from the
-  console's OpenPSID, the file name authenticated): a copy of the file is no use elsewhere.
-  A sign-in saved in the clear by an older build is encrypted on first start.
-- The core answers only the app on the console: the LAN status page is gone, and nothing
-  on the network can reach port 9041 (development builds can open it with `CORE_LAN=1`).
-- Hostile sizes are refused: WebSocket messages and REST replies over 16 MiB, pictures over
-  4096 px a side, GIF stickers over 512x512, Lottie stickers over 1 MiB. The image proxy
-  matches Discord's hosts by suffix and refuses CR, LF or spaces in a URL.
-- During a DAVE group reset nothing is sent until the new group is ready (was: audio
-  without end-to-end encryption for a moment).
-
 ### Fixed
+
 - Chats: after a long game (events missed) or a core restart the chats reload; a channel
   reopened keeps what arrived meanwhile; a send with no answer in time waits for its echo
   instead of showing twice; a message that never reached Discord can be deleted; focus stays
@@ -252,11 +210,35 @@ Voice, Go Live, notifications and updates in the app.
 - Voice: our voice reached others with seconds of delay after pauses (the RTP clock stood
   still while we were silent).
 
+### Security
+
+- The app and core share a key made at each core start (the app reads it from its own
+  install folder, which other homebrew and the console's browser do not see): every control
+  request and the call's audio link carry it, so another payload or a web page cannot read
+  chats, speak or listen in the call, or knock the app off it. `make stop` reads the key
+  over FTP. The control API is version 5.
+- Voice: the account joining voice on another device (a phone) ends the call here instead
+  of being taken for a join of this console's.
+- The core trusts one pinned set of root certificates (curl's extract of Mozilla's,
+  2026-10-20), the same on every build machine.
+- A sign-in file cut short or holding junk is refused instead of read as an old plain one.
+- The Discord sign-in is stored encrypted to the console (AES-256-GCM, key from the
+  console's OpenPSID, the file name authenticated): a copy of the file is no use elsewhere.
+  A sign-in saved in the clear by an older build is encrypted on first start.
+- The core answers only the app on the console: the LAN status page is gone, and nothing
+  on the network can reach port 9041 (development builds can open it with `CORE_LAN=1`).
+- Hostile sizes are refused: WebSocket messages and REST replies over 16 MiB, pictures over
+  4096 px a side, GIF stickers over 512x512, Lottie stickers over 1 MiB. The image proxy
+  matches Discord's hosts by suffix and refuses CR, LF or spaces in a URL.
+- During a DAVE group reset nothing is sent until the new group is ready (was: audio
+  without end-to-end encryption for a moment).
+
 ## [0.2.0-alpha.1] - 2026-10-20
 
 First alpha of the native app. Text chat works; voice does not exist yet.
 
 ### Added
+
 - Native PS5 app (title PPSA99072) on the ps5-homebrew-ui kit, talking to the core over
   loopback: QR sign-in, Home (friends online, live rooms, recent conversations), Friends,
   Servers and Mentions tabs, server chat and DMs.
@@ -288,7 +270,14 @@ First alpha of the native app. Text chat works; voice does not exist yet.
   (`/api/messages`) and sending (`/api/send`).
 - Core: guild subscription (gateway op 37) when a guild is opened.
 
+### Changed
+
+- Core: each web connection is served on its own thread; rate-limited REST calls retry once.
+- App: messages arrive by long poll; images load on their own thread; text fitting and
+  wrapping are cached; message lists are shared copy-on-write.
+
 ### Fixed
+
 - App: a message taller than the screen no longer jitters when focused; Up/Down read through it.
 - App: server members in chat show their own picture, not placeholder art.
 - Core: heartbeats could be starved while the gateway delivered a steady stream of events.
@@ -296,16 +285,13 @@ First alpha of the native app. Text chat works; voice does not exist yet.
   libc reported an empty decimal point; decimals parsed short).
 - Core: the TLS random generator was shared between threads without a lock.
 
-### Changed
-- Core: each web connection is served on its own thread; rate-limited REST calls retry once.
-- App: messages arrive by long poll; images load on their own thread; text fitting and
-  wrapping are cached; message lists are shared copy-on-write.
-
 ### Security
+
 - Core: chat routes refuse callers off the console; message and channel IDs are validated
   before they reach Discord's API.
 
 ### Known issues
+
 - No voice: rooms and who is in them show, Join says "soon".
 - No uploads, threads, or notifications outside the app.
 - The session token is stored unencrypted on the console: use a throwaway account.
@@ -314,18 +300,20 @@ First alpha of the native app. Text chat works; voice does not exist yet.
 ## [0.1.0] - 2026-10-19
 
 ### Added
+
 - Core payload with QR login (Discord remote auth v2); the session token is saved for later
   runs.
 - Gateway session over TLS with zlib-stream compression, heartbeat, resume and backoff.
 - Status web UI on port 9041: session state, login QR, account, live log and stop.
 
 ### Known issues
+
 - The session token is stored unencrypted on the console.
 - The status web UI has no authentication on the local network.
 
-[Unreleased]: https://github.com/abhi245y/ps5-discord/compare/v0.6.0-alpha.2...HEAD
-[0.6.0-alpha.2]: https://github.com/abhi245y/ps5-discord/compare/v0.6.0-alpha.1...v0.6.0-alpha.2
-[0.6.0-alpha.1]: https://github.com/abhi245y/ps5-discord/compare/v0.5.0-alpha.1...v0.6.0-alpha.1
-[0.5.0-alpha.1]: https://github.com/abhi245y/ps5-discord/compare/v0.2.0-alpha.1...v0.5.0-alpha.1
-[0.2.0-alpha.1]: https://github.com/abhi245y/ps5-discord/releases/tag/v0.2.0-alpha.1
-[0.1.0]: https://github.com/abhi245y/ps5-discord/releases/tag/v0.1.0
+[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.2...HEAD
+[0.6.0-alpha.2]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.1...v0.6.0-alpha.2
+[0.6.0-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.5.0-alpha.1...v0.6.0-alpha.1
+[0.5.0-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.2.0-alpha.1...v0.5.0-alpha.1
+[0.2.0-alpha.1]: https://github.com/abhi245y/dcord/releases/tag/v0.2.0-alpha.1
+[0.1.0]: https://github.com/abhi245y/dcord/releases/tag/v0.1.0

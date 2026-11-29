@@ -1,8 +1,16 @@
 # Vendored code
 
-Remote Play client for the core (a loopback session to the console's own Remote Play
-server: controller input now, game capture for Go Live later). Each folder keeps its
-upstream license file.
+These are the core's retained dependencies. Remote Play Go Live is parked.
+The core still compiles its Chiaki client, nanopb, Jerasure and GF-Complete sources.
+Do not remove them without changing the build. Active Go Live uses the separate
+hardware capture helper in `capture/`, not a Remote Play client session.
+
+BlueV and libsbc support Bluetooth headsets. The app's generic USB headset driver
+is in `src/usb_headset.cpp`. TV / Controller uses the overlay's SceShellUI relay.
+
+Each folder keeps its upstream license files and source notices.
+These trees have already been trimmed; upstream documentation and examples are
+not required to build. Preserve LICENSE, COPYING, NOTICE and attribution files.
 
 | Folder | Upstream | Commit | License |
 | --- | --- | --- | --- |

@@ -158,9 +158,18 @@ void start_core()
     if (last != decltype(last){} && now - last < std::chrono::seconds(20))
         return;
     last = now;
-    FILE *f = ++sends >= 4 ? std::fopen("/app0/assets/ps5-discord.prev.elf", "rb") : nullptr;
+    FILE *f = nullptr;
+    if (++sends >= 4) {
+        f = std::fopen("/app0/assets/dcord.prev.elf", "rb");
+        // ponytail: a pre-Dcord fallback core runs without overlay or Go Live (it asks for the old
+        // asset names); it only has to get the user back in to update or roll back.
+        if (!f) // Updaters through v0.6.0-alpha.2 keep the old core under this name.
+            f = std::fopen("/app0/assets/ps5-discord.prev.elf", "rb");
+    }
     g_fallback = f != nullptr;
     if (!f)
+        f = std::fopen("/app0/assets/dcord.elf", "rb");
+    if (!f) // An older package or a partially swapped assets directory.
         f = std::fopen("/app0/assets/ps5-discord.elf", "rb");
     if (!f)
         return; // a host build, or an app packaged without the core
@@ -1161,9 +1170,9 @@ void Client::poll_state()
         snapshot_.connection = been_ready_ ? Connection::reconnecting : Connection::starting;
         snapshot_.waiting_title = signing_out_ ? "Signing out…" : updating ? "Updating…" : "";
         snapshot_.status_message = signing_out_ ? "Back to the QR code in a moment."
-                                   : updating    ? "Starting the new ps5-discord core."
-                                   : been_ready_ ? "Restarting the ps5-discord core."
-                                                 : "Starting the ps5-discord core...";
+                                   : updating    ? "Starting the new Dcord core."
+                                   : been_ready_ ? "Restarting the Dcord core."
+                                                 : "Starting the Dcord core...";
         ready_ = false;
         publish();
         return;
@@ -1171,6 +1180,7 @@ void Client::poll_state()
     const json state = json::parse(reply.body, nullptr, false);
     if (state.is_discarded())
         return;
+    snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     // A missing object is an older core (no update UI). Dev builds never look for an update
     // themselves; the launch check shows only an offer, never a failure.
     Update update;
@@ -1219,7 +1229,7 @@ void Client::poll_state()
         core_seen_ = false;
         snapshot_.connection = Connection::starting;
         snapshot_.waiting_title = "Updating…";
-        snapshot_.status_message = "Starting the new ps5-discord core.";
+        snapshot_.status_message = "Starting the new Dcord core.";
         ready_ = false;
         publish();
         return;
@@ -1231,7 +1241,7 @@ void Client::poll_state()
         // show Home on the old core and pull it away a second later.
         snapshot_.connection = Connection::starting;
         snapshot_.waiting_title = "Updating…";
-        snapshot_.status_message = "Starting the new ps5-discord core.";
+        snapshot_.status_message = "Starting the new Dcord core.";
         publish();
         return;
     }
@@ -1243,7 +1253,7 @@ void Client::poll_state()
         core_seen_ = false; // its port going quiet is the cue to start ours at once
         snapshot_.connection = Connection::starting;
         snapshot_.waiting_title = "Updating…";
-        snapshot_.status_message = "Starting the new ps5-discord core.";
+        snapshot_.status_message = "Starting the new Dcord core.";
         ready_ = false;
         publish();
         lock.unlock();
@@ -1309,6 +1319,8 @@ void Client::poll_state()
         snapshot_.connection = Connection::reconnecting;
     else
         snapshot_.connection = Connection::connecting;
+    // Account transitions above can replace the entire snapshot.
+    snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     snapshot_.login_scanned = s == "scanned";
     snapshot_.login_browser = s == "browser";
     if (s == "browser" || s == "ready") browser_error_.clear();
@@ -1356,6 +1368,7 @@ void Client::poll_chat()
         {
             Snapshot fresh;
             fresh.connection = snapshot_.connection;
+            fresh.reinstall_needed = snapshot_.reinstall_needed;
             snapshot_ = std::move(fresh);
             prefetched_ = false;
             events_next_ = -1;
@@ -1626,7 +1639,16 @@ bool Client::poll_events()
             const Message m = message_from(ev, snapshot_.me.id);
             const std::string guild = text(ev, "guild_id");
             const int kind = static_cast<int>(num(ev, "notify", 0.0));
-            if (kind > 0 && g_front && (m.time_ms == 0 || now_ms() - m.time_ms < 15000)) // else the PS5 alert
+            // Fresh = within 15 s of the newest message seen, measured past the console's clock
+            // offset: a raw age check dropped every banner on a console 27 s ahead (2026-11-29).
+            bool fresh = true;
+            if (m.time_ms)
+            {
+                const std::int64_t age = now_ms() - m.time_ms;
+                clock_skew_ms_ = std::min(clock_skew_ms_, age);
+                fresh = age - clock_skew_ms_ < 15000;
+            }
+            if (kind > 0 && g_front && fresh) // else the PS5 alert
             {
                 Notice n;
                 n.seq = ++notice_seq_;
@@ -2090,7 +2112,9 @@ void Client::handle(const Request &request)
             publish();
             break;
         }
+        const bool reinstall = snapshot_.reinstall_needed;
         snapshot_ = Snapshot{};
+        snapshot_.reinstall_needed = reinstall;
         snapshot_.waiting_title = "Signing out…";
         snapshot_.status_message = "Back to the QR code in a moment.";
         ready_ = false;

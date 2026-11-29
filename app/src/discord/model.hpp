@@ -490,6 +490,7 @@ struct Update
 struct Snapshot
 {
     Connection connection = Connection::starting;
+    bool reinstall_needed = false; // registered title differs from the installed package
     std::string status_message; // why we are starting or reconnecting, for the user
     std::string waiting_title;  // the waiting card's title when it is not the connection's
     // While signing in: the core's login QR, row-major '1' = dark module.

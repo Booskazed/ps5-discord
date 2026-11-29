@@ -1,15 +1,19 @@
 # Controller audio and virtual-pad probes
 
-The native app's controller-audio worker shares its HID implementation with these
-standalone diagnostic probes. Builds never deploy or join a Discord call.
+This folder contains the controller-audio service and virtual-pad diagnostics.
+Direct USB controller audio is parked: the runtime gate returns false, preferences
+are overridden and the app's toggle is hidden. The app still builds and packages
+the service, and root tests still use this folder. Do not remove it as unused.
 
-## Controller audio
+TV / Controller now uses the overlay's SceShellUI relay. It does not take USB
+ownership. Go Live uses the hardware encoder; Remote Play capture is parked.
 
-Settings > **Voice & audio** > **Controller audio** enables automatic USB DualSense
-microphone and speaker capture during calls. It defaults to Off and is saved per
-console user. Use a USB data cable and **Use USB Cable** communication mode.
+## Retained controller service
 
-The core sends bundled `assets/controller-audio.elf` to the console-local payload
+The following describes the retained service when its gates are enabled.
+It is not a user setup guide.
+
+When enabled, the core sends bundled `assets/controller-audio.elf` to the console-local payload
 loader when a call needs it. The worker:
 
 1. Authenticates to `127.0.0.1:9045` using console-local `control.key`, and waits
@@ -22,7 +26,7 @@ loader when a call needs it. The worker:
    It transitions through the unconfigured state, restores the saved configuration,
    and verifies HID driver attachment. Re-enumeration remains the fallback.
 
-Disabling the setting, leaving the call, or quitting Discord releases the worker.
+Disabling the retained setting, leaving the call, or quitting Discord releases the worker.
 Remote Play temporarily reserves the controller and pauses automatic capture;
 hardware-encoder Go Live does not reserve it. Press PS after release to wake the
 physical controller; a USB replug is not normally needed.
@@ -35,7 +39,7 @@ Play controller ownership are rejected before acknowledgement. The existing app
 PCM protocol is unchanged. The key is never logged or copied to the host, and the
 worker wipes its temporary key buffer.
 
-On FW 13.00, console tests confirmed two-way Discord audio, automatic capture,
+Before parking, firmware 13.00 console tests confirmed two-way Discord audio, automatic capture,
 game input, PS control-center access, and physical handback after pressing PS.
 Create, motion sensing, and touch coordinates are not forwarded; touchpad click
 is supported. Other firmware, other titles, and the credential-retry path have
@@ -43,7 +47,7 @@ not been validated by these tests.
 
 ## Build and tests
 
-Run builds on the designated build host, from the repository root:
+Run build and host-test commands from the repository root:
 
 ```sh
 make -C tools/vpad-probe service PS5_PAYLOAD_SDK=/absolute/path/to/ps5-payload-sdk
@@ -75,7 +79,7 @@ join a room, or enable Remote Play.
 
 ## Supervision and cleanup
 
-The app worker runs for the call lifetime. A forked watchdog requests termination
+When enabled, the app worker runs for the call lifetime. A forked watchdog requests termination
 after 23 seconds without main-loop progress and kills after 25 seconds without
 progress. Healthy calls have no fixed time limit. Diagnostic variants retain a
 23-second graceful/25-second hard deadline; USB forwarding ends at about 18 seconds.
@@ -86,12 +90,12 @@ forwarding. Missing MBus symbols or a failed bind prevent USB forwarding. MBus i
 resolved with `dlopen`/`dlsym`; a failed bind gets at most one credential-assisted
 retry, with saved credentials restored before further input or cleanup.
 
-All variants share `/data/ps5-discord/vpad-probe.lock`, held through cleanup. The
+All variants share `/data/dcord/vpad-probe.lock`, held through cleanup. The
 lock inode stays on disk to prevent competing lock owners. Do not remove it while
 a worker or probe runs. The core also checks this lock before starting or handing
 USB to Remote Play.
 
-Worker logs append to `/data/ps5-discord/controller-audio.log` and, when available,
+Worker logs append to `/data/dcord/logs/controller-audio.log` and, when available,
 `/mnt/usb0/controller-audio.log`. Diagnostic log names match their output basenames.
 Each line records PID and elapsed time. Log failures stop input and trigger cleanup.
 SIGINT/SIGTERM request cleanup; an idempotent `atexit` handler also deletes the
@@ -101,7 +105,7 @@ A hard kill, failed delete, or process crash cannot guarantee virtual-pad remova
 USB handback, or restoration of temporary credentials. A released lock alone does
 not prove cleanup succeeded. Reconnect USB if normal physical wake fails.
 
-For assignment diagnostics, `/data/ps5-discord/vpad-probe-user` may contain an
+For assignment diagnostics, `/data/dcord/vpad-probe-user` may contain an
 existing console user's numeric ID, decimal or `0x` hex. Invalid or unreadable
 overrides fail before creating a pad. Remove the file for foreground/initial-user
 selection. This override does not sign in or create a console user.

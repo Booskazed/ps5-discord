@@ -130,8 +130,9 @@ static int service(void *user)
 
 static int worker(void)
 {
-    mkdir("/data/ps5-discord-probe", 0755);
-    out_log = fopen("/data/ps5-discord-probe/ds5bridge.txt", "w");
+    mkdir("/data/dcord", 0700);
+    mkdir("/data/dcord/logs", 0700);
+    out_log = fopen("/data/dcord/logs/ds5bridge.log", "w");
     usb_log = fopen("/mnt/usb0/ds5-usb-bridge.log", "a");
     signal(SIGTERM, stop_signal);
     signal(SIGINT, stop_signal);

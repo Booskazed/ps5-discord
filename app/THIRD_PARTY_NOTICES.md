@@ -2,12 +2,12 @@
 
 ## Credits and acknowledgements
 
-ps5-discord's app is built on [ps5-homebrew-ui](https://github.com/BlackBearReloaded) (the kit:
+Dcord's app is built on [ps5-homebrew-ui](https://github.com/BlackBearReloaded) (the kit:
 `src/gfx`, `src/ui`, `src/core`, `src/audio`, `src/platform`, `src/runtime`, `src/app`, `host`,
 `tools`, `tooling`; GPL-3.0-or-later, BlackBearReloaded), with stb_image / stb_truetype under
 `src/third_party/stb`.
 
-ps5-discord's own code is AGPL-3.0-or-later (`LICENSE`). Files from the kit and the other
+Dcord's own code is AGPL-3.0-or-later (`LICENSE`). Files from the kit and the other
 projects named below keep their GPL-3.0-or-later headers (`LICENSE.GPL-3.0`); GPLv3
 section 13 lets them be combined with AGPL code, so the app as a whole is distributed
 under AGPL-3.0-or-later.

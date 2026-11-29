@@ -282,24 +282,26 @@ done
 # spot5: the mDNS helper payload the app hands to elfldr while pairing.
 [[ ! -f $build/mdns-helper.elf ]] || cp "$build/mdns-helper.elf" "$app/assets/"
 # The in-game overlay service (overlay/: make all there); the core starts it when Settings say so.
-[[ ! -f $root/../overlay/build/overlay-service.elf ]] || cp "$root/../overlay/build/overlay-service.elf" "$app/assets/overlay.elf"
-[[ ! -f $root/../overlay/build/overlay-restart.elf ]] || cp "$root/../overlay/build/overlay-restart.elf" "$app/assets/overlay-restart.elf"
-[[ ! -f $root/../overlay/build/overlay.build ]] || cp "$root/../overlay/build/overlay.build" "$app/assets/overlay.build"
+[[ ! -f $root/../overlay/build/dcord-overlay-service.elf ]] || cp "$root/../overlay/build/dcord-overlay-service.elf" "$app/assets/dcord-overlay.elf"
+[[ ! -f $root/../overlay/build/dcord-overlay-restart.elf ]] || cp "$root/../overlay/build/dcord-overlay-restart.elf" "$app/assets/dcord-overlay-restart.elf"
+[[ ! -f $root/../overlay/build/dcord-overlay.build ]] || cp "$root/../overlay/build/dcord-overlay.build" "$app/assets/dcord-overlay.build"
 # Build the helper from current sources on every packaging path, including direct app builds.
 # GPL-3.0-only: ship separately with its license, never linked into the core.
 make -C "$root/.." capture
-[[ -s $root/../capture/build/discord-capture.elf && -s $root/../capture/LICENSE ]] || {
+[[ -s $root/../capture/build/dcord-capture.elf && -s $root/../capture/LICENSE ]] || {
     echo "capture helper or license missing; refusing an incomplete app" >&2
     exit 1
 }
 mkdir -p "$app/assets"
-cp "$root/../capture/build/discord-capture.elf" "$app/assets/discord-capture.elf"
-cp "$root/../capture/LICENSE" "$app/assets/discord-capture-LICENSE.txt"
+cp "$root/../capture/build/dcord-capture.elf" "$app/assets/dcord-capture.elf"
+cp "$root/../capture/LICENSE" "$app/assets/dcord-capture-LICENSE.txt"
 # The core payload, which the app starts when it is not running (build it first: make at the repo root).
-if [[ -f $root/../build/ps5-discord.elf ]]; then
-    cp "$root/../build/ps5-discord.elf" "$app/assets/"
+if [[ -f $root/../build/dcord.elf ]]; then
+    cp "$root/../build/dcord.elf" "$app/assets/dcord.elf"
+    # Released updaters require this entry; older apps can also start this core.
+    cp "$root/../build/dcord.elf" "$app/assets/ps5-discord.elf"
 else
-    echo "warning: ../build/ps5-discord.elf missing; the app will not start the core" >&2
+    echo "warning: ../build/dcord.elf missing; the app will not start the core" >&2
 fi
 
 # Automatic controller audio uses the separately supervised USB/virtual-pad worker.

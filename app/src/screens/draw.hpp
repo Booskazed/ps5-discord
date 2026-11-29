@@ -119,6 +119,7 @@ float draw_marked(DrawList &list, const Ink &ink, const hui::ui::FontRef &font, 
 void sticker_picture(DrawList &list, const Ink &ink, const discord::Sticker &sticker, const Rect &r);
 
 // A yes-or-no question over a dimmed screen: Cross does it (yes is its label), Circle cancels.
+// NULL no makes a taller notice with one Cross action; the caller blocks Back input.
 void confirm_card(DrawList &list, const Ink &ink, const std::string &title, const std::string &text,
                   const char *yes, const char *no = "Cancel");
 // Home's top right, left of the headset badge: the in-game overlay is on in Settings but

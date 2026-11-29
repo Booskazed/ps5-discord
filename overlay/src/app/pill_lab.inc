@@ -5,10 +5,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #ifndef PILL_LAB_DIR
-#define PILL_LAB_DIR "/user/data/discord-overlay-poc/lab"
+#define PILL_LAB_DIR "/user/data/dcord/overlay/lab"
 #endif
 #ifndef PILL_LAB_LOG
-#define PILL_LAB_LOG "/user/data/discord-overlay-poc/worker.log"
+#define PILL_LAB_LOG "/user/data/dcord/logs/overlay-worker.log"
 #endif
 
 namespace oui { namespace app {
@@ -42,7 +42,9 @@ Color color(lab::Id r,lab::Id g,lab::Id b,lab::Id a){const auto c=lab::ink(r,g,b
 bool directory(){
     // Parent normally exists (worker log/request directory). Also support a fresh install.
 #ifndef PILL_LAB_HOST
-    (void)mkdir("/user/data/discord-overlay-poc",0700);
+    (void)mkdir("/user/data/dcord",0700);
+    (void)mkdir("/user/data/dcord/logs",0700);
+    (void)mkdir("/user/data/dcord/overlay",0700);
 #endif
     (void)mkdir(kDir,0700);struct stat st{};return stat(kDir,&st)==0&&S_ISDIR(st.st_mode);
 }

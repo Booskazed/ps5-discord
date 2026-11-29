@@ -602,7 +602,7 @@ int main(){
     chat_feed(kHead,"");
     assert(w(empty_text)->visible&&!std::strcmp(w(empty_text)->text,"No messages yet")&&!w(mrow[0].bg)->visible&&w(in_field)->visible);
     chat_feed("H\t-\t\t\t\t\t0\t\n","");
-    assert(!std::strcmp(w(head_title)->text,"No chat")&&!std::strcmp(w(head_sub)->text,"Open one in Discord")&&!w(in_field)->visible&&!w(empty_text)->visible);
+    assert(!std::strcmp(w(head_title)->text,"No chat")&&!std::strcmp(w(head_sub)->text,"Open one in Dcord")&&!w(in_field)->visible&&!w(empty_text)->visible);
     assert(!w(hint_icon[0])->visible&&w(hint_icon[1])->visible&&w(hint_icon[2])->visible); // nothing to type in
     sent_texts=0;padx(0x20);assert(!kb);
     assert(w(dock_end)->r.y<400); // a short panel

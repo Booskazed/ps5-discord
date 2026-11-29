@@ -217,7 +217,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
             {Kind::button, "Sign out",
              s.sign_out_error.empty() ? "Ends this session with Discord and forgets it here." : s.sign_out_error,
              "Sign out", 0, false, false, Act::sign_out},
-            {Kind::button, "Quit Discord", "Stops calls and alerts. Closing with the PS button keeps them on.", "Quit",
+            {Kind::button, "Quit Dcord", "Stops calls and alerts. Closing with the PS button keeps them on.", "Quit",
              0, false, false, Act::quit},
         };
     case 1: {
@@ -361,7 +361,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
                        s.prefs.overlay_card_corner),
             choice_row("Hold Options", "Opens the panel; most games pause first. L3+R3 works too.", "overlay_hold",
                        kHold, s.prefs.overlay_hold),
-            toggle_row("Load at start", "If it isn't loaded when Discord starts, the home screen reloads after a notice.",
+            toggle_row("Load at start", "If it isn't loaded when Dcord starts, the home screen reloads after a notice.",
                        "overlay_autoload", s.prefs.overlay_autoload),
             reload,
         };
@@ -422,7 +422,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
         }
         rows.insert(rows.end(), {
             {Kind::value, "License", "", "AGPL-3.0"},
-            {Kind::value, "Source", "", "github.com/abhi245y/ps5-discord"},
+            {Kind::value, "Source", "", "github.com/abhi245y/dcord"},
             {Kind::value, "Emoji", "", "Twemoji, CC-BY 4.0"},
         });
         return rows;
@@ -1218,7 +1218,7 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
                      "come back, scan the QR code again.",
                      "Sign out");
     else if (confirm_ == Confirm::quit)
-        confirm_card(list, ink_, "Quit Discord?", kQuitText, "Quit");
+        confirm_card(list, ink_, "Quit Dcord?", kQuitText, "Quit");
     else if (confirm_ == Confirm::overlay_reload)
         confirm_card(list, ink_, "Reload the home screen?",
                      "The PS5 home screen restarts to load the overlay. Open games and apps keep running; "
@@ -1227,7 +1227,7 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
     else if (confirm_ == Confirm::restore)
         confirm_card(list, ink_, "Roll back the update?",
                      "The app closes, a call or Go Live ends, and " + s.update.previous +
-                         " comes back. Open Discord again to use it. Check for updates offers this version again.",
+                         " comes back. Open Dcord again to use it. Check for updates offers this version again.",
                      "Roll back");
     else if (confirm_ == Confirm::quality)
         confirm_card(list, ink_, std::string("Use ") + kQualities[std::clamp(quality_, 0, 3)] + "?",

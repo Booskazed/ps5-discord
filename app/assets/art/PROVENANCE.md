@@ -1,6 +1,6 @@
 # Placeholder art provenance
 
-Generated with codex image generation (OpenAI image model) for ps5-discord, using the
+Generated with codex image generation (OpenAI image model) for Dcord, using the
 approved Home comp as the style reference. Resized and compressed with ImageMagick.
 Discord gives voice rooms no art and many users and servers no image; these stand in.
 

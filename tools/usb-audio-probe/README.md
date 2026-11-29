@@ -1,6 +1,13 @@
-# USB audio one-shot probe
+# USB audio probe and descriptor tests
 
-Standalone experiment, independent of the DualSense bridge. Selects the first
+Keep this folder: root `make test` compiles `uac_desc_test.c` and includes
+`uac_desc.h`. Those checks cover the descriptors used by the production USB
+headset driver in `src/usb_headset.cpp` and `src/uac_desc.h`.
+The standalone hardware probe is optional.
+
+## Standalone probe
+
+The probe is independent of the DualSense bridge. It selects the first
 non-Sony (`VID != 054c`) `/dev/ugen*.*` device with AudioStreaming interfaces in
 its current configuration. Dumps the entire configuration to the log. Supports
 UAC1 Type I PCM at 48 kHz and UAC2 PCM with runtime clock `GET_RANGE`/`GET_CUR`
@@ -9,13 +16,13 @@ playback, stereo capture (downmixed), and wider PCM (converted to/from S16).
 
 Plays 1 kHz at -12 dBFS for four seconds, then records six seconds while sending
 silence. Playback-only and capture-only devices run their available direction.
-Writes `/data/ps5-discord/usb-audio-probe.log` and, when samples were received,
-`/data/ps5-discord/usb-audio-probe.wav` (48 kHz mono S16). Logs also use the same
-payload-loader stderr channel as the DualSense probes. Previous outputs are
+Writes `/data/dcord/logs/usb-audio-probe.log` and, when samples were received,
+`/data/dcord/usb-audio-probe.wav` (48 kHz mono S16). Logs also use the same
+payload-loader stderr channel. Previous outputs are
 replaced. Short recordings contain received samples only; errors/short captures
 produce a failure result and preserve any partial WAV.
 
-Build and host test (no deployment):
+Build and host test from this folder (no deployment):
 
 ```sh
 make test

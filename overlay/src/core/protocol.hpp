@@ -9,8 +9,10 @@
 namespace overlay {
 constexpr std::uint64_t magic=0x31434f504c564f44ULL;
 constexpr unsigned version=13;
-constexpr const char* parent_dir="/data/discord-overlay-poc";
-constexpr const char* worker_dir="/user/data/discord-overlay-poc";
+constexpr const char* parent_dir="/data/dcord/overlay";
+constexpr const char* worker_dir="/user/data/dcord/overlay";
+constexpr const char* parent_logs="/data/dcord/logs";
+constexpr const char* worker_logs="/user/data/dcord/logs";
 enum Function:unsigned {RootDomain,ThreadAttach,ThreadDetach,AssemblyOpen,AssemblyImage,ClassFromName,
     MethodFromName,MethodSignature,SignatureInstance,SignatureCount,SignatureReturn,TypeKind,
     CompileMethod,StringNew,RuntimeInvoke,GcNew,GcTarget,GcFree,QueryProtection,

@@ -1,7 +1,7 @@
-# ps5-discord
+# Dcord
 #
 #   make deps                     fetch pinned SDK + sources into .deps/
-#   make                          build/ps5-discord.elf (payload)
+#   make                          build/dcord.elf (payload)
 #   make deploy PS5_HOST=<ip>     stop the running copy, send the new one to elfldr
 #   make stop PS5_HOST=<ip>       stop the running copy
 #   control API: 127.0.0.1:9041 for the app (CORE_LAN=1: the LAN too, for make stop)
@@ -32,7 +32,7 @@ OPUS_FLAGS := -DOPUS_BUILD -DFIXED_POINT=1 -DDISABLE_FLOAT_API -DVAR_ARRAYS '-DP
 OPUS_INCLUDES := -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/fixed
 
 DS5 := tools/ds5-usb-bridge
-APP_SRC := src/main.c src/log.c src/status.c src/web.c src/chat.c src/gateway.c src/remote_auth.c src/browser_auth.c src/browser_storage.c src/http.c src/props.c src/ws.c src/tls.c src/zstream.c src/ratelimit.c \
+APP_SRC := src/main.c src/data_paths.c src/log.c src/status.c src/web.c src/chat.c src/gateway.c src/remote_auth.c src/browser_auth.c src/browser_storage.c src/http.c src/props.c src/ws.c src/tls.c src/zstream.c src/ratelimit.c \
 	src/core_key.c src/voice.c src/voice_proto.c src/voice_audio.c src/controller_voice.c src/broadcast.c src/capture_bc.c src/golive_opus.c src/rp_pair.c src/prefs.c src/notify.c src/stream.c src/playing.c src/update.c src/update_verify.c src/resample.c src/overlay.c src/png_circle.c $(DS5)/pcm_stream.c
 # Go Live (console only): a loopback Remote Play session (vendored chiaki-ng,
 # third_party/README.md) and the DualSense USB runtime from tools/ds5-usb-bridge.
@@ -142,10 +142,10 @@ release:
 	$(MAKE) test
 	cd app && RELEASE=1 $(MAKE)
 	rm -rf dist && mkdir -p dist
-	cp build/ps5-discord.elf dist/ps5-discord-core-v$(VERSION).elf
-	cp app/dist/PPSA99072.zip dist/ps5-discord-app-v$(VERSION).zip
-	cd dist && sha256sum ps5-discord-* > SHA256SUMS && cat SHA256SUMS
-all: build/ps5-discord.elf capture
+	cp build/dcord.elf dist/dcord-core-v$(VERSION).elf
+	cp app/dist/PPSA99072.zip dist/dcord-app-v$(VERSION).zip
+	cd dist && sha256sum dcord-* > SHA256SUMS && cat SHA256SUMS
+all: build/dcord.elf capture
 
 capture:
 	$(MAKE) -C capture PS5_PAYLOAD_SDK=$(abspath $(SDK))
@@ -171,7 +171,7 @@ build/ca_bundle.c: $(CA_PEM) tools/embed.py
 	@mkdir -p $(@D)
 	@python3 tools/embed.py $< $@ ca_bundle_pem
 
-build/ps5-discord.elf: $(PS5_OBJ)
+build/dcord.elf: $(PS5_OBJ)
 	@echo "  LD    $@"
 	@PS5_PAYLOAD_SDK=$(abspath $(SDK)) $(PS5_CXX) -nostdlib++ -o $@ $^ $(PS5_DAVE_LINK) $(FFMPEG_LINK) -lc++ -lc++abi -lunwind \
 		-lkernel_sys -lpthread -lSceSystemService -lSceUserService -lSceAudioOut
@@ -196,11 +196,12 @@ build/host/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
-test: build/host/aacp-control-test build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test build/host/audio-settings-test build/host/call-audio-test \
+test: build/host/data-logs-test build/host/aacp-control-test build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test build/host/audio-settings-test build/host/call-audio-test \
 		build/host/pcm-clients-test build/host/pcm-engine-test build/host/controller-prefs-test \
 		build/host/usb-owner-test build/host/headset-volume-test build/host/mic-agc-test build/host/bt-profile-test build/host/resample-test build/host/usb-headset-test build/host/call-mix-test build/host/uac-desc-test \
 		build/host/ds5-usb-test build/host/web-test build/host/gateway-test build/host/update-test $(HOST_DAVE_TEST) \
 		build/host/golive-opus-test build/host/game-audio-test build/host/game-audio-tsan-test build/host/capture-test build/host/capture-io-test capture-test controller-audio-test
+	./build/host/data-logs-test
 	./build/host/selftest
 	./build/host/pcm-clients-test
 	./build/host/headset-volume-test
@@ -233,6 +234,12 @@ test: build/host/aacp-control-test build/host/selftest build/host/browser-storag
 # Controller audio: ownership, preference persistence, and physical-input forwarding.
 controller-audio-test:
 	$(MAKE) -C tools/vpad-probe test HOST_CC="$(HOST_CC)"
+
+# Startup migration and log handling, isolated from console and networking code.
+build/host/data-logs-test: tests/data_logs.c tests/data_paths_fs.c src/data_paths.c src/data_paths.h src/log.c src/log.h src/status.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Werror -pthread -I$(CJSON) tests/data_logs.c tests/data_paths_fs.c src/data_paths.c -o $@ \
+		$(foreach call,link linkat lstat fstatat mkdir mkdirat fchmodat symlinkat readlinkat open openat unlink unlinkat rmdir rename renameat,-Wl,--wrap=$(call))
 
 build/host/usb-owner-test: tests/usb_owner.c $(DS5)/ds5_usb_owner.c $(DS5)/ds5_usb_owner.h $(DS5)/ds5_usb.h
 	@mkdir -p $(@D)
@@ -385,7 +392,7 @@ build/host/pcm-engine-test: build/host/tests/pcm_engine.o $(filter-out build/hos
 # build: a core that kept the port (a release build answers only the console) makes the new
 # one exit at once ("already running").
 deploy: CORE_LAN = 1
-deploy: build/ps5-discord.elf stop
+deploy: build/dcord.elf stop
 	bash -c 'cat $< > /dev/tcp/$(PS5_HOST)/$(ELFLDR_PORT)'
 	@for i in 1 2 3 4 5 6 7 8 9 10; do sleep 2; \
 		curl -s -m 3 http://$(PS5_HOST):9041/api/state | grep -q '"version":"$(CORE_VERSION)"' && exit 0; done; \

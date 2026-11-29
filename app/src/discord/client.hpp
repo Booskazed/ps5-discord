@@ -106,6 +106,9 @@ class Client
     std::int64_t last_mentions_ms_ = 0;
     std::int64_t last_voice_ms_ = 0; // a voice command zeroes it: the state comes back at once
     std::uint64_t notice_seq_ = 0; // Notice::seq, under mutex_
+    // Smallest message age seen: the console clock's offset from Discord's (a PS5 off PSN can
+    // drift by tens of seconds). Freshness is judged against it, not the raw clock.
+    std::int64_t clock_skew_ms_ = INT64_MAX;
     std::atomic<bool> quit_{false}; // a quit request went through: the app closes
     std::string browser_error_; // client thread only; retained across state polls
     int state_failures_ = 0;   // /api/state polls in a row the core did not answer (client thread)
