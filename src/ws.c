@@ -132,7 +132,9 @@ int ws_open(ws_conn *ws, const char *url)
     }
     resp[len] = 0;
     if (strncmp(resp, "HTTP/1.1 101", 12) != 0) {
-        LOG("ws: upgrade refused: %.*s", (int)strcspn(resp, "\r"), resp);
+        int status = -1;
+        sscanf(resp, "HTTP/%*s %d", &status);
+        LOG("ws: upgrade refused: HTTP %d (%zu header bytes)", status, len);
         return -1;
     }
     return 0;
@@ -191,7 +193,7 @@ int ws_recv_wake(ws_conn *ws, int timeout_ms, int wake_fd)
                 ws_send(ws, WS_PONG, ctl, (size_t)len);
             } else if (op == WS_CLOSE) {
                 ws->close_code = len >= 2 ? ctl[0] << 8 | ctl[1] : 1005;
-                LOG("ws: server closed %d %.*s", ws->close_code, len > 2 ? (int)len - 2 : 0, ctl + 2);
+                LOG("ws: server closed %d (%zu reason bytes)", ws->close_code, len > 2 ? (size_t)len - 2 : 0);
                 return WS_CLOSE;
             }
             continue;

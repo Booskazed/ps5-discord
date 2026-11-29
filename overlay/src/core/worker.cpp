@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "protocol.hpp"
+#include "log_rotation.hpp"
 #include "hook.hpp"
 #include "../app/overlay_ui.hpp"
 #include "../app/overlay_app.cpp"
@@ -92,6 +93,7 @@ template<class T>T fn(Function which){return reinterpret_cast<T>(request.functio
 void note(const char* format,...){
     char p[256];if(!path(p,sizeof p,worker_dir,"worker.log"))return;
     FILE* f=std::fopen(p,"a");if(!f)return;
+    f=rotate_log(f,p);if(!f)return;
     std::fprintf(f,"[overlay-worker pid=%d token=%llu ms=%llu] ",getpid(),(unsigned long long)request.token,(unsigned long long)now_ms());
     va_list ap;va_start(ap,format);std::vfprintf(f,format,ap);va_end(ap);std::fputc('\n',f);std::fclose(f);
 }

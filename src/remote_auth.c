@@ -14,10 +14,6 @@
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
 #include <mbedtls/sha256.h>
-#include <qrcodegen.h>
-#ifdef __PROSPERO__
-#include <ps5/klog.h>
-#endif
 
 #include "http.h"
 #include "gateway.h"
@@ -65,39 +61,6 @@ static int decrypt_b64(mbedtls_pk_context *pk, const char *in, unsigned char *ou
     return (int)olen;
 }
 
-static void klog_line(const char *line)
-{
-#ifdef __PROSPERO__
-    klog_printf("[discord] %s\n", line);
-#else
-    fprintf(stderr, "[discord] %s\n", line);
-#endif
-}
-
-// One QR row per line, two characters per module, plain ASCII so any klog viewer
-// shows it. Light modules are drawn, so it reads dark-on-light on a dark terminal.
-static void log_qr(const char *text)
-{
-    static uint8_t qr[qrcodegen_BUFFER_LEN_MAX], tmp[qrcodegen_BUFFER_LEN_MAX];
-    if (!qrcodegen_encodeText(text, tmp, qr, qrcodegen_Ecc_LOW, qrcodegen_VERSION_MIN,
-                              qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true)) {
-        LOG("qr: encode failed");
-        return;
-    }
-    int size = qrcodegen_getSize(qr), quiet = 2;
-    char line[512];
-    for (int y = -quiet; y < size + quiet; y++) {
-        size_t n = 0;
-        for (int x = -quiet; x < size + quiet && n + 2 < sizeof line; x++) {
-            char c = qrcodegen_getModule(qr, x, y) ? ' ' : '#';
-            line[n++] = c;
-            line[n++] = c;
-        }
-        line[n] = 0;
-        klog_line(line);
-    }
-}
-
 static int send_op(ws_conn *ws, const char *op, const char *key, const char *value)
 {
     cJSON *m = cJSON_CreateObject();
@@ -123,8 +86,7 @@ static int redeem_ticket(mbedtls_pk_context *pk, const char *ticket, char *out, 
     int r = -1;
     cJSON *j = res.status == 200 ? cJSON_Parse(res.body) : NULL;
     if (!j) {
-        // The error body says why (a captcha, an expired ticket); it holds no token.
-        LOG("remote auth: ticket redeem failed (HTTP %d) %.300s", res.status, res.body ? res.body : "");
+        LOG("remote auth: ticket redeem failed (HTTP %d, %zu bytes)", res.status, res.body_len);
         // Discord wants a captcha this console cannot show (often right after a
         // device was logged out). Never worked around: the person waits it out.
         if (res.body && strstr(res.body, "captcha-required"))
@@ -178,6 +140,7 @@ int remote_auth_login(char *out, size_t cap)
     }
     int64_t next_beat = 0, deadline = now_ms() + 30000; // until HELLO sets the real one
     char qr_url[128] = "";
+    bool qr_shown = false;
     int interval = 0, acked = 1;
     char ticket[512] = "";
     for (;;) {
@@ -237,9 +200,10 @@ int remote_auth_login(char *out, size_t cap)
             snprintf(qr_url, sizeof qr_url, QR_PREFIX "%s", fp);
             status_qr(qr_url);
             status_state("login");
-            LOG("remote auth: QR ready, the app shows it; or scan below "
-                "(Discord app: Settings > Scan QR Code)");
-            log_qr(qr_url);
+            if (!qr_shown) {
+                LOG("remote auth: QR shown in the app");
+                qr_shown = true;
+            }
         } else if (strcmp(op, "pending_ticket") == 0) {
             // "id:discriminator:avatar:username"
             unsigned char user[512];

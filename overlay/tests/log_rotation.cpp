@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/core/log_rotation.hpp"
+#include <cassert>
+#include <cstdlib>
+#include <string>
+
+using namespace overlay;
+static off_t size_of(const std::string& name){
+    struct stat info{};assert(!stat(name.c_str(),&info));return info.st_size;
+}
+static std::string contents(const std::string& name){
+    FILE* file=std::fopen(name.c_str(),"r");assert(file);
+    char text[32]{};const auto length=std::fread(text,1,sizeof text,file);
+    assert(!std::ferror(file));assert(!std::fclose(file));return {text,length};
+}
+int main(){
+    char directory[]="/tmp/overlay-log-test-XXXXXX";assert(mkdtemp(directory));
+    const char* names[]={"worker","loader","discord-overlay-resolve","discord-overlay-observe",
+        "discord-overlay-widget","discord-overlay-input","discord-overlay-restart",
+        "discord-overlay-service","discord-overlay-audioprobe"};
+    assert(!rotate_log(nullptr,"/missing/optional.log"));
+    for(const auto* name:names){
+        const std::string base=std::string(directory)+"/"+name;
+        const auto active=base+".log",previous=base+".prev.log";
+        FILE* file=std::fopen(active.c_str(),"a");assert(file);
+        // At and below the limit, append without rotation. Crossing it rotates
+        // before the next line, matching both persistent and per-line streams.
+        assert(!ftruncate(fileno(file),log_limit-1));
+        assert(rotate_log(file,active.c_str())==file);
+        assert(access(previous.c_str(),F_OK));
+        assert(std::fputc('x',file)!=EOF);assert(!std::fflush(file));
+        assert(size_of(active)==log_limit);
+        assert(rotate_log(file,active.c_str())==file);
+        assert(access(previous.c_str(),F_OK));
+        assert(std::fputc('y',file)!=EOF);assert(!std::fflush(file));
+        FILE* inherited=std::fopen(active.c_str(),"a");assert(inherited);
+        file=rotate_log(file,active.c_str());assert(file);
+        assert(size_of(previous)==log_limit+1);assert(size_of(active)==0);
+        assert(std::fputs("fresh\n",file)>=0);assert(!std::fflush(file));
+        assert(contents(active)=="fresh\n");
+        // A stale loader fd must rejoin the active log, keeping the backup.
+        inherited=rotate_log(inherited,active.c_str());assert(inherited);
+        assert(std::fputs("peer\n",inherited)>=0);assert(!std::fclose(inherited));
+        assert(contents(active)=="fresh\npeer\n");assert(size_of(previous)==log_limit+1);
+        // Replace the existing backup and continue writing through the new fd.
+        assert(!ftruncate(fileno(file),log_limit+2));
+        file=rotate_log(file,active.c_str());assert(file);
+        assert(size_of(previous)==log_limit+2);assert(size_of(active)==0);
+        assert(std::fputs("next\n",file)>=0);assert(!std::fclose(file));
+        file=std::fopen(active.c_str(),"a");assert(file);
+        file=rotate_log(file,active.c_str());assert(file);
+        assert(std::fputs("again\n",file)>=0);assert(!std::fclose(file));
+        assert(contents(active)=="next\nagain\n");
+        assert(!std::remove(previous.c_str()));
+        // A failed rename keeps the existing stream usable.
+        assert(!mkdir(previous.c_str(),0700));
+        file=std::fopen(active.c_str(),"a");assert(file);
+        assert(!ftruncate(fileno(file),log_limit+1));
+        assert(rotate_log(file,active.c_str())==file);
+        assert(std::fputc('z',file)!=EOF);assert(!std::fclose(file));
+        assert(size_of(active)==log_limit+2);
+        assert(!rmdir(previous.c_str()));assert(!std::remove(active.c_str()));
+    }
+    assert(!rmdir(directory));
+}

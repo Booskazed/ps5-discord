@@ -932,13 +932,11 @@ static int on_text(conn *c, const char *json)
             r = send_key_package(c);
         }
         break;
-    default: { // once per opcode, with its payload: what the server tells a streamer
+    default: { // once per opcode, without logging the server's payload
         static uint64_t seen;
         if (code >= 0 && code < 64 && !(seen >> code & 1)) {
             seen |= 1ull << code;
-            char *p = d ? cJSON_PrintUnformatted(d) : NULL;
-            LOG("stream: op %d not handled: %.300s", code, p ? p : "");
-            free(p);
+            LOG("stream: op %d not handled (%zu bytes)", code, strlen(json));
         }
     }
     }

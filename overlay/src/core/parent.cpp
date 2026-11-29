@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "protocol.hpp"
+#include "log_rotation.hpp"
 #include "stable_shellui_injector.hpp"
 #include <ps5/kernel.h>
 #include <ps5/nid.h>
@@ -33,9 +34,14 @@ using namespace overlay;
 // xlog to keep runs attributable (workspace payload discipline).
 static constexpr const char* mode_names[]{"resolve","observe","widget","input","restart","service","audioprobe"};
 static FILE* logfile=nullptr,*usblog=nullptr;
+static char logpath[256],usbpath[96];
+static pthread_mutex_t log_lock=PTHREAD_MUTEX_INITIALIZER;
 static void note(const char* fmt,...){
     char line[512];va_list ap;va_start(ap,fmt);std::vsnprintf(line,sizeof line,fmt,ap);va_end(ap);
+    pthread_mutex_lock(&log_lock);
+    logfile=rotate_log(logfile,logpath);usblog=rotate_log(usblog,usbpath);
     FILE* outputs[]={stderr,logfile,usblog};for(auto f:outputs)if(f){std::fprintf(f,"[overlay-loader pid=%d ms=%llu] %s\n",getpid(),(unsigned long long)now_ms(),line);std::fflush(f);}
+    pthread_mutex_unlock(&log_lock);
 }
 static bool target(Request& r){
     int mib[]={CTL_KERN,KERN_PROC,KERN_PROC_PROC,0};std::size_t n=0;
@@ -200,18 +206,18 @@ int main(){
 #endif
     if(mkdir(parent_dir,0700)&&errno!=EEXIST)return 1;
     char p[256];path(p,sizeof p,parent_dir,"parent.lock");int lock=open(p,O_CREAT|O_RDWR,0600);
+    std::snprintf(usbpath,sizeof usbpath,"/mnt/usb0/discord-overlay-%s.log",mode_names[OVERLAY_MODE]);
 #if OVERLAY_MODE!=4 // restart works with a service running: its worker dies with ShellUI, its loader then stops
     if(lock<0||flock(lock,LOCK_EX|LOCK_NB)){
 #if OVERLAY_MODE==6
-        usblog=std::fopen("/mnt/usb0/discord-overlay-audioprobe.log","a");
+        usblog=std::fopen(usbpath,"a");
         note("REFUSED: parent.lock busy/unavailable; turn visual overlay off before audio probe");
         if(usblog)std::fclose(usblog);
 #endif
         return 1;}
 #endif
-    path(p,sizeof p,parent_dir,"loader.log");logfile=std::fopen(p,"a");
-    char usb[96];std::snprintf(usb,sizeof usb,"/mnt/usb0/discord-overlay-%s.log",mode_names[OVERLAY_MODE]);
-    usblog=std::fopen(usb,"a");
+    path(logpath,sizeof logpath,parent_dir,"loader.log");logfile=std::fopen(logpath,"a");
+    usblog=std::fopen(usbpath,"a");
     std::signal(SIGTERM,stop);std::signal(SIGINT,stop);
 #if OVERLAY_MODE==5
     // Service: one process (it was a parent watching a forked loader; payload managers listed

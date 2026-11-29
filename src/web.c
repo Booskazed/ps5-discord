@@ -97,7 +97,7 @@ static http_response rest(const char *method, const char *path, const char *json
     http_response res = http_request(method, path, json, token);
     const double wait = ratelimit_retry_after(&res, 5.0);
     if (wait > 0) {
-        LOG("rate limited on %s %s, retrying in %.2f s", method, path, wait);
+        LOG("rate limited on %s %.*s, retrying in %.2f s", method, (int)strcspn(path, "?#"), path, wait);
         free(res.body);
         usleep((useconds_t)(wait * 1e6) + 50000);
         res = http_request(method, path, json, token);

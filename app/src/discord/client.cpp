@@ -1035,6 +1035,7 @@ void Client::fetch_images()
             }
         }
         const Reply reply = http(port_, "GET", "/api/image?url=" + query);
+        const std::string log_url = image.url.substr(0, image.url.find_first_of("?#"));
         const bool lottie = image.url.find("/stickers/") != std::string::npos && image.url.find(".json") != std::string::npos;
         const bool gif = image.url.find("/stickers/") != std::string::npos && image.url.find(".gif") != std::string::npos;
         if (reply.status == 200 && (lottie || gif))
@@ -1046,7 +1047,7 @@ void Client::fetch_images()
             if (lottie ? render_lottie(reply.body, still ? 96 : kStickerPixels, frames, still ? 1 : 48)
                        : decode_gif(reply.body, frames))
             {
-                hui::sys::log("[CLIENT] sticker %s: %d frames in %lld ms", image.url.c_str(), frames.frames,
+                hui::sys::log("[CLIENT] sticker %s: %d frames in %lld ms", log_url.c_str(), frames.frames,
                               static_cast<long long>(now_ms() - started));
                 image.w = frames.w, image.h = frames.h;
                 image.frames = frames.frames, image.columns = frames.columns, image.fps = frames.fps;
@@ -1066,8 +1067,8 @@ void Client::fetch_images()
                 image.w = image.h = 0;
         }
         if (image.rgba.empty()) // its stand-in shows until the app asks again (10 s on): say why
-            hui::sys::log("[CLIENT] image failed (%d, %zu bytes, starts %.8s): %s", reply.status, reply.body.size(),
-                          reply.body.c_str(), image.url.c_str());
+            hui::sys::log("[CLIENT] image failed (%d, %zu bytes): %s", reply.status, reply.body.size(),
+                          log_url.c_str());
         std::lock_guard<std::mutex> lock(mutex_);
         images_.push_back(std::move(image));
     }
