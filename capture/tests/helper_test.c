@@ -38,7 +38,7 @@ static const uint8_t real_sps[] = {
     0x0a,0x00,0x00,0x1f,0x48,0x00,0x07,0x53,0x01,0x13,0x43,0xc7,0xc5,0x40
 };
 static struct start_req profile;
-static int fake_core_fd = -1;
+static _Atomic int fake_core_fd = -1; // set by main after the helper thread starts, read by it (TSan, R0-5)
 static int end_holds, end_attempts;
 static void send_simple(int fd, uint8_t type);
 
