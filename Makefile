@@ -418,3 +418,6 @@ clean:
 
 # Header dependencies written by -MMD.
 -include $(PS5_OBJ:.o=.d) $(HOST_OBJ:.o=.d)
+
+# Coverage-guided parser checks, isolated from the application/SDK build.
+include fuzz/targets.mk

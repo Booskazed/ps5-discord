@@ -1,0 +1,1 @@
+{"me":{"id":"1","username":"me"},"users":{"2":{"id":"2","username":"friend"}},"guilds":[{"id":"3","name":"Guild","channels":[{"id":"4","name":"general","type":0}],"rooms":[]}],"reads":{"4":{"mentions":3,"last_read":"1"}},"dms":[],"voice":{}}
