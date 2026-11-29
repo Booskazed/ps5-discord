@@ -1391,6 +1391,9 @@ static void system_mute_poll(void)
         sceUserServiceInitialize(NULL); // Already initialized is fine.
         initialized = 1;
     }
+#endif
+    pthread_mutex_lock(&sys_mu); // read and apply together: a mute request can't land in between
+#ifdef __PROSPERO__
     int32_t user = -1;
     uint8_t status[8] = {0};
     int32_t rc = sceUserServiceGetForegroundUser(&user);
@@ -1401,11 +1404,11 @@ static void system_mute_poll(void)
             LOG("voice audio: UMM status failed rc=0x%x, keeping the last state", (unsigned)rc);
             logged = 1;
         }
+        pthread_mutex_unlock(&sys_mu);
         return; // a failed read never unmutes
     }
     muted = status[0] == 2;
 #endif
-    pthread_mutex_lock(&sys_mu);
     system_mute_update(muted);
     pthread_mutex_unlock(&sys_mu);
 }
