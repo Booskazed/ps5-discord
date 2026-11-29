@@ -29,6 +29,12 @@ static int path_absent(void)
     return errno == ENOENT || errno == EPERM;
 }
 
+// Only for existence probes of names known to report EINVAL when missing on PS5.
+static int path_lookup_absent(void)
+{
+    return path_absent() || errno == EINVAL;
+}
+
 static int rollback_error(const char *call, const char *path)
 {
     int error = errno;
@@ -53,6 +59,32 @@ static int data_path(char *out, size_t size, const char *directory, const char *
         return 1;
     errno = ENAMETOOLONG;
     return rollback_error("build path", directory);
+}
+
+int data_tv_muted(const char *directory, int action)
+{
+    char path[1024];
+    if (!data_path(path, sizeof path, directory, "tv-muted")) return -1;
+    struct stat st;
+    int present = FS_CALL(lstat(path, &st)) == 0;
+    if (!present && !path_lookup_absent()) return -1;
+    if (present && !S_ISREG(st.st_mode)) { errno = EINVAL; return -1; }
+    if (action < 0) return present;
+    if (!action) {
+        if (!present) return 0; // Missing-path unlink can fail without errno on PS5.
+        return FS_CALL(unlink(path)) == 0 ? 0 : -1;
+    }
+    if (present) return 1;
+    int fd = FS_CALL(open(path, O_WRONLY | O_CREAT | O_NOFOLLOW, 0600));
+    if (fd < 0) return -1;
+    int ok = FS_CALL(fsync(fd)) == 0;
+    int error = errno;
+    if (FS_CALL(close(fd)) != 0) {
+        if (ok) error = errno;
+        ok = 0;
+    }
+    if (!ok) errno = error;
+    return ok ? 1 : -1;
 }
 
 static int cleanup_error(const char *call, const char *path)
@@ -576,7 +608,7 @@ static int cleanup_unlink(const char *name, const char *where)
     if (!data_path(path, sizeof path, where, name)) return 0;
     struct stat st;
     if (FS_CALL(lstat(path, &st)) != 0) {
-        if (path_absent() || (errno == EINVAL &&
+        if (path_absent() || (path_lookup_absent() &&
             (!strcmp(name, "vpad-probe.lock") || !strcmp(name, "ds5-usb.lock"))))
             return cleanup_absent(where, name);
         return cleanup_error("lstat optional removal", path);
@@ -716,7 +748,7 @@ static int cleanup_lock(int dir, const char *name, const char *where, int create
     if (FS_CALL(lstat(path, &st)) != 0) {
         // These two old guard names can report EINVAL when absent on PS5.
         // Scope that exception to the existence probe, never fstat/type/flock failures.
-        int absent = path_absent() || (errno == EINVAL && !create &&
+        int absent = path_absent() || (path_lookup_absent() && !create &&
                      (!strcmp(name, "vpad-probe.lock") || !strcmp(name, "ds5-usb.lock")));
         if (!absent) { cleanup_error("lstat guard", path); return -2; }
         if (!create) { cleanup_absent(where, name); return -1; }

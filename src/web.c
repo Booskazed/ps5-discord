@@ -32,6 +32,7 @@
 #include "usb_headset.h"
 #include "build_config.h"
 #include "headset.h"
+#include "game_audio.h"
 #include "overlay.h"
 #include "rp_pair.h"
 #include "stream.h"
@@ -868,6 +869,10 @@ static void handle(int c, int local)
         core_key_keep(); // the app polls this first; a reinstall may have taken its key file
         const int keyed = key_header_ok(req, body);
         reply_json(c, status_json(keyed, keyed ? update_json() : NULL));
+        char audio_ready[8];
+        if (local && query_get(query, "audio_ready", audio_ready, sizeof audio_ready) == 0 &&
+            strcmp(audio_ready, "1") == 0)
+            ga_tv_app_ready(); // ensure_core's earlier probe carries no readiness flag
     } else if (post && strcmp(path, "/api/browser-login") == 0) {
         if (browser_auth_request() == 0)
             reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);

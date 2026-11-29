@@ -12,3 +12,7 @@ int data_prepare(const char *legacy, const char *current);
 // .cleanup-v1 covers general leftovers; .cleanup-v1-overlay covers the guarded tree.
 int data_cleanup(const char *current, const char *legacy_probe,
                  const char *legacy_overlay, const char *assets);
+
+// TV mute crash marker. action: -1 probe, 1 create durably, 0 remove after unmute.
+// Returns 1 when present, 0 when absent, -1 on error. Uses full paths on PS5.
+int data_tv_muted(const char *directory, int action);

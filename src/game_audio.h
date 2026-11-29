@@ -20,7 +20,10 @@ int ga_acquire(void);
 // As ga_acquire, for a Bluetooth or USB-audio headset that plays the sound: while one holds it and
 // the capture is open, the console's own output (the TV) is muted if the "mute_tv" pref is on.
 int ga_acquire_headset(void);
-// Unmutes the TV now (core start: a crash may have left it muted); final (core quit): and for good.
+// Probe crash marker at startup. Defer recovery until app ready or 15 seconds.
+void ga_tv_start(const char *directory);
+void ga_tv_app_ready(void);
+// Unmute if possibly muted; final prevents any further mute.
 void ga_tv_unmute(int final);
 // Lets go; when the last holder leaves, waits (up to 3 s) until the capture is terminated.
 void ga_release(int id);

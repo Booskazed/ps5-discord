@@ -373,7 +373,7 @@ int main(void)
     rp_init(DATA_DIR);
     hs_init(DATA_DIR, APP_DIR "/firmware"); // the adapter firmware ships in the app
     usb_headset_init();
-    ga_tv_unmute(0); // a crash may have left the TV muted
+    ga_tv_start(DATA_DIR); // marker recovery waits until app startup is past
     overlay_init(); // the in-game overlay's feed (overlay/)
     chat_set_alert(app_alert);
     stream_init();

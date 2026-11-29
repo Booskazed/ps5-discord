@@ -1169,7 +1169,9 @@ void Client::run()
 
 void Client::poll_state()
 {
-    const Reply reply = http(port_, "GET", "/api/state");
+    // Client::start runs after main has finished its audio setup. The earlier
+    // ensure_core probe must not release the core's deferred TV unmute.
+    const Reply reply = http(port_, "GET", "/api/state?audio_ready=1");
     const json state = json::parse(reply.body, nullptr, false);
     const bool quitting = state.is_object() && flag(state, "quitting", false);
     using CoreReply = CoreConnection::Reply;

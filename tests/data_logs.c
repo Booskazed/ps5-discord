@@ -10,6 +10,7 @@
 
 extern int data_test_missing_eperm;
 extern int data_test_missing_guard_einval;
+extern int data_test_missing_tv_einval;
 extern unsigned data_test_missing_guard_hits;
 extern unsigned data_test_missing_hits, data_test_link_calls;
 extern const char *data_test_fail_publish;
@@ -633,6 +634,31 @@ static void cleanup(const char *root)
     remove_all(assets);
 }
 
+static void tv_marker(const char *directory)
+{
+    char path[600];
+    snprintf(path, sizeof path, "%s/tv-muted", directory);
+    assert(data_tv_muted(directory, -1) == 0);
+    assert(data_tv_muted(directory, 0) == 0); // existence check avoids missing unlink
+    assert(data_tv_muted(directory, 1) == 1);
+    assert(present(directory, "tv-muted"));
+    assert(data_tv_muted(directory, 1) == 1); // idempotent
+    data_test_fail_unlink = path;
+    assert(data_tv_muted(directory, 0) == -1);
+    assert(data_tv_muted(directory, -1) == 1);
+    data_test_fail_unlink = NULL;
+    assert(data_tv_muted(directory, 0) == 0);
+    assert(data_tv_muted(directory, -1) == 0);
+    data_test_fail_lstat = path;
+    assert(data_tv_muted(directory, -1) == -1);
+    assert(data_tv_muted(directory, 1) == -1);
+    data_test_fail_lstat = NULL;
+    assert(mkdir(path, 0700) == 0);
+    assert(data_tv_muted(directory, -1) == -1); // refuse non-regular markers
+    assert(data_tv_muted(directory, 1) == -1);
+    assert(rmdir(path) == 0);
+}
+
 int main(void)
 {
     char directory[] = "/tmp/dcord-data-logs-XXXXXX";
@@ -646,6 +672,7 @@ int main(void)
     data_test_missing_unlink_hits = 0;
     data_test_link_calls = 0;
     data_test_unsupported_at_calls = 0;
+    tv_marker(directory);
     migration(directory);
     unknown_errors(directory);
     rotation(directory);
@@ -654,11 +681,15 @@ int main(void)
     assert(data_test_link_calls == 0 && data_test_unsupported_at_calls == 0 && data_test_missing_unlink_hits == 0);
     // Repeat all migration/cleanup scenarios with the PS5 missing-path behavior.
     data_test_missing_eperm = 1;
+    tv_marker(directory);
     migration(directory);
     unknown_errors(directory);
     cleanup(directory);
     assert(data_test_missing_hits > 0 && data_test_link_calls == 0 && data_test_unsupported_at_calls == 0 && data_test_missing_unlink_hits == 0);
     data_test_missing_eperm = 0;
+    data_test_missing_tv_einval = 1;
+    tv_marker(directory); // missing probe/create/remove: EINVAL is absence, existing markers still work
+    data_test_missing_tv_einval = 0;
     data_test_missing_guard_einval = 1;
     cleanup(directory);
     assert(data_test_missing_guard_hits > 0);

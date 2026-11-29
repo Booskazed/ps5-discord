@@ -9,6 +9,7 @@
 
 int data_test_missing_eperm;
 int data_test_missing_guard_einval;
+int data_test_missing_tv_einval;
 unsigned data_test_missing_guard_hits;
 unsigned data_test_missing_hits;
 unsigned data_test_link_calls;
@@ -77,6 +78,12 @@ int __wrap_lstat(const char *path, struct stat *st)
         (!strcmp(name, "vpad-probe.lock") || !strcmp(name, "ds5-usb.lock"))) {
         errno = EINVAL;
         data_test_missing_guard_hits++;
+        return -1;
+    }
+    if (result < 0 && errno == ENOENT && data_test_missing_tv_einval &&
+        !strcmp(name, "tv-muted")) {
+        errno = EINVAL;
+        data_test_missing_hits++;
         return -1;
     }
     return missing(result);

@@ -60,6 +60,9 @@ int ga_acquire_headset(void)
     return -1;
 }
 
+void ga_tv_start(const char *directory) { (void)directory; }
+void ga_tv_app_ready(void) {}
+
 void ga_tv_unmute(int final)
 {
     (void)final;
