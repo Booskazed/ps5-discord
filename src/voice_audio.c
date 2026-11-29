@@ -23,6 +23,8 @@
 #include "pcm_clients.h"
 #include "voice_relay.h"
 #include "overlay.h"
+#include "controller_voice.h"
+#include "notify.h"
 #ifdef __PROSPERO__
 #include "broadcast.h"
 #endif
@@ -654,6 +656,29 @@ static void relay_read(void)
     }
 }
 
+// Engine mutex held. Call intent survives voice reconnects; reset only after leaving.
+static unsigned relay_call_active;
+static int relay_call_notified, relay_call_seen;
+static int64_t relay_call_deadline;
+static void relay_notice_tick(unsigned call, int64_t now)
+{
+    if (!call) { relay_call_active = relay_call_notified = relay_call_seen = 0; return; }
+    if (relay_call_active != call) {
+        relay_call_active = call;
+        relay_call_notified = relay_call_seen = 0;
+        relay_call_deadline = now + 90000;
+    }
+    if (relay_client.fd >= 0) relay_call_seen = 1;
+    if (relay_call_notified || (output_owner != ROUTE_APP && input_owner != ROUTE_APP)) return;
+    const char *state = overlay_state();
+    // "stopped" also shows while the overlay is still loading: only the deadline covers it.
+    if (!strcmp(state, "failed") || !strcmp(state, "error") || !strcmp(state, "off") ||
+        (!relay_call_seen && now >= relay_call_deadline)) {
+        relay_call_notified = 1;
+        notify_call_audio();
+    }
+}
+
 static void relay_tick(void)
 {
     const int64_t now = now_ms();
@@ -774,7 +799,8 @@ static void check_pending(void)
         return;
     }
     if (pending_usb) {
-        int busy = (audio_clients.controller.fd >= 0) || vau_usb_blocked();
+        // parked: enable cv_usb_audio_enabled() before admitting USB bridge clients.
+        int busy = !cv_usb_audio_enabled() || (audio_clients.controller.fd >= 0) || vau_usb_blocked();
 #ifdef __PROSPERO__
         busy = busy || bc_holds_controller();
 #endif
@@ -1449,8 +1475,10 @@ static void *engine_main(void *arg)
         else if (left < -100) // far behind (suspended): start again from now
             next = now_ms();
         system_mute_poll(); // IPC stays outside the audio mutex.
+        const unsigned call = voice_call_id(); // Read voice intent outside mu (voice teardown takes mu).
         pthread_mutex_lock(&mu);
         tick();
+        relay_notice_tick(call, now_ms());
         pthread_mutex_unlock(&mu);
     }
     return NULL;
@@ -1691,16 +1719,19 @@ static int automatic_owner(unsigned unavailable)
     // The controller (wired, or through Remote Play) beats a headset only when the user opted
     // in to controller audio: game sound follows the Output, so otherwise a controller a
     // broadcast took over would silence the headset the user connected.
-    const int controller = prefs_get("controller_audio") == 1;
+    // parked: enable cv_usb_audio_enabled() and restore prefs reads to select controller transports.
+    const int controller = cv_usb_audio_enabled() && prefs_get("controller_audio") == 1;
     return controller && audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER
            : controller && (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
            : (available & VAU_EXT_USB) ? VAU_EXT_USB
            : (available & VAU_EXT_BT) ? VAU_EXT_BT
-           : (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY : ROUTE_APP;
+           : cv_usb_audio_enabled() && (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY : ROUTE_APP;
 }
 
 static int picked_owner(int choice, int input, int automatic, int *fallback)
 {
+    // parked: choice 2 aliases TV / Controller; restore its branch only with USB audio enabled.
+    if (!cv_usb_audio_enabled() && choice == 2) choice = 1;
     int owner = choice == 1 ? ROUTE_APP
                 : choice == 2 ? (audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER : VAU_EXT_REMOTE_PLAY)
                 : choice == 3 ? VAU_EXT_BT : VAU_EXT_USB;
@@ -1772,6 +1803,8 @@ static void external_select(void)
 
 int vau_ext_acquire(vau_ext_owner owner)
 {
+    // parked: restore Remote Play admission only with controller USB audio enabled.
+    if (!cv_usb_audio_enabled() && owner == VAU_EXT_REMOTE_PLAY) return 0;
     if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
         return 0;
     pthread_mutex_lock(&mu);
@@ -1872,6 +1905,7 @@ int vau_usb_connected(void)
 
 int vau_controller_wanted(void)
 {
+    if (!cv_usb_audio_enabled()) return 0;
     pthread_mutex_lock(&mu);
     external_select();
     int want = speaker_choice == 2 || microphone_choice == 2

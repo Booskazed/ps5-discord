@@ -20,7 +20,7 @@ void cv_set_tv(int tv)
 
 int cv_tv(void)
 {
-    return !prefs_get("controller_audio");
+    return !cv_usb_audio_enabled() || !prefs_get("controller_audio");
 }
 
 int cv_holds_controller(void)
@@ -34,7 +34,7 @@ int cv_holds_controller(void)
 
 int cv_available(void)
 {
-    return plugged || vau_usb_connected() || vau_remote_play_reserved();
+    return cv_usb_audio_enabled() && (plugged || vau_usb_connected() || vau_remote_play_reserved());
 }
 
 void cv_pause(int on)
@@ -50,6 +50,7 @@ void cv_stop(void)
 
 const char *cv_state(void)
 {
+    if (!cv_usb_audio_enabled()) return "off";
     if (vau_remote_play_reserved())
         return "remote_play";
     if (vau_usb_connected())
@@ -238,6 +239,8 @@ static void *supervise(void *unused)
 
 void cv_init(void)
 {
+    // parked: enable cv_usb_audio_enabled() to start the USB supervisor again.
+    if (!cv_usb_audio_enabled()) return;
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);

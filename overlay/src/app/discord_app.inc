@@ -96,6 +96,8 @@ constexpr const char* kServer[]={"Off","As in Discord","Every message"};
 constexpr const char* kQuiet[]={"Off","22:00 \xe2\x80\x93 07:00","23:00 \xe2\x80\x93 08:00","00:00 \xe2\x80\x93 08:00","21:00 \xe2\x80\x93 06:00"};
 // Low latency: hands-free in calls (less delay, phone-quality sound).
 constexpr const char* kCallModes[]={"High quality","Low latency"};
+// parked: no Go Live method row; restore only with core backend/prefs gates.
+// Wire slots remain unchanged (src/overlay.c keys).
 constexpr Setting kSettings[]={
     {"Quality","golive_quality",0,3,kQualities,0,nullptr},
     {"Mic gain","mic_gain",0,10,nullptr,20,"%"},

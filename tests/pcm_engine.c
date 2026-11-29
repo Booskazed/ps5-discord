@@ -18,6 +18,7 @@
 static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags);
 static int engine_encode(OpusEncoder *encoder, const opus_int16 *pcm, int frames,
                          unsigned char *data, opus_int32 max_bytes);
+#define notify_call_audio engine_notify_call_audio
 #define overlay_reload engine_overlay_reload
 #define overlay_state engine_overlay_state
 #define send engine_send
@@ -27,7 +28,9 @@ static int engine_encode(OpusEncoder *encoder, const opus_int16 *pcm, int frames
 #undef send
 #undef overlay_reload
 #undef overlay_state
-static int reload_result, reload_calls;
+#undef notify_call_audio
+static int reload_result, reload_calls, call_audio_notices;
+void engine_notify_call_audio(void) { ++call_audio_notices; }
 static const char *test_overlay_state = "reloading";
 int engine_overlay_reload(void) { ++reload_calls; return reload_result; }
 const char *engine_overlay_state(void) { return test_overlay_state; }
@@ -402,7 +405,7 @@ static void automatic_routes(void)
     assert(prefs_set("controller_audio", 1) == 0);
     const vau_ext_owner owners[] = {VAU_EXT_BT, VAU_EXT_REMOTE_PLAY, VAU_EXT_USB};
     for (unsigned available = 0; available < 8; ++available)
-        for (int controller = 0; controller < 2; ++controller)
+        for (int controller = 0; controller < (cv_usb_audio_enabled() ? 2 : 1); ++controller)
             for (int playback_only = 0; playback_only < 2; ++playback_only) {
                 int app = accept_pair(0), usb = controller ? accept_pair(1) : -1;
                 for (unsigned i = 0; i < 3; ++i)
@@ -410,8 +413,7 @@ static void automatic_routes(void)
                         (void)vau_ext_acquire(owners[i]);
                 if (playback_only)
                     vau_ext_app_mic(VAU_EXT_USB, 1);
-                vau_ext_owner external = available & 2 ? VAU_EXT_REMOTE_PLAY
-                                         : available & 4 ? VAU_EXT_USB
+                vau_ext_owner external = available & 4 ? VAU_EXT_USB
                                          : available & 1 ? VAU_EXT_BT : VAU_EXT_NONE;
                 const char *output = controller ? "controller"
                                      : external == VAU_EXT_REMOTE_PLAY ? "remote_play"
@@ -467,8 +469,8 @@ static void route_status(int speaker, const char *output, int output_fallback,
 {
     vau_route_status out, in;
     vau_routes(&out, &in);
-    assert(out.choice == speaker && !strcmp(out.effective, output) && out.fallback == output_fallback);
-    assert(in.choice == microphone && !strcmp(in.effective, input) && in.fallback == input_fallback);
+    assert(out.choice == (speaker == 2 ? 1 : speaker) && !strcmp(out.effective, output) && out.fallback == output_fallback);
+    assert(in.choice == (microphone == 2 ? 1 : microphone) && !strcmp(in.effective, input) && in.fallback == input_fallback);
     assert(!strcmp(vau_effective_owner(), output));
 }
 
@@ -514,11 +516,13 @@ static void split_routes(void)
     const int samples[] = {33, 44, 55};
     for (unsigned out = 0; out < 5; ++out)
         for (unsigned in = 0; in < 5; ++in) {
+            // parked: retain old controller pairs for re-enabling USB controller audio.
+            if (!cv_usb_audio_enabled() && (out == 1 || out == 4 || in == 1 || in == 4)) continue;
             // Both controller transports cannot own the same physical controller together.
             if ((out == 1 && in == 4) || (out == 4 && in == 1))
                 continue;
             int app = accept_pair(0);
-            int usb = out == 4 || in == 4 ? -1 : accept_pair(1);
+            int usb = !cv_usb_audio_enabled() || out == 4 || in == 4 ? -1 : accept_pair(1);
             for (unsigned i = 0; i < 3; ++i)
                 (void)vau_ext_acquire(owners[i]);
             route_picks(routes[out].choice, routes[in].choice);
@@ -649,11 +653,11 @@ static void route_fallbacks(void)
     route_status(4, "usb_headset", 0, 3, "bluetooth", 0);
     assert(ext_mic_count == 2);
     route_picks(3, 2);
-    route_status(3, "bluetooth", 0, 2, "usb_headset", 1);
+    route_status(3, "bluetooth", 0, 2, "app", 0);
     (void)vau_ext_acquire(VAU_EXT_REMOTE_PLAY);
-    route_status(3, "bluetooth", 0, 2, "remote_play", 0);
+    route_status(3, "bluetooth", 0, 2, "app", 0);
     vau_ext_release(VAU_EXT_REMOTE_PLAY);
-    route_status(3, "bluetooth", 0, 2, "usb_headset", 1);
+    route_status(3, "bluetooth", 0, 2, "app", 0);
 
     route_picks(3, 3);
     // No prefs callback: the next engine tick resolves the saved pick itself.
@@ -724,10 +728,7 @@ static void controller_picks(void)
             for (int speaker = 0; speaker <= 4; ++speaker)
                 for (int microphone = 0; microphone <= 4; ++microphone) {
                     route_picks(speaker, microphone);
-                    int fallback = !available || (available == 2 && microphone == 4);
-                    int expected = speaker == 2 || microphone == 2
-                                   || (automatic && (!speaker || !microphone || fallback));
-                    assert(vau_controller_wanted() == expected);
+                    assert(!vau_controller_wanted());
                 }
         }
         if (available) {
@@ -965,10 +966,9 @@ static void partial_playback(void)
         uint8_t received[4 + sizeof frame];
         assert(recv(app, received, partial, MSG_WAITALL) == (ssize_t)partial);
         assert(out_len == sizeof frame - partial);
-        int usb = accept_pair(1);
+        (void)vau_ext_acquire(VAU_EXT_BT); // Headset handover replaces the parked controller path.
         assert(out_len == 0);
-        vau_usb_release();
-        close(usb);
+        vau_ext_release(VAU_EXT_BT);
         assert(out_len == 4 - partial);
         memset(frame, 0x37, sizeof frame);
         out_push(frame);
@@ -1338,6 +1338,68 @@ static void universal_mute(void)
     input_fd = output_fd = -1;
 }
 
+static void parked_controller_routes(void)
+{
+    refused_usb();
+    assert(prefs_set("controller_audio", 1) == 0);
+    int app = accept_pair(0);
+    route_picks(0, 0);
+    route_status(0, "app", 0, 0, "app", 0);
+    assert(!vau_controller_wanted());
+    assert(!vau_ext_acquire(VAU_EXT_REMOTE_PLAY));
+    assert(!(ext_available & VAU_EXT_REMOTE_PLAY));
+    (void)vau_ext_acquire(VAU_EXT_BT);
+    route_picks(2, 2);
+    route_status(1, "app", 0, 1, "app", 0); // Legacy choice 2 exactly matches choice 1.
+    assert(!vau_controller_wanted());
+    route_picks(0, 0);
+    route_status(0, "bluetooth", 0, 0, "bluetooth", 0); // Saved opt-in cannot steal Automatic.
+    vau_ext_release(VAU_EXT_BT);
+    client_drop(); close(app);
+    assert(prefs_set("controller_audio", 0) == 0);
+}
+
+static void relay_call_notices(void)
+{
+    const int64_t start = now_ms();
+    output_owner = input_owner = ROUTE_APP;
+    relay_notice_tick(0, start);
+    test_overlay_state = "running";
+    int before = call_audio_notices;
+    relay_notice_tick(1, start);
+    relay_notice_tick(1, start + 89999);
+    assert(call_audio_notices == before);
+    relay_notice_tick(1, start + 90000);
+    relay_notice_tick(1, start + 100000);
+    assert(call_audio_notices == before + 1); // Deadline fires once despite repeated ticks.
+    test_overlay_state = "off";
+    relay_notice_tick(2, start + 100002); // Direct call switch, no idle engine tick between calls.
+    relay_notice_tick(2, start + 200000);
+    assert(call_audio_notices == before + 2); // Next call can warn again.
+    for (const char **state = (const char *[]){"failed", "error", "off", NULL}; *state; ++state) {
+        relay_notice_tick(0, start);
+        test_overlay_state = *state;
+        output_owner = input_owner = VAU_EXT_BT;
+        relay_notice_tick(1, start);
+        assert(call_audio_notices == before + 2);
+        input_owner = ROUTE_APP; // Either direction using TV / Controller is enough.
+        relay_notice_tick(1, start + 1);
+        relay_notice_tick(1, start + 2);
+        assert(call_audio_notices == before + 3);
+        ++before;
+    }
+    relay_notice_tick(0, start);
+    test_overlay_state = "running";
+    relay_client.fd = 123; // Connected once: the "never connected" deadline no longer applies.
+    relay_notice_tick(1, start);
+    relay_client.fd = -1;
+    relay_notice_tick(1, start + 90000);
+    assert(call_audio_notices == before + 2);
+    relay_notice_tick(0, start);
+    test_overlay_state = "reloading";
+    output_owner = input_owner = ROUTE_APP;
+}
+
 int main(void)
 {
     char directory[] = "/tmp/ps5-discord-pcm-test-XXXXXX";
@@ -1349,16 +1411,21 @@ int main(void)
     speech_onsets();
     speaking_wakeup();
     automatic_routes();
-    external_routes();
-    retained_controller_routes();
-    remote_play_reservation();
+    // parked: old USB transport lifetime checks apply only when cv_usb_audio_enabled() returns 1.
+    if (cv_usb_audio_enabled()) {
+        external_routes();
+        retained_controller_routes();
+        remote_play_reservation();
+        socket_input_recovery();
+        split_playback_alignment();
+    }
+    parked_controller_routes();
+    relay_call_notices();
     partial_playback();
     split_routes();
     route_fallbacks();
     directional_resets();
     controller_picks();
-    socket_input_recovery();
-    split_playback_alignment();
     relay_transports();
     relay_picks();
     vau_init();
@@ -1368,24 +1435,14 @@ int main(void)
     int app = connect_role(VAU_PORT, 1);
     wait_flag(0, 1);
     int usb = connect_role(VAU_USB_PORT, 1);
-    struct pollfd ready = {.fd = usb, .events = POLLIN};
-    assert(poll(&ready, 1, 2000) > 0);
-    char ack[2];
-    assert(recv(usb, ack, sizeof ack, MSG_WAITALL) == 2 && memcmp(ack, "OK", 2) == 0);
-    wait_flag(1, 1);
-    alive(app); // USB parks the real app socket instead of disconnecting it.
-    assert(send(app, "old", 3, MSG_NOSIGNAL) == 3);
-    int busy = connect_role(VAU_USB_PORT, 1);
-    closed(busy);
-    assert(vau_usb_connected());
+    closed(usb); // Parked bridge never receives an OK or owns the USB interface.
+    wait_flag(1, 0);
+    alive(app);
     int replacement = connect_role(VAU_PORT, 1);
     closed(app);
     alive(replacement);
-    vau_usb_release();
-    closed(usb);
-    wait_flag(1, 0);
     wait_flag(0, 1);
-    alive(replacement); // Same parked app connection resumes without reconnect.
+    alive(replacement); // App remains available after rejected USB bridge admission.
     close(replacement);
     wait_flag(0, 0);
     char path[256];
@@ -1393,11 +1450,10 @@ int main(void)
     assert(unlink(path) == 0);
     snprintf(path, sizeof path, "%s/prefs-00000001", directory);
     assert(unlink(path) == 0 && rmdir(directory) == 0);
-    puts("PCM engine: wrong key rejected, USB ACK/priority, busy rejection, "
-         "parked app replacement/resume, external owners, app mic handback, "
+    puts("PCM engine: wrong key and parked USB rejected, app replacement, external owners, "
          "partial stereo alignment, speech buffering/pre-roll, RTP continuity, "
-         "disconnect/timeout/mute discard, SPEAKING wake/drain, 32 Automatic combinations, "
-         "23 split pairs, directional fallback/recovery/reset, retained controller opt-in/demand, "
-         "independent socket alignment, relay handover/framing/mic fallback/stale drain, pending pick success/timeout/refusal/failure passed");
+         "disconnect/timeout/mute discard, SPEAKING wake/drain, Automatic and split routes, "
+         "directional fallback/reset, legacy choice alias, ignored controller opt-in, "
+         "once-per-call overlay warning, relay handover/framing/mic fallback/stale drain, pending pick success/timeout/refusal/failure passed");
     return 0;
 }

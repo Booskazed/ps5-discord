@@ -20,6 +20,8 @@ void voice_join(const char *guild_id, const char *channel_id); // guild_id NULL 
 void voice_leave(void);
 // 1 while a call is wanted (joining, in it, or rejoining after a drop).
 int voice_wanted(void);
+// Nonzero call identity, stable across reconnects; zero after leaving.
+unsigned voice_call_id(void);
 // The connected call (for Go Live): guild ("" in a DM call), channel, our user id and the
 // voice session id. 1 when connected.
 int voice_current(char guild_id[32], char channel_id[32], char user_id[32], char session[64]);

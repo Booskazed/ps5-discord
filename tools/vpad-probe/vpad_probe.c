@@ -617,6 +617,8 @@ static int save_orphan_handle(void)
 
 int main(void)
 {
+    // parked: remove this service gate with core cv_usb_audio_enabled() to restore controller-audio.elf.
+    if (PROBE_USB_SERVICE) return 0;
 #if PROBE_USB_SERVICE
     /* Shared heartbeat lets the guard bound stalled calls, not call duration. */
     g_heartbeat = mmap(NULL, sizeof *g_heartbeat, PROT_READ | PROT_WRITE,

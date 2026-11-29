@@ -31,7 +31,7 @@ int main()
     move(hui::Direction::right); move(hui::Direction::right);
     assert(press(hui::Action::confirm)); // Audio panel, then Input device.
     assert(press(hui::Action::confirm));
-    move(hui::Direction::down); move(hui::Direction::down); move(hui::Direction::down);
+    move(hui::Direction::down); move(hui::Direction::down);
     assert(press(hui::Action::confirm));
     assert(requests.size() == 3);
     assert(requests[0].kind == discord::Request::Kind::set_pref && requests[0].content == "usb_in_vid" && requests[0].value == 1);
@@ -39,9 +39,9 @@ int main()
     assert(requests[2].content == "microphone" && requests[2].value == 4);
     for (const auto& request : requests) s.prefs.set(request.content, request.value);
     requests.clear();
-    move(hui::Direction::down); // Output device: Automatic, TV, controller, DAC.
+    move(hui::Direction::down); // Output device: Automatic, TV, DAC (USB controller parked).
     assert(press(hui::Action::confirm));
-    move(hui::Direction::down); move(hui::Direction::down); move(hui::Direction::down);
+    move(hui::Direction::down); move(hui::Direction::down);
     assert(press(hui::Action::confirm));
     assert(requests.size() == 3 && requests[0].content == "usb_out_vid" && requests[0].value == 3);
     assert(requests[1].content == "usb_out_pid" && requests[1].value == 4);
@@ -50,7 +50,7 @@ int main()
     assert(s.prefs.usb_in_vid == 1 && s.prefs.usb_in_pid == 2);
     requests.clear();
     assert(press(hui::Action::confirm)); // Reopen Output; device disappears while focused.
-    move(hui::Direction::down); move(hui::Direction::down); move(hui::Direction::down);
+    move(hui::Direction::down); move(hui::Direction::down);
     s.voice.controller_available = false;
     s.voice.usb_devices.clear();
     s.prefs.overlay = true;

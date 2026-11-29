@@ -23,6 +23,8 @@ void log_printf(const char *fmt, ...)
 void voice_set_system_mute(int muted) { (void)muted; }
 
 // The engine's relay pick reaches into the overlay; not linked here.
+unsigned voice_call_id(void) { return 0; }
+void notify_call_audio(void) {}
 int overlay_reload(void) { return -1; }
 const char *overlay_state(void) { return "off"; }
 

@@ -28,6 +28,17 @@ int main(void)
     char directory[] = "/tmp/controller-prefs-test-XXXXXX";
     assert(mkdtemp(directory));
     prefs_load(directory, 1);
+    assert(!cv_usb_audio_enabled() && prefs_get("overlay") == 1);
+    assert(prefs_set("golive_method", 1) == 0 && prefs_get("golive_method") == 0);
+    assert(prefs_set("speaker", 2) == 0 && prefs_set("microphone", 2) == 0);
+    prefs_load(directory, 1); // Legacy values remain accepted on disk, but reads are normalized.
+    assert(prefs_get("speaker") == 1 && prefs_get("microphone") == 1);
+    cJSON *effective = prefs_json();
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(effective, "golive_method")) == 0);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(effective, "speaker")) == 1);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(effective, "microphone")) == 1);
+    cJSON_Delete(effective);
+    assert(prefs_set("speaker", 0) == 0 && prefs_set("microphone", 0) == 0);
     assert(prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
     assert(prefs_set("speaker", 3) == 0);
     assert(prefs_set("microphone", 4) == 0);
@@ -63,10 +74,10 @@ int main(void)
     assert(prefs_get("usb_headset") == 2 && prefs_get("usb_headset_vid") == 65535 && prefs_get("usb_headset_pid") == 0x1234);
     assert(prefs_get("speaker") == 3 && prefs_get("microphone") == 4);
     assert(prefs_get("headset_volume") == 3);
-    assert(prefs_get("controller_audio") == 1);
+    assert(prefs_get("controller_audio") == 0);
     cJSON *json = prefs_json();
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "headset_volume")) == 3);
-    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "controller_audio")) == 1);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "controller_audio")) == 0);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "speaker")) == 3);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "microphone")) == 4);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(json, "usb_headset")) == 2);
@@ -89,7 +100,7 @@ int main(void)
     assert(fclose(old) == 0);
     prefs_load(directory, 1);
     assert(prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
-    assert(prefs_get("controller_audio") == 1 && prefs_get("headset_volume") == 6);
+    assert(prefs_get("controller_audio") == 0 && prefs_get("headset_volume") == 6);
     assert(prefs_get("usb_headset") == 0 && prefs_get("usb_headset_vid") == 0 && prefs_get("usb_headset_pid") == 0);
     for (unsigned i = 0; i < 4; i++) assert(prefs_get(usb_keys[i]) == 0);
     old = fopen(path, "w");

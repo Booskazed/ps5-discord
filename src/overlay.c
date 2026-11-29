@@ -168,6 +168,10 @@ int overlay_audio_field(char *out, int cap, int controller, const char *bt_name,
                         const usb_headset_device *usb, int count, int speaker, int microphone, int out_vid, int out_pid, int in_vid, int in_pid,
                         const char *output_owner, const char *input_owner)
 {
+    // parked: restore choice 2 and availability with core cv_usb_audio_enabled().
+    controller = 0;
+    if (speaker == 2) speaker = 1;
+    if (microphone == 2) microphone = 1;
     if (cap < 32) { if (cap > 0) out[0] = 0; return 0; }
     int at = snprintf(out, (size_t)cap, "%d.%d.%d.%d", out_vid, out_pid, in_vid, in_pid);
     for (int input = 1; input >= 0; input--) {
@@ -177,7 +181,7 @@ int overlay_audio_field(char *out, int cap, int controller, const char *bt_name,
         const char *owner = input ? input_owner : output_owner;
         const char *active = NULL;
         if (owner && !strcmp(owner, "app")) active = "TV / Controller";
-        else if (owner && (!strcmp(owner, "controller") || !strcmp(owner, "remote_play"))) active = "USB controller";
+        else if (owner && (!strcmp(owner, "controller") || !strcmp(owner, "remote_play"))) active = "TV / Controller";
         else if (owner && !strcmp(owner, "bluetooth")) active = bt_name;
         else if (owner && !strcmp(owner, "usb_headset"))
             for (int i = 0; i < count; i++)
@@ -628,6 +632,7 @@ static void compose(char *line, int cap, time_t *live_since)
     char quality[24];
     snprintf(quality, sizeof quality, "%dp \xc2\xb7 %d fps", h, fps);
     // The mini settings' values, in the order discord_app.inc reads them.
+    // No golive_method slot: hardware encoder only; retain all existing slot indexes.
     static const char *const keys[] = {"golive_quality", "mic_gain",     "call_volume",   "overlay_glance",
                                        "overlay_pos",    "overlay_hold", "notify_dm",     "notify_server",
                                        "notify_system",  "quiet_hours",  "bt_handsfree",

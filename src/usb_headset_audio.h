@@ -295,7 +295,7 @@ static inline const char *usb_audio_policy_reason(int mode, uint16_t saved_vid, 
                                                   uint16_t vid, uint16_t pid,
                                                   const struct uac_device *d, int kernel)
 {
-    if (usb_audio_is_dualsense(vid, pid)) return "Use Controller audio for this device";
+    if (usb_audio_is_dualsense(vid, pid)) return "Console handles controller audio";
     if (kernel < 0) return "Cannot check PS5 ownership";
     const char *reason = usb_audio_reason(d);
     if (*reason) return reason;

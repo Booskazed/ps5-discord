@@ -128,7 +128,7 @@ static void relay_api(const char *key)
     assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(pick, "seq")) == 2);
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(pick, "dir")), "output"));
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(pick, "result")), "failed")); // Host reload refuses.
-    assert(prefs_get("overlay") == 0 && prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
+    assert(prefs_get("overlay") == 1 && prefs_get("speaker") == 0 && prefs_get("microphone") == 0);
     cJSON_Delete(json);
     char path[256]; snprintf(path, sizeof path, "%s/prefs-00000001", directory);
     assert(unlink(path) == 0 && rmdir(directory) == 0);
@@ -136,7 +136,7 @@ static void relay_api(const char *key)
 
 static void effective_owner_json(void)
 {
-    static const char *const owners[] = {"app", "bluetooth", "controller", "remote_play", "usb_headset"};
+    static const char *const owners[] = {"app", "bluetooth", "usb_headset"};
     for (unsigned i = 0; i < sizeof owners / sizeof owners[0]; ++i) {
         audio_owner = owners[i];
         char *json = voice_json();
@@ -144,10 +144,12 @@ static void effective_owner_json(void)
         cJSON *o = cJSON_Parse(json);
         free(json);
         assert(o);
+        assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(o, "controller_available")));
+        assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "controller")), "off"));
         cJSON *owner = cJSON_GetObjectItemCaseSensitive(o, "effective_owner");
         assert(cJSON_IsString(owner) && !strcmp(owner->valuestring, owners[i]));
         cJSON *output = cJSON_GetObjectItemCaseSensitive(o, "output");
-        const char *legacy = i == 0 ? "tv" : i == 1 ? "bluetooth" : i == 4 ? "usb_headset" : "controller";
+        const char *legacy = i == 0 ? "tv" : owners[i];
         assert(cJSON_IsString(output) && !strcmp(output->valuestring, legacy));
         cJSON *speaker = cJSON_GetObjectItemCaseSensitive(o, "speaker");
         cJSON *microphone = cJSON_GetObjectItemCaseSensitive(o, "microphone");
@@ -160,7 +162,7 @@ static void effective_owner_json(void)
         assert(cJSON_IsNumber(saved) && saved->valueint == prefs_get("controller_audio"));
         cJSON_Delete(o);
     }
-    audio_owner = "controller";
+    audio_owner = "bluetooth";
     audio_choice = 4;
     audio_fallback = 1;
     audio_input = (vau_route_status){3, "bluetooth", 0};
@@ -171,7 +173,7 @@ static void effective_owner_json(void)
     cJSON *speaker = cJSON_GetObjectItemCaseSensitive(o, "speaker");
     cJSON *microphone = cJSON_GetObjectItemCaseSensitive(o, "microphone");
     assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(speaker, "choice")) == 4);
-    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(speaker, "effective")), "controller"));
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(speaker, "effective")), "bluetooth"));
     assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(speaker, "fallback")));
     assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(microphone, "choice")) == 3);
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(microphone, "effective")), "bluetooth"));

@@ -7,12 +7,14 @@ static inline int cv_worker_wanted(int call, int requested, int launched, int bl
 {
     return call && !blocked && (requested || launched);
 }
+// parked: return 1 and restore the picker rows to re-enable USB controller audio.
+static inline int cv_usb_audio_enabled(void) { return 0; }
 void cv_init(void);
 // Legacy output-picker API maps to the saved controller_audio preference.
 void cv_set_tv(int tv);
 int cv_tv(void);
 const char *cv_state(void);    // off, starting, on, missing, stopping, error, remote_play (reserved)
-int cv_available(void);       // Active PCM path or a USB controller cable is present.
+int cv_available(void);       // Always false while USB controller audio is parked.
 int cv_holds_controller(void); // Includes startup and physical handback.
 void cv_pause(int on);         // Pause both worker launch and PCM admission; preference stays unchanged.
 void cv_stop(void);            // Suppress automatic capture until current call ends.

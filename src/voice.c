@@ -64,6 +64,7 @@ static char self_id[IDS];
 static char gw_session[64]; // this gateway session's id (READY): voice states of ours carry it
 static enum vstate state = V_IDLE;
 static char err_text[256];
+static unsigned call_serial; // Changes with call intent, never with a transport reconnect.
 static char want_guild[IDS], want_channel[IDS]; // the call asked for (or current)
 static char guild[IDS], channel[IDS];         // the call Discord confirmed (VOICE_STATE_UPDATE)
 static char session_id[64], token[128], endpoint[256];
@@ -115,6 +116,14 @@ int voice_wanted(void)
     int w = want_channel[0] != 0;
     pthread_mutex_unlock(&lock);
     return w;
+}
+
+unsigned voice_call_id(void)
+{
+    pthread_mutex_lock(&lock);
+    unsigned id = want_channel[0] ? call_serial : 0;
+    pthread_mutex_unlock(&lock);
+    return id;
 }
 
 int voice_current(char guild_id[32], char channel_id[32], char user_id[32], char session[64])
@@ -201,6 +210,7 @@ void voice_join(const char *guild_id, const char *channel_id)
         joined_since_leave = 1;
         release_due = 0; // the new call sets its own mute
         copy(want_guild, sizeof want_guild, guild_id);
+        if (strcmp(want_channel, channel_id) && ++call_serial == 0) ++call_serial;
         copy(want_channel, sizeof want_channel, channel_id);
         op4 = (voice_op4){.mute = mute, .deaf = deaf, .leave_first = !cur && listed[0]};
         copy(op4.guild, sizeof op4.guild, guild_id);
@@ -410,6 +420,7 @@ void voice_on_state(cJSON *d)
         }
         copy(channel, sizeof channel, cid);
         copy(guild, sizeof guild, gid);
+        if (strcmp(want_channel, cid) && ++call_serial == 0) ++call_serial;
         copy(want_channel, sizeof want_channel, cid);
         copy(want_guild, sizeof want_guild, gid);
         maybe_start_locked();

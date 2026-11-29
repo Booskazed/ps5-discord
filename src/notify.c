@@ -21,7 +21,7 @@ static int local_hour(void);
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static char latest_title[160], latest_body[200], latest_icon[160];
-static char tv_notice[200];
+static char tv_notice[200], call_audio_notice[200];
 static pthread_once_t pacer_once = PTHREAD_ONCE_INIT;
 static int waiting; // messages since the last alert
 static time_t next_ok;
@@ -31,7 +31,7 @@ static void *pacer(void *arg)
     (void)arg;
     pthread_mutex_lock(&lock);
     for (;;) {
-        while (!waiting && !tv_notice[0])
+        while (!waiting && !tv_notice[0] && !call_audio_notice[0])
             pthread_cond_wait(&wake, &lock);
         time_t now = time(NULL);
         if (now < next_ok) {
@@ -39,10 +39,11 @@ static void *pacer(void *arg)
             pthread_cond_timedwait(&wake, &lock, &until);
             continue;
         }
-        if (tv_notice[0]) {
+        if (call_audio_notice[0] || tv_notice[0]) {
+            char *notice = call_audio_notice[0] ? call_audio_notice : tv_notice;
             char body[200];
-            snprintf(body, sizeof body, "%s", tv_notice);
-            tv_notice[0] = 0;
+            snprintf(body, sizeof body, "%s", notice);
+            notice[0] = 0;
             next_ok = now + GAP_SECONDS;
             pthread_mutex_unlock(&lock);
             notify_system("Discord", body, NULL);
@@ -94,6 +95,17 @@ void notify_tv(int muted, const char *device)
         snprintf(tv_notice, sizeof tv_notice, "TV sound muted.\nCurrent source: %s", device);
     else
         snprintf(tv_notice, sizeof tv_notice, "TV sound unmuted.");
+    pthread_cond_signal(&wake);
+    pthread_mutex_unlock(&lock);
+}
+
+void notify_call_audio(void)
+{
+    pthread_once(&pacer_once, start_pacer);
+    pthread_mutex_lock(&lock);
+    snprintf(call_audio_notice, sizeof call_audio_notice,
+             "Overlay not loaded. Call audio works only in the app.\n"
+             "Pick another audio device for games.");
     pthread_cond_signal(&wake);
     pthread_mutex_unlock(&lock);
 }

@@ -18,7 +18,8 @@ inline std::vector<AudioDeviceChoice> audio_devices(const Snapshot &s, bool inpu
     out.push_back({1, 0, 0, "TV / Controller"});
     if (!s.bt.name.empty() && (!input || (s.bt.mic != "failed" && s.bt.mic != "console")))
         out.push_back({3, 0, 0, s.bt.name});
-    if (s.voice.controller_available || s.voice.controller == "on" || s.voice.controller == "remote_play")
+    // parked: restore availability here with core cv_usb_audio_enabled() to show USB controller.
+    if (false)
         out.push_back({2, 0, 0, "USB controller"});
     for (const auto &d : s.voice.usb_devices)
         if ((input ? d.record : d.play) && s.prefs.usb_headset != 3 &&
@@ -31,7 +32,7 @@ inline std::vector<AudioDeviceChoice> audio_devices(const Snapshot &s, bool inpu
     const auto &route = input ? s.voice.microphone : s.voice.speaker;
     std::string active;
     if (route.effective == "app") active = "TV / Controller";
-    else if (route.effective == "controller" || route.effective == "remote_play") active = "USB controller";
+    else if (route.effective == "controller" || route.effective == "remote_play") active = "TV / Controller";
     else if (route.effective == "bluetooth") active = s.bt.name;
     else if (route.effective == "usb_headset")
         for (const auto &d : s.voice.usb_devices)
@@ -55,7 +56,8 @@ inline std::vector<AudioDeviceChoice> audio_devices(const Snapshot &s, bool inpu
 
 inline int audio_device_selected(const Snapshot &s, bool input, const std::vector<AudioDeviceChoice> &devices)
 {
-    const int choice = input ? s.prefs.microphone : s.prefs.speaker;
+    int choice = input ? s.prefs.microphone : s.prefs.speaker;
+    if (choice == 2) choice = 1; // parked: saved USB controller follows TV / Controller.
     for (std::size_t i = 0; i < devices.size(); ++i)
         if (devices[i].choice == choice && (choice != 4 ||
             (devices[i].vid == (input ? s.prefs.usb_in_vid : s.prefs.usb_out_vid) &&
