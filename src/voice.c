@@ -68,6 +68,7 @@ static char want_guild[IDS], want_channel[IDS]; // the call asked for (or curren
 static char guild[IDS], channel[IDS];         // the call Discord confirmed (VOICE_STATE_UPDATE)
 static char session_id[64], token[128], endpoint[256];
 static int mute = 1, deaf = 0, system_mute;
+static int joined_since_leave; // a join started (even one that failed): the next leave undoes our console mute
 static int ping_ms, secure;
 static char refused[160];
 static int64_t joined_ms, since_ms;
@@ -181,6 +182,7 @@ void voice_join(const char *guild_id, const char *channel_id)
                strcmp(channel, channel_id) == 0;
     if (!here) { // already in it: nothing to send
         mute = 1; // every call starts muted
+        joined_since_leave = 1;
         copy(want_guild, sizeof want_guild, guild_id);
         copy(want_channel, sizeof want_channel, channel_id);
         op4 = (voice_op4){.mute = mute, .deaf = deaf, .leave_first = !cur && listed[0]};
@@ -276,7 +278,8 @@ void voice_refuse(const char *why)
 void voice_leave(void)
 {
     pthread_mutex_lock(&lock);
-    int was_call = state != V_IDLE && state != V_ERROR;
+    int was_call = joined_since_leave;
+    joined_since_leave = 0;
     stop_locked();
     queue_leave_locked();
     want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
