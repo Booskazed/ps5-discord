@@ -61,6 +61,9 @@ std::atomic<std::uint64_t> options_since{0};
 // left stick; the UI thread hands them to app::on_pad.
 std::atomic<bool> capture{false};
 std::atomic<std::uint32_t> pending_down{0},stick_x{0},stick_y{0};
+// Custom closing chords reserve member presses until release. A completed hold
+// consumes its members until they are physically released, even across closure.
+std::atomic<std::uint32_t> deferred_down{0},consumed_buttons{0};
 std::atomic<unsigned> pad_logged{0};
 std::uint64_t command_seq=0;                 // UI thread only
 // Holding the game while the panel is open (the system menu's way): the impose status set
@@ -405,6 +408,7 @@ void release_game(const char* why){
     note("RELEASE (%s) game=%x focus=%x impose=%x",why,app,focus,impose);
 }
 bool engine_set_capture(void*,bool on){
+    deferred_down.store(0,std::memory_order_release);
     if(on)repeat_reset.store(true,std::memory_order_release);
     if(on&&!capture.load(std::memory_order_relaxed))pending_down.store(0,std::memory_order_relaxed);
     capture.store(on,std::memory_order_release);
@@ -509,6 +513,7 @@ bool engine_set_open(void*,int mode,std::uint32_t combo){
     if(opening_buttons.exchange(mask)!=mask)gesture_release.store(true);
     return true;}
 bool engine_set_recording(void*,bool on){
+    deferred_down.store(0,std::memory_order_release);
     recording_buttons.store(on,std::memory_order_release);
     gesture_release.store(true,std::memory_order_release);
     gesture_requested.store(false,std::memory_order_release);
@@ -653,15 +658,15 @@ void update_hook(Object* instance){
         return;}
     if((tick%text_period_ticks)==0)refresh_text();
     oui::Builder builder=ui_builder();
+#ifndef OVERLAY_APP_LAB
+    if(holding.load()&&now_ms()-last_input_ms.load()>hold_idle_ms){
+        // Nothing reached us for a while: maybe ShellUI sees no pad without focus. Close.
+        release_game("idle");capture.store(false);oui::app::on_gesture(oui::Gesture::ForcedClose,builder);}
+#endif
     oui::app::on_tick(tick,builder);
     if(gesture_requested.exchange(false,std::memory_order_acq_rel)){
         oui::app::on_gesture(oui::Gesture::Chord,builder);
         note("GESTURE chords=%u",chords.load());}
-#ifndef OVERLAY_APP_LAB
-    if(holding.load()&&now_ms()-last_input_ms.load()>hold_idle_ms){
-        // Nothing reached us for a while: maybe ShellUI sees no pad without focus. Close.
-        release_game("idle");capture.store(false);oui::app::on_gesture(oui::Gesture::Chord,builder);}
-#endif
     if(capture.load(std::memory_order_acquire)){
         float x=0,y=0;std::uint32_t bx=stick_x.load(std::memory_order_relaxed),by=stick_y.load(std::memory_order_relaxed);
         std::memcpy(&x,&bx,4);std::memcpy(&y,&by,4);
@@ -677,6 +682,7 @@ void note_share(std::uint64_t at){
 }
 // Runs on the pad thread; timestamps are explicit for deterministic host tests.
 void poll_open_gesture(std::uint32_t buttons,std::uint64_t now){
+    consumed_buttons.fetch_and(buttons,std::memory_order_relaxed);
     const auto mask=opening_buttons.load(std::memory_order_relaxed);
     if(recording_buttons.load(std::memory_order_acquire)||gesture_release.load(std::memory_order_acquire)){
         options_since.store(0);options_fired.store(false);
@@ -685,6 +691,9 @@ void poll_open_gesture(std::uint32_t buttons,std::uint64_t now){
     if((buttons&mask)==mask){
         if(!options_since.load())options_since.store(now);
         else if(now-options_since.load()>=options_hold_ms.load()&&!options_fired.exchange(true)){
+            if(capture.load()&&mask!=bit_options){
+                deferred_down.store(0);consumed_buttons.store(mask);
+            }
             chords.fetch_add(1);gesture_requested.store(true,std::memory_order_release);}}
     else{options_since.store(0);options_fired.store(false);}
 }
@@ -700,13 +709,22 @@ PadData pad_hook(int device){
     poll_open_gesture(buttons,now_ms());
     if(capture.load(std::memory_order_acquire)){
         std::uint32_t down=data.down&~(bit_l3|bit_r3);
+        const auto mask=opening_buttons.load(std::memory_order_relaxed);
+        const bool defer=mask!=bit_options&&!recording_buttons.load()&&!gesture_release.load();
+        if(defer){
+            down&=~consumed_buttons.load();
+            deferred_down.fetch_or(down&mask&buttons);
+            // Deliver each released member once; no repeats while reserved.
+            const auto released=deferred_down.fetch_and(buttons)&~buttons;
+            down=(down&~mask)|released;
+        }else deferred_down.store(0);
         // Held D-pad, Square, L1 and R1 repeat, as in the system's own menus and keyboard:
         // after 350 ms, every 60 ms. Per controller (the hook is called per device).
         {constexpr std::uint32_t repeat=0x1|0x2|0x4|0x8|0x10|0x400|0x800;
          static std::uint64_t held[8][12],last[8][12];
          const int d=device<0?0:device&7;const std::uint64_t now=now_ms();
          if(repeat_reset.exchange(false,std::memory_order_acq_rel)){std::memset(held,0,sizeof held);std::memset(last,0,sizeof last);}
-         for(int i=0;i<12;i++){const std::uint32_t bit=1u<<i;if(!(repeat&bit))continue;
+         for(int i=0;i<12;i++){const std::uint32_t bit=1u<<i;if(!(repeat&bit)||(defer&&(mask&bit)))continue;
              if(!(buttons&bit)){held[d][i]=0;continue;}
              if(!held[d][i]){held[d][i]=last[d][i]=now;continue;}
              if(now-held[d][i]>=350&&now-last[d][i]>=60){last[d][i]=now;down|=bit|oui::app::kPadRepeat;}}}

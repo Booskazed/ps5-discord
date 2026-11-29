@@ -919,6 +919,30 @@ int main(){
     fake_now=212000;on_tick(frame_now+1,b);
     assert(!recording&&!combo_save&&before_cancel==sent&&shows("Recording cancelled"));
     fake_held=0;on_tick(frame_now+1,b);
+    // Idle closure cancels an armed recording before it can finish or save.
+    fake_held=kCross;on_pad(kCross,0,0,b);assert(recording);
+    fake_held=0;on_tick(frame_now+1,b);assert(recorder.armed);
+    fake_held=kCross|0x4000;fake_now=220000;on_tick(frame_now+1,b);
+    assert(recorder.timing&&recorder.combo==fake_held);
+    const auto before_idle=std::string(sent);
+    on_gesture(oui::Gesture::Chord,b);assert(open&&recording); // user gesture ignored
+    fake_now=250001;capturing=false; // watchdog has already returned game focus
+    on_gesture(oui::Gesture::ForcedClose,b);
+    assert(!open&&!capturing&&!recording&&!record_release&&!recorder_active);
+    assert(!recorder.armed&&!recorder.timing&&!recorder.combo&&!recorder.since);
+    assert(!combo_save&&!recorded_combo&&!combo_next&&!combo_deadline);
+    on_tick(frame_now+1,b);assert(before_idle==sent);
+    on_gesture(oui::Gesture::ForcedClose,b);assert(!open&&!capturing); // never reopens
+    // The post-recording release gate also blocks user gestures, but not idle close.
+    open=true;capturing=true;record_release=true;recorder_active=true;
+    combo_save=1;recorded_combo=int(kCross|0x4000);combo_next=frame_now+60;
+    on_gesture(oui::Gesture::Chord,b);assert(open&&record_release);
+    on_gesture(oui::Gesture::ForcedClose,b);
+    assert(!open&&!capturing&&!record_release&&!recorder_active&&!combo_save);
+    on_tick(frame_now+1,b);assert(before_idle==sent);
+    fake_held=0;on_gesture(oui::Gesture::Chord,b);assert(open&&capturing);
+    on_pad(kOptionsButton,0,0,b);assert(settings);
+    tab=2;row=5;
     // Core disappearance always releases game capture, even during recording.
     fake_held=kCross;on_pad(kCross,0,0,b);assert(recording);
     on_text("3|x|o|0||0|||||0~~|",b);assert(!recording&&!recorder_active&&!capturing);

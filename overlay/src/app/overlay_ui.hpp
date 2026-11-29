@@ -11,8 +11,8 @@ namespace oui {
 struct Color { float r=1,g=1,b=1,a=1; };
 struct Rect { float x=0,y=0,w=0,h=0; };
 
-// The configured hold gesture opens or closes the panel.
-enum class Gesture : std::uint8_t { Chord };
+// The configured hold gesture toggles the panel; forced closure never opens it.
+enum class Gesture : std::uint8_t { Chord, ForcedClose };
 
 // Handle to a widget created through the Builder. Opaque; only valid inside
 // app callbacks. nullptr where documented means "the whole overlay".

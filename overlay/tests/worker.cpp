@@ -41,6 +41,7 @@ static std::map<void*,std::string> accessor_name;
 static std::string pending_prop;
 static std::vector<std::pair<std::string,void*>> property_sets;
 static std::uint32_t pad_buttons_next=0;
+static std::uint32_t pad_down_next=0x22;
 static unsigned char fake_appended=0;
 static unsigned add_scene_calls=0;
 static int pad_device_seen=-1;
@@ -182,7 +183,7 @@ static const char* class_name_fake(void*){return "FakeException";}
 static void* class_parent_fake(void* c){return c==ptr(70)?nullptr:nullptr;}
 static void prior(void*){++prior_calls;}
 static PadData fake_pad(int device){pad_device_seen=device;
-    PadData d;d.skip=true;d.buttons=pad_buttons_next;d.prev=0x11;d.down=0x22;d.up=0x33;
+    PadData d;d.skip=true;d.buttons=pad_buttons_next;d.prev=0x11;d.down=pad_down_next;d.up=0x33;
     d.lx=0.25f;d.ly=0.75f;d.rx=-0.5f;d.ry=0.5f;return d;}
 static void fake_share(void*){++share_orig_calls;}
 static void bind(){
@@ -218,7 +219,7 @@ static void reset_runtime(){
     attaches=detaches=invokes=prior_calls=object_inits=setter_calls=getter_calls=ctor_calls=0;
     children.clear();object_name.clear();object_class.clear();handles.clear();freed_handles=0;
     prop_accessors.clear();accessor_kind.clear();accessor_name.clear();pending_prop.clear();property_sets.clear();
-    pad_buttons_next=0;share_orig_calls=0;fake_appended=0;add_scene_calls=0;
+    pad_buttons_next=0;pad_down_next=0x22;share_orig_calls=0;fake_appended=0;add_scene_calls=0;
     request=Request{};update_hook_store=Hook{};pad_hook_store=Hook{};share_hook_store=Hook{};
     domain=nullptr;find_scene=nullptr;root_getter=nullptr;resolved_update_entry=nullptr;
     original.store(nullptr);pad_original.store(nullptr);share_original.store(nullptr);
@@ -230,6 +231,7 @@ static void reset_runtime(){
     options_since.store(0);options_fired.store(false);options_hold_ms.store(600);
     gesture_requested.store(false);oui::app::reset();last_text[0]=0;
     capture.store(false);pending_down.store(0);pad_logged.store(0);holding.store(false);
+    deferred_down.store(0);consumed_buttons.store(0);
     for(auto&slot:widget_slots)slot=WidgetSlot{};
     app_handle=0;root_scene_handle=0;scene_handle=0;
     scene_root_handle=0;removal_requested=false;cleanup_retry_used=false;
@@ -400,6 +402,61 @@ int main(){
         // Teardown never leaves it held.
         b.set_capture(true);release_game("test");assert(focus_now==0x60000001&&impose_now==0);
         input_enabled.store(false);std::uint64_t polls_before=pad_polls.load();pad_hook(0);assert(pad_polls==polls_before);}
+    // Custom closing chord: fake pad presses cannot reach on_pad before the
+    // hold completes; an abandoned chord delivers each member exactly once.
+    {scenario=0;reset_runtime();bind();request.mode=Mode::Input;
+        input_enabled=true;pad_original=&fake_pad;
+        oui::Builder b=ui_builder();b.set_capture(true);
+        engine_set_open(nullptr,1,0x80|bit_l3);
+        pad_down_next=0;pad_buttons_next=0;pad_hook(0); // configuration release gate
+        pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
+        assert(pending_down.load()==0&&deferred_down.load()==0x80);
+        pad_buttons_next|=bit_l3;pad_down_next=bit_l3;pad_hook(0);
+        assert(pending_down.load()==0);
+        options_since=now_ms()-options_hold_ms.load();pad_down_next=0;pad_hook(0);
+        assert(gesture_requested.load()&&pending_down.load()==0&&deferred_down.load()==0);
+        pad_buttons_next=bit_l3;pad_hook(0); // release before the UI processes closure
+        assert(pending_down.load()==0&&deferred_down.load()==0);
+        b.set_capture(false); // UI consumes the close gesture before on_pad
+        pad_buttons_next=0;pad_hook(0);assert(pending_down.load()==0);
+        gesture_requested=false;b.set_capture(true);
+        // Cross alone: buffered while down, delivered once on release.
+        pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
+        assert(pending_down.load()==0);
+        pad_down_next=0;pad_hook(0);assert(pending_down.load()==0);
+        pad_buttons_next=0;pad_hook(0);assert(pending_down.exchange(0)==0x80);
+        pad_hook(0);assert(pending_down.load()==0);
+        // Full chord released early: same single delivery.
+        pad_buttons_next=0x80|bit_l3;pad_down_next=pad_buttons_next;pad_hook(0);
+        assert(pending_down.load()==0&&!gesture_requested.load());
+        pad_buttons_next=0;pad_down_next=0;pad_hook(0);
+        assert(pending_down.exchange(0)==0x80);pad_hook(0);assert(pending_down.load()==0);
+        // Releasing one member abandons the full chord and delivers that press.
+        pad_buttons_next=0x80|bit_l3;pad_down_next=pad_buttons_next;pad_hook(0);
+        pad_buttons_next=bit_l3;pad_down_next=0;pad_hook(0);
+        assert(pending_down.exchange(0)==0x80&&!gesture_requested.load());
+        pad_buttons_next=0;pad_hook(0);assert(pending_down.load()==0);
+        // Nonmembers stay immediate, even during chord recognition.
+        pad_buttons_next=0x80|0x20;pad_down_next=pad_buttons_next;pad_hook(0);
+        assert(pending_down.exchange(0)==0x20);
+        b.set_capture(false);pad_buttons_next=0;pad_down_next=0;pad_hook(0);
+        engine_set_open(nullptr,0,0x80|bit_l3);pad_hook(0);b.set_capture(true);
+        pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
+        assert(pending_down.exchange(0)==0x80); // Options mode unchanged
+        // Idle watchdog forces closure and returns focus, even if already hidden.
+        enabled=true;widgets_created=1;root_found=1;oui::app::shown=false;
+        last_input_ms=now_ms()-hold_idle_ms-1;update_hook(nullptr);
+        assert(!capture.load()&&!holding.load()&&!oui::app::shown);
+        assert(focus_now==0x60000001&&impose_now==0);
+        // Repeatable combo members also stay reserved until release.
+        enabled=false;engine_set_open(nullptr,1,0x80|0x10);b.set_capture(true);
+        pad_buttons_next=0;pad_down_next=0;pad_hook(0);
+        pad_buttons_next=0x90;pad_down_next=0x90;pad_hook(0);
+        assert(pending_down.load()==0);
+        pad_buttons_next=0;pad_down_next=0;pad_hook(0);
+        assert(pending_down.exchange(0)==0x90);pad_hook(0);assert(pending_down.load()==0);
+        b.set_capture(false);
+    }
     // Input mode run(): hooks cannot prepare against the fake query, refusal stays clean.
     {scenario=0;reset_runtime();bind();request.mode=Mode::Input;
         State result=run();assert(result==State::Refused);assert(attaches==1&&detaches==1);}

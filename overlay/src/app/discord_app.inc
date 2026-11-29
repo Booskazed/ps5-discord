@@ -1500,10 +1500,17 @@ void settings_pad(std::uint32_t down,Builder& b){
 }
 }  // namespace
 
-void on_gesture(Gesture,Builder& b){
-    if(recording||record_release)return;
-    if(!open&&st.state=='x')return; // the core is gone: nothing to show or do
-    open=!open;
+void on_gesture(Gesture gesture,Builder& b){
+    if(gesture==Gesture::ForcedClose){
+        recording=record_release=false;recorder=ButtonRecorder{};
+        combo_save=recorded_combo=0;combo_next=combo_deadline=0;combo_status="";
+        b.set_recording(false);
+        open=false;
+    }else{
+        if(recording||record_release)return;
+        if(!open&&st.state=='x')return; // the core is gone: nothing to show or do
+        open=!open;
+    }
     focus=0;stick=0;settings=false;expanded=false;kb=false;page=0; // the draft stays
     b.set_capture(open);
     render(b);
