@@ -48,8 +48,16 @@ struct RelayWorker {
         if(!(wanted&2)&&in>=0){note("RELAY AudioIn close rc=0x%x",unsigned(fn<Close>(AudioInClose)(in)));in=-1;if(!report())return false;}
         if((wanted&1)&&out<0){
             int rc=fn<int(*)()>(AudioOutInit)();note("RELAY AudioOut init rc=0x%x",unsigned(rc));
-            out=fn<Open>(AudioOutOpen)(0xff,0,0,256,48000,1);
-            note("RELAY AudioOut open rc=0x%x",unsigned(out));
+            // Route chat to the headset in games; from Booskazed's fork (99c8822).
+            int user=-1;rc=fn<int(*)(int*)>(UserGetForegroundUser)(&user);
+            if(rc==0&&user>=0){
+                out=fn<Open>(AudioOutOpen)(user,3,0,256,48000,1);
+                note("RELAY AudioOut open PERSONAL user=0x%x rc=0x%x",unsigned(user),unsigned(out));
+            }
+            if(out<0){
+                out=fn<Open>(AudioOutOpen)(0xff,0,0,256,48000,1);
+                note("RELAY AudioOut open MAIN rc=0x%x",unsigned(out));
+            }
             if(!report()||out<0)return false;
         }
         if((wanted&2)&&in<0&&!unavailable){

@@ -120,9 +120,9 @@ lab-preview: build/lab-preview
 	@mkdir -p build/lab-preview-out
 	./build/lab-preview build/lab-preview-out
 	python3 tools/preview.py build/lab-preview-out
-build/relay-test: tests/relay.cpp src/core/relay_audio.hpp ../src/voice_relay.h
+build/relay-test: tests/relay.cpp src/core/relay_worker.inc src/core/relay_audio.hpp src/core/protocol.hpp ../src/voice_relay.h
 	@mkdir -p build
-	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tests/relay.cpp -o $@
+	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-omit-frame-pointer tests/relay.cpp -o $@
 test: build/relay-test build/safety-test build/worker-test build/discord-app-test build/lab-raster-test build/lab-app-test
 	./build/relay-test
 	./build/safety-test

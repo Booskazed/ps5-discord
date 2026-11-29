@@ -4,6 +4,70 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
+#include <atomic>
+#include <cstdarg>
+#include <cerrno>
+#include <string>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include "../src/core/protocol.hpp"
+namespace relay_test {
+using namespace overlay;
+static Request request;
+template<class T>T fn(Function which){return reinterpret_cast<T>(request.functions[which]);}
+static std::vector<std::string> logs;
+static void note(const char* format,...){
+    char text[256];va_list args;va_start(args,format);
+    std::vsnprintf(text,sizeof text,format,args);va_end(args);logs.emplace_back(text);
+}
+#include "../src/core/relay_worker.inc"
+static unsigned personal_opens,main_opens,closes;
+static int user_rc,foreground_user,personal_rc,main_rc;
+static int init(){return 0;}
+static int foreground(int* user){*user=foreground_user;return user_rc;}
+static int open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
+    assert(index==0&&grain==256&&rate==48000&&format==1);
+    if(type==3){assert(user==foreground_user);++personal_opens;return personal_rc;}
+    assert(type==0&&user==0xff);++main_opens;return main_rc;
+}
+static int close(int handle){assert(handle==17||handle==18);++closes;return 0;}
+static ssize_t send(int,const void* bytes,size_t n,int){
+    auto* frame=static_cast<const std::uint8_t*>(bytes);
+    assert(n==4&&frame[0]=='S'&&frame[1]==relay_worker.status());return ssize_t(n);
+}
+static void ports(){
+    static_assert(optional(UserGetForegroundUser)&&optional(AudioOutOpen));
+    request.functions[AudioOutInit]=reinterpret_cast<std::uintptr_t>(init);
+    request.functions[AudioOutOpen]=reinterpret_cast<std::uintptr_t>(open);
+    request.functions[AudioOutClose]=reinterpret_cast<std::uintptr_t>(close);
+    request.functions[UserGetForegroundUser]=reinterpret_cast<std::uintptr_t>(foreground);
+    request.functions[RelaySend]=reinterpret_cast<std::uintptr_t>(send);
+    auto& r=relay_worker;r.fd=42;r.wanted=1;
+    for(unsigned test=0;test<5;test++){
+        personal_opens=main_opens=closes=0;logs.clear();
+        foreground_user=test==3?-1:7;user_rc=test==2?-1:0;
+        personal_rc=test==0?17:-1;main_rc=test==4?-1:18;
+        assert(r.update_audio()==(test!=4));
+        assert(personal_opens==unsigned(test!=2&&test!=3));
+        assert(main_opens==unsigned(test!=0));
+        assert(r.out==(test==0?17:test==4?-1:18));
+        if(test!=4){
+            assert(logs.back().find(test==0?"PERSONAL":"MAIN")!=std::string::npos);
+            assert(r.update_audio()); // An open port is retained.
+            assert(main_opens==unsigned(test!=0));
+            r.close_audio();assert(r.out==-1&&closes==1);
+        }
+    }
+    // A failed pair of opens leaves output closed; the next attempt can reopen PERSONAL.
+    personal_rc=17;assert(r.update_audio()&&r.out==17);
+    r.wanted=0;assert(r.update_audio()&&r.out==-1);
+    r.wanted=1;assert(r.update_audio()&&r.out==17);
+    r.close_audio();r.fd=-1;
+}
+}
 static unsigned frames,play_bytes;
 static int frame(void*,std::uint8_t type,std::uint8_t flags,const std::uint8_t*,unsigned n){
     ++frames;
@@ -105,4 +169,4 @@ static void jitter(){
     }
     assert(played>1800&&primes==1);
 }
-int main(){framing();drift();priming();jitter();puts("PASS: relay fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}
+int main(){relay_test::ports();framing();drift();priming();jitter();puts("PASS: relay PERSONAL/MAIN fallback and reopen, fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}
