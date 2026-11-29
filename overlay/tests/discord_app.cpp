@@ -74,20 +74,20 @@ int main(){
     assert(parsed.set[kHeadsetVolume]==10&&parsed.set[2]==5&&parsed.bt_on);
     assert(parse("3|c|o|1||0|Call||720p|0.5.5.1.0.3.1.1.1.0.0.1.1.4.999|1~~|",parsed));
     assert(parsed.set[kHeadsetVolume]==4&&parsed.set[2]==5&&parsed.bt_on);
-    assert(parsed.audio[0].count==1&&parsed.audio[1].count==2&&!parsed.audio_wire);
-    assert(parse("3|c|o|1||0|Call||720p||1~~|11~~Mira~t|4660.22136;in:2:0.0.0~Default,3.0.0~AirPods,4.4660.22136~Desk%7C%2C%3B%3A%7E%25;out:1:0.0.0~Default,1.0.0~TV / console|future",parsed));
+    assert(parsed.audio[0].count==2&&parsed.audio[1].count==2&&!parsed.audio_wire);
+    assert(parse("3|c|o|1||0|Call||720p||1~~|11~~Mira~t|4660.22136;in:2:0.0.0~Automatic,3.0.0~AirPods,4.4660.22136~Desk%7C%2C%3B%3A%7E%25;out:1:0.0.0~Automatic,1.0.0~TV / Controller|future",parsed));
     assert(parsed.count==1&&!std::strcmp(parsed.people[0].name,"Mira"));
     assert(parsed.audio_wire&&parsed.audio_vid[0]==4660&&parsed.audio_pid[0]==22136);
     assert(parsed.audio[0].count==3&&parsed.audio[0].selected==2);
     assert(!std::strcmp(parsed.audio[0].options[2].name,"Desk|,;:~%"));
     assert(parsed.audio[1].selected==1&&parsed.audio[1].options[1].choice==1);
-    assert(parse("3|c|o|1||0|Call||720p||1~~||1739.5525.2830.3639;in:1:0.0.0~Default,4.2830.3639~Jabra;out:2:0.0.0~Default,1.0.0~TV,4.1739.5525~DAC",parsed));
+    assert(parse("3|c|o|1||0|Call||720p||1~~||1739.5525.2830.3639;in:1:0.0.0~Automatic,4.2830.3639~Jabra;out:2:0.0.0~Automatic,1.0.0~TV,4.1739.5525~DAC",parsed));
     assert(parsed.audio_vid[0]==2830&&parsed.audio_pid[0]==3639);
     assert(parsed.audio_vid[1]==1739&&parsed.audio_pid[1]==5525);
     assert(parsed.audio[0].selected==1&&parsed.audio[1].selected==2);
-    assert(parse("3|c|o|0||0|||||0~~||0.0;in:99:0.0.0~Default,1.0.0~Invalid;out:0:0.0.0~Default",parsed));
-    assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
-    assert(parse("3|c|o|0||0|||||0~~||0.0;in:5:0.0.0~Default,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six;out:0:0.0.0~Default",parsed));
+    assert(parse("3|c|o|0||0|||||0~~||0.0;in:1:0.0.0~Automatic,1.0.0~TV / Controller;out:0:0.0.0~Automatic",parsed));
+    assert(parsed.audio[0].count==2&&parsed.audio[0].selected==1);
+    assert(parse("3|c|o|0||0|||||0~~||0.0;in:5:0.0.0~Automatic,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six;out:0:0.0.0~Automatic",parsed));
     assert(parsed.audio[0].count==kOptions&&parsed.audio[0].selected==5);
     assert(!std::strcmp(parsed.audio[0].options[5].name,"Five"));
     char decoded[40];audio_name("Mic%20%C3%A9%7C",decoded,sizeof decoded);
@@ -100,9 +100,21 @@ int main(){
         for(const auto& list:parsed.audio){
             assert(list.count>=1&&list.count<=kOptions);
             assert(list.selected>=0&&list.selected<list.count);
-            assert(list.options[0].choice==0&&!std::strcmp(list.options[0].name,"Default"));
+            // Truncated lines can retain a valid partial name (even just "A").
+            // Complete automatic labels are checked separately below.
+            assert(list.options[0].choice==0&&list.options[0].name[0]);
         }
     };
+    audio_line("0.0;in:0:0.0.0~Automatic (Desk mic),1.0.0~TV / Controller;out:0:0.0.0~Automatic (ddHiFi DAC),1.0.0~TV / Controller");
+    assert(parsed.audio[0].selected==0&&parsed.audio[0].options[0].choice==0);
+    assert(!std::strcmp(parsed.audio[0].options[0].name,"Automatic (Desk mic)"));
+    assert(!std::strcmp(parsed.audio[1].options[0].name,"Automatic (ddHiFi DAC)"));
+    audio_line("0.0;in:0:0.0.0~Automatic (xxxxxxxxxxxxxxxxxxxxxxxxxxx)");
+    assert(std::strlen(parsed.audio[0].options[0].name)==39&&parsed.audio[0].options[0].name[38]==')');
+    audio_line("0.0;in:0:0.0.0~Automatic (xxxxxxxxxxxxxxxxxxxxxxxxx%C3%A9)");
+    assert(std::strlen(parsed.audio[0].options[0].name)==39&&parsed.audio[0].options[0].name[38]==')');
+    audio_line("0.0;in:0:0.0.0~Default"); // Old core still gets the new fallback label.
+    assert(!std::strcmp(parsed.audio[0].options[0].name,"Automatic"));
     const char* bad_entries[]={
         "4.1.2~", "4.1.2", "4.1~Mic", "4.1.2junk~Mic", "4.1.2.~Mic", "4.1x.2~Mic",
         "x.1.2~Mic", "4.x.2~Mic", "4.1.x~Mic", "-1.1.2~Mic", "9.1.2~Mic",
@@ -112,37 +124,41 @@ int main(){
         "4.1.2~%E2", "4.1.2~%E2%80", "4.1.2~%80", "4.1.2~%FF", "4.1.2~%ED%A0%80"
     };
     for(const char* bad:bad_entries){
-        audio_line(std::string("0.0;in:1:0.0.0~Default,")+bad+",4.3.4~Good");
+        audio_line(std::string("0.0;in:1:0.0.0~Automatic,")+bad+",4.3.4~Good");
         assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
         assert(!std::strcmp(parsed.audio[0].options[1].name,"Good"));
-        audio_line(std::string("0.0;in:2:0.0.0~Default,")+bad+",4.3.4~Good");
+        audio_line(std::string("0.0;in:2:0.0.0~Automatic,")+bad+",4.3.4~Good");
         assert(parsed.audio[0].selected==1); // Skipped entries must not retarget the saved selection.
     }
     for(const char* selected:{"-1","99","2147483647","999999999999999999999","nope",""}){
-        audio_line(std::string("0.0;in:")+selected+":0.0.0~Default,4.1.2~Mic");
+        audio_line(std::string("0.0;in:")+selected+":0.0.0~Automatic,4.1.2~Mic");
         assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
     }
     for(const char* bad:{"0", "0.x", "0.0junk", "-1.0", "65536.0", "0.999999999999999999999"}){
-        audio_line(std::string(bad)+";in:1:0.0.0~Default,4.1.2~Mic");
+        audio_line(std::string(bad)+";in:1:0.0.0~Automatic,4.1.2~Mic");
         assert(!parsed.audio_wire&&parsed.audio[0].selected==0);
     }
-    for(const char* bad:{"in0:0.0.0~Default", "in:0.0.0~Default", "in:0:4.1.2~Mic"}){
+    for(const char* bad:{"in0:0.0.0~Automatic", "in:0.0.0~Automatic", "in:0:4.1.2~Mic"}){
         audio_line(std::string("0.0;")+bad);
-        assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+        assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
     }
-    audio_line("0.0;in:6:0.0.0~Default,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six");
+    audio_line("0.0;in:6:0.0.0~Automatic,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six");
     assert(parsed.audio[0].count==kOptions&&parsed.audio[0].selected==0);
-    audio_line("0.0;in:1:0.0.0~Default,4.1.2~Headph"); // Line cut mid-name.
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~Headph"); // Line cut mid-name.
     assert(parsed.audio[0].count==2&&!std::strcmp(parsed.audio[0].options[1].name,"Headph"));
-    audio_line("0.0;in:1:0.0.0~Default,4.1.2~%E2%8");
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~%E2%8");
     assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
-    audio_line("0.0;in:1:0.0.0~Default,4.1.2~%");
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~%");
     assert(parsed.audio[0].count==1);
-    audio_line("0.0;in:1:0.0.0~Default,4.1.2~%7C%3B%3A%2C%7E%2E%25");
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~%7C%3B%3A%2C%7E%2E%25");
     assert(!std::strcmp(parsed.audio[0].options[1].name,"|;:,~.%"));
-    const std::string complete="4660.22136;in:2:0.0.0~Default,3.0.0~Abhiram%E2%80%99s AirPods Pro,4.4660.22136~Headphone Zone;out:1:0.0.0~Default,4.1.2~Jabra Evolve2 30 SE";
+    const std::string complete="4660.22136;in:2:0.0.0~Automatic,3.0.0~Abhiram%E2%80%99s AirPods Pro,4.4660.22136~Headphone Zone;out:1:0.0.0~Automatic,4.1.2~Jabra Evolve2 30 SE";
+    audio_line(complete.substr(0,23)); // First nonempty choice-0 name in the truncation sweep.
+    assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+    assert(!std::strcmp(parsed.audio[0].options[0].name,"A"));
+    assert(!std::strcmp(parsed.audio[1].options[0].name,"Automatic")); // Missing direction keeps defaults.
     for(std::size_t cut=0;cut<=complete.size();++cut)audio_line(complete.substr(0,cut));
-    audio_line("0.0;in:1:0.0.0~Default,4.1.2~"+std::string(2000,'x'));
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~"+std::string(2000,'x'));
     assert(parsed.audio[0].count==1); // Oversized fields must not turn into valid partial entries.
     oui::Builder b{&vt,nullptr};
     char temp_dir[]="/tmp/discord-pill-XXXXXX";assert(mkdtemp(temp_dir));
@@ -237,7 +253,7 @@ int main(){
     assert(shows("140%"));
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     assert(shows("140%")); // confirmed
-    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-|0.0;in:1:0.0.0~Default,3.0.0~AirPods,4.4660.22136~USB mic;out:0:0.0.0~Default,1.0.0~TV / console",b);
+    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-|0.0;in:1:0.0.0~Automatic,3.0.0~AirPods,4.4660.22136~USB mic;out:0:0.0.0~Automatic,1.0.0~TV / Controller",b);
     row=2;on_pad(0x80,0,0,b);
     assert(shows("USB mic")&&w(drop_check)->r.y==w(drop_bg)->r.y+6+48+10);
     on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);
@@ -256,7 +272,7 @@ int main(){
     assert(!std::strcmp(sent,"set speaker 1"));
     row=2;on_pad(0x80,0,0,b);option=2;
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-",b);
-    assert(expanded&&option==0&&shows("Default")&&!shows("USB mic")); // Hot unplug / old core.
+    assert(expanded&&option==1&&shows("Automatic")&&shows("TV / Controller")&&!shows("USB mic")); // Hot unplug / old core.
     on_pad(0x40,0,0,b);
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     on_pad(0x800,0,0,b); // Card: Show, Pill corner, Card corner, Hold Options

@@ -67,7 +67,9 @@ static char err_text[256];
 static char want_guild[IDS], want_channel[IDS]; // the call asked for (or current)
 static char guild[IDS], channel[IDS];         // the call Discord confirmed (VOICE_STATE_UPDATE)
 static char session_id[64], token[128], endpoint[256];
-static int mute = 1, deaf = 0;
+static int mute = 1, deaf = 0, system_mute;
+static int joined_since_leave; // a join started (even one that failed): its end undoes our console mute
+static int release_due;        // a call ended: unmute the console, retried until it takes
 static int ping_ms, secure;
 static char refused[160];
 static int64_t joined_ms, since_ms;
@@ -174,12 +176,30 @@ void voice_set_self(const char *user_id)
     pthread_mutex_unlock(&lock);
 }
 
+// The console mute a call set, released once the call has ended (outside lock: IPC). Kept due
+// until the console reads back unmuted, so a failed attempt is retried on the next tick.
+static void release_try(void)
+{
+    pthread_mutex_lock(&lock);
+    int due = release_due && (state == V_IDLE || state == V_ERROR);
+    pthread_mutex_unlock(&lock);
+    if (!due || vau_system_mute_set(0) != 0)
+        return;
+    pthread_mutex_lock(&lock);
+    if (state == V_IDLE || state == V_ERROR)
+        release_due = 0;
+    pthread_mutex_unlock(&lock);
+}
+
 void voice_join(const char *guild_id, const char *channel_id)
 {
     pthread_mutex_lock(&lock);
     int here = (state == V_CONNECTING || state == V_SECURING || state == V_CONNECTED) &&
                strcmp(channel, channel_id) == 0;
     if (!here) { // already in it: nothing to send
+        mute = 1; // every call starts muted
+        joined_since_leave = 1;
+        release_due = 0; // the new call sets its own mute
         copy(want_guild, sizeof want_guild, guild_id);
         copy(want_channel, sizeof want_channel, channel_id);
         op4 = (voice_op4){.mute = mute, .deaf = deaf, .leave_first = !cur && listed[0]};
@@ -191,6 +211,22 @@ void voice_join(const char *guild_id, const char *channel_id)
         set_state_locked(V_JOINING);
     }
     pthread_mutex_unlock(&lock);
+    if (here)
+        return;
+    // The start mute goes on the console's mute (outside lock: IPC), so the controller light shows
+    // it; if that fails the Discord-only mute above stays.
+    int system_set = vau_system_mute_set(1) == 0;
+    pthread_mutex_lock(&lock);
+    if (system_set) {
+        mute = 0;
+        if (op4_due)
+            op4.mute = 0; // the join not sent yet: system_mute is added when it is taken
+    }
+    if (state == V_IDLE || state == V_ERROR)
+        release_due = 1; // left while the start mute was being set: undo it on the next tick
+    int now_mute = mute, now_deaf = deaf;
+    pthread_mutex_unlock(&lock);
+    vau_set_flags(now_mute, now_deaf);
 }
 
 static char session_file[256]; // our last gateway session id, to spot our own ghost
@@ -261,6 +297,9 @@ void voice_refuse(const char *why)
 void voice_leave(void)
 {
     pthread_mutex_lock(&lock);
+    if (joined_since_leave)
+        release_due = 1;
+    joined_since_leave = 0;
     stop_locked();
     queue_leave_locked();
     want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
@@ -268,16 +307,23 @@ void voice_leave(void)
     err_text[0] = 0;
     set_state_locked(V_IDLE);
     pthread_mutex_unlock(&lock);
+    // Leaving (app, overlay or Quit) gives the console its mic back: no orange light left behind.
+    release_try();
 }
 
 int voice_set_flags(int m, int d)
 {
+    // System IPC and its callback into voice.c must run outside lock.
+    pthread_mutex_lock(&lock);
+    int calling = state != V_IDLE && state != V_ERROR;
+    pthread_mutex_unlock(&lock);
+    int system_set = calling && m >= 0 && vau_system_mute_set(m) == 0; // only a call's mute touches the console's
     pthread_mutex_lock(&lock);
     int now_mute, now_deaf;
     int in_call = state != V_IDLE && state != V_ERROR;
     if (in_call) {
         if (m >= 0)
-            mute = m;
+            mute = system_set ? 0 : m;
         if (d >= 0)
             deaf = d;
         op4 = (voice_op4){.mute = mute, .deaf = deaf};
@@ -292,6 +338,21 @@ int voice_set_flags(int m, int d)
     return in_call ? 0 : -1;
 }
 
+void voice_set_system_mute(int muted)
+{
+    pthread_mutex_lock(&lock);
+    if (system_mute != muted) {
+        system_mute = muted;
+        if (want_channel[0] && state != V_IDLE && state != V_ERROR && !op4_due) {
+            op4 = (voice_op4){.mute = mute, .deaf = deaf};
+            copy(op4.guild, sizeof op4.guild, want_guild);
+            copy(op4.channel, sizeof op4.channel, want_channel);
+            op4_due = 1;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 int voice_request_pending(void)
 {
     pthread_mutex_lock(&lock);
@@ -304,8 +365,10 @@ int voice_take_request(voice_op4 *out)
 {
     pthread_mutex_lock(&lock);
     int due = op4_due;
-    if (due)
+    if (due) {
         *out = op4;
+        out->system_mute = system_mute;
+    }
     if (due && state == V_JOINING)
         joined_ms = mono_ms(); // the join timeout counts from when Discord gets it, not from the queue
     op4_due = 0;
@@ -404,13 +467,20 @@ void voice_tick(void)
 {
     pthread_mutex_lock(&lock);
     join_timeout_locked();
+    // A call that ended without our leave (Discord removed us, join timeout, error) still
+    // gives the console its mic back.
+    if (joined_since_leave && (state == V_IDLE || state == V_ERROR)) {
+        joined_since_leave = 0;
+        release_due = 1;
+    }
     pthread_mutex_unlock(&lock);
+    release_try();
 }
 
 char *voice_state_json(void)
 {
     char ids[8][VAU_ID];
-    int ns = vau_speaking(ids, 8); // before our lock: the engine never takes ours
+    int ns = vau_speaking(ids, 8); // before our lock: the engine reports UMM only with its mutex released
     pthread_mutex_lock(&lock);
     join_timeout_locked();
     cJSON *o = cJSON_CreateObject();
@@ -418,6 +488,7 @@ char *voice_state_json(void)
     cJSON_AddStringToObject(o, "channel", channel[0] ? channel : want_channel);
     cJSON_AddStringToObject(o, "guild", channel[0] ? guild : want_guild);
     cJSON_AddBoolToObject(o, "mute", mute);
+    cJSON_AddBoolToObject(o, "system_mute", system_mute);
     cJSON_AddBoolToObject(o, "deaf", deaf);
     cJSON_AddNumberToObject(o, "ping_ms", ping_ms);
     cJSON_AddBoolToObject(o, "secure", secure);

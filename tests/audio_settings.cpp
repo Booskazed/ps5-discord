@@ -52,31 +52,32 @@ int main()
     s.prefs.set("microphone", 3);
     assert(s.prefs.speaker == 4 && s.prefs.microphone == 3);
     auto input = discord::audio_devices(s, true), output = discord::audio_devices(s, false);
-    assert(input.size() == 2 && output.size() == 3);
-    assert(input[0].name == "Default" && output[1].name == "TV / console");
-    assert(input[1].name == "Desk headset" && input[1].choice == 4);
+    assert(input.size() == 3 && output.size() == 3);
+    assert(input[0].name == "Automatic" /* microphone 3 picked */ && output[1].name == "TV / Controller");
+    assert(input[1].name == "TV / Controller" && input[1].choice == 1);
+    assert(input[2].name == "Desk headset" && input[2].choice == 4);
     s.bt.name = "AirPods Pro";
     s.bt.mic = "off"; // Available mic can start when selected.
     s.voice.controller_available = true;
     s.voice.usb_devices.push_back({1, 2, "USB mic", false, true, false, false, ""});
     s.voice.usb_devices.push_back({3, 4, "USB DAC", true, false, false, false, ""});
     input = discord::audio_devices(s, true); output = discord::audio_devices(s, false);
-    assert(input.size() == 5 && output.size() == 6);
-    assert(input[1].name == "AirPods Pro" && input[2].name == "USB controller");
+    assert(input.size() == 6 && output.size() == 6);
+    assert(input[2].name == "AirPods Pro" && input[3].name == "USB controller");
     assert(input.back().name == "USB mic" && output.back().name == "USB DAC");
-    assert(discord::audio_device_selected(s, true, input) == 1);
+    assert(discord::audio_device_selected(s, true, input) == 2);
     assert(discord::audio_device_selected(s, false, output) == 4);
     s.bt.mic = "failed";
     input = discord::audio_devices(s, true);
-    assert(input[1].name == "USB controller" && discord::audio_device_selected(s, true, input) == 0);
+    assert(input[2].name == "USB controller" && discord::audio_device_selected(s, true, input) == 0);
     s.prefs.microphone = 4;
     s.prefs.set("usb_out_vid", 3); s.prefs.set("usb_out_pid", 4);
     s.prefs.set("usb_in_vid", 1); s.prefs.set("usb_in_pid", 2);
-    assert(discord::audio_device_selected(s, true, input) == 3);
+    assert(discord::audio_device_selected(s, true, input) == 4);
     assert(discord::audio_device_selected(s, false, output) == 5);
     assert(s.prefs.usb_headset_vid == 0x1234 && s.prefs.usb_headset_pid == 0x5678);
-    s.prefs.microphone = 1; // Previous build's Console input is no longer listed.
-    assert(discord::audio_device_selected(s, true, input) == 0 && input[0].name == "Default");
+    s.prefs.microphone = 1;
+    assert(discord::audio_device_selected(s, true, input) == 1 && input[1].name == "TV / Controller");
     for (int mode = 0; mode < 4; ++mode) {
         s.prefs.usb_headset = mode;
         s.voice.usb_devices[0].ps5 = true;
@@ -92,7 +93,34 @@ int main()
     s.voice.controller_available = false;
     s.bt.name.clear(); s.voice.usb_devices.clear();
     input = discord::audio_devices(s, true); output = discord::audio_devices(s, false);
-    assert(input.size() == 1 && output.size() == 2);
+    assert(input.size() == 2 && output.size() == 2);
     assert(discord::audio_device_selected(s, false, output) == 0);
+    // Automatic remains choice 0, but names the effective route independently per direction.
+    s.prefs.speaker = s.prefs.microphone = 0;
+    s.voice.speaker.effective = "usb_headset";
+    s.voice.microphone.effective = "bluetooth";
+    s.bt.name = "AirPods Pro";
+    s.voice.usb_devices = {{1, 2, "Desk mic", false, true, false, true, "", false, true},
+                           {3, 4, "ddHiFi DAC", true, false, false, true, "", true, false}};
+    output = discord::audio_devices(s, false); input = discord::audio_devices(s, true);
+    assert(output[0].choice == 0 && output[0].name == "Automatic (ddHiFi DAC)");
+    assert(input[0].name == "Automatic (AirPods Pro)");
+    assert(discord::audio_device_selected(s, false, output) == 0);
+    s.voice.microphone.effective = "usb_headset";
+    assert(discord::audio_devices(s, true)[0].name == "Automatic (Desk mic)");
+    s.voice.speaker.effective = "remote_play";
+    assert(discord::audio_devices(s, false)[0].name == "Automatic (USB controller)");
+    s.prefs.speaker = 1; // a device picked: Automatic names nothing (it would route elsewhere)
+    assert(discord::audio_devices(s, false)[0].name == "Automatic");
+    s.prefs.speaker = 0;
+    s.voice.speaker.effective.clear();
+    assert(discord::audio_devices(s, false)[0].name == "Automatic");
+    s.voice.speaker.effective = "usb_headset";
+    s.voice.usb_devices[1].active_out = false;
+    assert(discord::audio_devices(s, false)[0].name == "Automatic");
+    s.voice.speaker.effective = "bluetooth";
+    s.bt.name = std::string(26, 'x') + "é long"; // UTF-8 crosses the device-name limit.
+    const auto label = discord::audio_devices(s, false)[0].name;
+    assert(label == "Automatic (" + std::string(26, 'x') + ")" && label.size() < 40);
     puts("Audio settings: route choices/fallbacks, dynamic call devices, USB direction fallback, four USB modes, Manual saved/disconnected/PS5-owned devices passed");
 }

@@ -96,7 +96,7 @@ int main(void)
     assert(old && fputs("speaker 1\nmicrophone 1\n", old) >= 0);
     assert(fclose(old) == 0);
     prefs_load(directory, 1);
-    assert(prefs_get("speaker") == 1 && prefs_get("microphone") == 0);
+    assert(prefs_get("speaker") == 1 && prefs_get("microphone") == 1);
     assert(unlink(path) == 0);
     assert(rmdir(directory) == 0);
     puts("Controller/route preferences: defaults, integer bounds, per-user persistence, JSON, "

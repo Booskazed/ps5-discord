@@ -34,12 +34,14 @@
 // The core's line (src/overlay.c), at most 2047 bytes, fields split by '|':
 //   3|<state>|<me>|<glance>|<live>|<viewers>|<call>|<timer>|<quality>|<settings>|<headsets>|<people>|<audio>
 //   state  c in a call, j joining, - none, x the core quit (nothing opens)
-//   me     o mic on, m muted, d deafened
+//   me     o mic on, m muted (user or system UMM), d deafened
 //   glance 1 show the talking card               live  Go Live's time, "" when off
 //   settings  the kSettings values, dot-separated (anything after them is ignored)     headsets  on~connected addr~addr^name;...
 //   people id~avatar~name~flag,...  (talking first; flag t talking, m muted, d deafened, -)
-//   audio  vid.pid;in:selected:choice.vid.pid~escaped-name,...;out:selected:...
+//   audio  out_vid.out_pid.in_vid.in_pid;in:selected:choice.vid.pid~escaped-name,...;out:selected:...
 //          optional trailing field; percent-escaped UTF-8 names, at most six options each
+//          choice 0 is Automatic (<active device>), at most 39 UTF-8 bytes including closing parenthesis
+//          legacy vid.pid prefixes remain readable
 // The worker is built without the C++ library: plain buffers only.
 
 #include <cstdio>
@@ -64,6 +66,7 @@ const Color kWhite{1,1,1,1};
 const Color kText{0.93f,0.94f,0.96f,1};
 const Color kDim{0.62f,0.65f,0.70f,1};
 const Color kCoral{1.0f,0.478f,0.349f,1};
+const Color kOnline{61.0f/255,220.0f/255,132.0f/255,1}; // App online token (#3ddc84).
 const Color kLeaveInk{1.0f,0.42f,0.37f,1};
 
 // GamePadButtons bits, read on 13.00 (worker.log "PAD down=", 2026-11-02/03).
@@ -148,7 +151,7 @@ struct Chat {
     Msg msgs[kMsgMax]; int n=0;
     Men men[kMenMax]; int nmen=0;
 };
-struct AudioOption { int choice=0,vid=0,pid=0; char name[40]="Default"; };
+struct AudioOption { int choice=0,vid=0,pid=0; char name[40]="Automatic"; };
 struct AudioList { int count=1,selected=0; AudioOption options[kOptions]; };
 struct State {
     char state='-', me='o';
@@ -160,7 +163,8 @@ struct State {
     char connected[18]="";
     char dev_addr[4][18]={}, dev_name[4][40]={};
     int devices=0;
-    AudioList audio[2]={{},{2,0,{{0,0,0,"Default"},{1,0,0,"TV / console"}}}};
+    AudioList audio[2]={{2,0,{{0,0,0,"Automatic"},{1,0,0,"TV / Controller"}}},
+                        {2,0,{{0,0,0,"Automatic"},{1,0,0,"TV / Controller"}}}};
     int audio_vid[2]{},audio_pid[2]{}; bool audio_wire=false;
     Person people[8];
     int count=0;
@@ -348,12 +352,12 @@ void parse_audio(const char* text,State& s){
             q=last<end?last+1:last;
             const int original=index++;
             AudioOption d;
-            if(!audio_number(entry,last,4,'.',d.choice)||(!dir&&d.choice==1)||
+            if(!audio_number(entry,last,4,'.',d.choice)||
                !audio_number(entry,last,65535,'.',d.vid)||!audio_number(entry,last,65535,'~',d.pid)||
                last-entry>=128)continue;
             char name[128];std::memcpy(name,entry,std::size_t(last-entry));name[last-entry]=0;
             if(!audio_name(name,d.name,sizeof d.name))continue;
-            if(d.choice==0)d=AudioOption{};
+            if(d.choice==0 && !std::strcmp(d.name,"Default"))d=AudioOption{}; // Legacy core.
             if(original==selected)next.selected=next.count;
             next.options[next.count++]=d;
         }
@@ -514,9 +518,13 @@ void value_text(int s,char* out,std::size_t cap){
     if(s==kInput||s==kOutput){
         const AudioList& list=st.audio[s==kOutput];
         const char* name=list.options[list.selected].name;
-        int n=int(std::strlen(name));if(n>18)n=18;
-        while(n&&(name[n]&0xc0)==0x80)--n;
-        std::snprintf(out,cap,"%.*s%s",n,name,name[n]?"...":"");return;}
+        int n=int(std::strlen(name));
+        // "Automatic (DAC)" closed shows the device itself; the open list keeps the full label.
+        if(!std::strncmp(name,"Automatic (",11)&&n>12&&name[n-1]==')'){name+=11;n-=12;}
+        const int full=n;
+        if(n>18)n=18;
+        while(n&&n<full&&(name[n]&0xc0)==0x80)--n;
+        std::snprintf(out,cap,"%.*s%s",n,name,n<full?"...":"");return;}
 
     if(s==kBluetooth){std::snprintf(out,cap,"%s",st.bt_on?"On":"Off");return;}
     if(s==kHeadset){
@@ -1064,6 +1072,7 @@ void render(Builder& b){
     }
     const bool muted=st.me=='m'||st.me=='d';
     art(b,tile_icon[0],muted?"mic_off":"mic");
+    b.set_tint(tile_icon[0],muted?kLeaveInk:kOnline);
     art(b,tile_icon[1],st.me=='d'?"headphones_off":"headphones");
     b.set_text(tile_label[0],muted?"Unmute":"Mute");
     b.set_text(tile_label[1],st.me=='d'?"Undeafen":"Deafen");

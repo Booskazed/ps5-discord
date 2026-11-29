@@ -679,7 +679,17 @@ static char *voice_json(void)
         }
         free(devices);
     }
-    cJSON_AddStringToObject(cJSON_AddObjectToObject(o, "overlay"), "state", overlay_state());
+    cJSON *overlay = cJSON_AddObjectToObject(o, "overlay");
+    cJSON_AddStringToObject(overlay, "state", overlay_state());
+    vau_relay_status relay;
+    vau_relay_snapshot(&relay);
+    cJSON_AddBoolToObject(overlay, "relay", relay.connected);
+    if (relay.result) {
+        cJSON *pick = cJSON_AddObjectToObject(overlay, "pick");
+        cJSON_AddNumberToObject(pick, "seq", relay.seq);
+        cJSON_AddStringToObject(pick, "dir", relay.input ? "input" : "output");
+        cJSON_AddStringToObject(pick, "result", relay.result);
+    }
     s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     return s;
@@ -859,6 +869,16 @@ static void handle(int c, int local)
         api_dm(c, body);
     } else if (get && strcmp(path, "/api/voice") == 0) {
         reply_json(c, voice_json());
+    } else if (post && strcmp(path, "/api/voice/relay_pick") == 0) { // before the /api/voice/ prefix
+        cJSON *json = cJSON_Parse(body);
+        const cJSON *dir = cJSON_GetObjectItemCaseSensitive(json, "dir");
+        if (!cJSON_IsString(dir) || (strcmp(dir->valuestring, "output") && strcmp(dir->valuestring, "input")))
+            refuse(c, "400 Bad Request", "Expected dir output or input.");
+        else if (vau_relay_pick(strcmp(dir->valuestring, "input") == 0) != 0)
+            refuse(c, "409 Conflict", "A relay pick is pending.");
+        else
+            reply_ok(c);
+        cJSON_Delete(json);
     } else if (post && strncmp(path, "/api/voice/", 11) == 0 && signed_in(c)) {
         if (strcmp(path, "/api/voice/join") == 0)
             api_voice_join(c, body);

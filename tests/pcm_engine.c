@@ -18,11 +18,19 @@
 static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags);
 static int engine_encode(OpusEncoder *encoder, const opus_int16 *pcm, int frames,
                          unsigned char *data, opus_int32 max_bytes);
+#define overlay_reload engine_overlay_reload
+#define overlay_state engine_overlay_state
 #define send engine_send
 #define opus_encode engine_encode
 #include "../src/voice_audio.c"
 #undef opus_encode
 #undef send
+#undef overlay_reload
+#undef overlay_state
+static int reload_result, reload_calls;
+static const char *test_overlay_state = "reloading";
+int engine_overlay_reload(void) { ++reload_calls; return reload_result; }
+const char *engine_overlay_state(void) { return test_overlay_state; }
 
 static int partial_fd = -1;
 static size_t partial_left;
@@ -264,7 +272,7 @@ static int accept_pair(int usb)
     assert(send(fds[1], key, sizeof key, 0) == sizeof key);
     check_pending();
     assert(pending_fd == -1);
-    if (usb) {
+    if (usb && (usb != 2 || relay_client.fd == fds[0])) {
         char ack[2];
         assert(recv(fds[1], ack, sizeof ack, MSG_WAITALL) == 2 && memcmp(ack, "OK", 2) == 0);
     }
@@ -1018,6 +1026,318 @@ static void alive(int fd)
     assert(recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 }
 
+static void relay_transports(void)
+{
+    attached = 0; external_select();
+    attached = 1; mute = deaf = 0;
+    route_picks(1, 1);
+    int app = accept_pair(0);
+    assert(output_fd == audio_clients.app.fd && input_fd == audio_clients.app.fd);
+    int16_t pcm[2 * VAU_FRAME];
+    for (unsigned i = 0; i < 2 * VAU_FRAME; ++i) pcm[i] = (int16_t)i;
+    out_push(pcm);
+    assert(out_len == sizeof pcm);
+    int relay = accept_pair(2);
+    assert(output_fd == relay_client.fd && input_fd == audio_clients.app.fd && !out_len);
+    uint8_t wire[4096];
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 1);
+    partial_fd = relay_client.fd; partial_left = 3;
+    out_push(pcm); out_flush(); // Split the P header, retaining its payload and alignment.
+    assert(relay_tx_len == 1 + sizeof pcm);
+    partial_left = 4096; relay_flush(); partial_fd = -1;
+    assert(!relay_tx_len);
+    assert(recv(relay, wire, 4 + sizeof pcm, MSG_WAITALL) == 4 + sizeof pcm);
+    assert(wire[0] == 'P' && !memcmp(wire + 4, pcm, sizeof pcm));
+    assert(recv(app, wire, sizeof wire, MSG_DONTWAIT) < 0 && errno == EAGAIN);
+    // On output switch finish a started frame, discard the next old playback,
+    // then send control without corrupting the stream.
+    partial_fd = relay_client.fd; partial_left = 3;
+    out_push(pcm); out_flush();
+    out_push(pcm); out_flush();
+    assert(relay_tx_len == 5 + 2 * sizeof pcm);
+    (void)vau_ext_acquire(VAU_EXT_BT); route_picks(3, 1);
+    assert(output_owner == VAU_EXT_BT && relay_tx_len == 1 + sizeof pcm);
+    partial_left = 8192; relay_controls(); relay_flush(); partial_fd = -1;
+    assert(recv(relay, wire, 8 + sizeof pcm, MSG_WAITALL) == 8 + sizeof pcm);
+    assert(wire[0] == 'P' && wire[4 + sizeof pcm] == 'C' && !relay_tx_len);
+    route_picks(1, 1); vau_ext_release(VAU_EXT_BT);
+    // Socket survives game suspension; fresh app bytes, not connection, own capture.
+    int16_t speech = 123;
+    assert(send(app, &speech, sizeof speech, 0) == sizeof speech);
+    read_mic(); external_select();
+    assert(input_fd == audio_clients.app.fd && app_mic_ms);
+    mic_wanted_ms = now_ms() - 1001;
+    app_mic_ms = now_ms() - 501;
+    external_select();
+    assert(audio_clients.app.fd >= 0 && input_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    assert(send(app, &speech, sizeof speech, 0) == sizeof speech);
+    read_mic(); external_select(); // Discarded app bytes also prove it resumed.
+    assert(input_fd == audio_clients.app.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 1);
+    vau_set_flags(1, 0); external_select();
+    app_mic_ms = 0;
+    vau_set_flags(0, 0); external_select();
+    assert(mic_wanted && input_fd == audio_clients.app.fd);
+    mic_wanted_ms = now_ms() - 900; external_select();
+    assert(input_fd == audio_clients.app.fd);
+    mic_wanted_ms = now_ms() - 1001; external_select();
+    assert(input_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    // No bytes yet on reconnection either; renew the unmute grace for this path.
+    vau_set_flags(1, 0); vau_set_flags(0, 0); external_select();
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 1);
+    close(app); read_mic(); // Disconnection also falls back to relay.
+    assert(input_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 3);
+    app = accept_pair(0); // App returns: it owns capture again, relay mic closes.
+    assert(input_fd == audio_clients.app.fd && output_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 1);
+    close(app); read_mic();
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    // Fragmented mic frame, unknown frame, then status: no raw PCM alignment.
+    const uint8_t mic_wire[] = {'?',0,1,0,99,'M',0,4,0,1,0,2,0};
+    assert(send(relay, mic_wire, 7, 0) == 7); relay_read(); assert(!mic_count);
+    assert(send(relay, mic_wire + 7, sizeof mic_wire - 7, 0) == sizeof mic_wire - 7);
+    relay_read(); assert(mic_count == 2);
+    app = accept_pair(0);
+    const uint8_t status[] = {'S',5,0,0};
+    assert(send(relay, status, sizeof status, 0) == sizeof status);
+    relay_read(); external_select();
+    assert(output_fd == relay_client.fd && input_fd == audio_clients.app.fd && !mic_count);
+    attached = 1; mute = deaf = 0;
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 1);
+    // Healthy relay still cannot take the app mic; drop the app before testing relay capture.
+    const uint8_t healthy[] = {'S',3,0,0};
+    assert(send(relay, healthy, 4, 0) == 4); relay_read(); external_select();
+    assert(input_fd == audio_clients.app.fd);
+    close(app); read_mic();
+    assert(input_fd == relay_client.fd);
+    relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    deaf = 1; relay_controls(); relay_flush(); // deafened, unmuted: no capture, no playback
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[0] == 'C' && wire[1] == 0);
+    deaf = 0; relay_controls(); relay_flush();
+    assert(recv(relay, wire, 4, MSG_WAITALL) == 4 && wire[1] == 3);
+    route_picks(1, 3); // BT unavailable: falls back to Automatic, still relay.
+    (void)vau_ext_acquire(VAU_EXT_BT); external_select();
+    assert(input_owner == VAU_EXT_BT);
+    const uint8_t stale[] = {'M',0,4,0,9,0,9,0};
+    assert(send(relay, stale, 5, 0) == 5);
+    route_picks(1, 1);
+    assert(input_fd == relay_client.fd && mic_count == 0);
+    assert(send(relay, stale + 5, 3, 0) == 3); relay_read(); assert(mic_count == 0);
+    vau_ext_release(VAU_EXT_BT);
+    assert(send(relay, status, sizeof status, 0) == sizeof status); relay_read(); external_select();
+    assert(input_fd == -1); // No app, relay mic unavailable: no capture transport.
+    attached = 0; mute = 1;
+    int extra = accept_pair(2); // Second authenticated relay gets no ACK.
+    assert(recv(extra, wire, sizeof wire, MSG_DONTWAIT) == 0); close(extra);
+    app = accept_pair(0);
+    // Automatic's last fallback also selects relay output, app input when connected.
+    route_picks(0, 0);
+    assert(output_fd == relay_client.fd && input_fd == audio_clients.app.fd);
+    close(relay); relay_read();
+    assert(relay_client.fd == -1 && output_fd == audio_clients.app.fd && input_fd == audio_clients.app.fd);
+    out_push(pcm); out_flush();
+    assert(recv(app, wire, sizeof pcm, MSG_WAITALL) == sizeof pcm && !memcmp(wire, pcm, sizeof pcm));
+    close(app); read_mic();
+}
+
+static void relay_picks(void)
+{
+    assert(prefs_set("overlay", 0) == 0);
+    route_picks(3, 4);
+    reload_result = 0; test_overlay_state = "reloading";
+    assert(vau_relay_pick(1) == 0 && reload_calls == 1 && prefs_get("overlay") == 1);
+    assert(vau_relay_pick(0) == -1 && reload_calls == 1);
+    vau_relay_status status; vau_relay_snapshot(&status);
+    assert(status.seq == 1 && status.input && !strcmp(status.result, "pending"));
+    int relay = accept_pair(2);
+    vau_relay_snapshot(&status);
+    assert(status.connected && !strcmp(status.result, "ok") && prefs_get("microphone") == 1);
+    assert(prefs_get("speaker") == 3);
+    close(relay); relay_read();
+    assert(prefs_set("overlay", 0) == 0);
+    assert(vau_relay_pick(0) == 0);
+    relay_pick.deadline = now_ms() - 1; relay_tick();
+    vau_relay_snapshot(&status);
+    assert(status.seq == 2 && !strcmp(status.result, "failed"));
+    assert(prefs_get("overlay") == 0 && prefs_get("speaker") == 3 && prefs_get("microphone") == 1);
+    reload_result = -1;
+    assert(vau_relay_pick(0) == 0 && !strcmp(relay_pick.result, "failed") && prefs_get("overlay") == 0);
+    reload_result = 0;
+    assert(vau_relay_pick(0) == 0);
+    test_overlay_state = "stopped"; relay_tick(); // a slow start is not a failure
+    assert(!strcmp(relay_pick.result, "pending") && prefs_get("overlay") == 1);
+    relay_pick.deadline = now_ms() - 1; relay_tick();
+    assert(!strcmp(relay_pick.result, "failed") && prefs_get("overlay") == 0);
+    route_picks(0, 0);
+}
+
+static int system_set_result, system_set_calls, system_set_muted;
+static int engine_system_mute_set(int muted)
+{
+    // The platform call must run without the audio or voice mutex held.
+    assert(pthread_mutex_trylock(&mu) == 0);
+    pthread_mutex_unlock(&mu);
+    (void)voice_request_pending();
+    system_set_calls++;
+    system_set_muted = muted;
+    return system_set_result;
+}
+
+// Exercise the real engine and voice state together, without a PS5 SDK or thread.
+static void universal_mute(void)
+{
+    int fds[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    relay_client.fd = fds[0];
+    relay_control = -1;
+    input_owner = output_owner = ROUTE_APP;
+    input_fd = output_fd = relay_client.fd;
+    attached = 1;
+    voice_join(NULL, "umm-test");
+    voice_op4 request;
+    assert(voice_set_flags(0, 0) == 0);
+    assert(voice_take_request(&request) && !request.mute && !request.system_mute);
+    assert(mic_wanted);
+
+    for (int user_mute = 0; user_mute <= 1; user_mute++) {
+        assert(voice_set_flags(user_mute, 0) == 0);
+        assert(voice_take_request(&request));
+        mic_count = 1;
+        system_mute_update(1);
+        assert(!mic_count);
+        assert(system_mute && !mic_wanted && mute == user_mute);
+        assert(voice_take_request(&request) && request.system_mute);
+        assert(request.mute == user_mute && (request.mute || request.system_mute));
+        char *text = voice_state_json();
+        cJSON *state = cJSON_Parse(text);
+        free(text);
+        assert(state && cJSON_IsTrue(cJSON_GetObjectItem(state, "system_mute")));
+        assert(cJSON_IsTrue(cJSON_GetObjectItem(state, "mute")) == user_mute);
+        cJSON_Delete(state);
+        relay_controls(); relay_flush();
+        uint8_t wire[4];
+        assert(recv(fds[1], wire, sizeof wire, MSG_WAITALL) == 4);
+        assert(wire[0] == 'C' && wire[1] == 1); // Speaker stays on, mic off.
+        system_mute_update(1);
+        assert(!voice_request_pending()); // No repeated voice update for an unchanged UMM.
+
+        system_mute_update(0);
+        assert(!system_mute && mic_wanted == !user_mute && mute == user_mute);
+        assert(voice_take_request(&request) && !request.system_mute);
+        assert((request.mute || request.system_mute) == user_mute);
+        relay_controls(); relay_flush();
+        if (!user_mute) {
+            assert(recv(fds[1], wire, sizeof wire, MSG_WAITALL) == 4);
+            assert(wire[0] == 'C' && wire[1] == 3);
+        } else {
+            assert(recv(fds[1], wire, sizeof wire, MSG_DONTWAIT) == -1);
+            assert(errno == EAGAIN || errno == EWOULDBLOCK);
+        }
+    }
+
+    system_mute_set_hook = engine_system_mute_set;
+    for (int fail = 0; fail <= 1; fail++) {
+        system_set_result = fail ? -1 : 0;
+        for (int requested = 1; requested >= 0; requested--) {
+            int calls = system_set_calls;
+            assert(voice_set_flags(requested, -1) == 0);
+            // Already at the target (a failed mute left the console unmuted): no switch call.
+            assert(system_set_calls == calls + !(fail && !requested));
+            assert(system_set_calls == calls || system_set_muted == requested);
+            assert(voice_take_request(&request));
+            assert(request.mute == (fail ? requested : 0));
+            assert(request.system_mute == (fail ? 0 : requested));
+            assert((request.mute || request.system_mute) == requested);
+            assert(mute == request.mute && system_mute == request.system_mute);
+            assert(mic_wanted == !requested);
+        }
+    }
+    // A failed system set leaves a user mute; successful unmute must clear it.
+    assert(voice_set_flags(1, -1) == 0);
+    assert(voice_take_request(&request) && request.mute && !request.system_mute);
+    system_set_result = 0;
+    assert(voice_set_flags(0, -1) == 0);
+    assert(voice_take_request(&request) && !request.mute && !request.system_mute);
+    assert(!mute && !system_mute && mic_wanted);
+    assert(voice_set_flags(1, -1) == 0);
+    assert(voice_take_request(&request) && !request.mute && request.system_mute);
+    system_mute_update(0); // Controller unmute fully unmutes after a successful app mute.
+    assert(voice_take_request(&request) && !request.mute && !request.system_mute);
+    assert(!mute && !system_mute && mic_wanted);
+    // Deafen-only requests leave system mute alone.
+    int calls = system_set_calls;
+    assert(voice_set_flags(-1, 1) == 0);
+    assert(system_set_calls == calls && !mic_wanted);
+    assert(voice_take_request(&request) && request.deaf);
+    assert(voice_set_flags(-1, 0) == 0 && mic_wanted);
+    assert(voice_take_request(&request) && !request.deaf);
+    // Mute twice: the second request finds the console muted and does not switch it again.
+    calls = system_set_calls;
+    assert(voice_set_flags(1, -1) == 0 && system_set_calls == calls + 1);
+    voice_take_request(&request);
+    assert(voice_set_flags(1, -1) == 0 && system_set_calls == calls + 1 && system_mute && !mute);
+    voice_take_request(&request);
+    // Leaving a call while muted gives the console its mic back.
+    voice_leave();
+    assert(system_set_calls == calls + 2 && system_set_muted == 0 && !system_mute);
+    voice_take_request(&request);
+    // No call: leaving never touches a console mute that is not ours.
+    system_mute_update(1);
+    calls = system_set_calls;
+    voice_leave();
+    assert(system_set_calls == calls && system_mute);
+    system_mute_update(0);
+    voice_take_request(&request);
+    // A new call starts muted on the console's mute (the controller light shows it).
+    voice_join(NULL, "umm-test");
+    assert(system_set_calls == calls + 1 && system_set_muted == 1 && system_mute && !mute && !mic_wanted);
+    assert(voice_take_request(&request) && !request.mute && request.system_mute);
+    voice_leave(); // and ending it unmutes the console
+    assert(system_set_calls == calls + 2 && system_set_muted == 0 && !system_mute);
+    voice_take_request(&request);
+    // The switch "works" but the console reads back unmuted: the start mute stays Discord-only.
+    system_mute_readback = 0;
+    voice_join(NULL, "umm-test");
+    assert(system_set_calls == calls + 3 && mute && !system_mute && !mic_wanted);
+    assert(voice_take_request(&request) && request.mute && !request.system_mute);
+    system_mute_readback = -1;
+    voice_leave();
+    voice_take_request(&request);
+    // A failed unmute at the end of a call stays due and is retried by the tick.
+    voice_join(NULL, "umm-test");
+    voice_take_request(&request);
+    assert(system_mute);
+    system_set_result = -1;
+    voice_leave();
+    assert(system_mute);
+    system_set_result = 0;
+    voice_tick();
+    assert(!system_mute);
+    calls = system_set_calls;
+    voice_tick(); // released: nothing more to do
+    assert(system_set_calls == calls);
+    voice_take_request(&request);
+    system_mute_set_hook = NULL;
+    voice_leave();
+    voice_take_request(&request);
+    attached = 0;
+    relay_drop();
+    close(fds[1]);
+    input_fd = output_fd = -1;
+}
+
 int main(void)
 {
     char directory[] = "/tmp/ps5-discord-pcm-test-XXXXXX";
@@ -1025,6 +1345,7 @@ int main(void)
     const unsigned char raw[32] = {0};
     assert(core_key_make(directory, raw) == 0);
     prefs_load(directory, 1);
+    universal_mute();
     speech_onsets();
     speaking_wakeup();
     automatic_routes();
@@ -1038,6 +1359,8 @@ int main(void)
     controller_picks();
     socket_input_recovery();
     split_playback_alignment();
+    relay_transports();
+    relay_picks();
     vau_init();
     int bad = connect_role(VAU_USB_PORT, 0);
     closed(bad);
@@ -1075,6 +1398,6 @@ int main(void)
          "partial stereo alignment, speech buffering/pre-roll, RTP continuity, "
          "disconnect/timeout/mute discard, SPEAKING wake/drain, 32 Automatic combinations, "
          "23 split pairs, directional fallback/recovery/reset, retained controller opt-in/demand, "
-         "independent socket alignment passed");
+         "independent socket alignment, relay handover/framing/mic fallback/stale drain, pending pick success/timeout/refusal/failure passed");
     return 0;
 }

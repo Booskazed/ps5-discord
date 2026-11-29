@@ -527,7 +527,7 @@ int main()
             // as in Discord); playback while not deafened.
             const bool linked = snapshot.voice.state == discord::VoiceState::connected;
             const bool hearing = !snapshot.voice.deafened;
-            voice_audio.set_wanted(linked, linked && hearing && !snapshot.voice.muted, linked && hearing);
+            voice_audio.set_wanted(linked, linked && hearing && !snapshot.voice.muted && !snapshot.voice.system_mute, linked && hearing);
             snapshot.voice.mic_level = voice_audio.mic_level();
         }
         snapshot.utc_offset_minutes = utc_offset;

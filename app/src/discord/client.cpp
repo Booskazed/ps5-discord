@@ -1110,7 +1110,8 @@ void Client::run()
             const std::string &ov = snapshot_.overlay_state;
             const std::int64_t voice_every = snapshot_.voice.state == VoiceState::connected ? 250
                                              : snapshot_.voice.active() || bt == "scanning" ||
-                                                       bt == "connecting" || ov == "starting" ||
+                                                       bt == "connecting" || snapshot_.overlay_pick.result == "pending" ||
+                                                       ov == "starting" ||
                                                        ov == "reloading"                    ? 1000
                                                                                             : 4000;
             if (now - last_voice_ms_ >= voice_every)
@@ -1413,6 +1414,7 @@ void Client::poll_voice()
         voice.channel_id = text(v, "channel");
         voice.guild_id = text(v, "guild");
         voice.muted = flag(v, "mute", false);
+        voice.system_mute = flag(v, "system_mute", false);
         voice.deafened = flag(v, "deaf", false);
         voice.ping_ms = static_cast<int>(num(v, "ping_ms", 0.0));
         voice.secure = flag(v, "secure", false);
@@ -1501,6 +1503,20 @@ void Client::poll_voice()
         }
         snapshot_.overlay_state =
             v.contains("overlay") && v["overlay"].is_object() ? text(v["overlay"], "state") : std::string();
+        snapshot_.overlay_relay = false;
+        snapshot_.overlay_pick = {};
+        if (v.contains("overlay") && v["overlay"].is_object())
+        {
+            const json &overlay = v["overlay"];
+            snapshot_.overlay_relay = flag(overlay, "relay", false);
+            if (overlay.contains("pick") && overlay["pick"].is_object())
+            {
+                const json &pick = overlay["pick"];
+                snapshot_.overlay_pick.seq = static_cast<std::uint64_t>(num(pick, "seq", 0));
+                snapshot_.overlay_pick.dir = text(pick, "dir");
+                snapshot_.overlay_pick.result = text(pick, "result");
+            }
+        }
         Bluetooth &bt = snapshot_.bt;
         bt = Bluetooth{};
         if (v.contains("bt") && v["bt"].is_object())
@@ -1990,6 +2006,17 @@ void Client::handle(const Request &request)
         if (reply.status != 202)
             hui::sys::log("[CLIENT] %s answered %d", path, reply.status);
         last_voice_ms_ = 0; // the pairing state comes on the next poll
+        break;
+    }
+    case Request::Kind::relay_pick: {
+        const Reply reply = http(port_, "POST", "/api/voice/relay_pick", json{{"dir", request.content}}.dump());
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++snapshot_.relay_pick_reply;
+            snapshot_.relay_pick_error = reply.status == 202 ? "" : "Couldn’t load the overlay. Try again.";
+            publish();
+        }
+        last_voice_ms_ = 0;
         break;
     }
     case Request::Kind::overlay_reload: {

@@ -3,7 +3,7 @@ SDK := $(abspath $(PS5_PAYLOAD_SDK))
 CXX_PS5 := $(SDK)/bin/prospero-clang++
 CC_PS5 := $(SDK)/bin/prospero-clang
 export LLVM_CONFIG
-HASH_SOURCES := src/core/worker.cpp src/core/protocol.hpp src/core/hook.hpp src/core/parent.cpp \
+HASH_SOURCES := src/core/worker.cpp src/core/relay_worker.inc src/core/relay_audio.hpp ../src/voice_relay.h src/core/protocol.hpp src/core/hook.hpp src/core/parent.cpp \
              src/app/overlay_ui.hpp src/app/overlay_app.cpp src/app/discord_app.inc src/app/live_pill.hpp vendor/shellui-loader/prologue.hpp
 LAB_SOURCES := $(filter-out src/app/discord_app.inc,$(HASH_SOURCES)) src/app/pill_lab.inc src/app/pill_lab_model.hpp
 LAB_BUILD_ID := $(shell cat $(LAB_SOURCES) | sha256sum | cut -c1-16)
@@ -12,7 +12,7 @@ FLAGS := -O2 -g -march=znver2 -fPIC -std=c++20 -fno-exceptions -fno-rtti -fno-th
 LAB_FLAGS := $(filter-out -DOVERLAY_BUILD=%,$(FLAGS)) -DOVERLAY_BUILD=0x$(LAB_BUILD_ID)ULL -DOVERLAY_APP_LAB
 VENDOR := vendor/shellui-loader
 OBJECTS := build/pt.o build/loader.o build/injector.o build/remote-call.o build/blob.o
-.PHONY: all test inspect clean preview pill-lab lab-preview
+.PHONY: all test inspect clean preview pill-lab lab-preview audioprobe
 all: build/overlay-resolve.elf build/overlay-observe.elf build/overlay-widget.elf build/overlay-input.elf build/overlay-restart.elf build/overlay-service.elf inspect
 # The build id is baked into both halves (worker and loader): any change to it rebuilds both,
 # or the loader's request carries an id the embedded worker refuses.
@@ -66,6 +66,13 @@ build/parent-service.o: src/core/parent.cpp src/core/protocol.hpp $(HASH_SOURCES
 build/overlay-service.elf: build/parent-service.o $(OBJECTS)
 	$(CXX_PS5) $(FLAGS) $^ -o $@
 	printf '%s' $(BUILD_ID) > build/overlay.build # the core compares it with the running one's
+# Lab-only audio probe: opt-in; app/tools/build.sh copies only service/restart ELFs.
+audioprobe: build/overlay-audioprobe.elf
+build/parent-audioprobe.o: src/core/parent.cpp src/core/protocol.hpp $(HASH_SOURCES) Makefile
+	@mkdir -p build
+	$(CXX_PS5) $(FLAGS) -DOVERLAY_MODE=6 -c $< -o $@
+build/overlay-audioprobe.elf: build/parent-audioprobe.o $(OBJECTS)
+	$(CXX_PS5) $(FLAGS) $^ -o $@
 # Standalone lab: explicit opt-in, never linked into the app package or normal blobs.
 pill-lab: build/pill-lab.elf
 	python3 tools/check_elf.py build/pill-lab-worker.elf
@@ -86,7 +93,7 @@ inspect: build/overlay-worker.elf
 build/safety-test: tests/safety.cpp src/core/protocol.hpp src/core/hook.hpp
 	@mkdir -p build
 	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-sanitize=function -fno-omit-frame-pointer tests/safety.cpp -o $@
-build/worker-test: tests/worker.cpp src/core/worker.cpp src/core/protocol.hpp src/core/hook.hpp src/app/demo_app.inc
+build/worker-test: src/core/relay_worker.inc src/core/relay_audio.hpp ../src/voice_relay.h tests/worker.cpp src/core/worker.cpp src/core/protocol.hpp src/core/hook.hpp src/app/demo_app.inc
 	@mkdir -p build
 	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-sanitize=function -fno-omit-frame-pointer -DOVERLAY_APP_DEMO tests/worker.cpp -o $@
 build/discord-app-test: tests/discord_app.cpp src/app/discord_app.inc src/app/overlay_ui.hpp src/app/live_pill.hpp
@@ -113,7 +120,11 @@ lab-preview: build/lab-preview
 	@mkdir -p build/lab-preview-out
 	./build/lab-preview build/lab-preview-out
 	python3 tools/preview.py build/lab-preview-out
-test: build/safety-test build/worker-test build/discord-app-test build/lab-raster-test build/lab-app-test
+build/relay-test: tests/relay.cpp src/core/relay_audio.hpp ../src/voice_relay.h
+	@mkdir -p build
+	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tests/relay.cpp -o $@
+test: build/relay-test build/safety-test build/worker-test build/discord-app-test build/lab-raster-test build/lab-app-test
+	./build/relay-test
 	./build/safety-test
 	./build/worker-test
 	./build/discord-app-test

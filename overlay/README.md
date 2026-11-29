@@ -85,3 +85,25 @@ integration into the real overlay; the lab does not apply them there.
 Background PNGs are versioned under the same `lab/` directory and regenerate
 only when raster geometry/materials change and input settles. The previous
 PNG is deleted after switching images; the final PNG remains on teardown.
+
+## Lab-only audio probe (FW 13.00)
+
+Opt-in target: `make audioprobe` from `overlay/`; excluded from `all` and app packaging.
+Turn visual overlay off, then send `build/overlay-audioprobe.elf` to elfldr: `nc <ps5> 9021 < build/overlay-audioprobe.elf`.
+Start probe at home, talk, start game within ~30 s, then keep talking and listen for quiet 440 Hz tone.
+Wait ~150 s; `/user/data/discord-overlay-poc/stop-probe` ends early (remove marker before rerunning).
+Loader log: `/mnt/usb0/discord-overlay-audioprobe.log`; measurements: `/user/data/discord-overlay-poc/worker.log`.
+Compare mic peak/RMS and sample counts before/after app-id changes; speech-dependent levels show capture.
+Tone audible with game screen/sound answers playback question; successful API rc alone cannot prove audibility.
+Final Passed describes output API calls only; inspect mic open/input rc and failures separately. No Mono/hooks; repeat runs allowed.
+
+Target setup: Bluetooth DualSense (no cable), wired headset in its jack; note Sound > Output to
+Headphones (All Audio / Chat Audio); system volume low. Order: open the Discord app, start the
+probe, wait ~10 s (mic open rc shows whether ShellUI can open the mic while the app holds it),
+start a game, speak at times you write down; match them to the `app=` field in worker.log.
+Home screen restarting mid-run = SceShellUI crashed; keep the logs.
+
+Known limits (lab only): a blocked `sceAudioInInput` cannot be interrupted, so a stalled worker
+keeps `worker.lock` until a ShellUI restart; each run leaks one worker thread stack (2 MiB) and
+ELF mapping inside SceShellUI. Run a few times at most, then Reload overlay (restarts the home
+screen) to reclaim and to bring the visual overlay back (its one-attempt guard needs a restart).

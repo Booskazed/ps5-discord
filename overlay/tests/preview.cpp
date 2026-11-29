@@ -135,7 +135,7 @@ int main(int argc,char** argv){
     auto feed=[&](const char* people,const char* live="",const char* set=kSet,char me='o',int viewers=3,int glance=1){
         std::snprintf(line,sizeof line,"3|c|%c|%d|%s|%d|Raid Night|42:10|720p \xc2\xb7 30 fps|%s|2~68:A5~68:A5^AirPods Pro;00:1B^Buds|%s",
             me,glance,live,live[0]?viewers:0,set,people);
-        std::strcat(line,"|4660.22136;in:1:0.0.0~Default,3.0.0~AirPods Pro,2.0.0~USB controller,4.4660.22136~USB microphone;out:1:0.0.0~Default,1.0.0~TV / console,3.0.0~AirPods Pro,2.0.0~USB controller,4.4660.22136~USB headset");
+        std::strcat(line,"|4660.22136;in:0:0.0.0~Automatic (TV / Controller),1.0.0~TV / Controller,3.0.0~AirPods Pro,2.0.0~USB controller,4.4660.22136~USB microphone;out:0:0.0.0~Automatic (Headphone Zone x ddHiFi DAC),1.0.0~TV / Controller,3.0.0~AirPods Pro,2.0.0~USB controller,4.4660.22136~USB headset");
         on_text(line,b);};
     const char* four="11~11_ab~Mira~t,12~~Theo~-,13~13_cd~Ana~m,14~~Kenji~d";
 
@@ -158,12 +158,15 @@ int main(int argc,char** argv){
     feed("");on_gesture(oui::Gesture::Chord,b);dump(dir,"call-empty");on_gesture(oui::Gesture::Chord,b);
     feed("11~11_ab~Mira~t");on_gesture(oui::Gesture::Chord,b);dump(dir,"call-one");on_gesture(oui::Gesture::Chord,b);
     feed(four);on_gesture(oui::Gesture::Chord,b);dump(dir,"call-four");
+    feed(four,"12:34",kSet,'m');dump(dir,"call-four-muted");
+    feed(four);
     on_pad(0x100,0,0,b);dump(dir,"settings-golive");
     on_pad(0x80,0,0,b);dump(dir,"settings-golive-open");
     on_pad(0x8,0,0,b);dump(dir,"settings-golive-nitro");on_pad(0x40,0,0,b);
     on_pad(0x800,0,0,b);dump(dir,"settings-voice");
     on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-voice-input");
     on_pad(0x40,0,0,b);
+    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-voice-output");on_pad(0x40,0,0,b);
     on_pad(0x800,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-card-open");on_pad(0x40,0,0,b);
     on_pad(0x800,0,0,b);dump(dir,"settings-alerts");
     on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-alerts-open");

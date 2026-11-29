@@ -147,7 +147,6 @@ bool increasing(const std::vector<unsigned>& v)
 int main()
 {
     int cases = 0;
-
     // Queue snapshots count unread frames, preserve pending gaps, and are per consumer.
     {
         Fake lib;

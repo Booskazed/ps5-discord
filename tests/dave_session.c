@@ -19,6 +19,13 @@ void log_printf(const char *fmt, ...)
     (void)fmt;
 }
 
+// The engine reports UMM to voice.c; this packet-only check does not link it.
+void voice_set_system_mute(int muted) { (void)muted; }
+
+// The engine's relay pick reaches into the overlay; not linked here.
+int overlay_reload(void) { return -1; }
+const char *overlay_state(void) { return "off"; }
+
 static void on_failure(const char *source, const char *reason, void *user)
 {
     (void)user;

@@ -208,7 +208,9 @@ static void bind(){
         reinterpret_cast<std::uintptr_t>(&name_none),
         reinterpret_cast<std::uintptr_t>(&iter_none),reinterpret_cast<std::uintptr_t>(&name_none),
         reinterpret_cast<std::uintptr_t>(&big_app_fake),reinterpret_cast<std::uintptr_t>(&impose_fake),
-        reinterpret_cast<std::uintptr_t>(&focus_fake)};
+        reinterpret_cast<std::uintptr_t>(&focus_fake),
+        0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0}; // Audio and relay functions remain optional.
     static_assert(sizeof values==sizeof request.functions);std::memcpy(request.functions,values,sizeof values);
     request.mode=Mode::Resolve;request.deadline_ms=now_ms()+18000;
 }
@@ -241,7 +243,40 @@ static void bind_widget_runtime(){
     class_widget=ptr(c_widget);class_panel=ptr(c_panel);class_label=ptr(c_label);
     class_font=ptr(c_uifont);
     method_append=ptr(m_append);method_find=ptr(m_find_widget);method_font_ctor=ptr(m_font_ctor);}
+static unsigned relay_open_out,relay_open_in,relay_close_out,relay_close_in;
+static int relay_input_result=22;
+static int relay_init(){return 0;}
+static int relay_out_open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
+    assert(user==0xff&&type==0&&index==0&&grain==256&&rate==48000&&format==1);++relay_open_out;return 11;}
+static int relay_in_open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
+    assert(user==7&&type==0&&index==0&&grain==256&&rate==48000&&format==1);++relay_open_in;return relay_input_result;}
+static int relay_out_close(int handle){assert(handle==11);++relay_close_out;return 0;}
+static int relay_in_close(int handle){assert(handle==22);++relay_close_in;return 0;}
+static int relay_user(int* user){*user=7;return 0;}
+static ssize_t relay_send(int,const void*,size_t n,int){return ssize_t(n);}
+static void relay_lifecycle(){
+    bind();
+    auto set=[](Function index,auto value){request.functions[index]=reinterpret_cast<std::uintptr_t>(value);};
+    set(AudioOutInit,relay_init);set(AudioOutOpen,relay_out_open);set(AudioInOpen,relay_in_open);
+    set(AudioOutClose,relay_out_close);set(AudioInClose,relay_in_close);set(UserGetForegroundUser,relay_user);set(RelaySend,relay_send);
+    RelayWorker relay;relay.fd=123; // fake send only; no OS socket is touched
+    assert(relay.update_audio()&&!relay_open_out&&!relay_open_in); // standby closes both
+    assert(RelayWorker::frame(&relay,'C',3,nullptr,0));assert(relay.update_audio());
+    assert(relay_open_out==1&&relay_open_in==1&&relay.status()==3);
+    assert(relay.update_audio()&&relay_open_out==1&&relay_open_in==1); // no repeated opens
+    assert(RelayWorker::frame(&relay,'C',0,nullptr,0));assert(relay.update_audio());
+    assert(relay_close_out==1&&relay_close_in==1&&relay.status()==0);
+    relay_input_result=-1;
+    assert(RelayWorker::frame(&relay,'C',2,nullptr,0));assert(relay.update_audio());
+    assert(relay.status()==4&&relay_open_in==2);
+    assert(relay.update_audio()&&relay_open_in==2); // unavailable latches per connection
+    assert(!RelayWorker::frame(&relay,'C',0,nullptr,1));
+    const std::uint8_t odd[3]{};assert(!RelayWorker::frame(&relay,'P',0,odd,3));
+    RelayWorker missing;missing.start();assert(!missing.started); // optional absence doesn't fail overlay
+    bind();
+}
 int main(){
+    relay_lifecycle();
     // Resolver refusal paths (mode Resolve).
     for(scenario=0;scenario<=5;++scenario){reset_runtime();bind();
         State result=run();assert(result==(scenario==0?State::Resolved:State::Refused));assert(!invokes);
