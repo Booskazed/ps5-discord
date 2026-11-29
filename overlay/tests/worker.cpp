@@ -216,6 +216,7 @@ static void bind(){
     request.mode=Mode::Resolve;request.deadline_ms=now_ms()+18000;
 }
 static void reset_runtime(){
+    for(int i=0;i<8;i++){held_by_pad[i]=0;held_at[i]=0;}
     attaches=detaches=invokes=prior_calls=object_inits=setter_calls=getter_calls=ctor_calls=0;
     children.clear();object_name.clear();object_class.clear();handles.clear();freed_handles=0;
     prop_accessors.clear();accessor_kind.clear();accessor_name.clear();pending_prop.clear();property_sets.clear();
@@ -414,6 +415,7 @@ int main(){
         // An idle second controller cannot release controller 0's reserved Cross.
         pad_buttons_next=0;pad_down_next=0;pad_hook(1);
         assert(pending_down.load()==0&&deferred_down[0].load()==0x80&&deferred_down[1].load()==0);
+        assert(engine_held_buttons(nullptr)==0x80); // the recorder still sees controller 0's Cross
         pad_buttons_next=0x80;pad_hook(0);
         assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
         pad_buttons_next|=bit_l3;pad_down_next=bit_l3;pad_hook(0);

@@ -64,7 +64,8 @@ std::atomic<std::uint32_t> pending_down{0},stick_x{0},stick_y{0};
 // Custom closing chords reserve member presses until release. A completed hold
 // consumes its members until they are physically released, even across closure.
 // Use the same device slots as repeats; another pad's idle poll releases nothing.
-std::atomic<std::uint32_t> deferred_down[8]{},consumed_buttons[8]{};
+std::atomic<std::uint32_t> deferred_down[8]{},consumed_buttons[8]{},held_by_pad[8]{};
+std::atomic<std::uint64_t> held_at[8]{};
 int pad_slot(int device){return device<0?0:device&7;}
 void clear_deferred_down(){
     for(auto& down:deferred_down)down.store(0,std::memory_order_release);
@@ -524,7 +525,13 @@ bool engine_set_recording(void*,bool on){
     gesture_requested.store(false,std::memory_order_release);
     pending_down.store(0,std::memory_order_release);
     return true;}
-std::uint32_t engine_held_buttons(void*){return last_buttons.load(std::memory_order_relaxed);}
+// Union over controllers: an idle second pad adds nothing, so it cannot reset the recorder.
+// A pad not polled for 250 ms (disconnected mid-hold) no longer counts.
+std::uint32_t engine_held_buttons(void*){
+    std::uint32_t held=0;const std::uint64_t now=now_ms();
+    for(int i=0;i<8;i++)
+        if(now-held_at[i].load(std::memory_order_relaxed)<250)held|=held_by_pad[i].load(std::memory_order_relaxed);
+    return held;}
 std::uint64_t engine_now_ms(void*){return now_ms();}
 constexpr oui::Builder::Vt engine_vt{
     engine_add_panel,engine_add_label,engine_set_text,engine_set_visible,engine_set_color,
@@ -718,6 +725,7 @@ PadData pad_hook(int device){
     std::uint32_t buttons=data.buttons&0x7fffffffu;
     last_buttons.store(buttons,std::memory_order_relaxed);
     const int d=pad_slot(device);
+    held_by_pad[d].store(buttons,std::memory_order_relaxed);held_at[d].store(now_ms(),std::memory_order_relaxed);
     poll_open_gesture(buttons,now_ms(),device);
     if(capture.load(std::memory_order_acquire)){
         std::uint32_t down=data.down&~(bit_l3|bit_r3);
