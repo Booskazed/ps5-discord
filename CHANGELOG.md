@@ -9,7 +9,8 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - **In-game overlay**: call controls, who is talking, the Go Live status, chat with a
-  keyboard, mentions and settings, on top of any game. Opens with L3+R3 or by holding Options.
+  keyboard, mentions and settings, on top of any game. Opens by holding Options, or with a
+  button combo you record in the overlay.
 - **Voice while you play**: the **TV / Controller** audio option keeps the call going in
   games, with the controller on USB or Bluetooth. Thanks to Booskazed for the idea (#11).
 - **Bluetooth headsets** through a USB Bluetooth adapter, with mic and volume control.
@@ -23,16 +24,20 @@ All notable changes to this project are documented here. The format follows
   After updating, the app asks once to delete it from the home screen so ShadowMount adds it
   back under the new name. Sign-in and settings are kept.
 - All app data lives in `/data/dcord`, and every log in `/data/dcord/logs`, ready to share.
-- Private data moves to `/data/dcord`; shareable logs live together in `/data/dcord/logs/`.
 - The overlay is on by default.
 - Calls start muted. The app's Mute, the controller's mute button and the PS menu's mic
   toggle stay in sync, and leaving a call unmutes the console.
 - The audio pickers show devices by name, and **Automatic** shows the device in use.
 - Game sound follows the headset you pick, and the TV can mute while a headset plays it.
 - Settings lists scroll with the focus.
+- Settings are regrouped and renamed: Account, Voice, Headsets, Go Live, Overlay,
+  Notifications, Sounds and controls, Privacy and About. Rows show only their value; a help
+  pane explains the highlighted setting, and choices open as dropdowns. In the overlay,
+  Triangle shows help.
 
 ### Fixed
 
+- Quitting and reopening the app within a few seconds no longer shows Reconnecting.
 - In-app message banners show again on consoles whose clock has drifted from Discord's.
 - Go Live keeps running through the screen change when a game starts, and no longer stops
   on a brief encoder error or a watchdog timing bug. A second Go Live can start without a
