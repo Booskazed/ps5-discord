@@ -321,7 +321,7 @@ SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/png_circle.c s
 build/host/selftest: $(patsubst %.c,build/host/%.o,$(SELFTEST_SRC)) | build/build_config.h
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 
 # pcm_engine.c includes the engine for deterministic routing/partial-write checks.
 build/host/tests/pcm_engine.o: src/voice_audio.c

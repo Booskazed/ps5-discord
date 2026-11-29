@@ -13,7 +13,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     env:
-      LLVM_CONFIG: llvm-config-18
+      LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
