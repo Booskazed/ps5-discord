@@ -518,9 +518,13 @@ void value_text(int s,char* out,std::size_t cap){
     if(s==kInput||s==kOutput){
         const AudioList& list=st.audio[s==kOutput];
         const char* name=list.options[list.selected].name;
-        int n=int(std::strlen(name));if(n>18)n=18;
-        while(n&&(name[n]&0xc0)==0x80)--n;
-        std::snprintf(out,cap,"%.*s%s",n,name,name[n]?"...":"");return;}
+        int n=int(std::strlen(name));
+        // "Automatic (DAC)" closed shows the device itself; the open list keeps the full label.
+        if(!std::strncmp(name,"Automatic (",11)&&n>12&&name[n-1]==')'){name+=11;n-=12;}
+        const int full=n;
+        if(n>18)n=18;
+        while(n&&n<full&&(name[n]&0xc0)==0x80)--n;
+        std::snprintf(out,cap,"%.*s%s",n,name,n<full?"...":"");return;}
 
     if(s==kBluetooth){std::snprintf(out,cap,"%s",st.bt_on?"On":"Off");return;}
     if(s==kHeadset){

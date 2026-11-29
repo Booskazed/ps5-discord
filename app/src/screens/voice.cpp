@@ -634,7 +634,11 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
                 const int saved = discord::audio_device_selected(s, i == 0, options);
                 ui::text(list, ink_.fonts.regular, i == 0 ? "Input device" : "Output device", r.x + 16.0f,
                          r.cy() + 9.0f, 26.0f, kText);
-                ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, options[saved].name, 24.0f, 300.0f),
+                // "Automatic (DAC)" closed shows the device itself; the open list keeps the full label.
+                std::string shown = options[saved].name;
+                if (shown.size() > 12 && shown.rfind("Automatic (", 0) == 0 && shown.back() == ')')
+                    shown = shown.substr(11, shown.size() - 12);
+                ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, shown, 24.0f, 300.0f),
                          r.x + r.w - 38.0f, r.cy() + 9.0f, 24.0f, kDim, gfx::Align::right);
                 chevron(list, r.x + r.w - 22.0f, r.cy(), kDim);
             }
