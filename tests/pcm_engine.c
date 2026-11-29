@@ -1313,6 +1313,22 @@ static void universal_mute(void)
     assert(system_set_calls == calls + 3 && mute && !system_mute && !mic_wanted);
     assert(voice_take_request(&request) && request.mute && !request.system_mute);
     system_mute_readback = -1;
+    voice_leave();
+    voice_take_request(&request);
+    // A failed unmute at the end of a call stays due and is retried by the tick.
+    voice_join(NULL, "umm-test");
+    voice_take_request(&request);
+    assert(system_mute);
+    system_set_result = -1;
+    voice_leave();
+    assert(system_mute);
+    system_set_result = 0;
+    voice_tick();
+    assert(!system_mute);
+    calls = system_set_calls;
+    voice_tick(); // released: nothing more to do
+    assert(system_set_calls == calls);
+    voice_take_request(&request);
     system_mute_set_hook = NULL;
     voice_leave();
     voice_take_request(&request);

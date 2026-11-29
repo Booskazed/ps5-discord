@@ -68,7 +68,8 @@ static char want_guild[IDS], want_channel[IDS]; // the call asked for (or curren
 static char guild[IDS], channel[IDS];         // the call Discord confirmed (VOICE_STATE_UPDATE)
 static char session_id[64], token[128], endpoint[256];
 static int mute = 1, deaf = 0, system_mute;
-static int joined_since_leave; // a join started (even one that failed): the next leave undoes our console mute
+static int joined_since_leave; // a join started (even one that failed): its end undoes our console mute
+static int release_due;        // a call ended: unmute the console, retried until it takes
 static int ping_ms, secure;
 static char refused[160];
 static int64_t joined_ms, since_ms;
@@ -175,6 +176,21 @@ void voice_set_self(const char *user_id)
     pthread_mutex_unlock(&lock);
 }
 
+// The console mute a call set, released once the call has ended (outside lock: IPC). Kept due
+// until the console reads back unmuted, so a failed attempt is retried on the next tick.
+static void release_try(void)
+{
+    pthread_mutex_lock(&lock);
+    int due = release_due && (state == V_IDLE || state == V_ERROR);
+    pthread_mutex_unlock(&lock);
+    if (!due || vau_system_mute_set(0) != 0)
+        return;
+    pthread_mutex_lock(&lock);
+    if (state == V_IDLE || state == V_ERROR)
+        release_due = 0;
+    pthread_mutex_unlock(&lock);
+}
+
 void voice_join(const char *guild_id, const char *channel_id)
 {
     pthread_mutex_lock(&lock);
@@ -183,6 +199,7 @@ void voice_join(const char *guild_id, const char *channel_id)
     if (!here) { // already in it: nothing to send
         mute = 1; // every call starts muted
         joined_since_leave = 1;
+        release_due = 0; // the new call sets its own mute
         copy(want_guild, sizeof want_guild, guild_id);
         copy(want_channel, sizeof want_channel, channel_id);
         op4 = (voice_op4){.mute = mute, .deaf = deaf, .leave_first = !cur && listed[0]};
@@ -205,6 +222,8 @@ void voice_join(const char *guild_id, const char *channel_id)
         if (op4_due)
             op4.mute = 0; // the join not sent yet: system_mute is added when it is taken
     }
+    if (state == V_IDLE || state == V_ERROR)
+        release_due = 1; // left while the start mute was being set: undo it on the next tick
     int now_mute = mute, now_deaf = deaf;
     pthread_mutex_unlock(&lock);
     vau_set_flags(now_mute, now_deaf);
@@ -278,7 +297,8 @@ void voice_refuse(const char *why)
 void voice_leave(void)
 {
     pthread_mutex_lock(&lock);
-    int was_call = joined_since_leave;
+    if (joined_since_leave)
+        release_due = 1;
     joined_since_leave = 0;
     stop_locked();
     queue_leave_locked();
@@ -286,12 +306,9 @@ void voice_leave(void)
     session_id[0] = token[0] = endpoint[0] = 0;
     err_text[0] = 0;
     set_state_locked(V_IDLE);
-    int was_muted = was_call && system_mute; // no call, no console mute of ours to undo
     pthread_mutex_unlock(&lock);
     // Leaving (app, overlay or Quit) gives the console its mic back: no orange light left behind.
-    // ponytail: a call Discord ends on its own (kick, channel gone) keeps the mute; hook state changes if that matters.
-    if (was_muted)
-        vau_system_mute_set(0);
+    release_try();
 }
 
 int voice_set_flags(int m, int d)
@@ -452,13 +469,12 @@ void voice_tick(void)
     join_timeout_locked();
     // A call that ended without our leave (Discord removed us, join timeout, error) still
     // gives the console its mic back.
-    int release = joined_since_leave && (state == V_IDLE || state == V_ERROR);
-    if (release)
+    if (joined_since_leave && (state == V_IDLE || state == V_ERROR)) {
         joined_since_leave = 0;
-    release = release && system_mute;
+        release_due = 1;
+    }
     pthread_mutex_unlock(&lock);
-    if (release)
-        vau_system_mute_set(0);
+    release_try();
 }
 
 char *voice_state_json(void)
