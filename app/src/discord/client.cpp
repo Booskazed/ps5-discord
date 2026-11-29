@@ -1639,6 +1639,9 @@ bool Client::poll_events()
             const Message m = message_from(ev, snapshot_.me.id);
             const std::string guild = text(ev, "guild_id");
             const int kind = static_cast<int>(num(ev, "notify", 0.0));
+            if (kind > 0) // why a banner does or doesn't show (no message text logged)
+                hui::sys::log("[CLIENT] notice kind=%d front=%d age_ms=%lld channel=%s", kind, g_front ? 1 : 0,
+                              static_cast<long long>(m.time_ms ? now_ms() - m.time_ms : 0), channel.c_str());
             if (kind > 0 && g_front && (m.time_ms == 0 || now_ms() - m.time_ms < 15000)) // else the PS5 alert
             {
                 Notice n;

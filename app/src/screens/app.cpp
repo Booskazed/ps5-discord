@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "app/concept.hpp"
+#include "platform/ps5/system.hpp"
 #include "screens/draw.hpp"
 #include "screens/chat.hpp"
 #include "screens/home.hpp"
@@ -748,7 +749,12 @@ class DiscordApp final : public app::Concept
             notice_seen_ = n.seq;
             const bool here = route_ == Route::chat && chat_.channel() == n.channel_id;
             if (here || context_.snapshot.connection != discord::Connection::ready)
+            {
+                hui::sys::log("[HUI] banner held: here=%d ready=%d", here ? 1 : 0,
+                              context_.snapshot.connection == discord::Connection::ready ? 1 : 0);
                 continue;
+            }
+            hui::sys::log("[HUI] banner shown");
             Banner b;
             b.notice = n;
             for (auto it = banners_.begin(); it != banners_.end(); ++it)
