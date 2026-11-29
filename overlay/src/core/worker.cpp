@@ -530,7 +530,8 @@ bool engine_set_recording(void*,bool on){
 std::uint32_t engine_held_buttons(void*){
     std::uint32_t held=0;const std::uint64_t now=now_ms();
     for(int i=0;i<8;i++)
-        if(now-held_at[i].load(std::memory_order_relaxed)<250)held|=held_by_pad[i].load(std::memory_order_relaxed);
+        {const std::uint64_t at=held_at[i].load(std::memory_order_relaxed); // newer than now (race) = fresh
+         if(at&&(at>=now||now-at<250))held|=held_by_pad[i].load(std::memory_order_relaxed);}
     return held;}
 std::uint64_t engine_now_ms(void*){return now_ms();}
 constexpr oui::Builder::Vt engine_vt{
