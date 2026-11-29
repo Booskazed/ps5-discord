@@ -355,7 +355,7 @@ int main(void)
     if (migrated & DATA_MIGRATED)
         LOG("data: moved /data/ps5-discord to %s", DATA_DIR);
     if (migrated & DATA_BOTH_EXIST)
-        LOG("data: both old and new directories exist; using %s, leaving old data alone", DATA_DIR);
+        LOG("data: using %s; rollback copy present in /data/ps5-discord", DATA_DIR);
     if (migrated & DATA_COPY_FAILED)
         LOG("data: rollback snapshot copy incomplete; continuing with %s; will retry", DATA_DIR);
     if (migrated & DATA_COPIED)

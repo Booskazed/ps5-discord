@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - The app is now called Dcord; the repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/dcord).
+  After updating, the app asks once to delete it from the home screen so ShadowMount adds it
+  back under the new name. Sign-in and settings are kept.
+- All app data lives in `/data/dcord`, and every log in `/data/dcord/logs`, ready to share.
 - Private data moves to `/data/dcord`; shareable logs live together in `/data/dcord/logs/`.
 - The overlay is on by default.
 - Calls start muted. The app's Mute, the controller's mute button and the PS menu's mic
@@ -30,6 +33,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- In-app message banners show again on consoles whose clock has drifted from Discord's.
 - Go Live keeps running through the screen change when a game starts, and no longer stops
   on a brief encoder error or a watchdog timing bug. A second Go Live can start without a
   restart. These fixes come from Booskazed's fork.
