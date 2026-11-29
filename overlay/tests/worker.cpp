@@ -231,7 +231,7 @@ static void reset_runtime(){
     options_since.store(0);options_fired.store(false);options_hold_ms.store(600);
     gesture_requested.store(false);oui::app::reset();last_text[0]=0;
     capture.store(false);pending_down.store(0);pad_logged.store(0);holding.store(false);
-    deferred_down.store(0);consumed_buttons.store(0);
+    clear_deferred_down();for(auto& consumed:consumed_buttons)consumed.store(0);
     for(auto&slot:widget_slots)slot=WidgetSlot{};
     app_handle=0;root_scene_handle=0;scene_handle=0;
     scene_root_handle=0;removal_requested=false;cleanup_retry_used=false;
@@ -410,21 +410,33 @@ int main(){
         engine_set_open(nullptr,1,0x80|bit_l3);
         pad_down_next=0;pad_buttons_next=0;pad_hook(0); // configuration release gate
         pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
-        assert(pending_down.load()==0&&deferred_down.load()==0x80);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
+        // An idle second controller cannot release controller 0's reserved Cross.
+        pad_buttons_next=0;pad_down_next=0;pad_hook(1);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80&&deferred_down[1].load()==0);
+        pad_buttons_next=0x80;pad_hook(0);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
         pad_buttons_next|=bit_l3;pad_down_next=bit_l3;pad_hook(0);
         assert(pending_down.load()==0);
         options_since=now_ms()-options_hold_ms.load();pad_down_next=0;pad_hook(0);
-        assert(gesture_requested.load()&&pending_down.load()==0&&deferred_down.load()==0);
+        assert(gesture_requested.load()&&pending_down.load()==0&&deferred_down[0].load()==0);
+        assert(consumed_buttons[0].load()==(0x80|bit_l3));
+        pad_buttons_next=0;pad_hook(1);
+        assert(pending_down.load()==0&&consumed_buttons[0].load()==(0x80|bit_l3));
         pad_buttons_next=bit_l3;pad_hook(0); // release before the UI processes closure
-        assert(pending_down.load()==0&&deferred_down.load()==0);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0);
         b.set_capture(false); // UI consumes the close gesture before on_pad
         pad_buttons_next=0;pad_hook(0);assert(pending_down.load()==0);
         gesture_requested=false;b.set_capture(true);
         // Cross alone: buffered while down, delivered once on release.
         pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
-        assert(pending_down.load()==0);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
+        pad_buttons_next=0;pad_down_next=0;pad_hook(1);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
+        pad_buttons_next=0x80;
         pad_down_next=0;pad_hook(0);assert(pending_down.load()==0);
         pad_buttons_next=0;pad_hook(0);assert(pending_down.exchange(0)==0x80);
+        assert(deferred_down[0].load()==0);
         pad_hook(0);assert(pending_down.load()==0);
         // Full chord released early: same single delivery.
         pad_buttons_next=0x80|bit_l3;pad_down_next=pad_buttons_next;pad_hook(0);
@@ -444,10 +456,19 @@ int main(){
         pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
         assert(pending_down.exchange(0)==0x80); // Options mode unchanged
         // Idle watchdog forces closure and returns focus, even if already hidden.
-        enabled=true;widgets_created=1;root_found=1;oui::app::shown=false;
-        last_input_ms=now_ms()-hold_idle_ms-1;update_hook(nullptr);
-        assert(!capture.load()&&!holding.load()&&!oui::app::shown);
-        assert(focus_now==0x60000001&&impose_now==0);
+        request.mode=Mode::Widget; // Input mode returns before the UI/watchdog path.
+        enabled=true;widgets_created=1;root_found=1;
+        for(bool shown:{true,false})for(bool recording:{false,true}){
+            b.set_capture(true);oui::app::shown=shown;
+            b.set_recording(recording); // forced close must cancel even an active recorder
+            gesture_requested=true;pending_down=0x80; // stale chord must never reopen
+            last_input_ms=now_ms()-hold_idle_ms-1;update_hook(nullptr);
+            assert(!capture.load()&&!holding.load()&&!oui::app::shown);
+            assert(!recording_buttons.load()&&!gesture_requested.load()&&pending_down.load()==0);
+            assert(focus_now==0x60000001&&impose_now==0);
+            update_hook(nullptr); // hidden stays hidden on the next update too
+            assert(!capture.load()&&!holding.load()&&!oui::app::shown);
+        }
         // Repeatable combo members also stay reserved until release.
         enabled=false;engine_set_open(nullptr,1,0x80|0x10);b.set_capture(true);
         pad_buttons_next=0;pad_down_next=0;pad_hook(0);
