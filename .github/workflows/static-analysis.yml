@@ -1,0 +1,114 @@
+name: static-analysis
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cppcheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v6
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('tools/deps.sh') }}
+      - name: Install analysis tools and host headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y cppcheck libgl-dev libegl-dev libharfbuzz-dev libwebp-dev
+      - name: Fetch pinned headers
+        continue-on-error: true
+        run: |
+          mkdir -p reports
+          make deps 2>&1 | tee reports/deps.log
+      - name: Analyze first-party sources (report only)
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p reports
+          # Explicit file list excludes all nested third_party/vendor trees.
+          find src capture/src overlay/src app/src tools/vpad-probe tools/ds5-usb-bridge \
+            -type d \( -name third_party -o -name vendor \) -prune -o \
+            -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) -print \
+            | sort > reports/sources.txt
+          # Vendor headers are parse inputs only; suppress their diagnostics too.
+          # No clang-tidy/compile_flags.txt: those flags describe only the app.
+          # Missing app OpenGL/PS5 APIs can still limit analysis; no app bootstrap
+          # (the pinned ps5-opengl v1.0.0 download currently 404s).
+          cppcheck --enable=warning,portability --inconclusive --inline-suppr \
+            --template=gcc --library=posix --std=c11 --std=c++20 \
+            --file-list=reports/sources.txt \
+            -ithird_party/ -ioverlay/vendor/ -iapp/src/third_party/ \
+            '--suppress=*:*/third_party/*' '--suppress=*:overlay/vendor/*' \
+            -Isrc -Isrc/dave_fallback -Icapture/src -Ioverlay/src \
+            -Ioverlay/src/core -Ioverlay/src/app -Ioverlay/vendor/shellui-loader \
+            -Iapp/src -Iapp/src/third_party -Itools/vpad-probe -Itools/ds5-usb-bridge \
+            -I.deps/ps5-payload-sdk/target/include \
+            -I.deps/src/mbedtls-3.6.4/include -I.deps/src/zlib-1.3.2 \
+            -I.deps/src/cJSON-1.7.18 -I.deps/src/QR-Code-generator-1.8.0/c \
+            -I.deps/src/sqlite-amalgamation-3500400 -I.deps/src/opus-1.6.1/include \
+            -I.deps/src -I/usr/include/harfbuzz \
+            -Ithird_party/chiaki-ng/include -Ithird_party/chiaki-ng/src \
+            -Ithird_party/chiaki-ng/gen -Ithird_party/nanopb \
+            -Ithird_party/gf-complete/include -Ithird_party/jerasure/include \
+            -Ithird_party/bluev/src -Ithird_party/bluev/third_party/sbc/sbc \
+            -DSL_PS5 -DGL_GLEXT_PROTOTYPES=1 -DOVERLAY_BUILD=0x1ULL -DOVERLAY_MODE=5 \
+            -DCHIAKI_LIB_ENABLE_MBEDTLS -DPB_C99_STATIC_ASSERT -DMBEDTLS_ALLOW_PRIVATE_ACCESS \
+            -DPROBE_USB_FORWARD=1 -DPROBE_USB_CALL=1 -DPROBE_USB_SERVICE=1 \
+            -DDS5_USB_RESTORE_CONFIG=2 -DCORE_VERSION=\"ci\" -DCORE_LAN=0 \
+            2> reports/cppcheck.txt | tee reports/cppcheck-progress.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cppcheck-report
+          path: reports/
+          if-no-files-found: warn
+
+  scan-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v6
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('tools/deps.sh') }}
+      - name: Install Clang analyzer
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-18 clang-tools-18 libclang-rt-18-dev
+      - name: Fetch pinned sources
+        continue-on-error: true
+        run: |
+          mkdir -p reports/scan-build
+          make deps 2>&1 | tee reports/scan-build/deps.log
+      - name: Analyze host self-test build (report only)
+        continue-on-error: true
+        run: |
+          mkdir -p reports/scan-build
+          # Compile/link the host self-test; do not run sanitizer/TSan binaries
+          # through the analyzer. Fresh runners have no cached build outputs.
+          # scan-build exports CC/CXX wrapper paths; pass its CC to the
+          # Makefile's separate HOST_CC variable inside the wrapped shell.
+          scan-build-18 --use-cc=clang-18 --use-c++=clang++-18 \
+            --exclude "$GITHUB_WORKSPACE/.deps" --exclude "$GITHUB_WORKSPACE/third_party" \
+            -o reports/scan-build sh -c 'exec make -j2 build/host/selftest HOST_CC="$CC" CXX="$CXX"' \
+            2>&1 | tee reports/scan-build/build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scan-build-report
+          path: reports/scan-build/
+          if-no-files-found: warn

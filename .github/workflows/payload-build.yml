@@ -1,0 +1,53 @@
+name: payload-build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, develop]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v6
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('tools/deps.sh') }}
+      - name: Install cross-build host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-18 lld-18 llvm-18-dev
+      - run: make deps
+      # Root deps supply the public payload SDK, sources, CA bundle and Realtek
+      # firmware/license. The SDK wraps system LLVM; no proprietary SDK is used.
+      # No make dave/ffmpeg: core uses dave_stub.c (no DAVE E2EE) and omits
+      # FFmpeg's AAC decoder (AirPods mic cannot decode). Neither blocks linking.
+      # App packaging is excluded: root deps do not supply app's native libraries,
+      # runtime/libc.prx or ps5-opengl; its pinned v1.0.0 download currently 404s.
+      # Firmware is fetched by root deps, not a prerequisite for linking these ELFs.
+      - name: Build core and capture helper
+        run: make -j2 all
+      - name: Build overlay ELFs and check worker layout
+        run: make -C overlay -j2 all PS5_PAYLOAD_SDK="$GITHUB_WORKSPACE/.deps/ps5-payload-sdk"
+      - name: Build controller audio service
+        run: make -C tools/vpad-probe service
+      - uses: actions/upload-artifact@v4
+        with:
+          name: payload-elfs
+          if-no-files-found: error
+          path: |
+            build/ps5-discord.elf
+            capture/build/discord-capture.elf
+            overlay/build/*.elf
+            overlay/build/overlay.build
+            tools/vpad-probe/controller-audio.elf
