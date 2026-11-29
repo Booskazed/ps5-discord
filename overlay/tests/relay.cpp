@@ -102,8 +102,8 @@ static std::vector<std::uint8_t> ramp(unsigned n){
 static void drift(){
     overlay::RelayAudio audio;
     auto bytes=ramp(12000);std::int16_t out[512];
-    audio.push(bytes.data(),1536*4);
-    assert(audio.render(out)&&audio.ratio()==65536&&audio.count==1280);
+    audio.push(bytes.data(),2560*4);
+    assert(audio.render(out)&&audio.ratio()==65536&&audio.count==2304);
     for(unsigned i=0;i<256;i++){assert(out[2*i]==int(i));assert(out[2*i+1]==-int(i));}
     audio.clear();audio.push(bytes.data(),6000*4);
     std::int16_t previous=-1;bool fractional=false;
@@ -131,27 +131,27 @@ static void drift(){
     for(auto sample:out)assert(sample==0);
 }
 static void priming(){
-    overlay::RelayAudio audio;auto bytes=ramp(3000);std::int16_t out[512];
-    audio.push(bytes.data(),1535*4);
-    assert(audio.render(out)&&!audio.primed&&audio.count==1535);
+    overlay::RelayAudio audio;auto bytes=ramp(3000);std::int16_t out[512]; // ramp covers the 2560-frame prime
+    audio.push(bytes.data(),2559*4);
+    assert(audio.render(out)&&!audio.primed&&audio.count==2559);
     for(auto sample:out)assert(sample==0);
     audio.push(bytes.data(),4);
-    assert(audio.render(out)&&audio.primed&&audio.count==1280);
+    assert(audio.render(out)&&audio.primed&&audio.count==2304);
     assert(out[2]==1);
-    for(unsigned i=0;i<5;i++)assert(audio.render(out));
+    for(unsigned i=0;i<9;i++)assert(audio.render(out));
     assert(!audio.count&&!audio.primed); // Exact grain boundary: no dropout.
     audio.push(bytes.data(),960*4);
     assert(audio.render(out)&&!audio.primed&&audio.count==960);
     for(auto sample:out)assert(sample==0);
-    audio.push(bytes.data(),600*4);
-    for(unsigned i=0;i<6;i++)assert(audio.render(out));
+    audio.push(bytes.data(),1700*4);
+    for(unsigned i=0;i<10;i++)assert(audio.render(out));
     assert(!audio.render(out)&&!audio.primed&&!audio.count); // One mid-grain dropout.
     assert(audio.render(out)); // Idle silence does not count again.
-    audio.push(bytes.data(),1536*4);assert(audio.render(out)&&audio.primed);
+    audio.push(bytes.data(),2560*4);assert(audio.render(out)&&audio.primed);
     audio.clear();assert(!audio.primed);
     // Fractional drift phase must not strand the last frame and prevent re-priming.
-    audio.push(bytes.data(),1536*4);audio.phase=32768;
-    for(unsigned i=0;i<6;i++)assert(audio.render(out));
+    audio.push(bytes.data(),2560*4);audio.phase=32768;
+    for(unsigned i=0;i<11;i++)assert(audio.render(out));
     assert(!audio.count&&!audio.primed);
 }
 static void jitter(){
