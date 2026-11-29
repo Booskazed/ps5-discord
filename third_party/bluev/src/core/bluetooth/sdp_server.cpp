@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <limits>
 
 #include "core/bytes.hpp"
 #include "core/ports/log.hpp"
@@ -103,7 +104,7 @@ constexpr unsigned kRecordCount = std::size(kRecords);
 // header length and sets *elen to the data length; 0 when it does not fit.
 int deHeader(const std::uint8_t* p, std::uint32_t avail, std::uint32_t* elen)
 {
-    if (static_cast<int>(avail) < 1)
+    if (avail < 1)
     {
         return 0;
     }
@@ -122,29 +123,41 @@ int deHeader(const std::uint8_t* p, std::uint32_t avail, std::uint32_t* elen)
     case 3:
     case 4:
         *elen = static_cast<std::uint32_t>(kFixedSize[t & 7]);
-        return static_cast<int>(*elen) < static_cast<int>(avail) ? 1 : 0;
+        return *elen <= avail - 1 ? 1 : 0;
     case 5:
-        if (avail == 1)
+        if (avail < 2)
         {
             return 0;
         }
         *elen = p[1];
-        return (*elen + 2 <= avail) ? 2 : 0;
+        return *elen <= avail - 2 ? 2 : 0;
     case 6:
         if (avail < 3)
         {
             return 0;
         }
         *elen = getBe16(p + 1);
-        return (*elen + 3 <= avail) ? 3 : 0;
+        return *elen <= avail - 3 ? 3 : 0;
     default:
         if (avail < 5)
         {
             return 0;
         }
         *elen = getBe32(p + 1);
-        return (static_cast<int>(*elen + 5) <= static_cast<int>(avail)) ? 5 : 0;
+        return *elen <= avail - 5 ? 5 : 0;
     }
+}
+
+// Advance only after proving both additions fit within the enclosing element.
+bool advanceElement(std::uint32_t* off, std::uint32_t limit, std::uint32_t hdr, std::uint32_t len)
+{
+    if (hdr == 0 || *off > limit || hdr > limit - *off || len > limit - *off - hdr)
+    {
+        return false;
+    }
+    *off += hdr;
+    *off += len;
+    return true;
 }
 
 int seqHeader(const std::uint8_t* p, std::uint32_t avail, std::uint32_t* elen)
@@ -166,11 +179,11 @@ bool patternMatches(const std::uint8_t* pat, std::uint32_t len, int* consumed, u
     const std::uint32_t hdr = static_cast<std::uint32_t>(seqHeader(pat, len, &plen));
 
     *mask = 0;
-    if (hdr == 0)
+    std::uint32_t end = 0;
+    if (!advanceElement(&end, len, hdr, plen) || end > static_cast<std::uint32_t>(std::numeric_limits<int>::max()))
     {
         return false;
     }
-    const std::uint32_t end = hdr + plen;
 
     *consumed = static_cast<int>(end);
 
@@ -181,7 +194,7 @@ bool patternMatches(const std::uint8_t* pat, std::uint32_t len, int* consumed, u
         std::uint32_t elen = 0, uuid = 0;
         const std::uint32_t ehdr = static_cast<std::uint32_t>(deHeader(e, end - off, &elen));
 
-        if (ehdr == 0 || (e[0] & 0xf8) != 0x18)
+        if (!advanceElement(&off, end, ehdr, elen) || (e[0] & 0xf8) != 0x18)
         {
             return false;
         }
@@ -221,8 +234,6 @@ bool patternMatches(const std::uint8_t* pat, std::uint32_t len, int* consumed, u
         {
             logLine("sdp: searched uuid %#06x (%s)", static_cast<unsigned>(uuid), named != 0 ? "ours" : "not ours");
         }
-
-        off += elen + ehdr;
     }
     return true;
 }
@@ -236,31 +247,31 @@ int buildAttributes(const Record& record, const std::uint8_t* ranges, std::uint3
     const std::uint32_t hdr = static_cast<std::uint32_t>(seqHeader(ranges, len, &plen));
     int pos = 3;
 
-    if (hdr == 0)
+    std::uint32_t end = 0;
+    if (!advanceElement(&end, len, hdr, plen) || end > static_cast<std::uint32_t>(std::numeric_limits<int>::max()))
     {
         return -1;
     }
-    const std::uint32_t end = hdr + plen;
 
     *consumed = static_cast<int>(end);
 
     for (std::size_t n = 0; n < record.attributeCount; n++)
     {
         const Attribute& attr = record.attributes[n];
-        const std::uint8_t* r = ranges + hdr;
+        std::uint32_t off = hdr;
         bool match = false;
 
-        if (static_cast<int>(plen) < 1)
+        if (plen == 0)
         {
             continue;
         }
-        while (r < ranges + end)
+        while (off < end)
         {
+            const std::uint8_t* r = ranges + off;
             std::uint32_t elen = 0, lo, hi;
-            const std::uint32_t ehdr =
-                static_cast<std::uint32_t>(deHeader(r, end - static_cast<std::uint32_t>(r - ranges), &elen));
+            const std::uint32_t ehdr = static_cast<std::uint32_t>(deHeader(r, end - off, &elen));
 
-            if (ehdr == 0 || (r[0] >> 3) != 1)
+            if (!advanceElement(&off, end, ehdr, elen) || (r[0] >> 3) != 1)
             {
                 return -1; // must be an unsigned int
             }
@@ -282,7 +293,6 @@ int buildAttributes(const Record& record, const std::uint8_t* ranges, std::uint3
                     match = true;
                 }
             }
-            r += elen + ehdr;
         }
         if (match)
         {
@@ -408,7 +418,8 @@ int serviceSearchAttribute(const std::uint8_t* req, std::uint32_t plen, std::uin
     int consumed = 0;
     unsigned mask = 0;
 
-    if (!patternMatches(req + 5, plen, &consumed, &mask) || consumed + 2 > static_cast<int>(plen))
+    if (!patternMatches(req + 5, plen, &consumed, &mask) || plen < 2 ||
+        static_cast<std::uint32_t>(consumed) > plen - 2)
     {
         return errorResponse(out, req);
     }
@@ -447,14 +458,14 @@ int serviceSearchAttribute(const std::uint8_t* req, std::uint32_t plen, std::uin
 
 int handleSdpRequest(const std::uint8_t* req, std::uint32_t reqlen, std::uint8_t* out, int outcap)
 {
-    if (static_cast<int>(reqlen) < 5 || outcap < 64)
+    if (reqlen < 5 || outcap < 64)
     {
         return 0;
     }
 
     const std::uint32_t plen = getBe16(req + 3);
 
-    if (reqlen < plen + 5)
+    if (plen > reqlen - 5)
     {
         return errorResponse(out, req);
     }

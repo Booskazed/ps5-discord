@@ -200,11 +200,13 @@ $(HOST_BUILD)/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
-test: $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/gif-frames-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test \
+test: $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/gif-frames-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test \
 		$(HOST_BUILD)/pcm-clients-test $(HOST_BUILD)/pcm-engine-test $(HOST_BUILD)/controller-prefs-test \
 		$(HOST_BUILD)/usb-owner-test $(HOST_BUILD)/headset-volume-test $(HOST_BUILD)/mic-agc-test $(HOST_BUILD)/bt-profile-test $(HOST_BUILD)/resample-test $(HOST_BUILD)/usb-headset-test $(HOST_BUILD)/call-mix-test $(HOST_BUILD)/uac-desc-test \
 		$(HOST_BUILD)/ds5-usb-test $(HOST_BUILD)/web-test $(HOST_BUILD)/gateway-test $(HOST_BUILD)/update-test $(HOST_DAVE_TEST) \
 		$(HOST_BUILD)/golive-opus-test $(HOST_BUILD)/game-audio-test $(HOST_BUILD)/game-audio-tsan-test $(HOST_BUILD)/capture-test $(HOST_BUILD)/capture-io-test capture-test controller-audio-test
+	./$(HOST_BUILD)/png-decode-test
+	./$(HOST_BUILD)/sdp-server-test
 	./$(HOST_BUILD)/data-logs-test
 	./$(HOST_BUILD)/selftest
 	./$(HOST_BUILD)/pcm-clients-test
@@ -239,6 +241,15 @@ test: $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)
 # Controller audio: ownership, preference persistence, and physical-input forwarding.
 controller-audio-test:
 	$(MAKE) -C tools/vpad-probe test HOST_CC="$(HOST_CC)"
+
+# PNG and SDP parser regressions, isolated from console and networking code.
+$(HOST_BUILD)/png-decode-test: tests/png_decode.c src/png_circle.c src/png_circle.h tests/data/png-r0-4.bin app/assets/overlay/avatar_none.png $(patsubst %.c,$(HOST_BUILD)/%.o,$(ZLIB_SRC))
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -I$(ZLIB) -o $@ $< $(patsubst %.c,$(HOST_BUILD)/%.o,$(ZLIB_SRC)) -lm $(HOST_LDFLAGS)
+
+$(HOST_BUILD)/sdp-server-test: tests/sdp_server.cpp $(BLUEV)/src/core/bluetooth/sdp_server.cpp $(BLUEV)/src/core/bluetooth/sdp_server.hpp $(BLUEV)/src/core/bytes.hpp $(BLUEV)/src/core/ports/log.hpp tests/data/sdp-r0-6.bin
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -I$(BLUEV)/src -o $@ $< $(HOST_LDFLAGS)
 
 # Startup migration and log handling, isolated from console and networking code.
 $(HOST_BUILD)/data-logs-test: tests/data_logs.c tests/data_paths_fs.c src/data_paths.c src/data_paths.h src/log.c src/log.h src/status.h
