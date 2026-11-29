@@ -16,12 +16,15 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -107,6 +110,24 @@ double num(const json &j, const char *key, double fallback)
 {
     const auto it = j.find(key);
     return it != j.end() && it->is_number() ? it->get<double>() : fallback;
+}
+
+// Clamps a double into [lo, hi] (defaulting to T's full range) before casting to T,
+// so out-of-range JSON numbers, infinities and NaN never trigger float-cast-overflow UB.
+template <typename T>
+T clamp_num(double v, T fallback, T lo = std::numeric_limits<T>::min(),
+            T hi = std::numeric_limits<T>::max())
+{
+    static_assert(std::is_integral_v<T>);
+    if (std::isnan(v))
+        return std::clamp(fallback, lo, hi);
+    // Guard the cast against T's full range (min is exact; max rounds up to 2^N for 64-bit T),
+    // then clamp to the caller's bounds as integers, so inexact custom bounds can't saturate early.
+    if (v <= static_cast<double>(std::numeric_limits<T>::min()))
+        return lo;
+    if (v >= static_cast<double>(std::numeric_limits<T>::max()))
+        return hi;
+    return std::clamp(static_cast<T>(v), lo, hi);
 }
 
 bool flag(const json &j, const char *key, bool fallback)
@@ -472,7 +493,7 @@ Message message_from(const json &m, const std::string &me_id)
     out.content = readable(text(m, "content"), m, &out.emojis);
     out.time_ms = snowflake_ms(out.id);
     // Messages without text of their own: say what they are.
-    const int type = static_cast<int>(num(m, "type", 0.0));
+    const int type = clamp_num(num(m, "type", 0.0), 0);
     if (type == 7)
         out.content = "joined the server. \xF0\x9F\x91\x8B";
     else if (type == 6)
@@ -491,9 +512,7 @@ Message message_from(const json &m, const std::string &me_id)
         for (const json &st : m["sticker_items"])
             if (st.is_object() && !text(st, "id").empty())
                 out.stickers.push_back({text(st, "id"), text(st, "name"),
-                                        st.contains("format_type") && st["format_type"].is_number()
-                                            ? static_cast<int>(st["format_type"].get<double>())
-                                            : 1});
+                                        clamp_num(num(st, "format_type", 1.0), 1)});
     if (out.content.empty() && m.contains("embeds") && m["embeds"].is_array() && !m["embeds"].empty())
     {
         const std::string title = text(m["embeds"][0], "title");
@@ -545,11 +564,11 @@ Message message_from(const json &m, const std::string &me_id)
                 // preview (sharp text in screenshots), a JPEG full-size copy (a tenth the bytes).
                 const std::string join = (att.url.find('?') == std::string::npos ? "?" : "&") + std::string("format=");
                 const double w = num(a, "width", 0.0), h = num(a, "height", 0.0);
-                if (w > 0 && h > 0)
+                if (std::isfinite(w) && std::isfinite(h) && w > 0 && h > 0)
                 {
                     const double scale = std::min({1.0, 1760.0 / w, 860.0 / h});
-                    att.full_url = att.url + join + "jpeg&width=" + std::to_string(static_cast<int>(w * scale)) +
-                                   "&height=" + std::to_string(static_cast<int>(h * scale));
+                    att.full_url = att.url + join + "jpeg&width=" + std::to_string(clamp_num(w * scale, 0)) +
+                                   "&height=" + std::to_string(clamp_num(h * scale, 0));
                 }
                 else
                     att.full_url = att.url + join + "jpeg&width=1760";
@@ -572,7 +591,7 @@ Message message_from(const json &m, const std::string &me_id)
                 reaction.emoji_id = text(r["emoji"], "id");
                 reaction.emoji = reaction.emoji_id.empty() ? text(r["emoji"], "name") : ":" + text(r["emoji"], "name") + ":";
             }
-            reaction.count = static_cast<int>(num(r, "count", 0.0));
+            reaction.count = clamp_num(num(r, "count", 0.0), 0);
             reaction.me = flag(r, "me", false);
             if (reaction.count > 0 && !reaction.emoji.empty())
                 out.reactions.push_back(reaction);
@@ -678,7 +697,7 @@ void apply_tree(Snapshot &s, const json &t)
             else if (const std::string splash = text(g, "splash"); !splash.empty())
                 guild.banner_url = "https://cdn.discordapp.com/splashes/" + guild.id + "/" + splash + ".png?size=640";
             guild.art = art_for(guild.id, kSceneArt);
-            guild.members = static_cast<int>(num(g, "member_count", 0.0));
+            guild.members = clamp_num(num(g, "member_count", 0.0), 0);
             if (g.contains("emojis") && g["emojis"].is_array())
                 for (const json &e : g["emojis"])
                     if (e.is_object() && !text(e, "id").empty())
@@ -691,9 +710,7 @@ void apply_tree(Snapshot &s, const json &t)
                     if (st.is_object() && !text(st, "id").empty())
                         guild.stickers.push_back(
                             {text(st, "id"), text(st, "name"),
-                             st.contains("format_type") && st["format_type"].is_number()
-                                 ? static_cast<int>(st["format_type"].get<double>())
-                                 : 1,
+                             clamp_num(num(st, "format_type", 1.0), 1),
                              !(st.contains("available") && st["available"].is_boolean()) ||
                                  st["available"].get<bool>()});
             {
@@ -712,12 +729,12 @@ void apply_tree(Snapshot &s, const json &t)
                 // category by its position, channels by theirs within it.
                 std::map<std::string, std::pair<double, std::string>> categories;
                 for (const json &c : g["channels"])
-                    if (static_cast<int>(num(c, "type", 0.0)) == 4)
+                    if (clamp_num(num(c, "type", 0.0), 0) == 4)
                         categories[text(c, "id")] = {num(c, "position", 0.0), text(c, "name")};
                 std::vector<std::pair<std::pair<double, double>, Channel>> ordered;
                 for (const json &c : g["channels"])
                 {
-                    const int type = static_cast<int>(num(c, "type", 0.0));
+                    const int type = clamp_num(num(c, "type", 0.0), 0);
                     if (type == 4) // categories only group channels
                         continue;
                     Channel ch;
@@ -845,7 +862,7 @@ void apply_tree(Snapshot &s, const json &t)
                             name += (name.empty() ? "" : ", ") + users[rid.get<std::string>()].name;
             }
             conv.title = name.empty() ? std::string("Direct message") : name;
-            if (static_cast<int>(num(d, "type", 1.0)) == 1 && !conv.user_id.empty())
+            if (clamp_num(num(d, "type", 1.0), 1) == 1 && !conv.user_id.empty())
                 s.dm_by_user[conv.user_id] = conv.channel_id;
             const auto [has_unread, mentions] = read_of(conv.channel_id, last);
             conv.unread = has_unread ? std::max(1, mentions) : 0;
@@ -1221,8 +1238,8 @@ void Client::poll_state()
         update.error = text(u, "error");
         update.check_error = text(u, "check_error");
         update.previous = text(u, "previous");
-        update.done = static_cast<std::int64_t>(num(u, "done", 0.0));
-        update.total = static_cast<std::int64_t>(num(u, "total", 0.0));
+        update.done = clamp_num<std::int64_t>(num(u, "done", 0.0), 0);
+        update.total = clamp_num<std::int64_t>(num(u, "total", 0.0), 0);
     }
     if (update.state != "available")
         start_error_.clear();
@@ -1244,7 +1261,7 @@ void Client::poll_state()
             queue_.push_back(check); // under the lock; the client thread sends it this round
         }
     }
-    const int api = static_cast<int>(num(state, "api_version", 0.0));
+    const int api = clamp_num(num(state, "api_version", 0.0), 0);
     const bool api_ok = api >= kApiVersionMin && api <= kApiVersionMax;
     // The core outlives the app, so after an update the old one is still running: stop it,
     // and the bundled one starts once it is gone. Not in the middle of a call unless the old
@@ -1353,9 +1370,9 @@ void Client::poll_state()
     if (s == "browser" || s == "ready") browser_error_.clear();
     snapshot_.login_qr = text(state, "qr");
     snapshot_.login_note = browser_error_.empty() ? text(state, "note") : browser_error_;
-    snapshot_.login_qr_size = static_cast<int>(num(state, "qr_size", 0.0));
+    snapshot_.login_qr_size = clamp_num(num(state, "qr_size", 0.0), 0);
     snapshot_.status_message.clear();
-    snapshot_.reconnect_attempt = static_cast<int>(num(state, "attempt", 0.0));
+    snapshot_.reconnect_attempt = clamp_num(num(state, "attempt", 0.0), 0);
     if (snapshot_.connection == Connection::ready)
         been_ready_ = true;
     const bool was_ready = ready_;
@@ -1404,7 +1421,7 @@ void Client::poll_chat()
             ++account_;
         }
         next = snapshot_;
-        chat_version_ = static_cast<long long>(num(tree, "version", -1.0));
+        chat_version_ = clamp_num<long long>(num(tree, "version", -1.0), -1);
     }
     apply_tree(next, tree);
     refresh_mentions(next);
@@ -1457,9 +1474,9 @@ void Client::poll_voice()
         voice.muted = flag(v, "mute", false);
         voice.system_mute = flag(v, "system_mute", false);
         voice.deafened = flag(v, "deaf", false);
-        voice.ping_ms = static_cast<int>(num(v, "ping_ms", 0.0));
+        voice.ping_ms = clamp_num(num(v, "ping_ms", 0.0), 0);
         voice.secure = flag(v, "secure", false);
-        voice.since_ms = static_cast<std::int64_t>(num(v, "since_ms", 0.0));
+        voice.since_ms = clamp_num<std::int64_t>(num(v, "since_ms", 0.0), 0);
         voice.error = text(v, "error");
         voice.controller = text(v, "controller");
         voice.controller_available = flag(v, "controller_available", false);
@@ -1471,15 +1488,15 @@ void Client::poll_voice()
             if (v.contains(route_names[i]) && v[route_names[i]].is_object())
             {
                 const json &route = v[route_names[i]];
-                routes[i]->choice = std::clamp(static_cast<int>(num(route, "choice", 0.0)), 0, 4);
+                routes[i]->choice = clamp_num(num(route, "choice", 0.0), 0, 0, 4);
                 routes[i]->effective = text(route, "effective");
                 routes[i]->fallback = flag(route, "fallback", false);
             }
         if (v.contains("usb_devices") && v["usb_devices"].is_array())
             for (const json &d : v["usb_devices"])
                 if (d.is_object())
-                    voice.usb_devices.push_back({std::clamp(static_cast<int>(num(d, "vid", 0.0)), 0, 65535),
-                                                 std::clamp(static_cast<int>(num(d, "pid", 0.0)), 0, 65535),
+                    voice.usb_devices.push_back({clamp_num(num(d, "vid", 0.0), 0, 0, 65535),
+                                                 clamp_num(num(d, "pid", 0.0), 0, 0, 65535),
                                                  text(d, "name"), flag(d, "play", false), flag(d, "record", false),
                                                  flag(d, "ps5", false), flag(d, "active", false), text(d, "reason"),
                                                  flag(d, "active_out", false), flag(d, "active_in", false)});
@@ -1494,7 +1511,7 @@ void Client::poll_voice()
             voice.pair_error = text(v["broadcast"], "pair_error");
             voice.pair_console = text(v["broadcast"], "pair_console");
             voice.pair_user = text(v["broadcast"], "pair_user");
-            voice.pair_since = static_cast<std::int64_t>(num(v["broadcast"], "pair_since", 0.0));
+            voice.pair_since = clamp_num<std::int64_t>(num(v["broadcast"], "pair_since", 0.0), 0);
             voice.rp_use = text(v["broadcast"], "use");
             if (v["broadcast"].contains("users") && v["broadcast"]["users"].is_array())
                 for (const json &u : v["broadcast"]["users"])
@@ -1502,47 +1519,47 @@ void Client::poll_voice()
                         voice.rp_users.push_back({text(u, "id"), text(u, "name"), flag(u, "account", false),
                                                   flag(u, "paired", false), flag(u, "on_screen", false),
                                                   text(u, "console"),
-                                                  static_cast<std::int64_t>(num(u, "since", 0.0))});
+                                                  clamp_num<std::int64_t>(num(u, "since", 0.0), 0)});
         }
         if (v.contains("prefs") && v["prefs"].is_object())
         {
             const json &p = v["prefs"];
             Prefs &prefs = snapshot_.prefs;
-            prefs.golive_quality = std::clamp(static_cast<int>(num(p, "golive_quality", 0.0)), 0, 3);
-            prefs.golive_method = std::clamp(static_cast<int>(num(p, "golive_method", 0.0)), 0, 1);
-            prefs.golive_bitrate = std::clamp(static_cast<int>(num(p, "golive_bitrate", 0.0)), 0, 19);
-            prefs.mic_gain = std::clamp(static_cast<int>(num(p, "mic_gain", 5.0)), 0, 10);
-            prefs.mic_sensitivity = std::clamp(static_cast<int>(num(p, "mic_sensitivity", 5.0)), 0, 10);
-            prefs.call_volume = std::clamp(static_cast<int>(num(p, "call_volume", 5.0)), 0, 10);
-            prefs.headset_volume = std::clamp(static_cast<int>(num(p, "headset_volume", 10.0)), 0, 10);
-            prefs.call_game_audio = std::clamp(static_cast<int>(num(p, "call_game_audio", 1.0)), 0, 2);
+            prefs.golive_quality = clamp_num(num(p, "golive_quality", 0.0), 0, 0, 3);
+            prefs.golive_method = clamp_num(num(p, "golive_method", 0.0), 0, 0, 1);
+            prefs.golive_bitrate = clamp_num(num(p, "golive_bitrate", 0.0), 0, 0, 19);
+            prefs.mic_gain = clamp_num(num(p, "mic_gain", 5.0), 5, 0, 10);
+            prefs.mic_sensitivity = clamp_num(num(p, "mic_sensitivity", 5.0), 5, 0, 10);
+            prefs.call_volume = clamp_num(num(p, "call_volume", 5.0), 5, 0, 10);
+            prefs.headset_volume = clamp_num(num(p, "headset_volume", 10.0), 10, 0, 10);
+            prefs.call_game_audio = clamp_num(num(p, "call_game_audio", 1.0), 1, 0, 2);
             prefs.controller_audio = num(p, "controller_audio", 0.0) != 0.0;
             prefs.mute_tv = num(p, "mute_tv", 1.0) != 0.0;
-            prefs.speaker = std::clamp(static_cast<int>(num(p, "speaker", 0.0)), 0, 4);
-            prefs.microphone = std::clamp(static_cast<int>(num(p, "microphone", 0.0)), 0, 4);
-            prefs.usb_headset = std::clamp(static_cast<int>(num(p, "usb_headset", 0.0)), 0, 3);
-            prefs.usb_headset_vid = std::clamp(static_cast<int>(num(p, "usb_headset_vid", 0.0)), 0, 65535);
-            prefs.usb_headset_pid = std::clamp(static_cast<int>(num(p, "usb_headset_pid", 0.0)), 0, 65535);
-            prefs.usb_out_vid = std::clamp(static_cast<int>(num(p, "usb_out_vid", 0.0)), 0, 65535);
-            prefs.usb_out_pid = std::clamp(static_cast<int>(num(p, "usb_out_pid", 0.0)), 0, 65535);
-            prefs.usb_in_vid = std::clamp(static_cast<int>(num(p, "usb_in_vid", 0.0)), 0, 65535);
-            prefs.usb_in_pid = std::clamp(static_cast<int>(num(p, "usb_in_pid", 0.0)), 0, 65535);
+            prefs.speaker = clamp_num(num(p, "speaker", 0.0), 0, 0, 4);
+            prefs.microphone = clamp_num(num(p, "microphone", 0.0), 0, 0, 4);
+            prefs.usb_headset = clamp_num(num(p, "usb_headset", 0.0), 0, 0, 3);
+            prefs.usb_headset_vid = clamp_num(num(p, "usb_headset_vid", 0.0), 0, 0, 65535);
+            prefs.usb_headset_pid = clamp_num(num(p, "usb_headset_pid", 0.0), 0, 0, 65535);
+            prefs.usb_out_vid = clamp_num(num(p, "usb_out_vid", 0.0), 0, 0, 65535);
+            prefs.usb_out_pid = clamp_num(num(p, "usb_out_pid", 0.0), 0, 0, 65535);
+            prefs.usb_in_vid = clamp_num(num(p, "usb_in_vid", 0.0), 0, 0, 65535);
+            prefs.usb_in_pid = clamp_num(num(p, "usb_in_pid", 0.0), 0, 0, 65535);
             prefs.notify_dm = num(p, "notify_dm", 1.0) != 0.0;
-            prefs.notify_server = std::clamp(static_cast<int>(num(p, "notify_server", 1.0)), 0, 2);
+            prefs.notify_server = clamp_num(num(p, "notify_server", 1.0), 1, 0, 2);
             prefs.notify_system = num(p, "notify_system", 1.0) != 0.0;
             prefs.notify_live = num(p, "notify_live", 0.0) != 0.0;
-            prefs.quiet_hours = std::clamp(static_cast<int>(num(p, "quiet_hours", 0.0)), 0, 4);
+            prefs.quiet_hours = clamp_num(num(p, "quiet_hours", 0.0), 0, 0, 4);
             prefs.share_game = num(p, "share_game", 1.0) != 0.0;
             prefs.bt_handsfree = num(p, "bt_handsfree", 0.0) != 0.0;
             prefs.overlay = num(p, "overlay", 1.0) != 0.0;
             prefs.overlay_autoload = num(p, "overlay_autoload", 0.0) != 0.0;
-            prefs.overlay_glance = std::clamp(static_cast<int>(num(p, "overlay_glance", 1.0)), 0, 2);
-            prefs.overlay_pill_corner = std::clamp(static_cast<int>(num(p, "overlay_pill_corner", 1.0)), 0, 3);
-            prefs.overlay_card_corner = std::clamp(static_cast<int>(num(p, "overlay_card_corner", 1.0)), 0, 3);
-            prefs.overlay_pos = std::clamp(static_cast<int>(num(p, "overlay_pos", 0.0)), 0, 5);
-            prefs.overlay_open = std::clamp(static_cast<int>(num(p, "overlay_open", 0.0)), 0, 1);
-            prefs.overlay_combo = std::clamp(static_cast<int>(num(p, "overlay_combo", 0.0)), 0, 1048575); // 20 bits: Touchpad is 0x40000
-            prefs.overlay_hold = std::clamp(static_cast<int>(num(p, "overlay_hold", 3.0)), 0, 12);
+            prefs.overlay_glance = clamp_num(num(p, "overlay_glance", 1.0), 1, 0, 2);
+            prefs.overlay_pill_corner = clamp_num(num(p, "overlay_pill_corner", 1.0), 1, 0, 3);
+            prefs.overlay_card_corner = clamp_num(num(p, "overlay_card_corner", 1.0), 1, 0, 3);
+            prefs.overlay_pos = clamp_num(num(p, "overlay_pos", 0.0), 0, 0, 5);
+            prefs.overlay_open = clamp_num(num(p, "overlay_open", 0.0), 0, 0, 1);
+            prefs.overlay_combo = clamp_num(num(p, "overlay_combo", 0.0), 0, 0, 1048575); // 20 bits: Touchpad is 0x40000
+            prefs.overlay_hold = clamp_num(num(p, "overlay_hold", 3.0), 3, 0, 12);
         }
         snapshot_.overlay_state =
             v.contains("overlay") && v["overlay"].is_object() ? text(v["overlay"], "state") : std::string();
@@ -1555,7 +1572,7 @@ void Client::poll_voice()
             if (overlay.contains("pick") && overlay["pick"].is_object())
             {
                 const json &pick = overlay["pick"];
-                snapshot_.overlay_pick.seq = static_cast<std::uint64_t>(num(pick, "seq", 0));
+                snapshot_.overlay_pick.seq = clamp_num<std::uint64_t>(num(pick, "seq", 0.0), 0);
                 snapshot_.overlay_pick.dir = text(pick, "dir");
                 snapshot_.overlay_pick.result = text(pick, "result");
             }
@@ -1578,7 +1595,7 @@ void Client::poll_voice()
                 bt.route = text(h, "route");
                 bt.mic = text(h, "mic");
                 bt.airpods = flag(h, "airpods", false);
-                bt.delay_ms = static_cast<int>(num(h, "headset_delay_ms", -1.0));
+                bt.delay_ms = clamp_num(num(h, "headset_delay_ms", -1.0), -1);
             }
             if (b.contains("devices") && b["devices"].is_array())
                 for (const json &d : b["devices"])
@@ -1619,7 +1636,7 @@ bool Client::poll_events()
         return true;
     if (account != account_) // the account was reset while this poll waited
         return true;
-    const long next = static_cast<long>(num(e, "next", 0.0));
+    const long next = clamp_num<long>(num(e, "next", 0.0), 0);
     if (events_next_ < 0) // first contact: start from now, history comes from /api/messages
     {
         events_next_ = next;
@@ -1667,7 +1684,7 @@ bool Client::poll_events()
             // (the PS5's alert shows it), nor one older than a few seconds (a backlog).
             const Message m = message_from(ev, snapshot_.me.id);
             const std::string guild = text(ev, "guild_id");
-            const int kind = static_cast<int>(num(ev, "notify", 0.0));
+            const int kind = clamp_num(num(ev, "notify", 0.0), 0);
             // Fresh = within 15 s of the newest message seen, measured past the console's clock
             // offset: a raw age check dropped every banner on a console 27 s ahead (2026-11-29).
             bool fresh = true;
@@ -1852,7 +1869,7 @@ void Client::handle(const Request &request)
                 if (p.contains("stickers") && p["stickers"].is_array())
                     for (const json &st : p["stickers"])
                         pack.stickers.push_back({text(st, "id"), text(st, "name"),
-                                                 static_cast<int>(num(st, "format_type", 1.0))});
+                                                 clamp_num(num(st, "format_type", 1.0), 1)});
                 if (!pack.stickers.empty())
                     packs.push_back(std::move(pack));
             }
@@ -1889,7 +1906,7 @@ void Client::handle(const Request &request)
         const json r = json::parse(reply.body, nullptr, false);
         if (reply.status != 200 || r.is_discarded() || !r.contains("body") || !r["body"].is_array())
         {
-            const int discord_status = r.is_discarded() ? 0 : static_cast<int>(num(r, "status", 0.0));
+            const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
             hui::sys::log("[CLIENT] history for %s failed (%d/%d)", request.channel_id.c_str(), reply.status,
                           discord_status);
             std::lock_guard<std::mutex> lock(mutex_);
@@ -1944,7 +1961,7 @@ void Client::handle(const Request &request)
             body["sticker"] = request.sticker_id;
         const Reply reply = http(port_, "POST", "/api/send", body.dump());
         const json r = json::parse(reply.body, nullptr, false);
-        const int discord_status = r.is_discarded() ? 0 : static_cast<int>(num(r, "status", 0.0));
+        const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
         // No answer in time (the core may be waiting out a rate limit): it may still go out,
         // and its echo replaces the row. Only a refusal is "not sent" now; a row that never
         // hears back is, after a minute (poll_chat).
@@ -1994,7 +2011,7 @@ void Client::handle(const Request &request)
         const Reply reply = http(port_, "POST", request.kind == Request::Kind::edit ? "/api/edit" : "/api/delete",
                                  body.dump());
         const json r = json::parse(reply.body, nullptr, false);
-        const int discord_status = r.is_discarded() ? 0 : static_cast<int>(num(r, "status", 0.0));
+        const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
         if (reply.status != 200 || discord_status < 200 || discord_status >= 300)
             hui::sys::log("[CLIENT] %s failed (%d/%d)", request.kind == Request::Kind::edit ? "edit" : "delete",
                           reply.status, discord_status);
