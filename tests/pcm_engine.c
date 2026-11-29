@@ -1253,7 +1253,9 @@ static void universal_mute(void)
         for (int requested = 1; requested >= 0; requested--) {
             int calls = system_set_calls;
             assert(voice_set_flags(requested, -1) == 0);
-            assert(system_set_calls == calls + 1 && system_set_muted == requested);
+            // Already at the target (a failed mute left the console unmuted): no switch call.
+            assert(system_set_calls == calls + !(fail && !requested));
+            assert(system_set_calls == calls || system_set_muted == requested);
             assert(voice_take_request(&request));
             assert(request.mute == (fail ? requested : 0));
             assert(request.system_mute == (fail ? 0 : requested));
@@ -1281,6 +1283,32 @@ static void universal_mute(void)
     assert(voice_take_request(&request) && request.deaf);
     assert(voice_set_flags(-1, 0) == 0 && mic_wanted);
     assert(voice_take_request(&request) && !request.deaf);
+    // Mute twice: the second request finds the console muted and does not switch it again.
+    calls = system_set_calls;
+    assert(voice_set_flags(1, -1) == 0 && system_set_calls == calls + 1);
+    voice_take_request(&request);
+    assert(voice_set_flags(1, -1) == 0 && system_set_calls == calls + 1 && system_mute && !mute);
+    voice_take_request(&request);
+    // Leaving a call while muted gives the console its mic back.
+    voice_leave();
+    assert(system_set_calls == calls + 2 && system_set_muted == 0 && !system_mute);
+    voice_take_request(&request);
+    // No call: leaving never touches a console mute that is not ours.
+    system_mute_update(1);
+    calls = system_set_calls;
+    voice_leave();
+    assert(system_set_calls == calls && system_mute);
+    system_mute_update(0);
+    voice_take_request(&request);
+    // The switch "works" but the console reads back unmuted: fall back to the Discord mute.
+    voice_join(NULL, "umm-test");
+    voice_take_request(&request);
+    system_mute_readback = 0;
+    assert(voice_set_flags(1, -1) == 0);
+    assert(system_set_calls == calls + 1 && mute && !system_mute && !mic_wanted);
+    voice_take_request(&request);
+    assert(request.mute && !request.system_mute);
+    system_mute_readback = -1;
     system_mute_set_hook = NULL;
     voice_leave();
     voice_take_request(&request);

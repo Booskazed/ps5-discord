@@ -1320,13 +1320,13 @@ static void mute_update(void)
     }
 }
 
-// Engine thread, mute requests or deterministic host checks; never called with mu held.
+// The poller and mute requests take sys_mu around read, switch and apply, so the engine and
+// voice.c always end on the console's value. Order: sys_mu, then mu or voice.c's lock.
+static pthread_mutex_t sys_mu = PTHREAD_MUTEX_INITIALIZER;
+
+// sys_mu held, mu not held (host checks call it directly).
 static void system_mute_update(int muted)
 {
-    // The poller and mute requests both land here: one at a time, so the engine and voice.c
-    // always end on the same value. Order: sys_mu, then mu or voice.c's lock (never the reverse).
-    static pthread_mutex_t sys_mu = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&sys_mu);
     pthread_mutex_lock(&mu);
     int changed = system_mute != muted;
     system_mute = muted;
@@ -1338,39 +1338,43 @@ static void system_mute_update(int muted)
         LOG("voice audio: controller mute %s", muted ? "on" : "off");
         voice_set_system_mute(muted);
     }
-    pthread_mutex_unlock(&sys_mu);
 }
 
 #ifndef __PROSPERO__
 // Deterministic host checks inject success/failure; no system mic exists on a host.
 static int (*system_mute_set_hook)(int muted);
+static int system_mute_readback = -1; // -1: the set takes; 0/1: the state the "console" reports after it
 #endif
 
+// Sets the console mute and confirms it by reading it back. The switch is only called when the
+// state differs, so it is safe whether the console treats it as "set" or as "toggle"; a wrong
+// mode mapping fails the read-back and the caller falls back to the Discord-only mute.
 int vau_system_mute_set(int muted)
 {
     muted = !!muted;
+    pthread_mutex_lock(&sys_mu);
+    int now = -1;
 #ifdef __PROSPERO__
     sceUserServiceInitialize(NULL); // Already initialized is fine.
     int32_t user = -1;
+    uint8_t status[8] = {0};
     int32_t rc = sceUserServiceGetForegroundUser(&user);
+    if (rc == 0 && (rc = sceShellCoreUtilGetUmmStatus(user, status)) == 0)
+        now = status[0] == 2;
+    if (rc == 0 && now != muted && (rc = sceShellCoreUtilSwitchMicMute(user, muted ? 0 : 1)) == 0 &&
+        (rc = sceShellCoreUtilGetUmmStatus(user, status)) == 0)
+        now = status[0] == 2;
+#else
+    int rc = 0;
+    now = system_mute;
+    if (now != muted && (rc = system_mute_set_hook ? system_mute_set_hook(muted) : -1) == 0)
+        now = system_mute_readback >= 0 ? system_mute_readback : muted;
+#endif
     if (rc == 0)
-        rc = sceShellCoreUtilSwitchMicMute(user, muted ? 0 : 1);
-#else
-    int rc = system_mute_set_hook ? system_mute_set_hook(muted) : -1;
-#endif
-    int now = -1;
-    if (rc == 0) {
-        system_mute_update(muted);
-#ifdef __PROSPERO__
-        uint8_t status[8] = {0};
-        if (sceShellCoreUtilGetUmmStatus(user, status) == 0)
-            now = status[0]; // Raw UMM byte: 2 muted, 1 unmuted.
-#else
-        now = muted ? 2 : 1;
-#endif
-    }
+        system_mute_update(now);
     LOG("voice audio: set controller mute %d rc=0x%x now %d", muted, (unsigned)rc, now);
-    return rc == 0 ? 0 : -1;
+    pthread_mutex_unlock(&sys_mu);
+    return rc == 0 && now == muted ? 0 : -1;
 }
 
 static void system_mute_poll(void)
@@ -1401,7 +1405,9 @@ static void system_mute_poll(void)
     }
     muted = status[0] == 2;
 #endif
+    pthread_mutex_lock(&sys_mu);
     system_mute_update(muted);
+    pthread_mutex_unlock(&sys_mu);
 }
 
 static void tick(void)
