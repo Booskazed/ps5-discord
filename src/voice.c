@@ -267,17 +267,27 @@ void voice_leave(void)
     session_id[0] = token[0] = endpoint[0] = 0;
     err_text[0] = 0;
     set_state_locked(V_IDLE);
+    int was_muted = system_mute;
     pthread_mutex_unlock(&lock);
+    // Leaving (app, overlay or Quit) gives the console its mic back: no orange light left behind.
+    // ponytail: a call Discord ends on its own (kick, channel gone) keeps the mute; hook state changes if that matters.
+    if (was_muted)
+        vau_system_mute_set(0);
 }
 
 int voice_set_flags(int m, int d)
 {
+    // System IPC and its callback into voice.c must run outside lock.
+    pthread_mutex_lock(&lock);
+    int calling = state != V_IDLE && state != V_ERROR;
+    pthread_mutex_unlock(&lock);
+    int system_set = calling && m >= 0 && vau_system_mute_set(m) == 0; // only a call's mute touches the console's
     pthread_mutex_lock(&lock);
     int now_mute, now_deaf;
     int in_call = state != V_IDLE && state != V_ERROR;
     if (in_call) {
         if (m >= 0)
-            mute = m;
+            mute = system_set ? 0 : m;
         if (d >= 0)
             deaf = d;
         op4 = (voice_op4){.mute = mute, .deaf = deaf};

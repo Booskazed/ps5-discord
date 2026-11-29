@@ -62,6 +62,19 @@ int main()
     requests.clear();
     assert(press(hui::Action::confirm));
     assert(requests.size() == 1 && requests[0].kind == discord::Request::Kind::voice_set);
+    for (bool user_mute : {false, true}) {
+        for (bool system_mute : {false, true}) {
+            s.voice.muted = user_mute;
+            s.voice.system_mute = system_mute;
+            for (auto action : {hui::Action::confirm, hui::Action::west}) {
+                requests.clear();
+                assert(press(action));
+                assert(requests.size() == 1 && requests[0].kind == discord::Request::Kind::voice_set);
+                assert(requests[0].mute == !(user_mute || system_mute));
+            }
+        }
+    }
+    s.voice.muted = s.voice.system_mute = false;
     for (bool input_device : {false, true}) {
         auto open_list = [&] {
             room.open("call");

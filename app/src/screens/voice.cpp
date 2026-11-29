@@ -393,9 +393,9 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
             feedback.play(hui::audio::Cue::error, 1.0f, 0.0f, 0.5f);
     }
     if (input.is_pressed(Action::west) && live)
-        set(!v.muted, v.deafened);
+        set(!(v.muted || v.system_mute), v.deafened);
     if (input.is_pressed(Action::north) && live)
-        set(v.muted, !v.deafened);
+        set(v.muted || v.system_mute, !v.deafened); // keep the system mute as is
     if (false && input.is_pressed(Action::page_prev) && live) // parked with controller audio
     {
         discord::Request r;
@@ -407,9 +407,9 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
     if (input.is_pressed(Action::confirm))
     {
         if (focus_ == kMute && live)
-            set(!v.muted, v.deafened);
+            set(!(v.muted || v.system_mute), v.deafened);
         else if (focus_ == kDeafen && live)
-            set(v.muted, !v.deafened);
+            set(v.muted || v.system_mute, !v.deafened); // keep the system mute as is
         else if (focus_ == kAudio)
         {
             audio_open_ = true;
@@ -579,7 +579,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
             hang_up(list, x, kCtrlY, 52.0f, kText);
             break;
         }
-        const char *label = c == kMute ? (v.muted ? "Unmute" : "Mute") // the action: user mute only
+        const char *label = c == kMute ? (muted ? "Unmute" : "Mute")
                             : c == kDeafen ? (v.deafened ? "Undeafen" : "Deafen")
                             : c == kAudio ? "Audio"
                             : c == kShare ? (v.broadcast == "live" || v.broadcast == "starting" ? "Stop live" : "Go Live")

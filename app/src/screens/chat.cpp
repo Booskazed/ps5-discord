@@ -825,7 +825,7 @@ bool Chat::update(const discord::Snapshot &s, const hui::InputFrame &input, floa
         {
             discord::Request r;
             r.kind = list_index_ - n == 2 ? discord::Request::Kind::voice_leave : discord::Request::Kind::voice_set;
-            r.mute = list_index_ - n == 0 ? !v.muted : v.muted;
+            r.mute = list_index_ - n == 0 ? !(v.muted || v.system_mute) : (v.muted || v.system_mute);
             r.deaf = list_index_ - n == 1 ? !v.deafened : v.deafened;
             requests.push_back(r);
             if (r.kind == discord::Request::Kind::voice_leave)
@@ -1772,7 +1772,7 @@ void Chat::draw_channel_list(const discord::Snapshot &s, DrawList &list) const
                 headphones(list, cx, cy, 34.0f, kText, v.deafened);
             else
                 hang_up(list, cx, cy, 32.0f, kText);
-            const char *label = b == 0 ? (v.muted ? "Unmute" : "Mute") : b == 1 ? (v.deafened ? "Undeafen" : "Deafen")
+            const char *label = b == 0 ? ((v.muted || v.system_mute) ? "Unmute" : "Mute") : b == 1 ? (v.deafened ? "Undeafen" : "Deafen")
                                                                                  : "Leave";
             ui::text(list, ink_.fonts.semibold, label, cx, cy + 70.0f, 21.0f, kText, gfx::Align::center);
             if (list_index_ == n + b)

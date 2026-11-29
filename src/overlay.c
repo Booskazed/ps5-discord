@@ -995,11 +995,12 @@ static void run_command(const char *what)
     cJSON *v = text ? cJSON_Parse(text) : NULL;
     free(text);
     const int mute = cJSON_IsTrue(cJSON_GetObjectItem(v, "mute")), deaf = cJSON_IsTrue(cJSON_GetObjectItem(v, "deaf"));
+    const int system_mute = cJSON_IsTrue(cJSON_GetObjectItem(v, "system_mute"));
     cJSON_Delete(v);
     const char *why = "";
     int r = 0;
     if (strcmp(what, "mute") == 0)
-        r = deaf ? voice_set_flags(0, 0) : voice_set_flags(!mute, -1); // unmuting also undeafens
+        r = deaf ? voice_set_flags(0, 0) : voice_set_flags(!(mute || system_mute), -1); // unmuting also undeafens
     else if (strcmp(what, "deafen") == 0)
         r = voice_set_flags(-1, !deaf);
     else if (strcmp(what, "golive") == 0)

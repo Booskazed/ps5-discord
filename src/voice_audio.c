@@ -32,6 +32,7 @@
 
 #ifdef __PROSPERO__
 int32_t sceShellCoreUtilGetUmmStatus(int32_t user, void *out8);
+int32_t sceShellCoreUtilSwitchMicMute(int32_t userId, int32_t mode);
 int sceUserServiceInitialize(void *params);
 int sceUserServiceGetForegroundUser(int32_t *user);
 #endif
@@ -1319,7 +1320,7 @@ static void mute_update(void)
     }
 }
 
-// Engine thread (or deterministic host checks), never called with mu held.
+// Engine thread, mute requests or deterministic host checks; never called with mu held.
 static void system_mute_update(int muted)
 {
     pthread_mutex_lock(&mu);
@@ -1333,6 +1334,38 @@ static void system_mute_update(int muted)
         LOG("voice audio: controller mute %s", muted ? "on" : "off");
         voice_set_system_mute(muted);
     }
+}
+
+#ifndef __PROSPERO__
+// Deterministic host checks inject success/failure; no system mic exists on a host.
+static int (*system_mute_set_hook)(int muted);
+#endif
+
+int vau_system_mute_set(int muted)
+{
+    muted = !!muted;
+#ifdef __PROSPERO__
+    sceUserServiceInitialize(NULL); // Already initialized is fine.
+    int32_t user = -1;
+    int32_t rc = sceUserServiceGetForegroundUser(&user);
+    if (rc == 0)
+        rc = sceShellCoreUtilSwitchMicMute(user, muted ? 0 : 1);
+#else
+    int rc = system_mute_set_hook ? system_mute_set_hook(muted) : -1;
+#endif
+    int now = -1;
+    if (rc == 0) {
+        system_mute_update(muted);
+#ifdef __PROSPERO__
+        uint8_t status[8] = {0};
+        if (sceShellCoreUtilGetUmmStatus(user, status) == 0)
+            now = status[0]; // Raw UMM byte: 2 muted, 1 unmuted.
+#else
+        now = muted ? 2 : 1;
+#endif
+    }
+    LOG("voice audio: set controller mute %d rc=0x%x now %d", muted, (unsigned)rc, now);
+    return rc == 0 ? 0 : -1;
 }
 
 static void system_mute_poll(void)

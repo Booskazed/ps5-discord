@@ -1183,6 +1183,18 @@ static void relay_picks(void)
     route_picks(0, 0);
 }
 
+static int system_set_result, system_set_calls, system_set_muted;
+static int engine_system_mute_set(int muted)
+{
+    // The platform call must run without the audio or voice mutex held.
+    assert(pthread_mutex_trylock(&mu) == 0);
+    pthread_mutex_unlock(&mu);
+    (void)voice_request_pending();
+    system_set_calls++;
+    system_set_muted = muted;
+    return system_set_result;
+}
+
 // Exercise the real engine and voice state together, without a PS5 SDK or thread.
 static void universal_mute(void)
 {
@@ -1234,6 +1246,42 @@ static void universal_mute(void)
             assert(errno == EAGAIN || errno == EWOULDBLOCK);
         }
     }
+
+    system_mute_set_hook = engine_system_mute_set;
+    for (int fail = 0; fail <= 1; fail++) {
+        system_set_result = fail ? -1 : 0;
+        for (int requested = 1; requested >= 0; requested--) {
+            int calls = system_set_calls;
+            assert(voice_set_flags(requested, -1) == 0);
+            assert(system_set_calls == calls + 1 && system_set_muted == requested);
+            assert(voice_take_request(&request));
+            assert(request.mute == (fail ? requested : 0));
+            assert(request.system_mute == (fail ? 0 : requested));
+            assert((request.mute || request.system_mute) == requested);
+            assert(mute == request.mute && system_mute == request.system_mute);
+            assert(mic_wanted == !requested);
+        }
+    }
+    // A failed system set leaves a user mute; successful unmute must clear it.
+    assert(voice_set_flags(1, -1) == 0);
+    assert(voice_take_request(&request) && request.mute && !request.system_mute);
+    system_set_result = 0;
+    assert(voice_set_flags(0, -1) == 0);
+    assert(voice_take_request(&request) && !request.mute && !request.system_mute);
+    assert(!mute && !system_mute && mic_wanted);
+    assert(voice_set_flags(1, -1) == 0);
+    assert(voice_take_request(&request) && !request.mute && request.system_mute);
+    system_mute_update(0); // Controller unmute fully unmutes after a successful app mute.
+    assert(voice_take_request(&request) && !request.mute && !request.system_mute);
+    assert(!mute && !system_mute && mic_wanted);
+    // Deafen-only requests leave system mute alone.
+    int calls = system_set_calls;
+    assert(voice_set_flags(-1, 1) == 0);
+    assert(system_set_calls == calls && !mic_wanted);
+    assert(voice_take_request(&request) && request.deaf);
+    assert(voice_set_flags(-1, 0) == 0 && mic_wanted);
+    assert(voice_take_request(&request) && !request.deaf);
+    system_mute_set_hook = NULL;
     voice_leave();
     voice_take_request(&request);
     attached = 0;
