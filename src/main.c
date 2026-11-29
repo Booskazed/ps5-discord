@@ -64,6 +64,20 @@ static void token_path(char *out, size_t cap)
     snprintf(out, cap, "%s/%s", DATA_DIR, token_name);
     pthread_mutex_unlock(&name_lock);
 }
+
+// Signing out (or a rejected token) also removes the rollback copy in the old folder, so no
+// second copy of the sign-in stays behind (data_paths.c copies it there for older versions).
+static void forget_token_files(void)
+{
+    char path[64], name[32];
+    token_path(path, sizeof path);
+    remove(path);
+    pthread_mutex_lock(&name_lock);
+    snprintf(name, sizeof name, "%s", token_name);
+    pthread_mutex_unlock(&name_lock);
+    snprintf(path, sizeof path, "/data/ps5-discord/%s", name);
+    remove(path);
+}
 // Control port: keeps one instance alive and serves the app's API (web.c; loopback only,
 // CORE_LAN=1 opens it to the LAN for make stop).
 #define CONTROL_PORT 9041
@@ -159,11 +173,8 @@ void core_quit(int forget_token)
     hs_shutdown();
     ga_tv_unmute(1);
     overlay_shutdown();
-    if (forget_token) {
-        char path[64];
-        token_path(path, sizeof path);
-        remove(path);
-    }
+    if (forget_token)
+        forget_token_files();
     _exit(0);
 }
 
@@ -377,8 +388,6 @@ int main(void)
         }
         LOG("token rejected, logging in again");
         app_alert("Dcord", "Signed out. Open the app to sign in again.", NULL, 1);
-        char path[64];
-        token_path(path, sizeof path);
-        remove(path);
+        forget_token_files();
     }
 }

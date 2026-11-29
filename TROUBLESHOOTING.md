@@ -202,9 +202,9 @@ in `core.log`. The cleanup markers are private state, outside the shared logs fo
 With the app closed (and the core stopped: Settings, Account, Quit, or a reboot), delete by
 FTP:
 
-- `/data/dcord` and the real `/data/ps5-discord` rollback snapshot: every PS5 user's
-  sign-in, settings and any saved legacy pairing data. Delete both directories to
-  remove both copies of private data; the app starts at the QR code.
+- `/data/dcord`: every PS5 user's sign-in, settings, pairings and logs.
+- `/data/ps5-discord`: a copy of the sign-in and settings kept so older versions still work
+  after a rollback.
 - `/data/homebrew/.PPSA99072.update`: updates in progress and the previous version.
 - `/data/homebrew/PPSA99072`: the app itself.
 
