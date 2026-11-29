@@ -462,3 +462,6 @@ analyze-console: build/build_config.h build/ca_bundle.c
 	done
 	$(MAKE) -C capture analyze-console PS5_PAYLOAD_SDK=$(abspath $(SDK))
 	$(MAKE) -C overlay analyze-console PS5_PAYLOAD_SDK=$(abspath $(SDK))
+
+# Coverage-guided parser checks, isolated from the application/SDK build.
+include fuzz/targets.mk

@@ -1,0 +1,46 @@
+name: fuzz
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [uac_desc, l2cap_reassembler, sdp_server, avdtp, h264_timing, voice_relay, voice_proto, update_manifest, update_signature, update_zip, png_decode, core_json]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install host Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-18 libclang-rt-18-dev
+      - name: Fetch pinned host sources
+        run: bash fuzz/fetch-deps.sh
+      - name: Build harness
+        run: make -j2 fuzz FUZZ_NAMES=${{ matrix.target }} FUZZ_CC=clang-18 FUZZ_CXX=clang++-18
+      - name: Fuzz for ten minutes
+        env:
+          ASAN_OPTIONS: detect_leaks=1:allocator_may_return_null=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          mkdir -p build/fuzz/corpus/${{ matrix.target }} build/fuzz/artifacts/${{ matrix.target }}
+          build/fuzz/${{ matrix.target }} build/fuzz/corpus/${{ matrix.target }}/ fuzz/corpus/${{ matrix.target }}/ \
+            -max_total_time=600 -max_len=65536 -timeout=10 -rss_limit_mb=2048 \
+            -artifact_prefix=build/fuzz/artifacts/${{ matrix.target }}/
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target }}-${{ github.run_attempt }}
+          path: build/fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: warn
