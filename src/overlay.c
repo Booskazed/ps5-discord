@@ -186,7 +186,7 @@ int overlay_audio_field(char *out, int cap, int controller, const char *bt_name,
                     active = usb[i].name[0] ? usb[i].name : usb_name;
                     break;
                 }
-        if (active && *active) {
+        if (active && *active && (input ? microphone : speaker) == 0) { // only while Automatic is the choice
             int bytes = (int)strlen(active);
             if (bytes > 27) bytes = 27; // 39 bytes minus "Automatic (" and ')'.
             while (bytes && ((unsigned char)active[bytes] & 0xc0) == 0x80) bytes--;

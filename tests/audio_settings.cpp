@@ -53,7 +53,7 @@ int main()
     assert(s.prefs.speaker == 4 && s.prefs.microphone == 3);
     auto input = discord::audio_devices(s, true), output = discord::audio_devices(s, false);
     assert(input.size() == 3 && output.size() == 3);
-    assert(input[0].name == "Automatic (TV / Controller)" && output[1].name == "TV / Controller");
+    assert(input[0].name == "Automatic" /* microphone 3 picked */ && output[1].name == "TV / Controller");
     assert(input[1].name == "TV / Controller" && input[1].choice == 1);
     assert(input[2].name == "Desk headset" && input[2].choice == 4);
     s.bt.name = "AirPods Pro";
@@ -110,6 +110,9 @@ int main()
     assert(discord::audio_devices(s, true)[0].name == "Automatic (Desk mic)");
     s.voice.speaker.effective = "remote_play";
     assert(discord::audio_devices(s, false)[0].name == "Automatic (USB controller)");
+    s.prefs.speaker = 1; // a device picked: Automatic names nothing (it would route elsewhere)
+    assert(discord::audio_devices(s, false)[0].name == "Automatic");
+    s.prefs.speaker = 0;
     s.voice.speaker.effective.clear();
     assert(discord::audio_devices(s, false)[0].name == "Automatic");
     s.voice.speaker.effective = "usb_headset";

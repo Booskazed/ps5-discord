@@ -42,7 +42,7 @@ inline std::vector<AudioDeviceChoice> audio_devices(const Snapshot &s, bool inpu
                 active = d.name.empty() ? name : d.name;
                 break;
             }
-    if (!active.empty())
+    if (!active.empty() && (input ? s.prefs.microphone : s.prefs.speaker) == 0) // only while Automatic is the choice
     {
         // Match the overlay's 40-byte name buffer, without splitting UTF-8 or losing ')'.
         std::size_t bytes = std::min(active.size(), std::size_t{27});

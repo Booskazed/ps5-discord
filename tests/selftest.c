@@ -899,6 +899,8 @@ static void test_overlay_line(void)
     overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 0, 0, 0, 0, "bluetooth", "app");
     assert(strstr(line, ";out:0:0.0.0~Automatic (AirPods),"));
     assert(strstr(line, ";in:0:0.0.0~Automatic (TV / Controller),"));
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 1, 0, 0, 0, 0, 0, "bluetooth", "app");
+    assert(strstr(line, ";out:1:0.0.0~Automatic,")); // a device picked: Automatic names nothing
     overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 0, 0, 0, 0, "controller", "remote_play");
     assert(strstr(line, ";in:0:0.0.0~Automatic (USB controller),"));
     assert(strstr(line, ";out:0:0.0.0~Automatic (USB controller),"));

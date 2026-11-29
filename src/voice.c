@@ -450,7 +450,15 @@ void voice_tick(void)
 {
     pthread_mutex_lock(&lock);
     join_timeout_locked();
+    // A call that ended without our leave (Discord removed us, join timeout, error) still
+    // gives the console its mic back.
+    int release = joined_since_leave && (state == V_IDLE || state == V_ERROR);
+    if (release)
+        joined_since_leave = 0;
+    release = release && system_mute;
     pthread_mutex_unlock(&lock);
+    if (release)
+        vau_system_mute_set(0);
 }
 
 char *voice_state_json(void)
