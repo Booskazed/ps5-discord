@@ -39,6 +39,14 @@ reviews:
       instructions: |
         USB descriptors come from arbitrary devices: treat every length and count as hostile.
         Check ownership handover with the DualSense and the system driver, and hot unplug.
+    - path: "tools/ds5-usb-bridge/**"
+      instructions: |
+        USB descriptors come from arbitrary devices: treat every length and count as hostile.
+        Check ownership handover with the DualSense and the system driver, and hot unplug.
+    - path: "tools/vpad-probe/**"
+      instructions: |
+        USB descriptors come from arbitrary devices: treat every length and count as hostile.
+        Check ownership handover with the DualSense and the system driver, and hot unplug.
     - path: "src/bt/**"
       instructions: |
         HFP/AACP data arrives over the air: bounds-check every field. Check reconnect and

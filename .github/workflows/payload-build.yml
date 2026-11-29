@@ -12,10 +12,13 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/cache@v6
         with:
           path: .deps
