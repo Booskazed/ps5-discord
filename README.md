@@ -50,13 +50,9 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 
 ### Requirements
 
-- A PS5 on firmware **13.00**, jailbroken, with **kstuff**, **ShadowMount** and **elfldr**
-  (port 9021) running. 13.60 works in parts, from contributor reports; the overlay does not
-  load there yet.
+- A jailbroken PS5, with **kstuff**, **ShadowMount** and **elfldr**
+  (port 9021) running. 
 - An FTP server on the console to copy the app over.
-
-> [!CAUTION]
-> Never install or trigger a firmware update to 14.00 or later.
 
 ### Steps
 

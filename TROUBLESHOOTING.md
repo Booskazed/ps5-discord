@@ -96,7 +96,7 @@ audio). The game plays on the headset you picked as Output.
 How it works: [the Go Live guide](VOICE_AND_GO_LIVE.md#go-live).
 
 **Go Live doesn't start.** Join a call first, and start with 720p at 30 fps (higher needs
-Nitro or a boosted server). 120 Hz output isn't supported: use a 60 Hz display mode.
+Nitro or a boosted server).
 
 **It stops when a game starts.** The stream usually survives the screen change. If it
 ends, note the game, display mode, quality and the message in the room, and report it.
@@ -147,11 +147,16 @@ installing is safe; it also drops the Roll back.
 
 ## Logs
 
-The core and app write to the console's kernel log (lines start with `[discord]` and
-`[CLIENT]`). The overlay keeps its own logs in `/data/discord-overlay-poc/`.
+| Log | Where |
+|---|---|
+| Core | The console's kernel log, lines starting with `[discord]`. Read it with your loader's klog server, if it has one. |
+| App | `/mnt/sandbox/PPSA99072_000/download0/spt/app.log`, and `app.prev.log` from the previous run |
+| Overlay | `/data/discord-overlay-poc/loader.log` and `worker.log` (plus `.prev.log`) |
+| Go Live | `/data/ps5-discord/capture.log` (and `capture.log.prev`) |
 
 Logs never contain your token, the login QR code or message text, but they do contain
-names and IDs. Check them before sharing, and never share files from `/data/ps5-discord`.
+names and IDs, so check them before sharing. In `/data/ps5-discord`, share only
+`capture.log`: the `token-*` files hold your sign-in.
 
 ## Starting over or removing the app
 
@@ -172,4 +177,4 @@ Open an issue on [GitHub](https://github.com/abhi245y/ps5-discord/issues) with:
 - what you did, what you expected and what happened,
 - the log lines around it, if you can get them.
 
-Never post the files from `/data/ps5-discord`: they hold your sign-in.
+Never post the `token-*` files from `/data/ps5-discord`: they hold your sign-in.

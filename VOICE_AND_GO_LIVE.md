@@ -79,8 +79,7 @@ using the console's own video encoder. No cable or pairing needed.
 
 - Viewers see the whole screen, including menus and visible alerts.
   **Alerts during Go Live** is off by default in Settings, Notifications.
-- Protected games or scenes can produce a black picture.
-- 120 Hz output isn't supported. Use a 60 Hz display mode.
+- Protected apps or scenes can produce a black picture.
 - The stream survives the screen change when a game starts. If it ends, the room says why.
 - Some games stutter slightly at 30 fps; try 60 fps if your account allows it.
 - A wired connection helps.
