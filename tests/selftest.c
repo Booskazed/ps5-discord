@@ -19,6 +19,7 @@
 #include "../src/overlay.h"
 #include "../src/png_circle.h"
 #include "../src/ratelimit.h"
+#include "../src/status.h"
 #include "../src/resample.h"
 #include "../src/voice.h"
 #include "../src/voice_audio.h"
@@ -1434,8 +1435,56 @@ static void test_overlay_sink(void)
     chat_set_message_sink(NULL);
 }
 
+static void assert_reinstall(int expected)
+{
+    char *text = status_json(0, NULL);
+    cJSON *state = text ? cJSON_Parse(text) : NULL;
+    const cJSON *field = cJSON_GetObjectItemCaseSensitive(state, "reinstall_needed");
+    assert(cJSON_IsBool(field) && cJSON_IsTrue(field) == expected);
+    cJSON_Delete(state);
+    free(text);
+}
+
+static void test_reinstall(void)
+{
+    char directory[] = "/tmp/dcord-reinstall-XXXXXX";
+    assert(mkdtemp(directory));
+    char registered[256], package[256];
+    snprintf(registered, sizeof registered, "%s/registered.json", directory);
+    snprintf(package, sizeof package, "%s/package.json", directory);
+    const char *current = "{\"localizedParameters\":{\"en-US\":{\"titleName\":\"Dcord\"}}}";
+    FILE *file = fopen(package, "wb");
+    assert(file && fputs(current, file) >= 0 && fclose(file) == 0);
+    file = fopen(registered, "wb");
+    assert(file && fputs("{\"localizedParameters\":{\"en-US\":{\"titleName\":\"ps5-discord\"}}}", file) >= 0 && fclose(file) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(1);
+    // Startup/reinitialization refreshes changed registration metadata.
+    file = fopen(registered, "wb");
+    assert(file && fputs(current, file) >= 0 && fclose(file) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(0);
+    assert(unlink(registered) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(0); // missing appmeta never nags
+    file = fopen(registered, "wb");
+    assert(file && fputs("invalid JSON", file) >= 0 && fclose(file) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(0);
+    status_reinstall_init(directory, package); // unreadable as a regular JSON file
+    assert_reinstall(0);
+    file = fopen(registered, "wb");
+    assert(file && fputs(current, file) >= 0 && fclose(file) == 0);
+    assert(unlink(package) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(0); // unknown package title also cannot establish a mismatch
+    status_reinstall_init(NULL, NULL);
+    assert(unlink(registered) == 0 && rmdir(directory) == 0);
+}
+
 int main(void)
 {
+    test_reinstall();
     test_resample();
     test_overlay_line();
     test_outbox();

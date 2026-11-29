@@ -1180,6 +1180,7 @@ void Client::poll_state()
     const json state = json::parse(reply.body, nullptr, false);
     if (state.is_discarded())
         return;
+    snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     // A missing object is an older core (no update UI). Dev builds never look for an update
     // themselves; the launch check shows only an offer, never a failure.
     Update update;
@@ -1318,6 +1319,8 @@ void Client::poll_state()
         snapshot_.connection = Connection::reconnecting;
     else
         snapshot_.connection = Connection::connecting;
+    // Account transitions above can replace the entire snapshot.
+    snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     snapshot_.login_scanned = s == "scanned";
     snapshot_.login_browser = s == "browser";
     if (s == "browser" || s == "ready") browser_error_.clear();
@@ -1365,6 +1368,7 @@ void Client::poll_chat()
         {
             Snapshot fresh;
             fresh.connection = snapshot_.connection;
+            fresh.reinstall_needed = snapshot_.reinstall_needed;
             snapshot_ = std::move(fresh);
             prefetched_ = false;
             events_next_ = -1;
@@ -2099,7 +2103,9 @@ void Client::handle(const Request &request)
             publish();
             break;
         }
+        const bool reinstall = snapshot_.reinstall_needed;
         snapshot_ = Snapshot{};
+        snapshot_.reinstall_needed = reinstall;
         snapshot_.waiting_title = "Signing out…";
         snapshot_.status_message = "Back to the QR code in a moment.";
         ready_ = false;

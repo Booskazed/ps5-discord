@@ -8,6 +8,8 @@
 #include <unistd.h>
 
 int data_test_missing_eperm;
+int data_test_missing_guard_einval;
+unsigned data_test_missing_guard_hits;
 unsigned data_test_missing_hits;
 unsigned data_test_link_calls;
 unsigned data_test_unsupported_at_calls;
@@ -68,7 +70,16 @@ int __wrap_lstat(const char *path, struct stat *st)
         errno = data_test_fail_errno;
         return -1;
     }
-    return missing(__real_lstat(path, st));
+    int result = __real_lstat(path, st);
+    const char *name = strrchr(path, '/');
+    name = name ? name + 1 : path;
+    if (result < 0 && errno == ENOENT && data_test_missing_guard_einval &&
+        (!strcmp(name, "vpad-probe.lock") || !strcmp(name, "ds5-usb.lock"))) {
+        errno = EINVAL;
+        data_test_missing_guard_hits++;
+        return -1;
+    }
+    return missing(result);
 }
 
 int __wrap_fstatat(int dir, const char *name, struct stat *st, int flags)

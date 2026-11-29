@@ -26,6 +26,13 @@ namespace screens
 
 namespace
 {
+constexpr const char *kReinstallTitle = "One more step to finish the update";
+constexpr const char *kReinstallBody =
+    "The app's name has changed. To fully migrate everything, the PS5 needs to add the app again:\n"
+    "1. Press OK. The app closes.\n"
+    "2. On the home screen, highlight the app, press Options, then Delete.\n"
+    "3. ShadowMount adds it back with the new name. Your sign-in and settings are kept.\n"
+    "If it doesn't come back, run ShadowMount again.";
 
 using hui::Action;
 using hui::Direction;
@@ -312,6 +319,21 @@ class DiscordApp final : public app::Concept
     void update(const hui::InputFrame &input, float dt, app::Feedback &feedback) override
     {
         time_ += dt;
+        // Registration repair takes precedence over Home, login, calls and other dialogs.
+        // No Back dismissal; reuse the normal core-then-app quit request exactly once.
+        if (context_.snapshot.reinstall_needed)
+        {
+            if (input.is_pressed(Action::confirm) && !reinstall_quitting_)
+            {
+                reinstall_quitting_ = true;
+                discord::Request request;
+                request.kind = discord::Request::Kind::quit;
+                context_.submit(request);
+                feedback.play(hui::audio::Cue::select);
+            }
+            return;
+        }
+        reinstall_quitting_ = false;
         browser_cooldown_ = std::max(0.0f, browser_cooldown_ - dt);
         std::vector<discord::Request> requests;
         const discord::Call *ring = discord::ringing_call(context_.snapshot);
@@ -611,6 +633,11 @@ class DiscordApp final : public app::Concept
         frame.backdrop.mode = hui::gfx::BackdropMode::none;
         // A short fade in on every screen change.
         frame.scene.rounded_rect({0, 0, 1920, 1080}, 0.0f, style::kGround);
+        if (context_.snapshot.reinstall_needed)
+        {
+            confirm_card(frame.scene, ink_, kReinstallTitle, kReinstallBody, "OK", nullptr);
+            return;
+        }
         frame.scene.push_opacity(std::clamp(fade_.value, 0.0f, 1.0f));
         const bool reconnecting = context_.snapshot.connection == discord::Connection::reconnecting;
         if (context_.snapshot.connection == discord::Connection::signing_in)
@@ -684,6 +711,7 @@ class DiscordApp final : public app::Concept
     std::string cued_ring_;          // the ring whose chime has played
     bool from_server_ = false; // the open chat came from a server's page
     bool quitting_ = false;    // the Quit question is up (Circle on Home)
+    bool reinstall_quitting_ = false;
     bool overlay_prompt_ = false; // "Load the in-game overlay?" is up
     bool overlay_asked_ = false;  // asked once per app run
     float browser_cooldown_ = 0.0f;

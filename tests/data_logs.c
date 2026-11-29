@@ -9,6 +9,8 @@
 #include <sys/file.h>
 
 extern int data_test_missing_eperm;
+extern int data_test_missing_guard_einval;
+extern unsigned data_test_missing_guard_hits;
 extern unsigned data_test_missing_hits, data_test_link_calls;
 extern const char *data_test_fail_publish;
 extern const char *data_test_fail_lstat, *data_test_fail_mkdir;
@@ -616,6 +618,15 @@ static void cleanup(const char *root)
     assert(data_cleanup(data, probe, legacy, assets) == 1 && !present(data, ".cleanup-v1"));
     assert(rmdir(path) == 0);
     assert(data_cleanup(data, probe, legacy, assets) == 0);
+    // EINVAL is absence only from the lookup of a missing guard, never a type failure.
+    snprintf(path, sizeof path, "%s/.cleanup-v1", data);
+    assert(unlink(path) == 0);
+    snprintf(path, sizeof path, "%s/vpad-probe.lock", data);
+    assert(mkdir(path, 0700) == 0);
+    assert(data_cleanup(data, probe, legacy, assets) == 1 && !present(data, ".cleanup-v1"));
+    assert(present(data, "vpad-probe.lock"));
+    assert(rmdir(path) == 0);
+    assert(data_cleanup(data, probe, legacy, assets) == 0);
     protected_data(data, assets);
     close(live_worker);
     remove_all(data);
@@ -648,6 +659,11 @@ int main(void)
     cleanup(directory);
     assert(data_test_missing_hits > 0 && data_test_link_calls == 0 && data_test_unsupported_at_calls == 0 && data_test_missing_unlink_hits == 0);
     data_test_missing_eperm = 0;
+    data_test_missing_guard_einval = 1;
+    cleanup(directory);
+    assert(data_test_missing_guard_hits > 0);
+    assert(data_test_unsupported_at_calls == 0 && data_test_missing_unlink_hits == 0);
+    data_test_missing_guard_einval = 0;
     remove_all(directory);
     puts("data/logs: migration, real rollback snapshot, rotation, contention, app tail cap/refresh, versioned cleanup, live-lock guards, unsupported *at avoidance, unknown errno retry and missing-path EPERM passed");
     return 0;

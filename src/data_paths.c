@@ -576,7 +576,9 @@ static int cleanup_unlink(const char *name, const char *where)
     if (!data_path(path, sizeof path, where, name)) return 0;
     struct stat st;
     if (FS_CALL(lstat(path, &st)) != 0) {
-        if (path_absent()) return cleanup_absent(where, name);
+        if (path_absent() || (errno == EINVAL &&
+            (!strcmp(name, "vpad-probe.lock") || !strcmp(name, "ds5-usb.lock"))))
+            return cleanup_absent(where, name);
         return cleanup_error("lstat optional removal", path);
     }
     if (FS_CALL(unlink(path)) == 0) {
@@ -710,6 +712,19 @@ static int cleanup_lock(int dir, const char *name, const char *where, int create
 {
     char path[1024];
     if (!data_path(path, sizeof path, where, name)) return -2;
+    struct stat st;
+    if (FS_CALL(lstat(path, &st)) != 0) {
+        // These two old guard names can report EINVAL when absent on PS5.
+        // Scope that exception to the existence probe, never fstat/type/flock failures.
+        int absent = path_absent() || (errno == EINVAL && !create &&
+                     (!strcmp(name, "vpad-probe.lock") || !strcmp(name, "ds5-usb.lock")));
+        if (!absent) { cleanup_error("lstat guard", path); return -2; }
+        if (!create) { cleanup_absent(where, name); return -1; }
+    } else if (!S_ISREG(st.st_mode)) {
+        errno = EINVAL;
+        cleanup_error("validate guard type", path);
+        return -2;
+    }
     int fd = FS_CALL(openat(dir, name, O_RDWR | O_NONBLOCK | O_NOFOLLOW | (create ? O_CREAT : 0), 0600));
     if (fd < 0) {
         if (!create && path_absent()) {
@@ -719,7 +734,6 @@ static int cleanup_lock(int dir, const char *name, const char *where, int create
         cleanup_error("openat guard", path);
         return -2;
     }
-    struct stat st;
     int ok = FS_CALL(fstat(fd, &st)) == 0;
     if (!ok) cleanup_error("fstat guard", path);
     else if (!S_ISREG(st.st_mode)) {
