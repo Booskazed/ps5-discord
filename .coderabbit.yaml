@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews for ps5-discord. Its comments are leads, not verdicts: check each against
+# the code before acting on it.
+language: en-US
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  auto_review:
+    enabled: true
+    drafts: false
+    # Work branches go into develop, so review PRs into develop too (main is reviewed by default).
+    base_branches:
+      - develop
+  path_filters:
+    - "!third_party/**"
+    - "!overlay/vendor/**"
+    - "!app/assets/**"
+    - "!**/LICENSE"
+    - "!tools/ds5-usb-probe/**"
+    - "!tools/usb-audio-probe/**"
+    - "!tools/rp-probe/**"
+    - "!tools/audio-mute-probe/**"
+    - "!tests/data/**"
+    - "!dist/**"
+    - "!screenshots/**"
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Unofficial Discord client for the PS5: a C core running as a payload,
+        a native app, an overlay injected into SceShellUI, a capture helper and a
+        controller-audio worker. Every new listener, socket or IPC must check the per-boot
+        control key (X-Core-Key / first 64 bytes on raw links) and cap its input size.
+        Flag: unbounded lengths from untrusted input, missing deadlines on blocking calls,
+        threads without a clean stop, state not restored on error/unplug/quit.
+    - path: "src/usb_headset*"
+      instructions: |
+        USB descriptors come from arbitrary devices: treat every length and count as hostile.
+        Check ownership handover with the DualSense and the system driver, and hot unplug.
+    - path: "src/bt/**"
+      instructions: |
+        HFP/AACP data arrives over the air: bounds-check every field. Check reconnect and
+        codec negotiation paths.
+    - path: "overlay/src/**"
+      instructions: |
+        Runs inside SceShellUI: a crash or hang kills the system UI. Flag allocations without
+        caps, blocking calls on its threads, and anything that is not torn down on unload.
+    - path: "app/src/**"
+      instructions: |
+        JSON from the core may have null or missing fields; a wrong type must never terminate
+        the app. Check the core API version range handling.
+    - path: "src/update*"
+      instructions: |
+        The app's signed updater. Check signature verification happens before any file is
+        swapped, and that rollback works after an interrupted swap.
+chat:
+  auto_reply: true

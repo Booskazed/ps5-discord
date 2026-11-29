@@ -1,0 +1,24 @@
+name: overlay-test
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # C++20, ASan/UBSan (including Clang-only -fno-sanitize=function),
+      # and zlib for lab-raster-test. No SDK or preview/Pillow dependencies.
+      - name: Install host test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang libclang-rt-dev zlib1g-dev
+      - run: make -C overlay test
+        env:
+          CXX: clang++

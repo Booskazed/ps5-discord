@@ -1,7 +1,15 @@
-# make test on every push and pull request: the host build (no libdave: the no-DAVE stub,
+# make test on main/develop pushes and pull requests: the host build (no libdave: the no-DAVE stub,
 # as the tests allow) with our sources under -Werror.
 name: test
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-24.04
