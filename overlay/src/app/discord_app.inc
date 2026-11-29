@@ -112,7 +112,7 @@ constexpr Setting kSettings[]={
     {"Button hold time","overlay_hold",0,12,nullptr,0,"s"}, // 0.3 s + tenths
     {"DMs and mentions","notify_dm",0,1,kOnOff,0,nullptr},
     {"Server messages","notify_server",0,2,kServer,0,nullptr},
-    {"PS5 notifications","notify_system",0,1,kOnOff,0,nullptr},
+    {"Notifications while gaming","notify_system",0,1,kOnOff,0,nullptr},
     {"Quiet hours","quiet_hours",0,4,kQuiet,0,nullptr},
     {"Bluetooth call mode","bt_handsfree",0,1,kCallModes,0,nullptr},
     {"Live badge position","overlay_pill_corner",0,3,kCorners,0,nullptr},

@@ -311,7 +311,7 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
             toggle_row("DMs and mentions", "DMs and @mentions. Chats muted in Discord stay quiet.", "notify_dm", s.prefs.notify_dm),
             choice_row("Server messages", "As in Discord follows each server's notification setting.",
                        "notify_server", kServerMessages, s.prefs.notify_server),
-            toggle_row("PS5 notifications", "When a game covers the app, the PS5 shows who wrote.",
+            toggle_row("Notifications while gaming", "When a game covers the app, the PS5 shows who wrote.",
                        "notify_system", s.prefs.notify_system),
             toggle_row("Notifications while streaming", "Off keeps your messages off your stream.", "notify_live",
                        s.prefs.notify_live),
@@ -468,14 +468,14 @@ DropdownLayout dropdown_layout(const Rect &anchor, int count, int option)
             visible, std::clamp(option - visible + 1, 0, count - visible)};
 }
 
-// Additional space per word gap. Sparse lines and paragraph ends keep their natural spacing.
+// Additional space per word gap: every wrapped line fills the width (book style); a
+// paragraph's last line and single-word lines keep their natural spacing.
 float help_extra_space(float measured, float width, float space, std::size_t gaps,
                        bool paragraph_end, bool justify)
 {
     if (!justify || paragraph_end || gaps == 0 || measured >= width || space <= 0.0f)
         return 0.0f;
-    const float extra = (width - measured) / static_cast<float>(gaps);
-    return space + extra <= 2.5f * space ? extra : 0.0f;
+    return (width - measured) / static_cast<float>(gaps);
 }
 
 // Wrap at word boundaries. An unusually long single word is scaled to fit,
@@ -1430,7 +1430,7 @@ void SettingsScreen::draw_usb(const discord::Snapshot &s, DrawList &list) const
     list.rounded_rect(card, 28.0f, kRaised);
     const float left = card.x + 56.0f;
     ui::text(list, ink_.fonts.display, "USB headset device", left, card.y + 92.0f, 50.0f, kText);
-    ui::text(list, ink_.fonts.regular, "Manual takes PS5-supported devices during calls. Experimental.",
+    ui::text(list, ink_.fonts.regular, "Select the USB headset Dcord takes over.",
              left, card.y + 146.0f, 25.0f, kDim);
     const auto devices = usb_choices(s);
     const int n = static_cast<int>(devices.size()), at = std::clamp(usb_at_, 0, std::max(0, n - 1));
@@ -1440,22 +1440,22 @@ void SettingsScreen::draw_usb(const discord::Snapshot &s, DrawList &list) const
     for (int i = first; i < n && i < first + 5; ++i)
     {
         const auto &d = devices[i];
-        const Rect r{left, card.y + 180.0f + (i - first) * 94.0f, card.w - 112.0f, 82.0f};
+        const Rect r{left, card.y + 180.0f + (i - first) * 100.0f, card.w - 112.0f, 88.0f};
         list.rounded_rect(r, kCardRadius, kRaisedHigh);
         const bool saved = d.vid == s.prefs.usb_headset_vid && d.pid == s.prefs.usb_headset_pid;
         ui::text(list, ink_.fonts.semibold, fit(ink_.fonts.semibold, usb_device_label(d), 28.0f, r.w - 180.0f),
-                 r.x + 28.0f, r.y + 32.0f, 28.0f, kText);
+                 r.x + 28.0f, r.y + 38.0f, 28.0f, kText);
         const std::string status = !d.reason.empty() ? d.reason : d.active ? "In use"
                                    : d.play && d.record ? "Speaker and microphone" : d.record ? "Microphone" : "Speaker";
         ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, status, 22.0f, r.w - 56.0f),
-                 r.x + 28.0f, r.y + 62.0f, 22.0f, kDim);
+                 r.x + 28.0f, r.y + 68.0f, 22.0f, kDim);
         if (saved)
             ui::text(list, ink_.fonts.regular, "Saved", r.x + r.w - 28.0f, r.cy() + 9.0f, 24.0f, kOnline, gfx::Align::right);
         if (i == at) focus_outline(list, r, kCardRadius, 1.0f);
     }
     if (n > 5)
         ui::text(list, ink_.fonts.regular, std::to_string(at + 1) + " / " + std::to_string(n),
-                 left, card.y + 680.0f, 22.0f, kDim);
+                 left, card.y + 700.0f, 22.0f, kDim);
     const ui::Hint hints[] = {{ui::Button::dpad, "Move"}, {ui::Button::cross, "Use"}, {ui::Button::circle, "Close"}};
     ui::HintLayout layout;
     layout.size = 34.0f;

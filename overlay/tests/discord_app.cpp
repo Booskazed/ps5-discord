@@ -315,7 +315,7 @@ int main(){
     row=4;on_pad(kCross,0,0,b);on_pad(kUp,0,0,b);on_pad(kCross,0,0,b);
     assert(!std::strcmp(sent,"set overlay_card_corner 0"));
     row=2;on_pad(kLeft,0,0,b);assert(!std::strcmp(sent,"set overlay_hold 2")&&hold_ms==500);
-    on_pad(kR1,0,0,b);assert(tab==3&&shows("PS5 notifications"));
+    on_pad(kR1,0,0,b);assert(tab==3&&shows("Notifications while gaming"));
     assert(w(set_toggle[0])->visible);on_pad(kCross,0,0,b);
     assert(!std::strcmp(sent,"set notify_dm 0"));on_pad(kCross,0,0,b);
     on_pad(kR1,0,0,b);assert(tab==4&&shows("Bluetooth call mode")&&!shows("Bluetooth"));

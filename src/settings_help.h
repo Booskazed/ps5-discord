@@ -97,7 +97,7 @@ static const struct SettingHelp kSettingHelp[] = {
     {"notify_server", "Server messages",
      "Messages in servers that don't mention you. Follow Discord uses each server's setting from "
      "your account. All messages notifies for every one."},
-    {"notify_system", "PS5 notifications",
+    {"notify_system", "Notifications while gaming",
      "PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show "
      "instead."},
     {"notify_live", "Notifications while streaming",
