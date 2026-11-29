@@ -327,7 +327,7 @@ build/host/selftest: $(patsubst %.c,build/host/%.o,$(SELFTEST_SRC)) | build/buil
 build/host/tests/pcm_engine.o: src/voice_audio.c
 build/host/pcm-engine-test: build/host/tests/pcm_engine.o $(filter-out build/host/tests/selftest.o build/host/src/voice_audio.o,$(patsubst %.c,build/host/%.o,$(SELFTEST_SRC))) | build/build_config.h
 	@mkdir -p $(@D)
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 
 # A development core (CORE_LAN=1: make stop can reach it). The console must then run this
 # build: a core that kept the port (a release build answers only the console) makes the new
