@@ -37,6 +37,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Opening the app could occasionally freeze the console's home screen until a reboot.
 - Quitting and reopening the app within a few seconds no longer shows Reconnecting.
 - In-app message banners show again on consoles whose clock has drifted from Discord's.
 - Go Live keeps running through the screen change when a game starts, and no longer stops
