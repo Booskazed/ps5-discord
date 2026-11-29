@@ -440,13 +440,12 @@ static void cleanup(struct capture *c)
         if (c->arbitrator_running) {
             static const char stop[] = "STOP";
             c->arbitrator_running = 0;
+            // ponytail: log-only until a 13.00 console shows STOP returning 0; then a failure may fail cleanup.
             if (sl_inject_write_at(&c->ctx, c->ctx.scratch + 0x600, stop, sizeof stop))
-                c->failed = c->cleanup_failed = 1;
-            else {
-                int64_t rc = REMOTE(c, CHANGE_STATE, FEATURE, c->ctx.scratch + 0x600);
-                log_line("arbitrator STOP returned 0x%llx", (unsigned long long)rc);
-                if (!good(rc)) c->failed = c->cleanup_failed = 1;
-            }
+                log_line("arbitrator STOP not sent");
+            else
+                log_line("arbitrator STOP returned 0x%llx",
+                         (unsigned long long)REMOTE(c, CHANGE_STATE, FEATURE, c->ctx.scratch + 0x600));
         }
         if (c->callback && !good(REMOTE(c, CLEAR_CALLBACK, FEATURE))) c->failed = c->cleanup_failed = 1;
         if (c->initialized && !good(REMOTE(c, TERMINATE))) c->failed = c->cleanup_failed = 1;

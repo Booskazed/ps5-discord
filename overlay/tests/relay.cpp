@@ -46,25 +46,26 @@ static void ports(){
     request.functions[UserGetForegroundUser]=reinterpret_cast<std::uintptr_t>(foreground);
     request.functions[RelaySend]=reinterpret_cast<std::uintptr_t>(send);
     auto& r=relay_worker;r.fd=42;r.wanted=1;
+    // Even a working PERSONAL port and foreground user must not enable it:
+    // without a verified jack detector, either jack state must stay on MAIN.
     for(unsigned test=0;test<5;test++){
         personal_opens=main_opens=closes=0;logs.clear();
         foreground_user=test==3?-1:7;user_rc=test==2?-1:0;
-        personal_rc=test==0?17:-1;main_rc=test==4?-1:18;
+        personal_rc=17;main_rc=test==4?-1:18;
         assert(r.update_audio()==(test!=4));
-        assert(personal_opens==unsigned(test!=2&&test!=3));
-        assert(main_opens==unsigned(test!=0));
-        assert(r.out==(test==0?17:test==4?-1:18));
+        assert(personal_opens==0&&main_opens==1);
+        assert(r.out==(test==4?-1:18));
         if(test!=4){
-            assert(logs.back().find(test==0?"PERSONAL":"MAIN")!=std::string::npos);
+            assert(logs.back().find("MAIN")!=std::string::npos);
             assert(r.update_audio()); // An open port is retained.
-            assert(main_opens==unsigned(test!=0));
+            assert(personal_opens==0&&main_opens==1);
             r.close_audio();assert(r.out==-1&&closes==1);
         }
     }
-    // A failed pair of opens leaves output closed; the next attempt can reopen PERSONAL.
-    personal_rc=17;assert(r.update_audio()&&r.out==17);
+    // Failed MAIN never falls back to PERSONAL; retry and reopen remain on MAIN.
+    main_rc=18;assert(r.update_audio()&&r.out==18&&personal_opens==0);
     r.wanted=0;assert(r.update_audio()&&r.out==-1);
-    r.wanted=1;assert(r.update_audio()&&r.out==17);
+    r.wanted=1;assert(r.update_audio()&&r.out==18&&personal_opens==0);
     r.close_audio();r.fd=-1;
 }
 }
@@ -169,4 +170,4 @@ static void jitter(){
     }
     assert(played>1800&&primes==1);
 }
-int main(){relay_test::ports();framing();drift();priming();jitter();puts("PASS: relay PERSONAL/MAIN fallback and reopen, fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}
+int main(){relay_test::ports();framing();drift();priming();jitter();puts("PASS: relay MAIN-only safety, failure and reopen, fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}
