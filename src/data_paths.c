@@ -41,8 +41,8 @@ static int rollback_error(const char *call, const char *path)
 }
 
 // PS5 libc's metadata/create/rename *at stubs can fail without setting errno.
-// Use checked full paths for those operations; keep working descriptor-relative
-// open/unlink calls and their no-follow behavior. Clear errno before filesystem
+// Use checked full paths for those operations and removal; retain descriptor-relative
+// opens and their no-follow behavior. Clear errno before filesystem
 // calls so a failure without errno cannot inherit ENOENT/EEXIST from an earlier call.
 #define FS_CALL(call) (errno = 0, (call))
 
@@ -64,6 +64,19 @@ static int cleanup_error(const char *call, const char *path)
         log_info_printf("cleanup: %s %s (errno unknown); will retry", call, path);
     errno = error;
     return 0;
+}
+
+// A missing optional file is normal. On PS5 even unlinkat's missing-file failure
+// can leave errno at zero, so inspect with lstat first and use path-based unlink.
+// An unknown lookup/removal failure is never evidence that the file is absent.
+static int unlink_optional(const char *path, const char *what)
+{
+    struct stat st;
+    if (FS_CALL(lstat(path, &st)) != 0)
+        return path_absent() ? 1 : rollback_error("lstat optional removal", path);
+    if (FS_CALL(unlink(path)) == 0 || path_absent())
+        return 1;
+    return rollback_error(what, path);
 }
 
 static int cleanup_absent(const char *where, const char *name)
@@ -157,8 +170,8 @@ static int rollback_file(int source, int target, const char *name, mode_t mode, 
         ok = rollback_error("rename stage file", stage_path);
     if (ok && FS_CALL(fsync(target)) != 0)
         ok = rollback_error("fsync stage directory", stage_where);
-    if (!ok && out >= 0 && FS_CALL(unlinkat(target, temp, 0)) != 0 && !path_absent())
-        rollback_error("unlinkat stage temporary file", temp_path);
+    if (!ok && out >= 0)
+        unlink_optional(temp_path, "unlink stage temporary file");
     return ok;
 }
 
@@ -270,8 +283,8 @@ static int atomic_record(int root, const char *where, const char *name, const ch
     char path[1024], temp_path[1024];
     if (!data_path(path, sizeof path, where, name) || !data_path(temp_path, sizeof temp_path, where, temp))
         return 0;
-    if (FS_CALL(unlinkat(root, temp, 0)) != 0 && !path_absent())
-        return rollback_error("unlinkat record temporary file", temp_path);
+    if (!unlink_optional(temp_path, "unlink record temporary file"))
+        return 0;
     int fd = FS_CALL(openat(root, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600));
     if (fd < 0) return rollback_error("openat record temporary file", temp_path);
     size_t at = 0;
@@ -290,8 +303,8 @@ static int atomic_record(int root, const char *where, const char *name, const ch
     if (FS_CALL(close(fd)) != 0) ok = rollback_error("close record", temp_path);
     if (ok && FS_CALL(rename(temp_path, path)) != 0) ok = rollback_error("rename record", path);
     if (ok && FS_CALL(fsync(root)) != 0) ok = rollback_error("fsync record directory", where);
-    if (!ok && FS_CALL(unlinkat(root, temp, 0)) != 0 && !path_absent())
-        rollback_error("unlinkat record temporary file", temp_path);
+    if (!ok)
+        unlink_optional(temp_path, "unlink record temporary file");
     return ok;
 }
 
@@ -432,8 +445,9 @@ static int rollback_sync_parent(const char *path)
 
 static int rollback_publish(const char *legacy, const char *current, int root, int replace_link)
 {
-    char stage_path[1024];
-    if (!data_path(stage_path, sizeof stage_path, current, ROLLBACK_STAGE))
+    char stage_path[1024], receipt_path[1024];
+    if (!data_path(stage_path, sizeof stage_path, current, ROLLBACK_STAGE) ||
+        !data_path(receipt_path, sizeof receipt_path, current, ROLLBACK_PENDING))
         return 0;
     if (!rollback_stage_writable(root, ROLLBACK_STAGE, 0, current))
         return 0;
@@ -468,8 +482,8 @@ static int rollback_publish(const char *legacy, const char *current, int root, i
     if (!rollback_sync_parent(legacy)) return 0;
     if (FS_CALL(fsync(root)) != 0) return rollback_error("fsync current", current);
     if (!rollback_mark(root, current)) return 0;
-    if (FS_CALL(unlinkat(root, ROLLBACK_PENDING, 0)) != 0 && !path_absent())
-        return rollback_error("unlinkat receipt", ROLLBACK_PENDING);
+    if (!unlink_optional(receipt_path, "unlink receipt"))
+        return 0;
     if (FS_CALL(fsync(root)) != 0) return rollback_error("fsync current after receipt removal", current);
     return 1;
 }
@@ -525,8 +539,9 @@ int data_prepare(const char *legacy, const char *current)
                 result |= DATA_COPY_FAILED;
         }
         if (marker == 1) {
-            if (FS_CALL(unlinkat(root, ROLLBACK_PENDING, 0)) != 0 && !path_absent()) {
-                rollback_error("unlinkat receipt", ROLLBACK_PENDING);
+            char receipt_path[1024];
+            if (!data_path(receipt_path, sizeof receipt_path, current, ROLLBACK_PENDING) ||
+                !unlink_optional(receipt_path, "unlink receipt")) {
                 result |= DATA_COPY_FAILED;
             }
         }
@@ -555,17 +570,22 @@ int data_prepare(const char *legacy, const char *current)
 }
 
 // Cleanup is intentionally an allowlist: never sweep private data or follow symlinks.
-static int cleanup_unlink(int dir, const char *name, const char *where)
+static int cleanup_unlink(const char *name, const char *where)
 {
     char path[1024];
     if (!data_path(path, sizeof path, where, name)) return 0;
-    if (FS_CALL(unlinkat(dir, name, 0)) == 0) {
+    struct stat st;
+    if (FS_CALL(lstat(path, &st)) != 0) {
+        if (path_absent()) return cleanup_absent(where, name);
+        return cleanup_error("lstat optional removal", path);
+    }
+    if (FS_CALL(unlink(path)) == 0) {
         log_info_printf("cleanup: removed %s/%s", where, name);
         return 1;
     }
     if (path_absent())
         return cleanup_absent(where, name);
-    return cleanup_error("unlinkat", path);
+    return cleanup_error("unlink", path);
 }
 
 static int cleanup_tree(int parent, const char *name, const char *where, int guards, unsigned depth)
@@ -580,7 +600,7 @@ static int cleanup_tree(int parent, const char *name, const char *where, int gua
         return cleanup_error("lstat", path);
     }
     if (!S_ISDIR(st.st_mode))
-        return cleanup_unlink(parent, name, where); // unlink a symlink, never its target
+        return cleanup_unlink(name, where); // unlink a symlink, never its target
     if (depth >= 16) {
         log_info_printf("cleanup: tree too deep under %s; leaving remainder for manual review", where);
         return 0;
@@ -614,21 +634,21 @@ static int cleanup_tree(int parent, const char *name, const char *where, int gua
     }
     // Keep the old overlay's locked inodes in place until every other entry is gone.
     if (ok && guards) {
-        ok = cleanup_unlink(child, "parent.lock", path);
-        if (!cleanup_unlink(child, "worker.lock", path))
+        ok = cleanup_unlink("parent.lock", path);
+        if (!cleanup_unlink("worker.lock", path))
             ok = 0;
     }
     if (FS_CALL(closedir(entries)) != 0)
         ok = cleanup_error("closedir", path);
     if (!ok)
         return 0;
-    if (FS_CALL(unlinkat(parent, name, AT_REMOVEDIR)) == 0) {
+    if (FS_CALL(rmdir(path)) == 0) {
         log_info_printf("cleanup: removed directory %s", path);
         return 1;
     }
     if (path_absent())
         return cleanup_absent(where, name);
-    return cleanup_error("unlinkat directory", path);
+    return cleanup_error("rmdir", path);
 }
 
 // Open only the named tree's parent; recursive deletion never follows child symlinks.
@@ -654,7 +674,7 @@ static int cleanup_external_tree(const char *path)
     return ok;
 }
 
-static int cleanup_move_log(int root, const char *name, const char *target, const char *current)
+static int cleanup_move_log(const char *name, const char *target, const char *current)
 {
     char path[1024], destination_path[1024], logs_path[1024];
     if (!data_path(path, sizeof path, current, name) ||
@@ -674,7 +694,7 @@ static int cleanup_move_log(int root, const char *name, const char *target, cons
     struct stat destination;
     if (FS_CALL(lstat(destination_path, &destination)) == 0) {
         log_info_printf("cleanup: logs/%s already exists; removing obsolete %s/%s", target, current, name);
-        return cleanup_unlink(root, name, current);
+        return cleanup_unlink(name, current);
     }
     if (!path_absent()) {
         return cleanup_error("lstat", destination_path);
@@ -754,9 +774,9 @@ static int cleanup_general(int root, const char *current, const char *probe, con
     if (logs < 0) {
         ok = cleanup_error("openat", logs_path);
     } else {
-        if (!cleanup_move_log(root, "capture.log", "capture.log", current))
+        if (!cleanup_move_log("capture.log", "capture.log", current))
             ok = 0;
-        if (!cleanup_move_log(root, "capture.log.prev", "capture.prev.log", current))
+        if (!cleanup_move_log("capture.log.prev", "capture.prev.log", current))
             ok = 0;
         if (FS_CALL(fsync(logs)) != 0)
             ok = cleanup_error("fsync", logs_path);
@@ -765,7 +785,7 @@ static int cleanup_general(int root, const char *current, const char *probe, con
     }
     const char *obsolete[] = {"vpad-probe.log", "usb-audio-probe.log", "usb-audio-probe.wav", "controller-audio.log"};
     for (size_t i = 0; i < sizeof obsolete / sizeof *obsolete; i++)
-        if (!cleanup_unlink(root, obsolete[i], current))
+        if (!cleanup_unlink(obsolete[i], current))
             ok = 0;
     int scan = FS_CALL(openat(root, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
     DIR *entries = scan >= 0 ? FS_CALL(fdopendir(scan)) : NULL;
@@ -786,7 +806,7 @@ static int cleanup_general(int root, const char *current, const char *probe, con
             size_t length = strlen(name);
             // Exact equivalent of vpad-usb-*.log for a single directory entry.
             if (length >= 13 && !strncmp(name, "vpad-usb-", 9) && !strcmp(name + length - 4, ".log") &&
-                !cleanup_unlink(root, name, current))
+                !cleanup_unlink(name, current))
                 ok = 0;
         }
         if (FS_CALL(closedir(entries)) != 0)
@@ -801,7 +821,7 @@ static int cleanup_general(int root, const char *current, const char *probe, con
     else {
         const char *locks[] = {"vpad-probe.lock", "ds5-usb.lock", "ds5-usb.handback"};
         for (size_t i = 0; i < sizeof locks / sizeof *locks; i++)
-            if (!cleanup_unlink(root, locks[i], current))
+            if (!cleanup_unlink(locks[i], current))
                 ok = 0;
     }
     if (vpad >= 0 && FS_CALL(close(vpad)) != 0)
@@ -822,7 +842,7 @@ static int cleanup_general(int root, const char *current, const char *probe, con
         // A future release can retire both bridges together, after old updaters.
         const char *old[] = {"overlay.elf", "overlay-restart.elf", "overlay.build", "discord-capture.elf"};
         for (size_t i = 0; i < sizeof old / sizeof *old; i++)
-            if (!cleanup_unlink(app, old[i], assets))
+            if (!cleanup_unlink(old[i], assets))
                 ok = 0;
         if (FS_CALL(fsync(app)) != 0)
             ok = cleanup_error("fsync", assets);

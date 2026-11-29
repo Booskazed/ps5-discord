@@ -11,9 +11,11 @@ int data_test_missing_eperm;
 unsigned data_test_missing_hits;
 unsigned data_test_link_calls;
 unsigned data_test_unsupported_at_calls;
+unsigned data_test_missing_unlink_hits;
 const char *data_test_fail_publish;
 const char *data_test_fail_lstat;
 const char *data_test_fail_mkdir;
+const char *data_test_fail_unlink;
 int data_test_fail_errno = EIO;
 
 int __real_lstat(const char *, struct stat *);
@@ -21,7 +23,6 @@ int __real_mkdir(const char *, mode_t);
 int __real_open(const char *, int, ...);
 int __real_openat(int, const char *, int, ...);
 int __real_unlink(const char *);
-int __real_unlinkat(int, const char *, int);
 int __real_rmdir(const char *);
 int __real_rename(const char *, const char *);
 
@@ -135,12 +136,22 @@ int __wrap_openat(int dir, const char *path, int flags, ...)
 
 int __wrap_unlink(const char *path)
 {
-    return missing(__real_unlink(path));
+    if (data_test_fail_unlink && !strcmp(path, data_test_fail_unlink)) {
+        errno = data_test_fail_errno;
+        return -1;
+    }
+    int result = __real_unlink(path);
+    if (result < 0 && errno == ENOENT) {
+        data_test_missing_unlink_hits++;
+        errno = 0; // Missing optional files must be detected with lstat first.
+    }
+    return result;
 }
 
 int __wrap_unlinkat(int dir, const char *path, int flags)
 {
-    return missing(__real_unlinkat(dir, path, flags));
+    (void)dir; (void)path; (void)flags;
+    return unsupported_at();
 }
 
 int __wrap_rmdir(const char *path)

@@ -6,6 +6,7 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stddef.h>
 #include <ucontext.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -266,17 +267,46 @@ static void *control_loop(void *arg)
 }
 
 int main(void);
+#ifdef __PROSPERO__
+static pthread_t crash_main_thread; // published before handlers/worker creation
+// SDK v0.42 ships the FreeBSD ucontext header (mcontext at +0x10).
+// PS5 signal delivery inserts 48 bytes after the signal mask: mcontext is
+// actually at +0x40. The PS5 platform register probe and kstuff's signal
+// handlers agree. Use the wire offset, even with a locally patched SDK header.
+// With the old decoding, mc_rsp read the real mc_addr (six words earlier).
+#define PS5_SIGNAL_MCONTEXT_OFFSET 0x40
+_Static_assert(sizeof(unsigned long) == 8, "PS5 crash dump requires 64-bit words");
+_Static_assert(offsetof(mcontext_t, mc_rip) == 0xa0, "unexpected PS5 register layout");
+_Static_assert(offsetof(mcontext_t, mc_rsp) == 0xb8, "unexpected PS5 register layout");
+_Static_assert(offsetof(mcontext_t, mc_rbp) == 0x48, "unexpected PS5 register layout");
+#endif
 static void on_crash(int sig, siginfo_t *info, void *context)
 {
 #ifdef __PROSPERO__
     // Straight to klog: LOG's copy for the web view takes a lock the crashed thread may hold.
     // rip - main gives the offset into the core image, to look up with the build's symbols.
-    const ucontext_t *uc = context;
-    unsigned long rip = uc ? (unsigned long)uc->uc_mcontext.mc_rip : 0;
-    unsigned long rsp = uc ? (unsigned long)uc->uc_mcontext.mc_rsp : 0;
-    klog_printf("[discord] crashed: signal %d code %d addr %p rip %#lx rsp %#lx thread %p main %p (offset %#lx)\n",
-                sig, info ? info->si_code : 0, info ? info->si_addr : NULL, rip, rsp, (void *)pthread_self(),
-                (void *)main, rip - (unsigned long)main);
+    const unsigned char *mc = context ? (const unsigned char *)context + PS5_SIGNAL_MCONTEXT_OFFSET : NULL;
+    pthread_t thread = pthread_self();
+    unsigned long rip = 0, rsp = 0, rbp = 0;
+    if (mc) {
+        memcpy(&rip, mc + offsetof(mcontext_t, mc_rip), sizeof rip);
+        memcpy(&rsp, mc + offsetof(mcontext_t, mc_rsp), sizeof rsp);
+        memcpy(&rbp, mc + offsetof(mcontext_t, mc_rbp), sizeof rbp);
+    }
+    // Do not query a thread name here: the SDK has no matching declared getter
+    // with a verified signal-safe implementation. Keep the existing thread ID.
+    klog_printf("[discord] crashed: signal %d code %d addr %p rip %#lx rsp %#lx rbp %#lx thread %p main-thread %p main %p (offset %#lx)\n",
+                sig, info ? info->si_code : 0, info ? info->si_addr : NULL, rip, rsp, rbp, (void *)thread,
+                (void *)crash_main_thread, (void *)main, rip - (unsigned long)main);
+    if (mc) {
+        klog_printf("[discord] crash context %p mcontext +%#x; raw word indexes below\n", context, PS5_SIGNAL_MCONTEXT_OFFSET);
+        for (unsigned i = 0; i < 28; i += 4) {
+            unsigned long words[4];
+            memcpy(words, mc + i * sizeof *words, sizeof words);
+            klog_printf("[discord] thread %p mc[%02u..%02u] %#lx %#lx %#lx %#lx\n", (void *)thread, i, i + 3,
+                        words[0], words[1], words[2], words[3]);
+        }
+    }
 #else
     (void)info;
     (void)context;
@@ -292,6 +322,7 @@ static void on_crash(int sig, siginfo_t *info, void *context)
 int main(void)
 {
 #ifdef __PROSPERO__
+    crash_main_thread = pthread_self();
     // elfldr names every payload "payload.elf"; payload managers list only names ending in
     // .elf, and the name holds 19 characters at most.
     sceKernelSetProcessName("dcord-core.elf");

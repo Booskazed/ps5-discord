@@ -213,7 +213,14 @@ int log_init(const char *directory, const char *app_source)
     file_fd = LOG_FS_CALL(open(core_path, O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK | O_NOFOLLOW, 0600));
     if (file_fd < 0) log_io_error("open", core_path);
     pthread_t writer;
-    int file_ok = file_fd >= 0 && pthread_create(&writer, NULL, file_loop, NULL) == 0;
+    pthread_attr_t writer_attr;
+    // Explicit stack: the default for a payload thread may be as small as 64 KiB.
+    int file_ok = file_fd >= 0 && pthread_attr_init(&writer_attr) == 0;
+    if (file_ok) {
+        pthread_attr_setstacksize(&writer_attr, 256 * 1024);
+        file_ok = pthread_create(&writer, &writer_attr, file_loop, NULL) == 0;
+        pthread_attr_destroy(&writer_attr);
+    }
     if (file_ok) {
         pthread_detach(writer);
         atomic_store(&writer_ready, 1);

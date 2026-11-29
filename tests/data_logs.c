@@ -12,8 +12,10 @@ extern int data_test_missing_eperm;
 extern unsigned data_test_missing_hits, data_test_link_calls;
 extern const char *data_test_fail_publish;
 extern const char *data_test_fail_lstat, *data_test_fail_mkdir;
+extern const char *data_test_fail_unlink;
 extern int data_test_fail_errno;
 extern unsigned data_test_unsupported_at_calls;
+extern unsigned data_test_missing_unlink_hits;
 
 static int publish_error_logged;
 static const char *unknown_call, *unknown_path;
@@ -296,6 +298,15 @@ static void unknown_errors(const char *root)
     assert(data_cleanup(current, probe, overlay, assets) == 1 && unknown_error_logged);
     data_test_fail_lstat = NULL;
     assert(!present(current, ".cleanup-v1"));
+    // Existing temp with an unknown unlink error must defer, never masquerade as absent.
+    put(current, ".cleanup-v1.tmp", "interrupted marker");
+    snprintf(path, sizeof path, "%s/.cleanup-v1.tmp", current);
+    data_test_fail_unlink = path;
+    unknown_call = "unlink record temporary file";
+    unknown_error_logged = 0;
+    assert(data_cleanup(current, probe, overlay, assets) == 1 && unknown_error_logged);
+    data_test_fail_unlink = NULL;
+    assert(present(current, ".cleanup-v1.tmp") && !present(current, ".cleanup-v1"));
     assert(data_cleanup(current, probe, overlay, assets) == 0);
     assert(data_cleanup(current, probe, overlay, assets) == 0);
     same_text(current, "token", "keep primary sign-in");
@@ -618,6 +629,10 @@ int main(void)
     // Prove both hard-link seams are active; migration/cleanup must never call them.
     assert(link("unused", "unused") == -1 && errno == ENOENT);
     assert(linkat(AT_FDCWD, "unused", AT_FDCWD, "unused", 0) == -1 && errno == 0);
+    char missing[600];
+    snprintf(missing, sizeof missing, "%s/missing-unlink", directory);
+    assert(unlink(missing) == -1 && errno == 0);
+    data_test_missing_unlink_hits = 0;
     data_test_link_calls = 0;
     data_test_unsupported_at_calls = 0;
     migration(directory);
@@ -625,13 +640,13 @@ int main(void)
     rotation(directory);
     app_copy(directory);
     cleanup(directory);
-    assert(data_test_link_calls == 0 && data_test_unsupported_at_calls == 0);
+    assert(data_test_link_calls == 0 && data_test_unsupported_at_calls == 0 && data_test_missing_unlink_hits == 0);
     // Repeat all migration/cleanup scenarios with the PS5 missing-path behavior.
     data_test_missing_eperm = 1;
     migration(directory);
     unknown_errors(directory);
     cleanup(directory);
-    assert(data_test_missing_hits > 0 && data_test_link_calls == 0 && data_test_unsupported_at_calls == 0);
+    assert(data_test_missing_hits > 0 && data_test_link_calls == 0 && data_test_unsupported_at_calls == 0 && data_test_missing_unlink_hits == 0);
     data_test_missing_eperm = 0;
     remove_all(directory);
     puts("data/logs: migration, real rollback snapshot, rotation, contention, app tail cap/refresh, versioned cleanup, live-lock guards, unsupported *at avoidance, unknown errno retry and missing-path EPERM passed");
