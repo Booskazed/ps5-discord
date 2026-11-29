@@ -5,9 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Same 48 kHz / half-second beep, 1.5-second silence / 10 ms fade pattern
- * used by the hardware-tested ds5_speaker_tone.h. Stereo PCM goes through
- * ds5_usb_run's existing speaker/headphone routing, with no mic loopback. */
+/* 48 kHz tone: half-second beep, 1.5-second silence and 10 ms fades.
+ * Stereo PCM uses ds5_usb_run's speaker/headphone routing.
+ * No microphone loopback is mixed into this diagnostic tone. */
 static inline void usb_test_tone(int16_t *stereo, size_t frames, uint64_t *cursor)
 {
     static const unsigned frequency[] = {440, 660, 880, 660};

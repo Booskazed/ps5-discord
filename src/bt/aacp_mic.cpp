@@ -44,6 +44,7 @@ void AacpMic::send(const std::uint8_t* d, int n)
 
 bool AacpMic::open()
 {
+    m_conversation = {};
     m_ch.reset();
     m_open = m_bt.openChannel(m_ch, kAacpPsm, [this](std::uint32_t, const std::uint8_t* d, int n) { onFrame(d, n); });
     if (!m_open)
@@ -88,6 +89,10 @@ void AacpMic::start()
     rs_init(&m_rs, 3, 4); // 64 kHz to 48 kHz
     m_silent = 0;
     m_framesAtTick = m_frames;
+    m_conversation.active = true;
+    const auto disable = aacp_conversation_command(2);
+    send(disable.data(), disable.size());
+    logLine("aacp: Conversation Awareness disabled for call");
     send(kStartAudio, sizeof kStartAudio);
     m_running = true;
     logLine("aacp: mic started");
@@ -100,6 +105,10 @@ void AacpMic::stop()
         return;
     }
     send(kStopAudio, sizeof kStopAudio);
+    const auto restore = aacp_conversation_command(m_conversation.previous);
+    send(restore.data(), restore.size());
+    logLine("aacp: Conversation Awareness restored to %s", m_conversation.previous == 1 ? "enabled" : "disabled");
+    m_conversation.active = false;
     m_running = false;
     logLine("aacp: mic stopped: %ld frames, %ld errors, %.0f us per frame", m_frames, m_errors, decodeUs());
 }
@@ -119,6 +128,7 @@ int AacpMic::silentSeconds()
 // [timestamp u32][length u8][frame] repeated.
 void AacpMic::onFrame(const std::uint8_t* d, int n)
 {
+    if (n > 0) m_conversation.report(d, static_cast<std::size_t>(n));
     const bool audio = n >= 8 && d[0] == 0x04 && d[2] == 0x04 && getLe16(d + 4) == 0x58 && getLe16(d + 6) == 0x0001;
     if (!audio || !m_running)
     {

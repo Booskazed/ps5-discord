@@ -130,8 +130,9 @@ static int service(void *user)
 
 static int worker(void)
 {
-    mkdir("/data/ps5-discord-probe", 0755);
-    out_log = fopen("/data/ps5-discord-probe/ds5bridge.txt", "w");
+    mkdir("/data/dcord", 0700);
+    mkdir("/data/dcord/logs", 0700);
+    out_log = fopen("/data/dcord/logs/ds5bridge.log", "w");
     usb_log = fopen("/mnt/usb0/ds5-usb-bridge.log", "a");
     signal(SIGTERM, stop_signal);
     signal(SIGINT, stop_signal);
@@ -173,6 +174,8 @@ static int worker(void)
 
 int main(void)
 {
+    // parked: remove this gate together with core cv_usb_audio_enabled() to re-enable the bridge.
+    return 1;
     // Packaging build is bounded to five minutes by default. Embedded callers
     // use ds5_usb_run directly with their own call lifecycle and supervision.
     if (!DS5_BRIDGE_DURATION_MS || DS5_BRIDGE_DURATION_MS > 3600000u)

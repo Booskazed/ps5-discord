@@ -27,12 +27,12 @@ typedef struct {
 
 typedef struct {
     uint32_t duration_ms; // Default 60 s. 0 runs until service/stop requests it.
-    uint32_t headphone_gain_q15, speaker_gain_q15; // 32768 is unity; max 65536.
+    uint32_t headphone_gain_q15, speaker_gain_q15; // 32768 is unity; max 65536. Speaker gain ignored.
     uint8_t mic_volume, headphone_volume, speaker_volume, speaker_pre_gain;
     uint8_t notifications, stop_on_ps;
     // Take only the audio: the console keeps the HID interface (buttons, the jack and the
     // mute button, which it still handles). No controller or route callbacks; output is
-    // stereo for both routes, and the device is not re-enumerated at the end.
+    // silent without verified jack state; mic works. Device is not re-enumerated at the end.
     uint8_t audio_only;
 } ds5_usb_config;
 
@@ -43,6 +43,7 @@ typedef struct {
     void (*controller)(void *user, const ds5_usb_controller *state, const uint8_t report[64]);
     void (*microphone)(void *user, const int16_t *mono, size_t frames, int muted);
     // Fill up to frames stereo S16 frames; return frames supplied. Shortfall is silence.
+    // Playback is consumed but silenced without a verified controller jack headset.
     size_t (*playback)(void *user, int16_t *stereo, size_t frames);
     void (*route)(void *user, int headphones, int mic_muted);
     // Nonblocking IPC/control work: 0 continue, 1 graceful stop, -1 error.

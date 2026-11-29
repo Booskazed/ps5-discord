@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 
-#define DS5_USB_OWNER_DIR "/data/ps5-discord"
+#define DS5_USB_OWNER_DIR "/data/dcord"
 #define DS5_USB_LOCK "ds5-usb.lock"
 #define DS5_USB_TAKEN "ds5-usb.taken"
 #define DS5_USB_HANDBACK "ds5-usb.handback"

@@ -22,11 +22,11 @@ struct Widget {
     int valign=0,weight=0,align=0;float size=0;
     oui::Color tint{},ink{};
 };
-Widget widgets[192];
+Widget widgets[224];
 int used=0;
 
 void* add(bool label,bool image,const oui::Rect* r,const char* text){
-    assert(used<192); // the engine's limit
+    assert(used<224); // the engine's limit
     Widget& w=widgets[used++];
     w=Widget{};w.label=label;w.image=image;w.r=*r;
     std::snprintf(image?w.path:w.text,image?160:2200,"%s",text?text:"");
@@ -53,14 +53,26 @@ char sent_text[9000]="",sent_channel[32]="";int sent_texts=0;
 bool send_text(void*,const char* t,const char* c){std::snprintf(sent_text,sizeof sent_text,"%s",t);std::snprintf(sent_channel,sizeof sent_channel,"%s",c);++sent_texts;return true;}
 float text_width(void*,void* l){return 15.f*float(std::strlen(static_cast<Widget*>(l)->text));} // 15 px a byte
 bool set_valign(void*,void* l,int v){static_cast<Widget*>(l)->valign=v;return true;}
+std::uint32_t fake_held=0;
+std::uint64_t fake_now=100000;
+std::uint32_t configured_mask=0x100;
+bool recorder_active=false;
+bool set_open(void*,int mode,std::uint32_t combo){configured_mask=oui::open_buttons(mode,combo);return true;}
+bool set_recording(void*,bool on){recorder_active=on;return true;}
+std::uint32_t held_buttons(void*){return fake_held;}
+std::uint64_t clock_ms(void*){return fake_now;}
 float sw(void*){return 1920;}
 float sh(void*){return 1080;}
 const oui::Builder::Vt vt{add_panel,add_label,set_text,set_visible,set_color,sw,sh,set_capture,send,
-                          add_image,set_image,set_tint,set_style,set_rect,set_hold,send_text,text_width,set_valign};
+                          add_image,set_image,set_tint,set_style,set_rect,set_hold,send_text,text_width,set_valign,set_open,set_recording,held_buttons,clock_ms};
 
 Widget* w(void* p){return static_cast<Widget*>(p);}
 bool shows(const char* text){
-    for(int i=0;i<used;i++)if(widgets[i].visible&&widgets[i].label&&std::strcmp(widgets[i].text,text)==0)return true;
+    for(int i=0;i<used;i++)if(widgets[i].visible&&widgets[i].label){
+        char normalized[2200];std::snprintf(normalized,sizeof normalized,"%s",widgets[i].text);
+        for(char* p=normalized;*p;++p)if(*p=='\n')*p=' ';
+        if(!std::strcmp(normalized,text))return true;
+    }
     return false;}
 bool ends(const char* s,const char* tail){
     const std::size_t a=std::strlen(s),b=std::strlen(tail);return a>=b&&!std::strcmp(s+a-b,tail);}
@@ -68,6 +80,98 @@ bool ends(const char* s,const char* tail){
 
 int main(){
     using namespace oui::app;
+    // A missing appended field keeps unity; future appended fields are ignored.
+    State parsed;
+    assert(parse("3|c|o|1||0|Call||720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|",parsed));
+    assert(parsed.set[kHeadsetVolume]==10&&parsed.set[2]==5&&parsed.bt_on);
+    assert(parse("3|c|o|1||0|Call||720p|0.5.5.1.0.3.1.1.1.0.0.1.1.4.999|1~~|",parsed));
+    assert(parsed.set[kHeadsetVolume]==4&&parsed.set[2]==5&&parsed.bt_on);
+    assert(parsed.audio[0].count==2&&parsed.audio[1].count==2&&!parsed.audio_wire);
+    assert(parse("3|c|o|1||0|Call||720p||1~~|11~~Mira~t|4660.22136;in:2:0.0.0~Automatic,3.0.0~AirPods,4.4660.22136~Desk%7C%2C%3B%3A%7E%25;out:1:0.0.0~Automatic,1.0.0~TV / Controller|future",parsed));
+    assert(parsed.count==1&&!std::strcmp(parsed.people[0].name,"Mira"));
+    assert(parsed.audio_wire&&parsed.audio_vid[0]==4660&&parsed.audio_pid[0]==22136);
+    assert(parsed.audio[0].count==3&&parsed.audio[0].selected==2);
+    assert(!std::strcmp(parsed.audio[0].options[2].name,"Desk|,;:~%"));
+    assert(parsed.audio[1].selected==1&&parsed.audio[1].options[1].choice==1);
+    assert(parse("3|c|o|1||0|Call||720p||1~~||1739.5525.2830.3639;in:1:0.0.0~Automatic,4.2830.3639~Jabra;out:2:0.0.0~Automatic,1.0.0~TV,4.1739.5525~DAC",parsed));
+    assert(parsed.audio_vid[0]==2830&&parsed.audio_pid[0]==3639);
+    assert(parsed.audio_vid[1]==1739&&parsed.audio_pid[1]==5525);
+    assert(parsed.audio[0].selected==1&&parsed.audio[1].selected==2);
+    assert(parse("3|c|o|0||0|||||0~~||0.0;in:1:0.0.0~Automatic,1.0.0~TV / Controller;out:0:0.0.0~Automatic",parsed));
+    assert(parsed.audio[0].count==2&&parsed.audio[0].selected==1);
+    assert(parse("3|c|o|0||0|||||0~~||0.0;in:5:0.0.0~Automatic,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six;out:0:0.0.0~Automatic",parsed));
+    assert(parsed.audio[0].count==kOptions&&parsed.audio[0].selected==5);
+    assert(!std::strcmp(parsed.audio[0].options[5].name,"Five"));
+    char decoded[40];audio_name("Mic%20%C3%A9%7C",decoded,sizeof decoded);
+    assert(!std::strcmp(decoded,"Mic é|"));
+    auto audio_line=[&](const std::string& audio){
+        const std::string line="3|c|o|0||0|||||0~~||"+audio;
+        // Exact allocation lets ASan catch reads past the line's terminating NUL.
+        char* wire=new char[line.size()+1];std::memcpy(wire,line.c_str(),line.size()+1);
+        assert(parse(wire,parsed));delete[] wire;
+        for(const auto& list:parsed.audio){
+            assert(list.count>=1&&list.count<=kOptions);
+            assert(list.selected>=0&&list.selected<list.count);
+            // Truncated lines can retain a valid partial name (even just "A").
+            // Complete automatic labels are checked separately below.
+            assert(list.options[0].choice==0&&list.options[0].name[0]);
+        }
+    };
+    audio_line("0.0;in:0:0.0.0~Automatic (Desk mic),1.0.0~TV / Controller;out:0:0.0.0~Automatic (ddHiFi DAC),1.0.0~TV / Controller");
+    assert(parsed.audio[0].selected==0&&parsed.audio[0].options[0].choice==0);
+    assert(!std::strcmp(parsed.audio[0].options[0].name,"Automatic (Desk mic)"));
+    assert(!std::strcmp(parsed.audio[1].options[0].name,"Automatic (ddHiFi DAC)"));
+    audio_line("0.0;in:0:0.0.0~Automatic (xxxxxxxxxxxxxxxxxxxxxxxxxxx)");
+    assert(std::strlen(parsed.audio[0].options[0].name)==39&&parsed.audio[0].options[0].name[38]==')');
+    audio_line("0.0;in:0:0.0.0~Automatic (xxxxxxxxxxxxxxxxxxxxxxxxx%C3%A9)");
+    assert(std::strlen(parsed.audio[0].options[0].name)==39&&parsed.audio[0].options[0].name[38]==')');
+    audio_line("0.0;in:0:0.0.0~Default"); // Old core still gets the new fallback label.
+    assert(!std::strcmp(parsed.audio[0].options[0].name,"Automatic"));
+    const char* bad_entries[]={
+        "4.1.2~", "4.1.2", "4.1~Mic", "4.1.2junk~Mic", "4.1.2.~Mic", "4.1x.2~Mic",
+        "x.1.2~Mic", "4.x.2~Mic", "4.1.x~Mic", "-1.1.2~Mic", "9.1.2~Mic",
+        "4.-1.2~Mic", "4.1.-2~Mic", "4.65536.2~Mic", "4.1.65536~Mic",
+        "999999999999999999999.1.2~Mic", "4.999999999999999999999.2~Mic",
+        "4.1.999999999999999999999~Mic", "4.1.2~%", "4.1.2~%E2%8", "4.1.2~%GG",
+        "4.1.2~%E2", "4.1.2~%E2%80", "4.1.2~%80", "4.1.2~%FF", "4.1.2~%ED%A0%80"
+    };
+    for(const char* bad:bad_entries){
+        audio_line(std::string("0.0;in:1:0.0.0~Automatic,")+bad+",4.3.4~Good");
+        assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
+        assert(!std::strcmp(parsed.audio[0].options[1].name,"Good"));
+        audio_line(std::string("0.0;in:2:0.0.0~Automatic,")+bad+",4.3.4~Good");
+        assert(parsed.audio[0].selected==1); // Skipped entries must not retarget the saved selection.
+    }
+    for(const char* selected:{"-1","99","2147483647","999999999999999999999","nope",""}){
+        audio_line(std::string("0.0;in:")+selected+":0.0.0~Automatic,4.1.2~Mic");
+        assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
+    }
+    for(const char* bad:{"0", "0.x", "0.0junk", "-1.0", "65536.0", "0.999999999999999999999"}){
+        audio_line(std::string(bad)+";in:1:0.0.0~Automatic,4.1.2~Mic");
+        assert(!parsed.audio_wire&&parsed.audio[0].selected==0);
+    }
+    for(const char* bad:{"in0:0.0.0~Automatic", "in:0.0.0~Automatic", "in:0:4.1.2~Mic"}){
+        audio_line(std::string("0.0;")+bad);
+        assert(parsed.audio[0].count==2&&parsed.audio[0].selected==0);
+    }
+    audio_line("0.0;in:6:0.0.0~Automatic,4.1.1~One,4.2.2~Two,4.3.3~Three,4.4.4~Four,4.5.5~Five,4.6.6~Six");
+    assert(parsed.audio[0].count==kOptions&&parsed.audio[0].selected==0);
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~Headph"); // Line cut mid-name.
+    assert(parsed.audio[0].count==2&&!std::strcmp(parsed.audio[0].options[1].name,"Headph"));
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~%E2%8");
+    assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~%");
+    assert(parsed.audio[0].count==1);
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~%7C%3B%3A%2C%7E%2E%25");
+    assert(!std::strcmp(parsed.audio[0].options[1].name,"|;:,~.%"));
+    const std::string complete="4660.22136;in:2:0.0.0~Automatic,3.0.0~Abhiram%E2%80%99s AirPods Pro,4.4660.22136~Headphone Zone;out:1:0.0.0~Automatic,4.1.2~Jabra Evolve2 30 SE";
+    audio_line(complete.substr(0,23)); // First nonempty choice-0 name in the truncation sweep.
+    assert(parsed.audio[0].count==1&&parsed.audio[0].selected==0);
+    assert(!std::strcmp(parsed.audio[0].options[0].name,"A"));
+    assert(!std::strcmp(parsed.audio[1].options[0].name,"Automatic")); // Missing direction keeps defaults.
+    for(std::size_t cut=0;cut<=complete.size();++cut)audio_line(complete.substr(0,cut));
+    audio_line("0.0;in:1:0.0.0~Automatic,4.1.2~"+std::string(2000,'x'));
+    assert(parsed.audio[0].count==1); // Oversized fields must not turn into valid partial entries.
     oui::Builder b{&vt,nullptr};
     char temp_dir[]="/tmp/discord-pill-XXXXXX";assert(mkdtemp(temp_dir));
     std::snprintf(pill_test_dir,sizeof pill_test_dir,"%s",temp_dir);
@@ -75,7 +179,7 @@ int main(){
         FILE* f=std::fopen(path,"wb");assert(f);std::fputs("sentinel",f);assert(std::fclose(f)==0);};
     reset();
     assert(build(b));
-    assert(used==188&&used<=192);
+    assert(used==209&&used<=224);
     for(int i=0;i<used;i++)assert(!widgets[i].visible); // nothing before the core says anything
 
     // In a call, only talkers appear: no call title, self row, header or hints.
@@ -131,27 +235,43 @@ int main(){
     sent[0]=0;on_pad(0x80,0,0,b);assert(!sent[0]); // nothing to act on
     on_gesture(oui::Gesture::Chord,b);
 
-    // The mini settings: Options opens them on the Go Live tab; L1/R1 moves along the tabs;
-    // Cross opens a row's choices inline (up/down, Cross picks), flips a toggle; left/right
-    // moves a slider; the headset row connects and disconnects; Circle goes back.
+    // Tabs change display order without changing wire slots.
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
-    on_gesture(oui::Gesture::Chord,b);
-    on_pad(0x100,0,0,b);
-    assert(!std::strcmp(w(title)->text,"Settings"));
-    assert(shows("Go Live"));
-    assert(shows("Quality"));
-    assert(w(set_focus)->visible);
-    assert(!w(tile[0])->visible);
-    assert(shows("720p \xc2\xb7 30 fps")&&!shows("Category")&&!w(hint_icon[2])->visible&&w(set_chevron[0])->visible);
-    on_pad(0x80,0,0,b); // open Quality's choices
-    assert(w(drop_bg)->visible&&shows("1080p \xc2\xb7 60 fps")&&w(drop_on)->r.y==w(drop_bg)->r.y+6);
-    assert(!w(nitro_note[0])->visible); // 720p · 30 fps: nothing to say
-    on_pad(0x8,0,0,b);assert(shows("Needs Nitro or a boosted server")&&shows("Without them it may lag or fail for viewers"));
-    sent[0]=0;on_pad(0x80,0,0,b); // one Select picks it (the note already said what it needs)
-    assert(!std::strcmp(sent,"set golive_quality 1")&&!w(drop_bg)->visible&&shows("720p \xc2\xb7 60 fps"));
-    assert(!w(nitro_note[0])->visible);
-    on_pad(0x800,0,0,b); // R1: Voice
-    assert(shows("Mic gain")&&shows("Call volume")&&w(slider_knob[0])->visible&&shows("100%"));
+    on_gesture(oui::Gesture::Chord,b);on_pad(kOptionsButton,0,0,b);
+    assert(settings&&tab==0&&shows("Microphone volume")&&shows("Call volume"));
+    assert(shows("Headset volume")&&shows("Input")&&shows("Output")&&w(slider_knob[2])->visible);
+    const char* tabs[]={"Voice","Go Live","Overlay","Alerts","Headset"};
+    const int voice_rows[]={1,2,kHeadsetVolume,kInput,kOutput};
+    const int overlay_rows[]={kOpenMode,kSetButtons,5,3,kCardCorner,kPillCorner};
+    for(int i=0;i<kTabCount;i++)assert(!std::strcmp(kTabs[i].name,tabs[i]));
+    for(int i=0;i<5;i++)assert(kTabs[0].rows[i]==voice_rows[i]);
+    for(int i=0;i<6;i++)assert(kTabs[2].rows[i]==overlay_rows[i]);
+    assert(rows_in(kTabs[4])==1&&setting_at(kTabs[4],0)==kCallMode);
+    for(const auto& set:kSettings)assert(std::strcmp(set.key,"golive_method")&&std::strcmp(set.key,"controller_audio"));
+    assert(setting_help_text(nullptr)==nullptr&&setting_help_text("absent")==nullptr);
+    char wrapped_help[20][512]={},joined_help[2048]={};
+    const char* prose=setting_help_text("mic_gain");
+    const int help_count=wrap_help(prose,wrapped_help,20,23,kRowW-44);
+    for(int i=0;i<help_count;++i){
+        assert(help_width(wrapped_help[i],23)<=kRowW-44);
+        const auto n=std::strlen(joined_help);
+        std::snprintf(joined_help+n,sizeof joined_help-n,"%s%s",i?" ":"",wrapped_help[i]);
+    }
+    assert(!std::strcmp(joined_help,prose)); // wrapping drops no words
+
+    assert(!std::strcmp(setting_help_id(kInput),"input")&&!std::strcmp(setting_help_id(kOutput),"output"));
+    assert(!std::strcmp(setting_help_id(kSetButtons),"record_combo"));
+    assert(w(hint_icon[2])->visible&&shows("Help")&&ends(w(hint_icon[2])->path,"glyph_triangle.png"));
+    sent[0]=0;on_pad(kTriangle,0,0,b);
+    assert(settings_help&&!expanded&&!kb&&!w(set_focus)->visible&&!w(set_bg[0])->visible);
+    assert(shows("Microphone volume")&&!w(hint_icon[2])->visible);
+    assert(!std::strncmp(w(combo_note[1])->text,"How loud others hear you.",25)); // src/settings_help.h, wrapped
+    const int oldrow=row;on_pad(kDown|kRight|kCross|kR1,0,0,b);
+    assert(settings_help&&row==oldrow&&tab==0&&!sent[0]);
+    on_pad(kCircle,0,0,b);assert(settings&&!settings_help&&w(set_focus)->visible);
+    row=1;render(b);assert(w(hint_icon[2])->visible); // every row has help in src/settings_help.h
+    on_pad(kTriangle,0,0,b);assert(settings_help);on_pad(kCircle,0,0,b);assert(!settings_help);
+    row=0;render(b);
     const float knob=w(slider_knob[0])->r.x;
     on_pad(0x4,0,0,b);assert(!std::strcmp(sent,"set mic_gain 6")&&w(slider_knob[0])->r.x>knob&&shows("120%"));
     // Fast presses: a line from before them does not pull the slider back.
@@ -160,42 +280,49 @@ int main(){
     assert(shows("140%"));
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     assert(shows("140%")); // confirmed
-    on_pad(0x800,0,0,b); // Card: Show, Pill corner, Card corner, Hold Options
-    assert(shows("Pill corner")&&shows("Card corner")&&shows("Hold Options"));
-    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b); // Pill corner: four choices, TR checked
-    assert(shows("Bottom left")&&shows("Bottom right")&&!shows("Middle left")&&w(drop_check)->visible);
+    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-|0.0;in:1:0.0.0~Automatic,3.0.0~AirPods,4.4660.22136~USB mic;out:0:0.0.0~Automatic,1.0.0~TV / Controller",b);
+    row=3;on_pad(0x80,0,0,b);
+    assert(shows("USB mic")&&w(drop_check)->r.y==w(drop_bg)->r.y+6+48+10);
+    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);
+    assert(!std::strcmp(sent,"set usb_in_vid 4660")&&audio_pick.active);
+    on_tick(30,b);assert(!std::strcmp(sent,"set usb_in_vid 4660")); // Not echoed: retry, no overwrite.
+    st.audio_vid[0]=4660;on_tick(60,b);assert(!std::strcmp(sent,"set usb_in_pid 22136"));
+    st.audio_pid[0]=22136;on_tick(90,b);assert(!std::strcmp(sent,"set microphone 4")&&!audio_pick.active);
+    audio_pick={true,1,{4,1739,5525,"DAC"},0,1000};
+    on_tick(120,b);assert(!std::strcmp(sent,"set usb_out_vid 1739"));
+    st.audio_vid[1]=1739;
+    on_tick(150,b);assert(!std::strcmp(sent,"set usb_out_pid 5525"));
+    st.audio_pid[1]=5525;
+    on_tick(180,b);assert(!std::strcmp(sent,"set speaker 4")&&!audio_pick.active);
+    assert(st.audio_vid[0]==4660&&st.audio_pid[0]==22136);
+    row=4;on_pad(0x80,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);
+    assert(!std::strcmp(sent,"set speaker 1"));
+    row=3;on_pad(0x80,0,0,b);option=2;
+    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~~|11~~Mira~-",b);
+    assert(expanded&&option==1&&shows("Automatic")&&shows("TV / Controller")&&!shows("USB mic")); // Hot unplug / old core.
+    on_pad(0x40,0,0,b);
+    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.7.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
+    on_pad(kR1,0,0,b);assert(tab==1&&shows("Stream quality"));
+    on_pad(kCross,0,0,b);assert(expanded&&shows("1080p \xc2\xb7 60 fps"));
+    assert(!w(nitro_note[0])->visible);
+    on_pad(kDown,0,0,b);assert(shows("Needs Nitro or a boosted server"));
+    on_pad(kCross,0,0,b);assert(!std::strcmp(sent,"set golive_quality 1")&&!expanded);
+    on_pad(kR1,0,0,b);assert(tab==2&&shows("Overlay button")&&shows("Record button combo"));
+    assert(shows("Speaker card position")&&shows("Live badge position")&&shows("Button hold time"));
+    row=5;on_pad(kCross,0,0,b);assert(expanded&&shows("Bottom left"));
     assert(w(drop_check)->r.y==w(drop_bg)->r.y+6+48+10);
-    assert(w(set_bg[2])->r.y>kItemY+kItemStep*2); // rows under the choices move down
-    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"set overlay_pill_corner 2"));
-    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b); // Card corner: choose TL
-    on_pad(0x2,0,0,b);on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"set overlay_card_corner 0"));
-    on_pad(0x8,0,0,b);on_pad(0x1,0,0,b);assert(!std::strcmp(sent,"set overlay_hold 2")&&hold_ms==500);
-    assert(shows("\xe2\x80\xb9  0.5 s  \xe2\x80\xba"));
-    on_pad(0x800,0,0,b); // Alerts: a toggle flips with Cross
-    assert(w(set_toggle[0])->visible&&ends(w(set_toggle[0])->path,"toggle_on.png"));
-    on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"set notify_dm 0")&&ends(w(set_toggle[0])->path,"toggle_off.png"));
-    on_pad(0x80,0,0,b); // and back on
-    on_pad(0x800,0,0,b); // Headset: Bluetooth, the paired ones and Disconnect, Call mode
-    assert(shows("Bluetooth")&&shows("AirPods")&&!shows("Call mode")); // not AirPods' own mic: no Call mode
-    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|2~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
-    assert(shows("Call mode")&&shows("High quality")); // AirPods connected (2)
-    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);assert(w(set_focus)->r.y==kItemY+kItemStep*2); // on Call mode
-    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
-    assert(!shows("Call mode")&&w(set_focus)->r.y==kItemY+kItemStep); // AirPods went: focus moves up a row
-    on_pad(0x2,0,0,b); // back to Bluetooth
-    on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"bt off")&&ends(w(set_toggle[0])->path,"toggle_off.png"));
-    on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
-    assert(ends(w(set_toggle[0])->path,"toggle_off.png")); // the core's line has not caught up: still off
-    on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"bt on"));
-    on_pad(0x8,0,0,b); // the headset row
-    on_pad(0x80,0,0,b);assert(shows("Buds")&&shows("Disconnect")&&w(drop_check)->r.y==w(drop_bg)->r.y+6+10);
-    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"bt connect 00:1B"));
-    on_pad(0x80,0,0,b);on_pad(0x2,0,0,b);on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"bt disconnect")); // up wraps to Disconnect
-    on_pad(0x80,0,0,b);on_pad(0x40,0,0,b);assert(!w(drop_bg)->visible&&w(set_focus)->visible); // Circle closes the choices
-    on_pad(0x400,0,0,b);on_pad(0x400,0,0,b);on_pad(0x400,0,0,b);on_pad(0x400,0,0,b); // L1 back to Go Live
-    assert(shows("Quality"));
-    on_pad(0x40,0,0,b); // Circle: back to the call page
-    assert(!w(set_focus)->visible&&w(tile[0])->visible&&!std::strcmp(w(title)->text,"Raid Night"));
+    on_pad(kDown,0,0,b);on_pad(kCross,0,0,b);assert(!std::strcmp(sent,"set overlay_pill_corner 2"));
+    row=4;on_pad(kCross,0,0,b);on_pad(kUp,0,0,b);on_pad(kCross,0,0,b);
+    assert(!std::strcmp(sent,"set overlay_card_corner 0"));
+    row=2;on_pad(kLeft,0,0,b);assert(!std::strcmp(sent,"set overlay_hold 2")&&hold_ms==500);
+    on_pad(kR1,0,0,b);assert(tab==3&&shows("Notifications while gaming"));
+    assert(w(set_toggle[0])->visible);on_pad(kCross,0,0,b);
+    assert(!std::strcmp(sent,"set notify_dm 0"));on_pad(kCross,0,0,b);
+    on_pad(kR1,0,0,b);assert(tab==4&&shows("Bluetooth call mode")&&!shows("Bluetooth"));
+    on_pad(kCross,0,0,b);assert(expanded&&shows("Low latency"));
+    on_pad(kDown,0,0,b);on_pad(kCross,0,0,b);assert(!std::strcmp(sent,"set bt_handsfree 1"));
+    on_pad(kR1,0,0,b);assert(tab==0&&shows("Microphone volume"));
+    on_pad(kCircle,0,0,b);assert(!settings&&w(tile[0])->visible);
     on_gesture(oui::Gesture::Chord,b);
     // Confirm the corner choices, then change the card independently. Legacy position is ignored.
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.5.3.1.1.1.0.0.2.0|1~~|11~11_ab~Mira~t",b);
@@ -204,7 +331,7 @@ int main(){
     assert(w(card)->r.x==1574&&w(card)->r.y==1080-34-88);
     // Live: the quality row is fixed.
     on_text("3|c|o|1|0:05|2|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|",b);
-    on_gesture(oui::Gesture::Chord,b);on_pad(0x100,0,0,b);
+    on_gesture(oui::Gesture::Chord,b);on_pad(0x100,0,0,b);on_pad(kR1,0,0,b);
     sent[0]=0;on_pad(0x80,0,0,b);assert(!sent[0]&&shows("Live now")&&!w(drop_bg)->visible&&!w(set_chevron[0])->visible);
     on_pad(0x40,0,0,b);on_gesture(oui::Gesture::Chord,b);
 
@@ -230,9 +357,18 @@ int main(){
     on_gesture(oui::Gesture::Chord,b);assert(capturing);
     auto pad=[&](std::uint32_t d,float lx=0,float ly=0){on_pad(d,lx,ly,b);};
     auto key=[&](int r,int c){kb_row=r;kb_col=c;kb_x=key_center(r,c);pad(0x80);}; // press that key
-    pad(0x20);assert(!kb&&!w(kb_field)->visible&&!w(hint_icon[3])->visible); // the call page: nothing
+    assert(open&&page==0&&!settings&&!settings_help&&!kb);
+    pad(kTriangle); // The call page has neither settings help nor a keyboard.
+    assert(open&&capturing&&page==0&&!settings&&!settings_help&&!kb);
+    assert(w(dock)->visible&&w(tile[0])->visible&&!w(set_focus)->visible);
+    assert(!w(kb_field)->visible&&!w(hint_icon[3])->visible);
     on_chat("H\tc\t555\t#raid-night\tNight Shift\t\t0\t\n",b);
-    auto open_kb=[&]{page=1;render(b);pad(0x20);assert(kb&&w(kb_field)->visible&&w(kb_pages)->visible&&w(kb_hl)->visible);};
+    auto open_kb=[&]{
+        assert(open&&!settings&&!settings_help&&!kb);
+        page=1;render(b);pad(kTriangle); // Chat routes Triangle to its keyboard, never settings help.
+        assert(page==1&&!settings&&!settings_help&&kb);
+        assert(w(kb_field)->visible&&w(kb_pages)->visible&&w(kb_hl)->visible);
+    };
     sent[0]=0;open_kb();
     assert(w(kb_input)->visible&&!std::strcmp(w(kb_input)->text,"Message #raid-night")&&ends(w(kb_pages)->path,"kb_lower.png"));
     assert(w(kb_hl)->r.x==86&&w(kb_hl)->r.y==726&&w(kb_hl)->r.w==100&&w(kb_hl)->r.h==62&&ends(w(kb_hl)->path,"kb_hl_1.png"));
@@ -349,10 +485,22 @@ int main(){
     pad(0x40);assert(!kb&&kb_len==2);
     on_gesture(oui::Gesture::Chord,b);
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|11~11_ab~Mira~t",b);
-    // In the settings: Triangle does nothing.
-    on_gesture(oui::Gesture::Chord,b);pad(0x100);assert(settings);
-    pad(0x20);assert(!kb&&!w(kb_field)->visible&&!w(hint_icon[3])->visible);
-    pad(0x40);open_kb(); // back to Chat: it opens (the draft is still "qw")
+    // In settings, Triangle opens help; Circle restores rows before leaving settings.
+    on_gesture(oui::Gesture::Chord,b);
+    assert(open&&page==0&&!settings&&!settings_help&&!kb);
+    pad(kOptionsButton);
+    assert(settings&&!settings_help&&tab==0&&row==0&&w(set_focus)->visible);
+    assert(selected_help()&&shows("Help")&&w(hint_icon[2])->visible);
+    pad(kTriangle);
+    assert(open&&settings&&settings_help&&!kb&&!expanded);
+    assert(shows("Microphone volume")&&!w(set_focus)->visible&&!w(set_bg[0])->visible);
+    assert(!w(kb_field)->visible&&!w(hint_icon[2])->visible&&!w(hint_icon[3])->visible);
+    pad(kCircle);
+    assert(open&&settings&&!settings_help&&!kb&&tab==0&&row==0);
+    assert(w(set_focus)->visible&&w(set_bg[0])->visible&&w(hint_icon[2])->visible);
+    pad(kCircle);
+    assert(open&&capturing&&page==0&&!settings&&!settings_help&&!kb&&w(tile[0])->visible);
+    open_kb(); // Chat opens its keyboard; the draft is still "qw".
     assert(shows("qw"));pad(0x40);
     // Another chat than the call's (a mention's Open chat): Square goes back, its hint at the header's right.
     on_chat("H\tc\t556\t#other\tSomewhere\t\t0\t901\t1\n",b);page=1;render(b);
@@ -397,14 +545,14 @@ int main(){
     assert(w(title)->valign==1&&w(timer)->valign==1&&w(timer)->r.y==kTitleY+12&&w(title)->r.y==kTitleY);
     assert(!std::strcmp(w(timer_probe)->text,"8:88")&&w(timer)->r.x+w(timer)->r.w==kRowX+kRowW+7);
     for(int i=0;i<3;i++)on_tick(++frame,b); // the probe is read two frames after the panel opened
-    assert(w(timer)->r.w==15*4+8&&w(clock)->r.x==w(timer)->r.x-34); // 15 px a byte in this fake
-    {const float tx=w(timer)->r.x,cx=w(clock)->r.x,cy=w(clock)->r.y;
+    assert(w(timer)->r.w==15*4+8&&w(oui::app::clock)->r.x==w(timer)->r.x-34); // 15 px a byte in this fake
+    {const float tx=w(timer)->r.x,cx=w(oui::app::clock)->r.x,cy=w(oui::app::clock)->r.y;
      on_text("3|c|o|1||0|Raid Night|1:01|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|11~11_ab~Mira~t",b);
-     assert(!std::strcmp(w(timer)->text,"1:01")&&w(timer)->r.x==tx&&w(clock)->r.x==cx&&w(clock)->r.y==cy);
+     assert(!std::strcmp(w(timer)->text,"1:01")&&w(timer)->r.x==tx&&w(oui::app::clock)->r.x==cx&&w(oui::app::clock)->r.y==cy);
      on_text("3|c|o|1||0|Raid Night|10:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|11~11_ab~Mira~t",b); // a new format
      assert(!std::strcmp(w(timer_probe)->text,"88:88"));
      for(int i=0;i<3;i++)on_tick(++frame,b);
-     assert(w(timer)->r.w==15*5+8&&w(timer)->r.x+w(timer)->r.w==kRowX+kRowW+7&&w(clock)->r.x<cx);
+     assert(w(timer)->r.w==15*5+8&&w(timer)->r.x+w(timer)->r.w==kRowX+kRowW+7&&w(oui::app::clock)->r.x<cx);
      assert(cy>kTitleY&&cy+26<kTitleY+12+kTitleH); // the clock inside the title line
      on_text(kCall,b);for(int i=0;i<3;i++)on_tick(++frame,b);assert(w(timer)->r.x==tx);}
     // A tab switch: the page's rows show a frame later; the highlight slides over 8 frames.
@@ -480,7 +628,7 @@ int main(){
     chat_feed(kHead,"");
     assert(w(empty_text)->visible&&!std::strcmp(w(empty_text)->text,"No messages yet")&&!w(mrow[0].bg)->visible&&w(in_field)->visible);
     chat_feed("H\t-\t\t\t\t\t0\t\n","");
-    assert(!std::strcmp(w(head_title)->text,"No chat")&&!std::strcmp(w(head_sub)->text,"Open one in Discord")&&!w(in_field)->visible&&!w(empty_text)->visible);
+    assert(!std::strcmp(w(head_title)->text,"No chat")&&!std::strcmp(w(head_sub)->text,"Open one in Dcord")&&!w(in_field)->visible&&!w(empty_text)->visible);
     assert(!w(hint_icon[0])->visible&&w(hint_icon[1])->visible&&w(hint_icon[2])->visible); // nothing to type in
     sent_texts=0;padx(0x20);assert(!kb);
     assert(w(dock_end)->r.y<400); // a short panel
@@ -635,6 +783,32 @@ int main(){
     assert(s.set[kPillCorner]==1&&s.set[kCardCorner]==1);
     assert(parse("3|c|o|1||||||0.5.5.1.0.3.1.1.1.0.0.2.3|0~~|",s));
     assert(s.set[kPillCorner]==2&&s.set[kCardCorner]==3);
+    assert(s.set[kOpenMode]==0&&s.set[kOpenCombo]==0);
+    assert(parse("3|c|o|1||||||0.5.5.1.0.12.1.2.1.4.1.2.3.10.1.65535|0~~|",s));
+    assert(s.set[5]==12&&s.set[kHeadsetVolume]==10&&s.set[kOpenMode]==1&&s.set[kOpenCombo]==65535);
+    char combo_names[256];oui::combo_text(0x4c0,combo_names,sizeof combo_names);
+    assert(!std::strcmp(combo_names,"Circle + Cross + L1"));
+    oui::combo_text(kTouchpad|0x200,combo_names,sizeof combo_names);
+    assert(!std::strcmp(combo_names,"Touchpad + button 0x200"));
+    // Recorder uses monotonic milliseconds, not frame count; all bits stay held.
+    oui::ButtonRecorder r;
+    assert(!r.poll(kCross,1000)&&!r.armed);assert(!r.poll(0,1001)&&r.armed);
+    assert(!r.poll(kL1,1100)&&!r.poll(kL1,5000)); // one bit cannot save
+    assert(!r.poll(kL1|kR1,5100)&&!r.poll(kL1|kR1,7099));
+    assert(r.poll(kL1|kR1,7100)==int(kL1|kR1));
+    r=oui::ButtonRecorder{};r.poll(0,0);
+    r.poll(kL1|kR1,100);assert(!r.poll(kL1|kR1|kCircle,2000)); // adding resets timer
+    assert(!r.poll(kL1|kR1|kCircle,3999));
+    assert(r.poll(kL1|kR1|kCircle,4000)==int(kL1|kR1|kCircle)); // Circle in combo saves
+    r=oui::ButtonRecorder{};r.poll(0,0);r.poll(kL1|kR1,100);
+    r.poll(kL1,1500);assert(!r.poll(kL1|kR1,1600)&&!r.poll(kL1|kR1,3599));
+    assert(r.poll(kL1|kR1,3600)==int(kL1|kR1)); // releasing resets timer
+    r=oui::ButtonRecorder{};r.poll(0,0);r.poll(kCircle,100);
+    assert(!r.poll(kCircle,2099)&&r.poll(kCircle,2100)==-1);
+    r=oui::ButtonRecorder{};r.poll(0,0);
+    assert(!r.poll(kTouchpad|kCircle,100)&&r.poll(kTouchpad|kCircle,2100)==int(kTouchpad|kCircle)); // Touchpad fits
+    r=oui::ButtonRecorder{};r.poll(0,0);
+    assert(!r.poll(0x100000u|kCircle,100)&&!r.poll(0x100000u|kCircle,5000)); // beyond 20 bits: never truncated
     auto live_feed=[&](int mode,int glance,int pc,int cc,const char* people,const char* duration="12:34",int viewers=12,char me='o'){
         char line[1024];
         std::snprintf(line,sizeof line,"3|c|%c|%d|%s|%d|Raid Night|||0.5.5.%d.0.3.1.1.1.0.0.%d.%d|0~~|%s",
@@ -732,6 +906,64 @@ int main(){
     assert(!live_background_ready&&!w(live_background)->visible);
     assert(shows("12:34")&&shows("1")&&w(live_icon)->visible&&w(live_eye)->visible&&w(live_mic)->visible);
     assert(ends(w(live_mic)->path,"mic_off.png")&&w(live_mic)->tint.g==60.f/255);
+    // Full recording UI: navigation/gestures suppressed, release gate, ordered saves.
+    on_text("3|c|o|0||0|Raid Night|||0.5.5.1.0.3.1.1.1.0.0.1.1.10.0.0|0~~|",b);
+    if(!open)on_gesture(oui::Gesture::Chord,b);
+    on_pad(kOptionsButton,0,0,b);assert(settings);
+    on_pad(kR1,0,0,b);on_pad(kR1,0,0,b);assert(tab==2);
+    on_pad(kDown,0,0,b);
+    fake_held=kCross;on_pad(kCross,0,0,b);assert(recording&&recorder_active);
+    assert(shows("Hold 2 or more buttons for 2 seconds."));
+    on_gesture(oui::Gesture::Chord,b);on_pad(kOptionsButton|kCircle|kR1,0,0,b);
+    assert(open&&settings&&tab==2&&row==1);
+    on_tick(frame_now+1,b);assert(!recorder.armed);
+    fake_held=0;on_tick(frame_now+1,b);assert(recorder.armed);
+    fake_held=kCircle|kL1;fake_now=200000;on_tick(frame_now+1,b);
+    fake_now=201999;on_tick(frame_now+1,b);assert(recording);
+    fake_now=202000;on_tick(frame_now+1,b);
+    assert(!recording&&record_release&&combo_save==1&&recorder_active);
+    assert(!std::strcmp(sent,"set overlay_combo 1088"));
+    const auto before_save=std::string(sent);
+    on_tick(frame_now+1,b);assert(before_save==sent); // no second write before mask echo
+    on_text("3|c|o|0||0|Raid Night|||0.5.5.1.0.3.1.1.1.0.0.1.1.10.0.1088|0~~|",b);
+    assert(combo_save==2);on_tick(frame_now+1,b);assert(!std::strcmp(sent,"set overlay_open 1"));
+    on_text("3|c|o|0||0|Raid Night|||0.5.5.1.0.3.1.1.1.0.0.1.1.10.1.1088|0~~|",b);
+    assert(!combo_save&&configured_mask==1088&&shows("Custom buttons saved"));
+    fake_held=0;on_tick(frame_now+1,b);assert(!record_release&&!recorder_active);
+    // Circle alone cancels without changing either preference or writing a command.
+    fake_held=kCross;on_pad(kCross,0,0,b);fake_held=0;on_tick(frame_now+1,b);
+    fake_held=kCircle;fake_now=210000;on_tick(frame_now+1,b);
+    const auto before_cancel=std::string(sent);
+    fake_now=212000;on_tick(frame_now+1,b);
+    assert(!recording&&!combo_save&&before_cancel==sent&&shows("Recording cancelled"));
+    fake_held=0;on_tick(frame_now+1,b);
+    // Idle closure cancels an armed recording before it can finish or save.
+    fake_held=kCross;on_pad(kCross,0,0,b);assert(recording);
+    fake_held=0;on_tick(frame_now+1,b);assert(recorder.armed);
+    fake_held=kCross|0x4000;fake_now=220000;on_tick(frame_now+1,b);
+    assert(recorder.timing&&recorder.combo==fake_held);
+    const auto before_idle=std::string(sent);
+    on_gesture(oui::Gesture::Chord,b);assert(open&&recording); // user gesture ignored
+    fake_now=250001;capturing=false; // watchdog has already returned game focus
+    on_gesture(oui::Gesture::ForcedClose,b);
+    assert(!open&&!capturing&&!recording&&!record_release&&!recorder_active);
+    assert(!recorder.armed&&!recorder.timing&&!recorder.combo&&!recorder.since);
+    assert(!combo_save&&!recorded_combo&&!combo_next&&!combo_deadline);
+    on_tick(frame_now+1,b);assert(before_idle==sent);
+    on_gesture(oui::Gesture::ForcedClose,b);assert(!open&&!capturing); // never reopens
+    // The post-recording release gate also blocks user gestures, but not idle close.
+    open=true;capturing=true;record_release=true;recorder_active=true;
+    combo_save=1;recorded_combo=int(kCross|0x4000);combo_next=frame_now+60;
+    on_gesture(oui::Gesture::Chord,b);assert(open&&record_release);
+    on_gesture(oui::Gesture::ForcedClose,b);
+    assert(!open&&!capturing&&!record_release&&!recorder_active&&!combo_save);
+    on_tick(frame_now+1,b);assert(before_idle==sent);
+    fake_held=0;on_gesture(oui::Gesture::Chord,b);assert(open&&capturing);
+    on_pad(kOptionsButton,0,0,b);assert(settings);
+    tab=2;row=1;
+    // Core disappearance always releases game capture, even during recording.
+    fake_held=kCross;on_pad(kCross,0,0,b);assert(recording);
+    on_text("3|x|o|0||0|||||0~~|",b);assert(!recording&&!recorder_active&&!capturing);
     // Bounded removal of this test's own flat temporary cache .
     DIR* dir=opendir(temp_dir);assert(dir);
     for(unsigned i=0;i<256;i++){

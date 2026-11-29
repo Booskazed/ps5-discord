@@ -5,10 +5,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #ifndef PILL_LAB_DIR
-#define PILL_LAB_DIR "/user/data/discord-overlay-poc/lab"
+#define PILL_LAB_DIR "/user/data/dcord/overlay/lab"
 #endif
 #ifndef PILL_LAB_LOG
-#define PILL_LAB_LOG "/user/data/discord-overlay-poc/worker.log"
+#define PILL_LAB_LOG "/user/data/dcord/logs/overlay-worker.log"
 #endif
 
 namespace oui { namespace app {
@@ -42,7 +42,9 @@ Color color(lab::Id r,lab::Id g,lab::Id b,lab::Id a){const auto c=lab::ink(r,g,b
 bool directory(){
     // Parent normally exists (worker log/request directory). Also support a fresh install.
 #ifndef PILL_LAB_HOST
-    (void)mkdir("/user/data/discord-overlay-poc",0700);
+    (void)mkdir("/user/data/dcord",0700);
+    (void)mkdir("/user/data/dcord/logs",0700);
+    (void)mkdir("/user/data/dcord/overlay",0700);
 #endif
     (void)mkdir(kDir,0700);struct stat st{};return stat(kDir,&st)==0&&S_ISDIR(st.st_mode);
 }
@@ -99,7 +101,7 @@ void render_editor(Builder& b){
     std::snprintf(text,sizeof text,"%d / %d    Range %.1f - %.1f    Step %.1f    L1/R1: %.1f",selected+1,lab::Count,
         double(p.min),double(p.max),double(p.step),double(p.step*10));
     b.set_text(range_label,text);
-    std::snprintf(text,sizeof text,"%s | %s",captured?"Controller captured":"Released: hold Options or L3+R3",status);
+    std::snprintf(text,sizeof text,"%s | %s",captured?"Controller captured":"Released: hold Options or custom buttons",status);
     b.set_text(status_label,text);visible_editor(b);
 }
 void style(Builder& b,void* label,float size,int weight,const Color& c,int align=0){

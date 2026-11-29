@@ -5,10 +5,9 @@
 //     connection pill (state, then the ping);
 //   - the faces: speaking ring, muted and deafened badges, Ringing for a call
 //     that has not been answered yet;
-//   - Mute, Deafen, Go Live (the game, through Remote Play) and Leave.
+//   - Mute, Deafen, Audio, Go Live (the game, through Remote Play) and Leave.
 // Square mutes, Triangle deafens, Circle goes back and leaves the call running.
-// L1 moves the call's audio between the TV and the DualSense plugged in by USB (its mic
-// and its speaker or headphones). While a game covers the app it is always the controller.
+// Audio opens the connected input/output device choices.
 
 #include "screens/voice.hpp"
 
@@ -19,6 +18,7 @@
 #include <vector>
 
 #include "screens/style.hpp"
+#include "discord/audio_devices.hpp"
 #include "ui/glyphs.hpp"
 
 namespace screens
@@ -41,12 +41,13 @@ constexpr float kFaceR = 76.0f;
 constexpr std::size_t kMaxCells = 12; // up to 11 faces, then a "+N" chip
 constexpr float kCtrlY = 860.0f;
 constexpr float kCtrlR = 62.0f;
-constexpr float kCtrlX[] = {600.0f, 840.0f, 1080.0f, 1320.0f};
+constexpr float kCtrlX[] = {480.0f, 720.0f, 960.0f, 1200.0f, 1440.0f};
 
 enum Control : int
 {
     kMute,
     kDeafen,
+    kAudio,
     kShare, // Go Live
     kLeave,
     kControls,
@@ -225,13 +226,111 @@ void VoiceRoom::open(const std::string &channel_id)
 {
     channel_ = channel_id;
     focus_ = kMute;
+    audio_open_ = audio_list_ = relay_prompt_ = false;
 }
 
-bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input, float, hui::ui::Feedback &feedback,
+bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback,
                        std::vector<discord::Request> &requests)
 {
     const discord::Voice &v = s.voice;
     const bool live = v.active();
+    relay_notice_ = std::max(0.0f, relay_notice_ - dt);
+    if (s.overlay_pick.seq != relay_seen_)
+    {
+        relay_seen_ = s.overlay_pick.seq;
+        // Only a pick this app sent: the core keeps the last result for its whole run.
+        if (relay_wait_ && s.overlay_pick.result == "failed") relay_notice_ = 5.0f;
+        relay_wait_ = false;
+    }
+    if (relay_wait_ && s.relay_pick_reply != relay_reply_ && !s.relay_pick_error.empty())
+    {
+        relay_wait_ = false;
+        relay_notice_ = 5.0f;
+    }
+    if (s.overlay_pick.result == "failed" && relay_pending_)
+    {
+        // A pending pick can finish without changing its sequence.
+        relay_notice_ = 5.0f;
+    }
+    relay_pending_ = s.overlay_pick.result == "pending";
+    if (relay_prompt_)
+    {
+        if (input.is_pressed(Action::back))
+        {
+            relay_prompt_ = false;
+            feedback.play(hui::audio::Cue::modal_close);
+        }
+        else if (input.is_pressed(Action::confirm))
+        {
+            discord::Request r;
+            r.kind = discord::Request::Kind::relay_pick;
+            r.content = relay_input_ ? "input" : "output";
+            requests.push_back(r);
+            relay_reply_ = s.relay_pick_reply;
+            relay_wait_ = true;
+            relay_prompt_ = false;
+            relay_notice_ = 0.0f;
+            feedback.play(hui::audio::Cue::toggle);
+        }
+        return true;
+    }
+    if (audio_open_)
+    {
+        const bool input_device = audio_row_ == 0;
+        const auto devices = discord::audio_devices(s, input_device);
+        audio_at_ = std::clamp(audio_at_, 0, static_cast<int>(devices.size()) - 1);
+        if (input.is_pressed(Action::back))
+        {
+            if (audio_list_) audio_list_ = false;
+            else audio_open_ = false;
+            feedback.play(hui::audio::Cue::back);
+        }
+        else if (input.nav == Direction::up || input.nav == Direction::down)
+        {
+            const int move = input.nav == Direction::down ? 1 : -1;
+            if (audio_list_) audio_at_ = (audio_at_ + move + devices.size()) % devices.size();
+            else audio_row_ ^= 1;
+            feedback.play(hui::audio::Cue::focus);
+        }
+        else if (input.is_pressed(Action::confirm))
+        {
+            if (!audio_list_)
+            {
+                audio_list_ = true;
+                audio_at_ = discord::audio_device_selected(s, input_device, devices);
+            }
+            else
+            {
+                const auto &d = devices[audio_at_];
+                if (relay_wait_ || s.overlay_pick.result == "pending") return true;
+                if (d.choice == 1 && !s.prefs.overlay)
+                {
+                    relay_prompt_ = true;
+                    relay_input_ = input_device;
+                    audio_list_ = false;
+                    audio_at_ = discord::audio_device_selected(s, input_device, devices);
+                    feedback.play(hui::audio::Cue::focus);
+                    return true;
+                }
+                auto pref = [&](const char *key, int value) {
+                    discord::Request r;
+                    r.kind = discord::Request::Kind::set_pref;
+                    r.content = key;
+                    r.value = value;
+                    requests.push_back(r);
+                };
+                if (d.choice == 4)
+                {
+                    pref(input_device ? "usb_in_vid" : "usb_out_vid", d.vid);
+                    pref(input_device ? "usb_in_pid" : "usb_out_pid", d.pid);
+                }
+                pref(input_device ? "microphone" : "speaker", d.choice);
+                audio_list_ = false;
+                feedback.play(hui::audio::Cue::toggle);
+            }
+        }
+        return true;
+    }
     if (v.backend != "remote_play")
         need_pair_ = need_replug_ = false;
     if (need_pair_) // the note over the room: Cross opens Settings, Circle closes it
@@ -294,9 +393,9 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
             feedback.play(hui::audio::Cue::error, 1.0f, 0.0f, 0.5f);
     }
     if (input.is_pressed(Action::west) && live)
-        set(!v.muted, v.deafened);
+        set(!(v.muted || v.system_mute), v.deafened);
     if (input.is_pressed(Action::north) && live)
-        set(v.muted, !v.deafened);
+        set(v.muted || v.system_mute, !v.deafened); // keep the system mute as is
     if (false && input.is_pressed(Action::page_prev) && live) // parked with controller audio
     {
         discord::Request r;
@@ -308,9 +407,16 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
     if (input.is_pressed(Action::confirm))
     {
         if (focus_ == kMute && live)
-            set(!v.muted, v.deafened);
+            set(!(v.muted || v.system_mute), v.deafened);
         else if (focus_ == kDeafen && live)
-            set(v.muted, !v.deafened);
+            set(v.muted || v.system_mute, !v.deafened); // keep the system mute as is
+        else if (focus_ == kAudio)
+        {
+            audio_open_ = true;
+            audio_list_ = false;
+            audio_row_ = 0;
+            feedback.play(hui::audio::Cue::modal_open);
+        }
         else if (focus_ == kShare && live && v.backend == "remote_play" && !v.paired &&
                  v.broadcast != "live" && v.broadcast != "starting")
         {
@@ -344,6 +450,7 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
 void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
 {
     const discord::Voice &v = s.voice;
+    const bool muted = v.muted || v.system_mute;
     const std::string channel = v.active() ? v.channel_id : channel_;
     const bool dm = v.active() ? v.dm() : call_in(s, channel) != nullptr;
     list.rounded_rect({0, 0, 1920, 1080}, 0.0f, kGround);
@@ -367,7 +474,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
             // The meter sits after the line: "Mic" then the bar.
             const float x = kMargin + 28.0f + ink_.fonts.regular.measure(line, 28.0f) + 40.0f;
             ui::text(list, ink_.fonts.regular, "Mic", x, 150.0f, 24.0f, kDim);
-            mic_meter(list, x + 66.0f, 143.0f, 200.0f, v.mic_level, v.muted);
+            mic_meter(list, x + 66.0f, 143.0f, 200.0f, v.mic_level, muted);
         }
     }
     else
@@ -436,7 +543,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     {
         const float x = kCtrlX[c];
         const bool share = false;
-        const bool lit = c == kMute ? v.muted : c == kDeafen ? v.deafened : c == kShare ? v.broadcast == "live" : false;
+        const bool lit = c == kMute ? muted : c == kDeafen ? v.deafened : c == kShare ? v.broadcast == "live" : false;
         const float alpha = share || (!usable && c != kLeave) ? 0.4f : 1.0f;
         list.push_opacity(alpha);
         Color fill = kRaised;
@@ -448,13 +555,22 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         switch (c)
         {
         case kMute:
-            if (v.muted)
-                mic_off(list, x, kCtrlY, 56.0f, kText);
+            if (muted)
+                mic_off(list, x, kCtrlY, 56.0f, kDnd);
             else
-                mic(list, x, kCtrlY, 56.0f, kText);
+                mic(list, x, kCtrlY, 56.0f, kOnline);
             break;
         case kDeafen:
             headphones(list, x, kCtrlY, 56.0f, kText, v.deafened);
+            break;
+        case kAudio:
+            // Three mixer sliders: device and level choices, unlike Deafen's headphones.
+            for (int i = 0; i < 3; ++i)
+            {
+                const float sx = x + (i - 1) * 16.0f, knob = kCtrlY + (i == 1 ? 10.0f : -10.0f);
+                list.line(sx, kCtrlY - 24.0f, sx, kCtrlY + 24.0f, 4.0f, kText);
+                list.circle(sx, knob, 7.0f, kText);
+            }
             break;
         case kShare:
             monitor(list, x, kCtrlY, 52.0f, kText);
@@ -463,8 +579,9 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
             hang_up(list, x, kCtrlY, 52.0f, kText);
             break;
         }
-        const char *label = c == kMute ? (v.muted ? "Unmute" : "Mute")
+        const char *label = c == kMute ? (muted ? "Unmute" : "Mute")
                             : c == kDeafen ? (v.deafened ? "Undeafen" : "Deafen")
+                            : c == kAudio ? "Audio"
                             : c == kShare ? (v.broadcast == "live" || v.broadcast == "starting" ? "Stop live" : "Go Live")
                                           : "Leave";
         ui::text(list, ink_.fonts.semibold, label, x, kCtrlY + kCtrlR + 50.0f, 26.0f, kText, gfx::Align::center);
@@ -484,6 +601,61 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     layout.cy = kHintsBaseline;
     layout.item_gap = 38.0f;
     ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 4, right, true, layout);
+
+    if (audio_open_)
+    {
+        const bool input_device = audio_row_ == 0;
+        const auto devices = discord::audio_devices(s, input_device);
+        const int selected = discord::audio_device_selected(s, input_device, devices);
+        const int at = std::clamp(audio_at_, 0, static_cast<int>(devices.size()) - 1);
+        const int first = at / 6 * 6;
+        const int count = audio_list_ ? std::min(6, static_cast<int>(devices.size()) - first) : 2;
+        const Rect panel{650.0f, kCtrlY - 136.0f - count * 68.0f, 620.0f, 76.0f + count * 68.0f};
+        list.shadow(panel, 20.0f, 40.0f, Color::rgb(0, 0.5f));
+        list.rounded_rect(panel, 20.0f, kRaised);
+        ui::text(list, ink_.fonts.semibold, audio_list_ ? (input_device ? "Input device" : "Output device") : "Audio",
+                 panel.x + 28.0f, panel.y + 48.0f, 30.0f, kText);
+        for (int i = 0; i < count; ++i)
+        {
+            const Rect r{panel.x + 16.0f, panel.y + 68.0f + i * 68.0f, panel.w - 32.0f, 60.0f};
+            const bool focused = audio_list_ ? first + i == at : i == audio_row_;
+            if (focused) list.rounded_rect(r, 12.0f, kRaisedHigh);
+            if (audio_list_)
+            {
+                list.circle(r.x + 26.0f, r.cy(), 10.0f, kDim);
+                list.circle(r.x + 26.0f, r.cy(), 7.0f, kRaised);
+                if (first + i == selected) list.circle(r.x + 26.0f, r.cy(), 5.0f, kCoral);
+                ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, devices[first + i].name, 26.0f, r.w - 80.0f),
+                         r.x + 52.0f, r.cy() + 9.0f, 26.0f, kText);
+            }
+            else
+            {
+                const auto options = discord::audio_devices(s, i == 0);
+                const int saved = discord::audio_device_selected(s, i == 0, options);
+                ui::text(list, ink_.fonts.regular, i == 0 ? "Input device" : "Output device", r.x + 16.0f,
+                         r.cy() + 9.0f, 26.0f, kText);
+                // "Automatic (DAC)" closed shows the device itself; the open list keeps the full label.
+                std::string shown = options[saved].name;
+                if (shown.size() > 12 && shown.rfind("Automatic (", 0) == 0 && shown.back() == ')')
+                    shown = shown.substr(11, shown.size() - 12);
+                ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, shown, 24.0f, 300.0f),
+                         r.x + r.w - 38.0f, r.cy() + 9.0f, 24.0f, kDim, gfx::Align::right);
+                chevron(list, r.x + r.w - 22.0f, r.cy(), kDim);
+            }
+            if (focused) focus_outline(list, r, 12.0f, 1.0f);
+        }
+    }
+
+    if (relay_wait_ || s.overlay_pick.result == "pending")
+        ui::text(list, ink_.fonts.regular, "Loading the overlay…", right, 150.0f, 24.0f, kDim, gfx::Align::right);
+    else if (relay_notice_ > 0.0f)
+        ui::text(list, ink_.fonts.regular,
+                 s.relay_pick_error.empty() ? "The overlay didn’t load. Source unchanged." : s.relay_pick_error,
+                 right, 150.0f, 24.0f, kDnd, gfx::Align::right);
+    if (relay_prompt_)
+        confirm_card(list, ink_, "Overlay needs to be loaded",
+                     "To capture your mic and send call audio to the TV or controller while the app is paused or a game is running, "
+                     "the app loads the in-game overlay. The home screen restarts.", "Load overlay", "Dismiss");
 
     if (need_pair_ && v.backend == "remote_play") // Remote Play needs pairing: Cross goes there
     {

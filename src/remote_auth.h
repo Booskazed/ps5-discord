@@ -1,4 +1,4 @@
-// QR login (remote auth v2, docs/remote-auth.md). The QR code goes to the log.
+// QR login (remote auth v2, docs/remote-auth.md). The QR code is shown in the app.
 #pragma once
 #include <stddef.h>
 

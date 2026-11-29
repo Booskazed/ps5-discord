@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Broadcast (broadcast.h), two backends behind one API (prefs golive_method: 0 hardware
-// encoder, 1 Remote Play). Only the setting chooses the backend; USB never changes it.
+// encoder, 1 Remote Play). Remote Play is parked; hardware encoder is mandatory.
 //
 // Wireless (capture_bc.c): the picture from the capture helper payload, the sound from the
 // core's own game-audio capture. No pairing, no controller takeover.
@@ -28,6 +28,7 @@
 #include "log.h"
 #include "notify.h"
 #include "prefs.h"
+#include "headset_volume.h"
 #include "rp_pair.h"
 #include "stream.h"
 #include "voice.h"
@@ -141,10 +142,11 @@ void bc_set_usb_probe(int (*probe)(void))
     usb_at = 0; // look again
 }
 
-// Hardware encoder by default. Remote Play must be selected explicitly, even with a USB pad.
+// Hardware encoder only, including saved Remote Play choices and encoder failures.
 static int choose_backend(void)
 {
-    return prefs_get("golive_method") == 1 ? REMOTE_PLAY : WIRELESS;
+    // parked: restore the golive_method read here and in prefs.c to re-enable Remote Play.
+    return WIRELESS;
 }
 
 int bc_needs_pairing(void)
@@ -377,8 +379,9 @@ static void usb_mic(void *user, const int16_t *mono, size_t n, int muted)
 
 static size_t usb_playback(void *user, int16_t *stereo, size_t n)
 {
-    (void)user;
-    return vau_ext_playback(VAU_EXT_REMOTE_PLAY, stereo, n);
+    size_t got = vau_ext_playback(VAU_EXT_REMOTE_PLAY, stereo, n);
+    headset_volume_apply(user, stereo, got, 2, prefs_get("headset_volume"));
+    return got;
 }
 
 static int usb_service(void *user)
@@ -390,6 +393,8 @@ static int usb_service(void *user)
 static void *usb_main(void *arg)
 {
     (void)arg;
+    // parked: enable controller USB audio before restoring the Remote Play bridge.
+    if (!cv_usb_audio_enabled()) { ds5_done = 1; return NULL; }
     ds5_usb_owner owner = DS5_USB_OWNER_INIT;
     int acquired = 1;
     for (int i = 0; i < 300 && want && !quit; ++i) { // 30 s: the worker deletes its pad and hands back first
@@ -413,7 +418,8 @@ static void *usb_main(void *arg)
     const ds5_usb_callbacks callbacks = {.log = usb_log, .controller = usb_controller, .microphone = usb_mic,
                                          .playback = usb_playback, .service = usb_service};
     ds5_usb_stats stats = {0};
-    int r = ds5_usb_run(&config, &callbacks, NULL, &stats);
+    headset_volume volume = {0};
+    int r = ds5_usb_run(&config, &callbacks, &volume, &stats);
     int verified = ds5_usb_handback_verified();
     if (!verified) {
         LOG("broadcast: handback not verified; recovering before releasing USB lock");

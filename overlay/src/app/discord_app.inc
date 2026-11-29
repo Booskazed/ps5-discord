@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "overlay_buttons.hpp"
+#include "../core/hook_diagnostics.hpp"
+#include "../../../src/settings_help_lookup.h"
 // The Discord call overlay, laid out from the approved mockups (docs/overlay-plan.md,
 // .impeccable/mocks/overlay/a-dock.png and c-glance.png; their 1672 px measures x 1.148).
 // LIVE pill and trimmed card: tmp/mockups/live-pill-demo.html, at 1920x1080:
@@ -7,12 +10,12 @@
 //  - the talking-only card (C): up to three talkers, avatars, rings, names and bars;
 //    no empty card. Its own corner has 31/34 px edge insets. When both share a corner,
 //    the card sits 14 px inward from the pill. Bottom cards grow upward.
-//  - the call panel (A): holding Options or L3+R3 opens it on the right edge: the call and
+//  - the call panel (A): holding Options or custom buttons opens it on the right edge: the call and
 //    its timer, up to four people (avatar, talking ring and bars, muted marks), the four
 //    actions as tiles (Mute, Deafen, Go Live, Leave) and the button hints. D-pad left/right
 //    or the stick moves, Cross acts, Circle closes. The game does not get those presses.
 //  - the mini settings (mockups i-settings-tabs + h-settings-inline): Options in the panel
-//    opens them (Options again, or Circle, goes back). Tabs Go Live, Voice, Card, Alerts,
+//    opens them (Options again, or Circle, goes back). Tabs Voice, Go Live, Overlay, Alerts,
 //    Headset (L1/R1); up/down picks a row; Cross flips a toggle or opens a row's choices
 //    inline (up/down, Cross picks, Circle closes); left/right moves a slider or the hold
 //    time. Changes go to the core as set / bt commands.
@@ -32,12 +35,18 @@
 // Avatars: round PNGs the core keeps in the overlay's av/ folder.
 //
 // The core's line (src/overlay.c), at most 2047 bytes, fields split by '|':
-//   3|<state>|<me>|<glance>|<live>|<viewers>|<call>|<timer>|<quality>|<settings>|<headsets>|<people>
+//   3|<state>|<me>|<glance>|<live>|<viewers>|<call>|<timer>|<quality>|<settings>|<headsets>|<people>|<audio>
 //   state  c in a call, j joining, - none, x the core quit (nothing opens)
-//   me     o mic on, m muted, d deafened
+//   me     o mic on, m muted (user or system UMM), d deafened
 //   glance 1 show the talking card               live  Go Live's time, "" when off
-//   settings  the kSettings values, dot-separated (anything after them is ignored)     headsets  on~connected addr~addr^name;...
+//   settings  kSettings values, dot-separated; slots 14 overlay_open, 15 overlay_combo appended
+//             extra slots ignored; missing slots keep defaults
+//   headsets  on~connected addr~addr^name;...
 //   people id~avatar~name~flag,...  (talking first; flag t talking, m muted, d deafened, -)
+//   audio  out_vid.out_pid.in_vid.in_pid;in:selected:choice.vid.pid~escaped-name,...;out:selected:...
+//          optional trailing field; percent-escaped UTF-8 names, at most six options each
+//          choice 0 is Automatic (<active device>), at most 39 UTF-8 bytes including closing parenthesis
+//          legacy vid.pid prefixes remain readable
 // The worker is built without the C++ library: plain buffers only.
 
 #include <cstdio>
@@ -45,7 +54,7 @@
 #include "live_pill.hpp"
 #include <sys/stat.h>
 #ifndef LIVE_PILL_DIR
-#define LIVE_PILL_DIR "/user/data/discord-overlay-poc/pill"
+#define LIVE_PILL_DIR "/user/data/dcord/overlay/pill"
 #endif
 #ifndef OVERLAY_BUILD
 #define OVERLAY_BUILD 0ULL // Host tests/previews; workers supply the source hash.
@@ -56,18 +65,19 @@ namespace oui { namespace app {
 namespace {
 
 constexpr const char* kArt="/user/data/homebrew/PPSA99072/assets/overlay/";
-constexpr const char* kAvatars="/user/data/discord-overlay-poc/av/";
+constexpr const char* kAvatars="/user/data/dcord/overlay/av/";
 
 const Color kWhite{1,1,1,1};
 const Color kText{0.93f,0.94f,0.96f,1};
 const Color kDim{0.62f,0.65f,0.70f,1};
 const Color kCoral{1.0f,0.478f,0.349f,1};
+const Color kOnline{61.0f/255,220.0f/255,132.0f/255,1}; // App online token (#3ddc84).
 const Color kLeaveInk{1.0f,0.42f,0.37f,1};
 
 // GamePadButtons bits, read on 13.00 (worker.log "PAD down=", 2026-11-02/03).
 constexpr std::uint32_t kLeft=0x1,kUp=0x2,kRight=0x4,kDown=0x8,kCircle=0x40,kCross=0x80,kOptionsButton=0x100,
                         kL1=0x400,kR1=0x800,kTriangle=0x20,kSquare=0x10,
-                        kL2=0x1000,kR2=0x2000; // L2/R2 inferred from the pattern, not seen yet
+                        kL2=0x1000,kR2=0x2000,kL3=0x4000,kR3=0x8000,kTouchpad=0x40000; // PSM enum; only Cross/L3/R3 calibration-proven
 constexpr float kStickMove=0.6f,kStickRest=0.3f;
 
 // A: the panel.
@@ -86,46 +96,56 @@ constexpr const char* kQualities[]={"720p \xc2\xb7 30 fps","720p \xc2\xb7 60 fps
 constexpr const char* kCardModes[]={"Off","While someone talks","Always"};
 constexpr const char* kCorners[]={"Top left","Top right","Bottom left","Bottom right"};
 constexpr const char* kPlaces[]={"Top right","Top left","Bottom right","Bottom left","Middle right","Middle left"};
+constexpr const char* kOpenModes[]={"Hold Options","Custom buttons"};
 constexpr const char* kOnOff[]={"Off","On"};
-constexpr const char* kServer[]={"Off","As in Discord","Every message"};
+constexpr const char* kServer[]={"Off","Follow Discord","All messages"};
 constexpr const char* kQuiet[]={"Off","22:00 \xe2\x80\x93 07:00","23:00 \xe2\x80\x93 08:00","00:00 \xe2\x80\x93 08:00","21:00 \xe2\x80\x93 06:00"};
 // Low latency: hands-free in calls (less delay, phone-quality sound).
 constexpr const char* kCallModes[]={"High quality","Low latency"};
+// parked: no Go Live method row; restore only with core backend/prefs gates.
+// Wire slots remain unchanged (src/overlay.c keys).
 constexpr Setting kSettings[]={
-    {"Quality","golive_quality",0,3,kQualities,0,nullptr},
-    {"Mic gain","mic_gain",0,10,nullptr,20,"%"},
+    {"Stream quality","golive_quality",0,3,kQualities,0,nullptr},
+    {"Microphone volume","mic_gain",0,10,nullptr,20,"%"},
     {"Call volume","call_volume",0,10,nullptr,20,"%"},
-    {"Show","overlay_glance",0,2,kCardModes,0,nullptr},
+    {"Speaker card","overlay_glance",0,2,kCardModes,0,nullptr},
     {"Position","overlay_pos",0,5,kPlaces,0,nullptr}, // legacy wire slot; no longer shown
-    {"Hold Options","overlay_hold",0,12,nullptr,0,"s"}, // 0.3 s + tenths
+    {"Button hold time","overlay_hold",0,12,nullptr,0,"s"}, // 0.3 s + tenths
     {"DMs and mentions","notify_dm",0,1,kOnOff,0,nullptr},
     {"Server messages","notify_server",0,2,kServer,0,nullptr},
-    {"PS5 alerts while playing","notify_system",0,1,kOnOff,0,nullptr},
+    {"Notifications while gaming","notify_system",0,1,kOnOff,0,nullptr},
     {"Quiet hours","quiet_hours",0,4,kQuiet,0,nullptr},
-    {"Call mode","bt_handsfree",0,1,kCallModes,0,nullptr},
-    {"Pill corner","overlay_pill_corner",0,3,kCorners,0,nullptr},
-    {"Card corner","overlay_card_corner",0,3,kCorners,0,nullptr},
+    {"Bluetooth call mode","bt_handsfree",0,1,kCallModes,0,nullptr},
+    {"Live badge position","overlay_pill_corner",0,3,kCorners,0,nullptr},
+    {"Speaker card position","overlay_card_corner",0,3,kCorners,0,nullptr},
+    {"Headset volume","headset_volume",0,10,nullptr,10,"%"},
+    {"Overlay button","overlay_open",0,1,kOpenModes,0,nullptr},
+    {"Custom buttons","overlay_combo",0,1048575,nullptr,0,""},
 };
 constexpr int kSettingCount=int(sizeof kSettings/sizeof *kSettings);
+constexpr int kInput=-3,kOutput=-4; // dynamic call devices, sharing the choice widgets
 constexpr int kHeadset=-1;   // the headset row: the paired headsets and Disconnect
 constexpr int kBluetooth=-2; // Bluetooth on or off (the adapter)
 constexpr int kPillCorner=11,kCardCorner=12;
-constexpr int kCallMode=10;  // AirPods only: other headsets are always hands-free in calls
+constexpr int kHeadsetVolume=13,kOpenMode=14,kOpenCombo=15,kSetButtons=-5;
+constexpr int kCallMode=10;  // Other headsets always use hands-free in calls.
 // The tabs and their rows (kSettings indexes).
-struct Tab { const char* name; float w; int rows[4]; int count; };
+struct Tab { const char* name; float w; int rows[6]; int count; };
 constexpr Tab kTabs[]={
+    {"Voice",76,{1,2,kHeadsetVolume,kInput,kOutput},5},
     {"Go Live",92,{0},1},
-    {"Voice",76,{1,2},2},
-    {"Card",66,{3,kPillCorner,kCardCorner,5},4},
+    {"Overlay",80,{kOpenMode,kSetButtons,5,3,kCardCorner,kPillCorner},6},
+    // Notifications needs ~124 px at 18 px; the fixed strip has room for 76.
     {"Alerts",76,{6,7,8,9},4},
-    {"Headset",96,{kBluetooth,kHeadset,kCallMode},3}, // Call mode only with AirPods (rows_in)
+    {"Headset",96,{kCallMode},1},
 };
-constexpr int kTabCount=int(sizeof kTabs/sizeof *kTabs),kSettingRows=4,kOptions=6;
+constexpr int kTabCount=int(sizeof kTabs/sizeof *kTabs),kSettingRows=6,kOptions=6,kSliders=3;
 constexpr float kTabY=150,kItemY=214,kItemH=62,kItemStep=70,kOptionH=48;
-enum class Kind{choice,toggle,slider,stepper};
+enum class Kind{choice,toggle,slider,stepper,action};
 Kind kind_of(int s){
+    if(s==kSetButtons)return Kind::action;
     if(s==kBluetooth)return Kind::toggle;
-    if(s==kHeadset)return Kind::choice;
+    if(s==kHeadset||s==kInput||s==kOutput)return Kind::choice;
     const Setting& set=kSettings[s];
     if(set.names==kOnOff)return Kind::toggle;
     if(set.names)return Kind::choice;
@@ -143,16 +163,21 @@ struct Chat {
     Msg msgs[kMsgMax]; int n=0;
     Men men[kMenMax]; int nmen=0;
 };
+struct AudioOption { int choice=0,vid=0,pid=0; char name[40]="Automatic"; };
+struct AudioList { int count=1,selected=0; AudioOption options[kOptions]; };
 struct State {
     char state='-', me='o';
     bool glance=false;
     char live[16]="", call[64]="", timer[16]="", quality[32]="";
     int viewers=0;
-    int set[kSettingCount]={0,5,5,1,0,3,1,1,1,0,0,1,1};
+    int set[kSettingCount]={0,5,5,1,0,3,1,1,1,0,0,1,1,10,0,0};
     bool bt_on=false,airpods=false; // airpods: Call mode applies (others are hands-free in calls)
     char connected[18]="";
     char dev_addr[4][18]={}, dev_name[4][40]={};
     int devices=0;
+    AudioList audio[2]={{2,0,{{0,0,0,"Automatic"},{1,0,0,"TV / Controller"}}},
+                        {2,0,{{0,0,0,"Automatic"},{1,0,0,"TV / Controller"}}}};
+    int audio_vid[2]{},audio_pid[2]{}; bool audio_wire=false;
     Person people[8];
     int count=0;
 };
@@ -163,6 +188,7 @@ Chat chat;
 // presses otherwise step back to a value from a line already on its way).
 struct Pending { int value=0; std::uint64_t until=0; };
 Pending pending[kSettingCount+1]; // the last: Bluetooth on/off
+struct AudioPick { bool active=false; int direction=0; AudioOption device; std::uint64_t next=0,until=0; } audio_pick;
 std::uint64_t frame_now=0;
 std::uint64_t alive_at=0; char seen[2048]=""; // the last line without its beat
 // the frame of the core's last line: it changes every second (the beat)
@@ -170,8 +196,15 @@ constexpr std::uint64_t kStaleFrames=60*10; // 10 s without one: the core crashe
 constexpr std::uint64_t kPendingFrames=90; // 1.5 s at 60 fps
 bool open=false;
 int focus=0;      // the focused tile
+bool settings_help=false;
 bool settings=false; // the panel shows the mini settings
 int tab=0,row=0;  // the settings' open tab and focused row
+bool recording=false,record_release=false;
+ButtonRecorder recorder;
+int combo_save=0,recorded_combo=0; // 1 waiting for mask echo, 2 waiting for mode echo
+std::uint64_t combo_next=0,combo_deadline=0;
+const char* combo_status="";
+void* combo_note[8]={};
 bool expanded=false; // the focused row's choices are open
 int option=0;     // the focused choice
 int stick=0;      // the stick's last direction: -1 left, 1 right, 0 at rest
@@ -226,7 +259,7 @@ void* talk_bars[kTalkRows]={};
 void* tab_pill[kTabCount]={}; void* tab_word[kTabCount]={}; void* chip_l1=nullptr; void* chip_r1=nullptr;
 void* set_bg[kSettingRows]={}; void* set_name[kSettingRows]={}; void* set_value[kSettingRows]={};
 void* set_chevron[kSettingRows]={}; void* set_toggle[kSettingRows]={};
-void* slider_track[2]={}; void* slider_fill[2]={}; void* slider_knob[2]={};
+void* slider_track[kSliders]={}; void* slider_fill[kSliders]={}; void* slider_knob[kSliders]={};
 void* set_focus=nullptr; void* drop_bg=nullptr; void* drop_on=nullptr; void* drop_check=nullptr;
 void* drop_word[kOptions]={};
 void* nitro_note[2]={}; // under Quality's choices: above 720p · 30 fps is Nitro's
@@ -257,6 +290,102 @@ void* label(Builder& b,const Rect& r,float size,int weight,const Color& c,int al
 
 void show(Builder& b,void* w,bool on){if(w)b.set_visible(w,on);}
 
+int hex_digit(char c){return c>='0'&&c<='9'?c-'0':c>='A'&&c<='F'?c-'A'+10:c>='a'&&c<='f'?c-'a'+10:-1;}
+bool audio_name(const char* from,char* out,std::size_t cap){
+    if(!cap)return false;
+    std::size_t n=0;
+    while(*from){
+        unsigned char c=*from++;
+        if(c=='%'){
+            if(!from[0]||!from[1]||hex_digit(from[0])<0||hex_digit(from[1])<0)return false;
+            c=unsigned(hex_digit(from[0])*16+hex_digit(from[1]));from+=2;}
+        if(n+1>=cap)return false;
+        out[n++]=c>=0x20?char(c):' ';
+    }
+    out[n]=0;
+    // A line can end after a complete escape but in the middle of a UTF-8 character.
+    for(std::size_t i=0;i<n;++i){
+        unsigned c=static_cast<unsigned char>(out[i]);
+        if(c<0x80)continue;
+        const int extra=c>=0xc2&&c<=0xdf?1:c>=0xe0&&c<=0xef?2:c>=0xf0&&c<=0xf4?3:0;
+        if(!extra||i+extra>=n)return false;
+        unsigned point=c&((1u<<(6-extra))-1);
+        for(int j=0;j<extra;++j){
+            c=static_cast<unsigned char>(out[++i]);
+            if((c&0xc0)!=0x80)return false;
+            point=(point<<6)|(c&0x3f);
+        }
+        if(point<(extra==1?0x80u:extra==2?0x800u:0x10000u)||point>0x10ffff||
+           (point>=0xd800&&point<=0xdfff))return false;
+    }
+    return n!=0;
+}
+
+// Strict decimal tokens: no scanf overflow, signs, suffixes or missing separators.
+bool audio_number(const char*& p,const char* end,int max,char stop,int& value){
+    value=0;
+    const char* start=p;
+    while(p<end&&*p>='0'&&*p<='9'){
+        const int digit=*p++-'0';
+        if(value>max/10||(value==max/10&&digit>max%10))return false;
+        value=value*10+digit;
+    }
+    if(p==start)return false;
+    if(stop)return p<end&&*p++==stop;
+    return p==end;
+}
+
+void parse_audio(const char* text,State& s){
+    const char* p=text;
+    const char* end=std::strchr(p,';');if(!end)end=p+std::strlen(p);
+    int vid,pid;
+    if(!audio_number(p,end,65535,'.',vid))return;
+    const char* split=static_cast<const char*>(std::memchr(p,'.',std::size_t(end-p)));
+    if(!audio_number(p,split?split:end,65535,0,pid))return;
+    s.audio_vid[1]=vid;s.audio_pid[1]=pid;
+    if(split){
+        p=split+1;
+        if(!audio_number(p,end,65535,'.',vid)||!audio_number(p,end,65535,0,pid))return;
+    }
+    s.audio_vid[0]=vid;s.audio_pid[0]=pid;
+    s.audio_wire=true;
+    p=*end?end+1:end;
+    while(*p){
+        const char* part=p;
+        end=std::strchr(p,';');if(!end)end=p+std::strlen(p);
+        p=*end?end+1:end;
+        const int dir=end-part>=3&&!std::strncmp(part,"in:",3)?0:end-part>=4&&!std::strncmp(part,"out:",4)?1:-1;
+        if(dir<0)continue;
+        const char* q=part+(dir?4:3);
+        const char* colon=static_cast<const char*>(std::memchr(q,':',std::size_t(end-q)));
+        if(!colon)continue;
+        int selected;
+        if(!audio_number(q,colon,2147483647,0,selected))selected=-1;
+        q=colon+1;
+        AudioList next;next.count=0;
+        int index=0;
+        while(q<end&&index<kOptions){
+            const char* entry=q;
+            const char* last=static_cast<const char*>(std::memchr(q,',',std::size_t(end-q)));
+            if(!last)last=end;
+            q=last<end?last+1:last;
+            const int original=index++;
+            AudioOption d;
+            if(!audio_number(entry,last,4,'.',d.choice)||
+               !audio_number(entry,last,65535,'.',d.vid)||!audio_number(entry,last,65535,'~',d.pid)||
+               last-entry>=128)continue;
+            char name[128];std::memcpy(name,entry,std::size_t(last-entry));name[last-entry]=0;
+            if(!audio_name(name,d.name,sizeof d.name))continue;
+            if(d.choice==0 && !std::strcmp(d.name,"Default"))d=AudioOption{}; // Legacy core.
+            if(original==selected)next.selected=next.count;
+            next.options[next.count++]=d;
+        }
+        if(next.count&&next.options[0].choice==0){
+            s.audio[dir]=next;
+        }
+    }
+}
+
 }  // namespace
 
 // Reads a core line into s; false when it is not one.
@@ -286,14 +415,18 @@ bool parse(const char* line,State& s){
         field(&d,s.dev_addr[s.devices],sizeof s.dev_addr[0],'^');
         field(&d,s.dev_name[s.devices],sizeof s.dev_name[0],'^');
         ++s.devices;}
-    while(*p&&s.count<8){
-        char one[200];field(&p,one,sizeof one,',');
+    char people[1600];field(&p,people,sizeof people);
+    const char* members=people;
+    while(*members&&s.count<8){
+        char one[200];field(&members,one,sizeof one,',');
         const char* q=one;Person& who=s.people[s.count++];
         field(&q,who.id,sizeof who.id,'~');
         field(&q,who.avatar,sizeof who.avatar,'~');
         field(&q,who.name,sizeof who.name,'~');
         who.flag=*q?*q:'-';
     }
+    char audio[1440];field(&p,audio,sizeof audio);
+    parse_audio(audio,s);
     return true;
 }
 
@@ -372,6 +505,10 @@ void place(Builder& b,float tiles_top,float content_end){
     for(int i=0;i<4;i++){
         b.set_rect(hint_icon[i],back?back_g[i]:lists?list_g[i]:call_g[i]);
         b.set_rect(hint_text[i],back?back_w[i]:lists?list_w[i]:call_w[i]);}
+    if(settings){
+        b.set_rect(hint_icon[2],{1600,hy+1,37,37});
+        b.set_rect(hint_text[2],{1645,hy+5,86,40});
+    }
 }
 
 void set_avatar(Builder& b,void* w,const Person& who){
@@ -384,6 +521,10 @@ void set_avatar(Builder& b,void* w,const Person& who){
 // The settings' choices for a row: names into out, how many, and the current one.
 int choices(int s,const char* out[kOptions],int& current){
     int n=0;current=kOptions; // none checked
+    if(s==kInput||s==kOutput){
+        const AudioList& list=st.audio[s==kOutput];current=list.selected;
+        for(int i=0;i<list.count;i++)out[n++]=list.options[i].name;
+        return n;}
     if(s==kHeadset){
         for(int d=0;d<st.devices&&n<kOptions;d++){
             if(!std::strcmp(st.dev_addr[d],st.connected))current=n;
@@ -397,6 +538,19 @@ int choices(int s,const char* out[kOptions],int& current){
 }
 
 void value_text(int s,char* out,std::size_t cap){
+    if(s==kSetButtons){std::snprintf(out,cap,"Record");return;}
+    if(s==kOpenMode&&st.set[s]){combo_text(st.set[kOpenCombo],out,cap);return;}
+    if(s==kInput||s==kOutput){
+        const AudioList& list=st.audio[s==kOutput];
+        const char* name=list.options[list.selected].name;
+        int n=int(std::strlen(name));
+        // "Automatic (DAC)" closed shows the device itself; the open list keeps the full label.
+        if(!std::strncmp(name,"Automatic (",11)&&n>12&&name[n-1]==')'){name+=11;n-=12;}
+        const int full=n;
+        if(n>18)n=18;
+        while(n&&n<full&&(name[n]&0xc0)==0x80)--n;
+        std::snprintf(out,cap,"%.*s%s",n,name,n<full?"...":"");return;}
+
     if(s==kBluetooth){std::snprintf(out,cap,"%s",st.bt_on?"On":"Off");return;}
     if(s==kHeadset){
         int d=-1;for(int i=0;i<st.devices;i++)if(!std::strcmp(st.dev_addr[i],st.connected))d=i;
@@ -415,19 +569,112 @@ bool can_open(int s){ // a row whose choices open
     return kind_of(s)==Kind::choice&&!(s==0&&st.live[0]);
 }
 
-// The rows a tab shows now: Call mode only while AirPods are connected.
-int rows_in(const Tab& t){return t.count-(t.rows[t.count-1]==kCallMode&&!st.airpods);}
+// Tab order is independent of the stable wire slots.
+int rows_in(const Tab& t){return t.count;}
+int setting_at(const Tab& t,int at){
+    return t.rows[at>=0&&at<t.count?at:0];
+}
 
 // The highlighted Quality choice needs Nitro (or a boosted server): a note, shown when going
 // up from 720p · 30 fps.
-bool nitro_choice(){return expanded&&kTabs[tab].rows[row]==0&&option>0&&st.set[0]==0;}
+bool nitro_choice(){return expanded&&setting_at(kTabs[tab],row)==0&&option>0&&st.set[0]==0;}
 constexpr float kNoteH=76;
 
-// Where the settings' rows end (with the open row's choices).
+int combo_lines(char (&lines)[8][64]){
+    int line=0;
+    if(recording){
+        std::snprintf(lines[line++],64,"Hold 2 or more buttons for 2 seconds.");
+        std::snprintf(lines[line++],64,"%s",(recorder.combo&~0xfffffu)?"These buttons cannot be saved.":"Holding Circle alone cancels.");
+    }else if(combo_status[0])std::snprintf(lines[line++],64,"%s",combo_status);
+    const auto mask=recording?recorder.combo:combo_save?std::uint32_t(recorded_combo):std::uint32_t(st.set[kOpenCombo]);
+    char names[256];combo_text(mask,names,sizeof names);
+    if(recording&&mask){char held[256];std::snprintf(held,sizeof held,"Holding: %s",names);std::snprintf(names,sizeof names,"%s",held);}
+    // Wrap at spaces between button names; never shrink the couch-readable type.
+    const char* word=names;
+    while(*word&&line<8){
+        std::size_t n=std::strlen(word);if(n>38){n=38;while(n&&word[n]!=' ')--n;if(!n)n=38;}
+        std::snprintf(lines[line++],64,"%.*s",int(n),word);word+=n;while(*word==' ')++word;
+    }
+    return line;
+}
+const char* setting_help_id(int s){
+    if(s==kInput)return "input";
+    if(s==kOutput)return "output";
+    if(s==kSetButtons)return "record_combo";
+    if(s==kHeadset)return "bt_device";
+    if(s==kBluetooth)return "bluetooth";
+    return s>=0&&s<kSettingCount?kSettings[s].key:nullptr;
+}
+const SettingHelp* selected_help(){return setting_help_entry(setting_help_id(setting_at(kTabs[tab],row)));}
+
+// Conservative glyph widths keep wrapping independent of PUI's delayed measurement.
+// Break only between words; long words get a smaller font, never a partial word.
+float help_width(const char* text,float size){
+    float width=0;
+    for(const unsigned char* p=reinterpret_cast<const unsigned char*>(text);*p;++p){
+        if((*p&0xc0)==0x80)continue;
+        width+=size*(*p==' '?0.3f:std::strchr("ilI.,:;'!|",*p)?0.35f:
+                    std::strchr("mwMW@",*p)?1.0f:*p>=128?1.0f:0.7f);
+    }
+    return width;
+}
+int wrap_help(const char* text,char (*lines)[512],int limit,float size,float width){
+    int n=0;
+    if(!text||!limit)return 0;
+    lines[0][0]=0;
+    while(*text&&n<limit){
+        if(*text=='\n'){++text;++n;if(n<limit)lines[n][0]=0;continue;}
+        if(*text==' '){++text;continue;}
+        const char* end=text;while(*end&&*end!=' '&&*end!='\n')++end;
+        const int len=int(end-text);
+        char candidate[512];
+        std::snprintf(candidate,sizeof candidate,"%s%s%.*s",lines[n],lines[n][0]?" ":"",len,text);
+        if(lines[n][0]&&help_width(candidate,size)>width){
+            if(++n==limit)break;
+            lines[n][0]=0;
+        }
+        const auto used=std::strlen(lines[n]);
+        std::snprintf(lines[n]+used,512-used,"%s%.*s",used?" ":"",len,text);
+        text=end;
+    }
+    return n<limit?n+(lines[n][0]?1:0):n;
+}
+int help_content(char (&lines)[20][512],int& titles){
+    const SettingHelp* help=selected_help();titles=0;
+    if(!help)return 0;
+    titles=wrap_help(help->title,lines,4,28,kRowW-44);
+    return titles+wrap_help(help->text,lines+titles,20-titles,23,kRowW-44);
+}
+
+// Every row keeps its full label/value, using two lines when needed.
+void setting_label(Builder& b,void* widget,const char* text,float x,float y,float width,float size,int weight,int align){
+    char lines[20][512]={};const int count=wrap_help(text,lines,20,size,width);
+    char wrapped[1024]={};float widest=0;
+    for(int i=0;i<count;i++){
+        const auto n=std::strlen(wrapped);
+        std::snprintf(wrapped+n,sizeof wrapped-n,"%s%s",i==1?"\n":i?" ":"",lines[i]);
+    }
+    const char* second=std::strchr(wrapped,'\n');
+    if(second){char first[512];std::snprintf(first,sizeof first,"%.*s",int(second-wrapped),wrapped);
+        widest=help_width(first,size);const float rest=help_width(second+1,size);if(rest>widest)widest=rest;
+    }else widest=help_width(wrapped,size);
+    if(widest>width)size*=width/widest;
+    b.set_text(widget,wrapped);b.set_text_style(widget,size,weight,kText,align);
+    b.set_rect(widget,{x,y+(count>1?5:15),width,count>1?52.0f:36.0f});
+}
+float end_of_combo_rows(){return kItemY+kItemStep*rows_in(kTabs[2])+12;}
+
+// Where settings rows and their current content end.
 float settings_end(){
     const Tab& t=kTabs[tab];
+    if(settings_help){char lines[20][512]={};int titles=0;const int count=help_content(lines,titles);
+        return kItemY+count*34+titles*6+24;}
     float end=kItemY+kItemStep*(rows_in(t)-1)+kItemH;
-    if(expanded){const char* names[kOptions];int current=0;end+=20+kOptionH*choices(t.rows[row],names,current);}
+    if(expanded){const char* names[kOptions];int current=0;end+=20+kOptionH*choices(setting_at(t,row),names,current);}
+    if(tab==2&&!expanded){
+        char lines[8][64]={};const int n=combo_lines(lines);
+        return (recording?kItemY:end_of_combo_rows())+n*32;
+    }
     return end+(nitro_choice()?kNoteH:0);
 }
 
@@ -447,21 +694,20 @@ void render_settings(Builder& b){
 
     // The rows, the open one's choices under it pushing the rest down.
     const char* names[kOptions];int current=0,count=0;
-    if(expanded)count=choices(t.rows[row],names,current);
+    if(expanded)count=choices(setting_at(t,row),names,current);
     const float drop_h=expanded?12+kOptionH*count+8:0;
     int slider=0;
     for(int i=0;i<kSettingRows;i++){
-        const bool used=settings&&i<rows_in(t);
-        const int s=used?t.rows[i]:0;
+        const bool used=settings&&!settings_help&&!recording&&i<rows_in(t);
+        const int s=used?setting_at(t,i):0;
         const float y=kItemY+kItemStep*i+(expanded&&i>row?drop_h:0);
-        char text[96];
+        char text[512];
         if(used){
             b.set_rect(set_bg[i],{kRowX,y,kRowW,kItemH});
-            b.set_rect(set_name[i],{kRowX+22,y+15,260,36});
-            b.set_text(set_name[i],s==kHeadset?"Headset":s==kBluetooth?"Bluetooth":kSettings[s].title);
+            const char* name=s==kInput?"Input":s==kOutput?"Output":s==kHeadset?"Bluetooth headset":s==kBluetooth?"Bluetooth":s==kSetButtons?"Record button combo":kSettings[s].title;
+            setting_label(b,set_name[i],name,kRowX+22,y,kind_of(s)==Kind::slider?220:246,22,3,0);
             value_text(s,text,sizeof text);
-            b.set_text(set_value[i],text);
-            b.set_rect(set_value[i],{kRowX+200,y+15,kRowW-(can_open(s)?262:222),36});
+            setting_label(b,set_value[i],text,kRowX+276,y,kRowW-(can_open(s)?338:298),21,0,2);
             b.set_rect(set_chevron[i],{kRowX+kRowW-50,y+19,24,24});
             art(b,set_chevron[i],expanded&&i==row?"chevron_up":"chevron_down");
             b.set_rect(set_toggle[i],{kRowX+kRowW-82,y+14,60,34});}
@@ -469,7 +715,7 @@ void render_settings(Builder& b){
         if(toggle)art(b,set_toggle[i],(s==kBluetooth?st.bt_on:st.set[s])?"toggle_on":"toggle_off");
         show(b,set_bg[i],used);show(b,set_name[i],used);show(b,set_value[i],used&&!toggle);
         show(b,set_chevron[i],used&&can_open(s));show(b,set_toggle[i],toggle);
-        if(used&&s>=0&&kind_of(s)==Kind::slider&&slider<2){
+        if(used&&s>=0&&kind_of(s)==Kind::slider&&slider<kSliders){
             const Setting& set=kSettings[s];
             const float frac=float(st.set[s]-set.min)/float(set.max-set.min),tx=kRowX+250;
             b.set_rect(slider_track[slider],{tx,y+27,170,8});
@@ -478,10 +724,10 @@ void render_settings(Builder& b){
             b.set_rect(set_value[i],{kRowX+430,y+15,67,36});
             ++slider;}
     }
-    for(int i=0;i<2;i++){show(b,slider_track[i],settings&&i<slider);show(b,slider_fill[i],settings&&i<slider);
+    for(int i=0;i<kSliders;i++){show(b,slider_track[i],settings&&i<slider);show(b,slider_fill[i],settings&&i<slider);
         show(b,slider_knob[i],settings&&i<slider);}
     b.set_rect(set_focus,{kRowX,kItemY+kItemStep*row,kRowW,kItemH});
-    show(b,set_focus,settings&&rows_in(t));
+    show(b,set_focus,settings&&!settings_help&&!recording&&rows_in(t));
 
     // The inline choices.
     const float dy=kItemY+kItemStep*row+kItemH+6;
@@ -505,6 +751,29 @@ void render_settings(Builder& b){
         b.set_text(nitro_note[1],"Without them it may lag or fail for viewers");
         b.set_text_style(nitro_note[1],19,0,kDim,0);}
     show(b,nitro_note[0],note);show(b,nitro_note[1],note);
+    char lines[8][64]={};
+    const int line=combo_lines(lines);
+    for(int i=0;i<8;i++){
+        const bool shown=settings&&!settings_help&&tab==2&&!expanded&&i<line;
+        b.set_text_style(combo_note[i],23,0,kDim,0);
+        show(b,combo_note[i],shown);
+        if(shown){b.set_text(combo_note[i],lines[i]);
+            b.set_rect(combo_note[i],{kRowX+22,(recording?kItemY: end_of_combo_rows())+i*32,kRowW-44,32});}}
+
+    if(settings&&settings_help){
+        char lines[20][512]={};int titles=0;const int count=help_content(lines,titles);
+        float y=kItemY;
+        for(int i=0;i<count;i++){
+            void* w=i<8?combo_note[i]:i<14?set_name[i-8]:set_value[i-14];
+            const float size=i<titles?28:23,width=help_width(lines[i],size);
+            b.set_text(w,lines[i]);
+            b.set_text_style(w,width>kRowW-44?size*(kRowW-44)/width:size,i<titles?3:0,i<titles?kWhite:kText,0);
+            b.set_rect(w,{kRowX+22,y,kRowW-44,40});show(b,w,true);
+            y+=i<titles?40:34;
+            if(i+1==titles)y+=16;
+        }
+    }
+
 }
 
 // The keyboard. Geometry and tables go with overlay/tools/overlay_art.py (KB_*, LOWER, SYMBOLS).
@@ -715,7 +984,7 @@ float render_pages(Builder& b){
             b.set_text(head_title,pend_title);b.set_text(head_sub,pend_sub);
             art(b,head_icon,"hash_icon");
         }else if(chat.kind=='-'){
-            b.set_text(head_title,"No chat");b.set_text(head_sub,"Open one in Discord");
+            b.set_text(head_title,"No chat");b.set_text(head_sub,"Open one in Dcord");
             art(b,head_icon,"hash_icon");
         }else{
             b.set_text(head_title,chat.title);b.set_text(head_sub,chat.sub);
@@ -799,7 +1068,8 @@ void place_timer(Builder& b){
 bool live_raster(const pill::Layout& layout,Builder& b){
     if(!live_background)return false;
 #ifndef LIVE_PILL_HOST
-    (void)mkdir("/user/data/discord-overlay-poc",0700);
+    (void)mkdir("/user/data/dcord",0700);
+    (void)mkdir("/user/data/dcord/overlay",0700);
 #endif
     (void)mkdir(LIVE_PILL_DIR,0700);
     struct stat directory{};
@@ -937,6 +1207,7 @@ void render(Builder& b){
     }
     const bool muted=st.me=='m'||st.me=='d';
     art(b,tile_icon[0],muted?"mic_off":"mic");
+    b.set_tint(tile_icon[0],muted?kLeaveInk:kOnline);
     art(b,tile_icon[1],st.me=='d'?"headphones_off":"headphones");
     b.set_text(tile_label[0],muted?"Unmute":"Mute");
     b.set_text(tile_label[1],st.me=='d'?"Undeafen":"Deafen");
@@ -960,14 +1231,16 @@ void render(Builder& b){
 
     // Hints: Cross, Circle and Options (Chat and Mentions: the action, L1/R1, Close); their words follow the page.
     const bool lists=!settings&&page>0;
-    b.set_text(hint_text[0],page==2?"Open":page==1?"Type":"Select");
-    art(b,hint_icon[0],page==1?"glyph_triangle":"glyph_cross");
+    b.set_text(hint_text[0],settings?"Select":page==2?"Open":page==1?"Type":"Select");
+    art(b,hint_icon[0],!settings&&page==1?"glyph_triangle":"glyph_cross");
     b.set_text(hint_text[1],settings&&!expanded?"Back":"Close");
-    b.set_text(hint_text[2],lists?"Tabs":"Settings");
-    art(b,hint_icon[2],lists?"chip_l1r1":"chip_options");
+    const bool help_hint=settings&&!settings_help&&!expanded&&!recording&&selected_help();
+    b.set_text(hint_text[2],help_hint?"Help":lists?"Tabs":"Settings");
+    art(b,hint_icon[2],help_hint?"glyph_triangle":lists?"chip_l1r1":"chip_options");
+
     b.set_text(hint_text[3],in_call?"Call chat":"Back");
-    const bool act=settings||page==0||(page==1?chat_ready():chat.nmen>0);
-    const bool hints[4]={act,true,!settings,!settings&&page==1&&chat.focus[0]&&!kb}; // another chat than the default
+    const bool act=settings?!settings_help:page==0||(page==1?chat_ready():chat.nmen>0);
+    const bool hints[4]={act,true,!settings||help_hint,!settings&&page==1&&chat.focus[0]&&!kb}; // another chat than the default
     for(int i=0;i<4;i++){
         const bool on=open&&hints[i];
         show(b,hint_icon[i],on);show(b,hint_text[i],on);}
@@ -984,12 +1257,15 @@ void reset(){
     for(MsgRow& r:mrow)r=MsgRow{};
     rows_layout=0;strip_page=-1;title_mode=1;for(bool& m:row_mine)m=false;
     kb_channel[0]=0;
-    open=false;focus=0;stick=0;settings=false;tab=row=option=0;expanded=false;frame_now=0;alive_at=0;seen[0]=0;
+    open=false;focus=0;stick=0;settings=false;settings_help=false;tab=row=option=0;expanded=false;frame_now=0;alive_at=0;seen[0]=0;
     for(Pending& p:pending)p=Pending{};
+    audio_pick=AudioPick{};
+    recording=record_release=false;recorder=ButtonRecorder{};combo_save=recorded_combo=0;combo_next=combo_deadline=0;combo_status="";
+    for(void*& w:combo_note)w=nullptr;
     chip_l1=chip_r1=set_focus=drop_bg=drop_on=drop_check=nullptr;
     for(int i=0;i<kTabCount;i++)tab_pill[i]=tab_word[i]=nullptr;
     for(int i=0;i<kSettingRows;i++)set_bg[i]=set_name[i]=set_value[i]=set_chevron[i]=set_toggle[i]=nullptr;
-    for(int i=0;i<2;i++)slider_track[i]=slider_fill[i]=slider_knob[i]=nullptr;
+    for(int i=0;i<kSliders;i++)slider_track[i]=slider_fill[i]=slider_knob[i]=nullptr;
     for(int j=0;j<kOptions;j++)drop_word[j]=nullptr;
     nitro_note[0]=nitro_note[1]=nullptr;
     kb=false;kb_text[0]=0;kb_len=kb_chars=kb_caret=0;kb_shift=kb_page=0;kb_row=1;kb_col=0;kb_x=0.5f;kb_sx=kb_sy=0;
@@ -1046,10 +1322,11 @@ bool build(Builder& b){
         hint_text[i]=label(b,at,21,3,kText,0,words[i]);
     }
 
+    for(void*& w:combo_note)w=label(b,{kRowX+22,kItemY,kRowW-44,32},23,0,kDim);
     // The mini settings, back to front (placed in render_settings).
     chip_l1=image(b,at,"chip_l1");chip_r1=image(b,at,"chip_r1");
     for(int i=0;i<kTabCount;i++){
-        char name[16];std::snprintf(name,sizeof name,"pill_%d",int(kTabs[i].w));
+        char name[16];std::snprintf(name,sizeof name,"pill_%d",i==2?76:int(kTabs[i].w));
         tab_pill[i]=image(b,at,name);
         tab_word[i]=label(b,at,18,3,kWhite,1,kTabs[i].name);}
     for(int i=0;i<kSettingRows;i++){
@@ -1059,7 +1336,7 @@ bool build(Builder& b){
         set_chevron[i]=image(b,at,"chevron_down");
         if(set_chevron[i])b.set_tint(set_chevron[i],kDim);
         set_toggle[i]=image(b,at,"toggle_off");}
-    for(int i=0;i<2;i++){
+    for(int i=0;i<kSliders;i++){
         slider_track[i]=image(b,at,"slider_track");slider_fill[i]=image(b,at,"slider_fill");
         slider_knob[i]=image(b,at,"slider_knob");}
     set_focus=image(b,at,"setting_focus");
@@ -1137,11 +1414,28 @@ bool build(Builder& b){
     if(!kb_input||!head_title||!in_text||!empty_text||!tab_count)return false;
     for(const MsgRow& r:mrow)if(!r.name||!r.time||!r.text||!r.loc)return false;
     for(void* w:page_word)if(!w)return false;
+    for(void* w:combo_note)if(!w)return false;
     render(b);
     return true;
 }
 
 namespace {
+// cmd.bin holds one command: wait for the core's echoed identity before the next write.
+void send_audio(Builder& b){
+    if(!audio_pick.active)return;
+    if(frame_now>=audio_pick.until||!st.audio_wire){audio_pick.active=false;return;}
+    if(frame_now<audio_pick.next)return;
+    const AudioOption& d=audio_pick.device;
+    char command[48];
+    if(d.choice==4&&st.audio_vid[audio_pick.direction]!=d.vid)std::snprintf(command,sizeof command,"set usb_%s_vid %d",audio_pick.direction?"out":"in",d.vid);
+    else if(d.choice==4&&st.audio_pid[audio_pick.direction]!=d.pid)std::snprintf(command,sizeof command,"set usb_%s_pid %d",audio_pick.direction?"out":"in",d.pid);
+    else{
+        std::snprintf(command,sizeof command,"set %s %d",audio_pick.direction?"speaker":"microphone",d.choice);
+        audio_pick.active=false;
+    }
+    b.send(command);audio_pick.next=frame_now+30;
+}
+
 void apply(int s,int v,Builder& b){
     const Setting& set=kSettings[s];
     v=v<set.min?set.min:v>set.max?set.max:v;
@@ -1151,6 +1445,7 @@ void apply(int s,int v,Builder& b){
     char command[48];std::snprintf(command,sizeof command,"set %s %d",set.key,v);
     b.send(command);
     if(s==5)b.set_hold((v+3)*100);
+    if(s==kOpenMode||s==kOpenCombo)b.set_open(st.set[kOpenMode],std::uint32_t(st.set[kOpenCombo]));
 }
 
 // Typing. ponytail: no caret blink, no key repeat.
@@ -1225,8 +1520,15 @@ void kb_pad(std::uint32_t down,float lx,float ly,Builder& b){
 
 // The mini settings' buttons. ponytail: the D-pad only; the stick moves the call page's tiles.
 void settings_pad(std::uint32_t down,Builder& b){
+    if(settings_help){
+        if(down&kCircle){settings_help=false;render(b);}
+        return;
+    }
+    if((down&kTriangle)&&!expanded&&selected_help()){
+        settings_help=true;render(b);return;
+    }
     const Tab& t=kTabs[tab];
-    const int s=t.rows[row];
+    const int s=setting_at(t,row);
     const int move=((down&kDown)?1:0)-((down&kUp)?1:0);
     const int change=((down&kRight)?1:0)-((down&kLeft)?1:0);
     if(expanded){
@@ -1236,7 +1538,18 @@ void settings_pad(std::uint32_t down,Builder& b){
         if(down&kCircle)expanded=false;
         else if(move&&count)option=((option+move)%count+count)%count;
         else if(down&kCross){
-            if(s>=0)apply(s,kSettings[s].min+option,b);
+            if(s==kInput||s==kOutput){
+                const int dir=s==kOutput;
+                if(option<st.audio[dir].count){
+                    const AudioOption d=st.audio[dir].options[option];
+                    if(d.choice==4){audio_pick={true,dir,d,frame_now,frame_now+600};send_audio(b);}
+                    else{
+                        audio_pick.active=false;
+                        char command[48];std::snprintf(command,sizeof command,"set %s %d",dir?"speaker":"microphone",d.choice);
+                        b.send(command);}
+                }
+            }
+            else if(s>=0)apply(s,kSettings[s].min+option,b);
             else{
                 char command[48];
                 if(option>=st.devices)std::snprintf(command,sizeof command,"bt disconnect");
@@ -1253,7 +1566,11 @@ void settings_pad(std::uint32_t down,Builder& b){
         const Kind k=kind_of(s);
         if(k==Kind::slider||k==Kind::stepper)apply(s,st.set[s]+change,b);}
     if(down&kCross){
-        if(s==kBluetooth){
+        if(s==kSetButtons){
+            recording=true;recorder=ButtonRecorder{};combo_status="";
+            pending[kOpenMode]=Pending{};pending[kOpenCombo]=Pending{};
+            b.set_recording(true);
+        }else if(s==kBluetooth){
             st.bt_on=!st.bt_on;
             pending[kSettingCount]={st.bt_on,frame_now+kPendingFrames*4}; // the adapter takes a few seconds
             b.send(st.bt_on?"bt on":"bt off");}
@@ -1266,10 +1583,18 @@ void settings_pad(std::uint32_t down,Builder& b){
 }
 }  // namespace
 
-void on_gesture(Gesture,Builder& b){
-    if(!open&&st.state=='x')return; // the core is gone: nothing to show or do
-    open=!open;
-    focus=0;stick=0;settings=false;expanded=false;kb=false;page=0; // the draft stays
+void on_gesture(Gesture gesture,Builder& b){
+    if(gesture==Gesture::ForcedClose){
+        recording=record_release=false;recorder=ButtonRecorder{};
+        combo_save=recorded_combo=0;combo_next=combo_deadline=0;combo_status="";
+        b.set_recording(false);
+        open=false;
+    }else{
+        if(recording||record_release)return;
+        if(!open&&st.state=='x')return; // the core is gone: nothing to show or do
+        open=!open;
+    }
+    focus=0;stick=0;settings=false;settings_help=false;expanded=false;kb=false;page=0; // the draft stays
     b.set_capture(open);
     render(b);
 }
@@ -1318,10 +1643,10 @@ void men_pad(std::uint32_t down,Builder& b){
 }
 
 void on_pad(std::uint32_t down,float lx,float ly,Builder& b){
-    if(!open)return;
+    if(!open||recording||record_release||combo_save)return;
     const bool repeated=down&kPadRepeat;down&=~kPadRepeat; // the engine's repeat of a held button
     if(kb){kb_pad(down,lx,ly,b);return;}
-    if(down&kOptionsButton){settings=!settings;tab=row=0;expanded=false;render(b);return;}
+    if(down&kOptionsButton){settings=!settings;settings_help=false;tab=row=0;expanded=false;render(b);return;}
     if(settings){settings_pad(down,b);return;}
     if(down&kCircle){on_gesture(Gesture::Chord,b);return;}
     if(down&(kL1|kR1)){ // a held L1/R1 does not cycle the tabs: only new presses switch
@@ -1339,8 +1664,9 @@ void on_pad(std::uint32_t down,float lx,float ly,Builder& b){
 
 // The core is gone (state x): close an open panel so the game gets its pad back.
 void go_inert(Builder& b){
+    recording=record_release=false;combo_save=0;b.set_recording(false);
     if(!open)return;
-    open=settings=expanded=kb=false;
+    open=settings=settings_help=expanded=kb=false;
     b.set_capture(false);
 }
 
@@ -1351,9 +1677,14 @@ void on_text(const char* line,Builder& b){
     if(now[0]&&now[1]&&now[2]&&now[3]>='0'&&now[3]<='9')std::memmove(now+3,now+4,std::strlen(now+4)+1);
     const bool same=!std::strcmp(now,seen);
     std::snprintf(seen,sizeof seen,"%s",now);
-    if(same&&st.state!='x'){alive_at=frame_now;return;}
+    if(same&&!combo_save&&st.state!='x'){alive_at=frame_now;return;}
     const int hold=st.set[5];
+    overlay::hook_diag::stage(overlay::hook_diag::text_feed,3); // state parse
     if(!parse(line,st))return;
+    overlay::hook_diag::stage(overlay::hook_diag::text_feed,4); // parsed; reconcile UI state
+    // Only the actual core echo acknowledges a save, before optimistic values merge.
+    if(combo_save==1&&st.set[kOpenCombo]==recorded_combo){combo_save=2;combo_next=0;}
+    if(combo_save==2&&st.set[kOpenMode]==1){combo_save=0;combo_status="Custom buttons saved";}
     alive_at=frame_now;
     for(int i=0;i<kSettingCount;i++){ // confirmed, or given up on: the core's value again
         Pending& p=pending[i];
@@ -1361,11 +1692,19 @@ void on_text(const char* line,Builder& b){
         if(frame_now>=p.until||st.set[i]==p.value)p.until=0;else st.set[i]=p.value;}
     Pending& bt=pending[kSettingCount];
     if(bt.until){if(frame_now>=bt.until||st.bt_on==(bt.value!=0))bt.until=0;else st.bt_on=bt.value!=0;}
-    if(row>=rows_in(kTabs[tab])){row=rows_in(kTabs[tab])-1;expanded=false;} // AirPods left: Call mode went
+    if(expanded){
+        const char* names[kOptions];int current=0;
+        const int count=choices(setting_at(kTabs[tab],row),names,current);
+        if(!count)expanded=false;else if(option>=count)option=count-1;
+    }
+    if(row>=rows_in(kTabs[tab])){row=rows_in(kTabs[tab])-1;expanded=false;}
     if(st.set[5]!=hold)b.set_hold((st.set[5]+3)*100);
+    b.set_open(st.set[kOpenMode],std::uint32_t(st.set[kOpenCombo]));
     if(st.state=='x')go_inert(b);
     if(st.state!='c'&&st.state!='j'&&!kb_channel[0])kb=false; // the draft stays
+    overlay::hook_diag::stage(overlay::hook_diag::text_feed,5); // widget updates
     render(b);
+    overlay::hook_diag::stage(overlay::hook_diag::text_feed,6); // widget updates returned
 }
 
 // A new chat feed: the chat's messages and the mentions. The view stays on what it showed.
@@ -1374,7 +1713,9 @@ void on_chat(const char* feed,Builder& b){
     if(scroll>0&&chat.n>scroll)std::snprintf(anchor,sizeof anchor,"%s",chat.msgs[chat.n-1-scroll].id);
     std::snprintf(sel,sizeof sel,"%s",men_id);
     char was_chan[24];std::snprintf(was_chan,sizeof was_chan,"%s",chat.chan);
+    overlay::hook_diag::stage(overlay::hook_diag::chat_feed,3); // chat parse
     if(!parse_chat(feed,chat))return;
+    overlay::hook_diag::stage(overlay::hook_diag::chat_feed,4); // parsed; reconcile selection
     if(std::strcmp(was_chan,chat.chan))scroll=0;
     else if(anchor[0]){
         scroll=0;
@@ -1389,11 +1730,30 @@ void on_chat(const char* feed,Builder& b){
     for(int i=0;i<chat.nmen;i++)if(!std::strcmp(chat.men[i].id,sel)){men_sel=i;break;}
     if(chat.nmen)std::snprintf(men_id,sizeof men_id,"%s",chat.men[men_sel].id);else men_id[0]=0;
     if(open&&page==2&&chat.unseen>0){chat.unseen=0;b.send("seen");} // read as they come in
+    overlay::hook_diag::stage(overlay::hook_diag::chat_feed,5); // widget updates
     render(b);
+    overlay::hook_diag::stage(overlay::hook_diag::chat_feed,6); // widget updates returned
 }
 
 void on_tick(std::uint64_t frame,Builder& b){
     frame_now=frame;
+    if(recording){
+        const auto previous=recorder.combo;
+        const int result=recorder.poll(b.held_buttons(),b.now_ms());
+        if(result){
+            recording=false;record_release=true;
+            if(result<0)combo_status="Recording cancelled";
+            else{recorded_combo=result;combo_save=1;combo_next=0;combo_deadline=frame_now+600;combo_status="Saving custom buttons...";}
+        }
+        if(result||previous!=recorder.combo)render(b);
+    }
+    if(record_release&&!b.held_buttons()){record_release=false;b.set_recording(false);render(b);}
+    if(combo_save){
+        if(frame_now>=combo_deadline){combo_save=0;combo_status="Save failed. Set buttons again.";render(b);}
+        else if(frame_now>=combo_next){
+            char command[48];std::snprintf(command,sizeof command,"set %s %d",combo_save==1?"overlay_combo":"overlay_open",combo_save==1?recorded_combo:1);
+            b.send(command);combo_next=frame_now+60;}
+    }else send_audio(b);
     if(open&&slide_t<kSlide){ // the tab highlight slides to its tab
         const float t=float(++slide_t)/kSlide,e=1-(1-t)*(1-t);
         pill_x=pill_from+(pill_target()-pill_from)*e;

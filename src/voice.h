@@ -7,7 +7,7 @@
 typedef struct {
     char guild[32];   // empty for DM calls
     char channel[32];
-    int mute, deaf;
+    int mute, deaf, system_mute;
     int leave_first; // Discord still lists us in a channel we have no connection to: leave, then join
 } voice_op4;
 
@@ -20,11 +20,15 @@ void voice_join(const char *guild_id, const char *channel_id); // guild_id NULL 
 void voice_leave(void);
 // 1 while a call is wanted (joining, in it, or rejoining after a drop).
 int voice_wanted(void);
+// Nonzero call identity, stable across reconnects; zero after leaving.
+unsigned voice_call_id(void);
 // The connected call (for Go Live): guild ("" in a DM call), channel, our user id and the
 // voice session id. 1 when connected.
 int voice_current(char guild_id[32], char channel_id[32], char user_id[32], char session[64]);
 // mute/deaf: 0 or 1, -1 keeps the current value. 0, or -1 when not in a call.
 int voice_set_flags(int mute, int deaf);
+// Audio engine: system mute changes never alter the user mute.
+void voice_set_system_mute(int muted);
 // Gateway thread, between reads: 1 with *out when op 4 must be sent now.
 int voice_take_request(voice_op4 *out);
 int voice_request_pending(void); // an op 4 waits for the gateway thread

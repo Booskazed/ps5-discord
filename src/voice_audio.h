@@ -8,14 +8,18 @@
 #include <dave/dave.h>
 #include <opus.h>
 
-#define VAU_RATE 48000
+#include "voice_audio_format.h"
 #define VAU_FRAME 960 // samples per channel in one 20 ms frame
 #define VAU_RTP_PT 0x78 // Opus payload type in RTP
 #define VAU_PORT 9042
 #define VAU_USB_PORT 9045 // Authenticated USB PCM role; replies "OK" after accepting its key.
+#define VOICE_RELAY_PORT 9046 // Authenticated, framed SceShellUI audio transport.
 #define VAU_ID 32 // user id buffer, snowflake plus NUL
 #define VAU_FIFO 6 // decoded frames kept per speaker (~120 ms)
 #define VAU_MAX_PKT 1500
+#define VAU_PREROLL_FRAMES 10 // 200 ms of PCM before the VAD opens
+#define VAU_PENDING_FRAMES 30 // at most 600 ms, including pre-roll, awaiting SPEAKING
+#define VAU_SPEAK_WAIT_MS 300 // abandon an onset if its SPEAKING send stalls
 
 // ---- pure pieces --------------------------------------------------------------
 
@@ -23,9 +27,10 @@
 OpusEncoder *vau_encoder_new(void);
 OpusDecoder *vau_decoder_new(void);
 
-// Energy VAD with hang time. 1 while the frame, or the ~300 ms after speech, is speech.
+// Energy VAD with hang time. 1 while the frame, or the 800 ms after speech, is speech.
 typedef struct {
     int hang;
+    float threshold; // 0 uses RMS 150; the engine sets this from mic_sensitivity
 } vau_vad;
 int vau_vad_frame(vau_vad *v, const int16_t *mono, int n);
 
@@ -58,7 +63,7 @@ typedef struct {
 void vau_fifo_push(vau_fifo *f, const int16_t *stereo);
 int vau_fifo_pop(vau_fifo *f, int16_t *stereo); // 1 when a frame came out
 
-// Mix: sum speakers into acc (2 * VAU_FRAME samples), then clamp to 16 bits.
+// Mix: sum speakers into acc (2 * VAU_FRAME samples), then limit with 1 dB headroom.
 void vau_mix_add(int32_t *acc, const int16_t *stereo);
 void vau_mix_out(const int32_t *acc, int16_t *stereo);
 
@@ -86,6 +91,9 @@ int vau_udp_dead(void);
 void vau_dave_state(DAVESessionHandle session, int version, int ready);
 // Self mute and deafen. Muted: nothing is sent. Deafened: nothing is received or played.
 void vau_set_flags(int mute, int deaf);
+// Set the system mic mute, immediately reporting success to voice.c. 0 on success,
+// -1 on failure. IPC: callers must hold neither the audio nor the voice mutex.
+int vau_system_mute_set(int muted);
 // Gateway SPEAKING (op 5) from another user: ssrc -> user id. Our own ssrc is ignored.
 void vau_map_ssrc(uint32_t ssrc, const char *user_id);
 // Client disconnect (op 13): forget the speaker and free its decoder.
@@ -93,23 +101,36 @@ void vau_map_ssrc(uint32_t ssrc, const char *user_id);
 void vau_expect_user(const char *user_id);
 void vau_forget_user(const char *user_id);
 // Voice thread, between frames: a SPEAKING op to send (1 start / 0 stop). Returns 0 when none.
-int vau_take_speaking(int *speaking, uint32_t *ssrc);
+int vau_take_speaking(int *speaking, uint32_t *ssrc, uint64_t *ticket);
+// Confirm only after ws_send succeeds; stale connection/utterance tickets are ignored.
+void vau_speaking_sent(uint64_t ticket);
 int vau_speaking_pending(void);
+// Process-lifetime nonblocking pipe; -1 on failure (20 ms polling remains available).
+int vau_speaking_fd(void);
+void vau_speaking_drain(void);
 // Users heard in the last 300 ms, and us while we send. Returns how many were written.
 int vau_speaking(char ids[][VAU_ID], int max);
 
-// External routes retain availability until their owner releases it. Remote Play
-// takes precedence over BT; the USB PCM client takes precedence over both.
-typedef enum { VAU_EXT_NONE = 0, VAU_EXT_BT = 1, VAU_EXT_REMOTE_PLAY = 2 } vau_ext_owner;
-int vau_ext_acquire(vau_ext_owner owner); // 1 if selected, including USB PCM priority
+// External routes retain availability until their owner releases it. Automatic
+// priority: controller PCM, Remote Play, USB headset, BT, console/app.
+typedef enum { VAU_EXT_NONE = 0, VAU_EXT_BT = 1, VAU_EXT_REMOTE_PLAY = 2, VAU_EXT_USB = 4 } vau_ext_owner;
+int vau_ext_acquire(vau_ext_owner owner); // 1 if selected for either direction
+// Mark an external input unavailable/available. Automatic retains the legacy app-mic fallback.
+void vau_ext_app_mic(vau_ext_owner owner, int on);
+// Mark an external output unavailable/available (e.g. a capture-only USB device).
+void vau_ext_app_speaker(vau_ext_owner owner, int on);
 void vau_ext_release(vau_ext_owner owner);
+int vau_ext_selected(vau_ext_owner owner); // output OR input; lock-free, I/O rechecks under ext_mu
+int vau_ext_selected_out(vau_ext_owner owner);
+int vau_ext_selected_in(vau_ext_owner owner);
 int vau_ext_get(void); // 1 while an external device has the call's audio
 void vau_ext_mic(vau_ext_owner owner, const int16_t *mono, size_t frames);
 size_t vau_ext_playback(vau_ext_owner owner, int16_t *stereo, size_t frames);
 // 1 while the app's audio socket is connected: the app is on screen in a call.
 int vau_app_connected(void);
-// 1 while the authenticated USB PCM client owns audio (app socket stays parked).
+// 1 while the authenticated controller PCM socket is connected.
 int vau_usb_connected(void);
+int vau_controller_wanted(void); // explicit controller, or opted-in Automatic (including fallback)
 void vau_usb_release(void); // Release lease; worker deletes virtual pad and hands USB back.
 // Admission and reservation changes serialize with PCM acknowledgement under the engine mutex.
 void vau_usb_pause(int on);
@@ -117,4 +138,21 @@ int vau_usb_blocked(void);
 int vau_remote_play_reserve(void); // 0 if another Remote Play USB lifetime still exists.
 void vau_remote_play_release(int usb_joined); // A timeout (0) must retain the reservation.
 int vau_remote_play_reserved(void);
-const char *vau_effective_owner(void); // app, bluetooth, controller, remote_play (actual audio route).
+const char *vau_effective_owner(void); // app, bluetooth, usb_headset, controller, remote_play (actual audio route).
+typedef struct {
+    int choice;
+    const char *effective;
+    int fallback;
+} vau_route_status;
+// Coherent snapshot; resolves saved prefs under the engine mutex.
+void vau_routes(vau_route_status *speaker, vau_route_status *microphone);
+
+// Core-owned overlay activation/pick. Reject another pick while one is pending.
+int vau_relay_pick(int input);
+typedef struct {
+    int connected;
+    unsigned seq;
+    int input;
+    const char *result; // NULL before the first pick
+} vau_relay_status;
+void vau_relay_snapshot(vau_relay_status *status);

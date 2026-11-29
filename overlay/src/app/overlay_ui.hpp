@@ -11,8 +11,8 @@ namespace oui {
 struct Color { float r=1,g=1,b=1,a=1; };
 struct Rect { float x=0,y=0,w=0,h=0; };
 
-// Gesture edges the engine reports. L3+R3 is the open/close chord today.
-enum class Gesture : std::uint8_t { Chord };
+// The configured hold gesture toggles the panel; forced closure never opens it.
+enum class Gesture : std::uint8_t { Chord, ForcedClose };
 
 // Handle to a widget created through the Builder. Opaque; only valid inside
 // app callbacks. nullptr where documented means "the whole overlay".
@@ -34,7 +34,7 @@ public:
     bool set_color(void* panel,const Color& c){
         return vt&&vt->set_color_fn&&vt->set_color_fn(ctx,panel,&c);}
     // While on, the engine passes the pad to app::on_pad every frame (the panel is
-    // open). The game still gets the presses too.
+    // open). Capture holds game input until the panel closes.
     bool set_capture(bool on){return vt&&vt->set_capture_fn&&vt->set_capture_fn(ctx,on);}
     // Hands a short action word to the console side (cmd.bin; the newest one wins).
     bool send(const char* command){return vt&&vt->send_fn&&vt->send_fn(ctx,command);}
@@ -53,7 +53,7 @@ public:
         return vt&&vt->set_text_style_fn&&vt->set_text_style_fn(ctx,label,size,weight,&c,align);}
     // Moves and resizes a widget.
     bool set_rect(void* widget,const Rect& r){return vt&&vt->set_rect_fn&&vt->set_rect_fn(ctx,widget,&r);}
-    // How long Options is held to open the panel (ms; the engine keeps 300-1500).
+    // How long the opening buttons are held to open the panel (ms; the engine keeps 300-1500).
     bool set_hold(int ms){return vt&&vt->set_hold_fn&&vt->set_hold_fn(ctx,ms);}
     // Hands a typed message (UTF-8, up to 2000 characters) to the console side (send.bin); the
     // core posts it to the text chat channel (an id; "" is the call's own chat).
@@ -66,6 +66,13 @@ public:
     bool set_text_valign(void* label,int v){return vt&&vt->set_text_valign_fn&&vt->set_text_valign_fn(ctx,label,v);}
     float screen_width() const{return vt&&vt->screen_w_fn?vt->screen_w_fn(ctx):1920.f;}
     float screen_height() const{return vt&&vt->screen_h_fn?vt->screen_h_fn(ctx):1080.f;}
+
+    // Effective opening mask; fewer than two custom bits fall back to Options.
+    bool set_open(int mode,std::uint32_t combo){return vt&&vt->set_open_fn&&vt->set_open_fn(ctx,mode,combo);}
+    // Recording suppresses the opening gesture without releasing game capture.
+    bool set_recording(bool on){return vt&&vt->set_recording_fn&&vt->set_recording_fn(ctx,on);}
+    std::uint32_t held_buttons(){return vt&&vt->held_buttons_fn?vt->held_buttons_fn(ctx):0;}
+    std::uint64_t now_ms(){return vt&&vt->now_ms_fn?vt->now_ms_fn(ctx):0;}
 
     // Engine wiring. Application code never reads these.
     struct Vt {
@@ -87,6 +94,10 @@ public:
         bool(*send_text_fn)(void*,const char*,const char*);
         float(*text_width_fn)(void*,void*);
         bool(*set_text_valign_fn)(void*,void*,int);
+        bool(*set_open_fn)(void*,int,std::uint32_t);
+        bool(*set_recording_fn)(void*,bool);
+        std::uint32_t(*held_buttons_fn)(void*);
+        std::uint64_t(*now_ms_fn)(void*);
     };
     const Vt* vt=nullptr;
     void* ctx=nullptr;
@@ -104,7 +115,7 @@ void on_text(const char* line,Builder& b);
 // A new chat feed arrived (chat.bin: the chat's messages and the mentions; deduped, up to 16 KB).
 void on_chat(const char* feed,Builder& b);
 // While capture is on: the buttons newly pressed since the last call (GamePadButtons
-// bits, L3/R3 excluded: they are the chord) and the left stick (-1..1), every frame.
+// bits, L3/R3 excluded from navigation) and the left stick (-1..1), every frame.
 void on_pad(std::uint32_t down,float lx,float ly,Builder& b);
 // In on_pad's down: set when a press in it is the engine's repeat of a held button (D-pad,
 // Square, L1, R1: after 350 ms, every 60 ms), not a new press.

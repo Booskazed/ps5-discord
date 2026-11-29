@@ -27,8 +27,9 @@ bool build(Builder& b){
     return text_label!=nullptr;
 }
 
-void on_gesture(Gesture,Builder& b){
-    shown=!shown;
+void on_gesture(Gesture gesture,Builder& b){
+    shown=gesture==Gesture::ForcedClose?false:!shown;
+    if(gesture==Gesture::ForcedClose)b.set_capture(false);
     b.set_visible(nullptr,shown);
 }
 

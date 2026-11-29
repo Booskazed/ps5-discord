@@ -1,7 +1,7 @@
 # Troubleshooting
 
 Find what you see below. The app's version is in Settings (Options on Home), About; put it
-in any bug report. Tested on firmware 13.00 only.
+in any bug report.
 
 - [The app does not start](#the-app-does-not-start)
 - [Signing in](#signing-in)
@@ -26,16 +26,16 @@ folder is open to all users (0777). Some FTP clients and `rsync`/`scp` set other
 the folder again with an FTP client that keeps the zip's modes, or set the modes to 777
 on the whole folder (most FTP clients: select it, Permissions, 777, recursive).
 
-**It stays at "Starting the ps5-discord core...".** The app starts its background core by
+**It stays at "Starting the Dcord core...".** The app starts its background core by
 sending it to elfldr on port 9021. Run elfldr (it comes with most payload loaders) and open
 the app again. If another payload already uses port 9041, the core cannot start: stop it.
 
-**"Updating the ps5-discord core..." for a long time.** After an update the old core is
+**"Updating the Dcord core..." for a long time.** After an update the old core is
 still running; the app stops it and starts its own. During a call or Go Live this waits for
-them to end (up to 30 s for Go Live to give the controller back).
+them to end and for capture cleanup to finish.
 
 **"This app needs core API ...".** The running core is too old or too new for this app.
-Settings, Account, **Quit** stops it; open the app again and it starts its own. Without the
+Settings, Account, **Quit Dcord** stops it; open the app again and it starts its own. Without the
 app, a reboot also stops it.
 
 ## Signing in
@@ -67,51 +67,58 @@ Discord's voice servers. Updates need `api.github.com`, `github.com` and
 
 ## Voice
 
+**Opening the in-game panel.** Hold Options, or your custom buttons (Settings, Overlay).
+Set buttons inside the overlay: Settings, Overlay, **Record button combo**.
+An empty or one-button custom combo falls back to Options. Record two or more
+buttons; Touchpad is supported.
+
 How calls work, step by step: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md).
 
-**Others cannot hear you.** The app's microphone works while the app is on screen. During a
-game the console does not give the mic to the app: use a Bluetooth headset through the USB
-adapter, or Remote Play (legacy) Go Live, where the USB DualSense is your headset. Check mute
-(the room's mic button) and Settings, Voice & audio, Mic gain.
+**Others can't hear you.** Calls start muted: press Square, or the controller's mute
+button. Check Input and Mic gain in the call's **Audio**.
 
-**You cannot hear the call.** Check deafen and Settings, Voice & audio, Call volume. With no
-Bluetooth headset or Remote Play USB takeover, the call plays while the app is on screen.
+**You can't hear the call.** Check Deafen, Call volume and Output. If *Automatic*
+picked the wrong device, pick yours by name.
 
-**Joining fails at once.** If you built the core yourself: voice needs libdave (`make
-dave`); without it every join fails with close code 4017. Release builds include it.
+**No call audio in a game with TV / Controller.** The overlay carries it while you
+play. If the PS5 shows **Overlay not loaded**, use Settings, Overlay, **Reload overlay**
+(the home screen restarts). Until then it works only with the app on screen.
+
+**A USB headset or DAC doesn't show up.** Check the cable and Settings, Headsets,
+**USB headset**. A mic-only device can be Input but not Output.
+
+**A Bluetooth headset won't connect, or has no mic.** Check the USB Bluetooth adapter and
+Settings, **Headsets**. Mic support depends on the headset.
+
+**The TV is silent with a headset.** That's **Mute TV when using a headset** (Settings,
+Voice). The game plays on the headset you picked as Output.
+
+**Joining a call fails at once** (custom builds only). The build is missing libdave: run
+`make dave` and rebuild.
 
 ## Go Live
 
-**Go Live does not start.**
-- Settings, Go Live, **Capture method** defaults to **Hardware encoder**. No USB controller
-  or pairing is needed; the controller can stay wireless.
-- **Remote Play (legacy)** needs a DualSense plugged in by USB, Remote Play enabled
-  (PS5 Settings, System, Remote Play) for a user signed in to PSN, and pairing once in
-  Settings, Go Live, Pairing. Pair again if you removed the device from the PS5's Remote Play
-  list. Missing USB or pairing is an error; it does not switch to the hardware encoder.
-- The steps: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md#go-live).
-- Above 720p · 30 fps needs Nitro or a boosted server; 720p · 30 fps is the safe choice.
+How it works: [the Go Live guide](VOICE_AND_GO_LIVE.md#go-live).
 
-**The second Remote Play Go Live does not start.** After a Remote Play Go Live, unplug the
-controller and plug it back in (the app asks you to). Hardware encoder capture leaves it alone.
+**Go Live doesn't start.** Join a call first, and start with 720p at 30 fps (higher needs
+Nitro or a boosted server).
 
-**Known issue: small motion hitches at 30 fps.** Some games (seen in 007 First Light at
-720p · 30 fps) show an occasional hitch in motion for viewers, while 60 fps looks smooth. The
-stream itself arrives evenly; the cause (the game's own frame rate dips, or how the PS5
-encoder picks 30 of the game's 60 frames) is not known yet. A 60 fps quality avoids it. If you
-see it, report it with the game and quality.
+**It stops when a game starts.** The stream usually survives the screen change. If it
+ends, note the game, display mode, quality and the message in the room, and report it.
 
-**The controller does not work after a Remote Play Go Live.** Unplug it and plug it back in.
-If the core was stopped while it held the controller, a reboot frees it.
+**A second Go Live won't start.** Restart the console, then report it with the message from
+the room.
+
+**Slight stutter at 30 fps.** Try 60 fps if your account allows it.
 
 ## Notifications
 
 **No PS5 alerts for DMs or mentions.** The core keeps running in the background after you
 close the app, and it shows the PS5's alerts while the app is not in front. Check:
-- Settings, Notifications: Direct messages and mentions, Server messages, PS5 alerts while
-  playing, Alerts during Go Live and Quiet hours.
+- Settings, Notifications: DMs and mentions, Server messages, PS5 notifications,
+  Notifications while streaming and Quiet hours.
 - The channel or server is not muted in Discord (the app follows Discord's mutes).
-- You did not use Settings, Account, **Quit**: that stops the core too, and with it the
+- You did not use Settings, Account, **Quit Dcord**: that stops the core too, and with it the
   alerts, until you open the app again.
 
 ## Updates
@@ -145,26 +152,64 @@ installing is safe; it also drops the Roll back.
 
 ## Logs
 
-The core and the app write to the console's kernel log: lines start with `[discord]` (the
-core) and `[CLIENT]` (the app). With a klog server payload running you can read it from a PC,
-for example `nc <ps5-ip> 3232`. Lines like these tell most of the story:
+| Logs to share | Where |
+|---|---|
+| Core, app, overlay and Go Live | Copy `/data/dcord/logs/` (including previous logs). |
 
-```
-[discord] starting, version 0.5.0-alpha.1
-[discord] update: check: Could not reach GitHub
-[discord] tls: connect to release-assets.githubusercontent.com (185.199.109.133, 1 of 4) failed: Operation timed out
-[discord] crashed: signal 11
-```
+Never share files outside `/data/dcord/logs/`. The private directory
+`/data/dcord/` contains sign-in tokens, preferences, Bluetooth bonds and runtime
+files. Logs exclude sign-in tokens, login QR codes and message text, but can include
+names and IDs; review those before sharing.
 
-A log can hold names and message text from your chats: read it before you post it.
+The core keeps `core.log` and `core.prev.log`, rotating at 1 MiB. It mirrors the app's
+sandbox `app.log` and `app.prev.log` at startup, on app connection/disconnection, and
+about every 60 seconds if changed; each copy contains at most the last 1 MiB.
+Overlay logs are `overlay-loader.log` and `overlay-worker.log`, with `.prev.log`
+backups; Go Live logs are `capture.log` and `capture.prev.log`. Kernel log lines
+still start with `[discord]`.
+
+Core file logging uses a bounded background queue. If it is busy or full, a file
+copy may be dropped so logging does not hold up calls; kernel logging continues.
+
+At first start, the core renames `/data/ps5-discord` to `/data/dcord` if only the
+old directory exists. It then creates a **real** `/data/ps5-discord` rollback snapshot:
+legacy/per-user tokens and preferences, the full Bluetooth bond tree, per-user
+Remote Play `.bin`/`.txt` files and `remoteplay-use`, and `update-bad`. Token copies
+are owner-only (`0600`); other file permissions are preserved. Logs, locks,
+`capture.conn` and `voice_session` are never copied.
+
+The snapshot is built in private staging and published only when every file is
+complete. `.rollback-copy-v1` records completion; interrupted copies retry safely.
+A dev-build symlink pointing to `/data/dcord` is replaced with the real directory.
+If both real directories already exist, Dcord uses `/data/dcord` and leaves the old
+one untouched. The snapshot is one-time: later sign-ins and settings changes do not
+sync between directories. Rolled-back versions can save new sign-ins in their real
+directory; updating again keeps Dcord's canonical data without merging either copy.
+Copy failures are non-fatal and logged; Dcord continues with `/data/dcord`.
+
+One-time cleanup moves old capture logs into `logs/` without overwriting existing
+logs, removes obsolete probe output and merged old-name app assets, and records
+completion in `/data/dcord/.cleanup-v1`. Active controller helper locks defer their
+cleanup until a later start. Tokens, preferences, Bluetooth bonds, voice/Remote Play
+state, `update-bad` and capture runtime files are kept. Cleanup never deletes the
+real `/data/ps5-discord` snapshot or `assets/ps5-discord.elf` compatibility copy.
+
+The old `/data/discord-overlay-poc` tree is removed only after its parent/worker
+locks are free and a fresh running overlay matches the packaged Dcord build.
+Otherwise it is left alone and retried on a later core start; reload the home
+screen or reboot if a legacy overlay blocks the new loader. Its separate marker,
+`/data/dcord/.cleanup-v1-overlay`, is written only after that tree is gone.
+Cleanup failures and interrupted runs retry safely; actions appear as `INFO cleanup:`
+in `core.log`. The cleanup markers are private state, outside the shared logs folder.
 
 ## Starting over or removing the app
 
 With the app closed (and the core stopped: Settings, Account, Quit, or a reboot), delete by
 FTP:
 
-- `/data/ps5-discord`: every PS5 user's sign-in, settings and the Remote Play pairing.
-  Deleting it signs everyone out; the app starts at the QR code.
+- `/data/dcord`: every PS5 user's sign-in, settings, pairings and logs.
+- `/data/ps5-discord`: a copy of the sign-in and settings kept so older versions still work
+  after a rollback.
 - `/data/homebrew/.PPSA99072.update`: updates in progress and the previous version.
 - `/data/homebrew/PPSA99072`: the app itself.
 
@@ -172,9 +217,9 @@ Sign out first if you want Discord to end the session too (Settings, Account, Si
 
 ## Reporting a bug
 
-Open an issue on [GitHub](https://github.com/abhi245y/ps5-discord/issues) with:
+Open an issue on [GitHub](https://github.com/abhi245y/dcord/issues) with:
 - the version (Settings, About) and the console's firmware,
 - what you did, what you expected and what happened,
 - the log lines around it, if you can get them.
 
-Never post the files from `/data/ps5-discord`: they hold your sign-in.
+Never post the `token-*` files from `/data/dcord`: they hold your sign-in.

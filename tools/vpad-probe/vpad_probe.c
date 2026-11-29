@@ -56,34 +56,34 @@
 #include "usb_forward_report.h"
 #endif
 
-#define PROBE_DIR "/data/ps5-discord"
+#define PROBE_DIR "/data/dcord"
 #if PROBE_USB_FORWARD
 #if PROBE_USB_CALL
 #if PROBE_USB_SERVICE
-#define LOG_PATH PROBE_DIR "/controller-audio.log"
+#define LOG_PATH PROBE_DIR "/logs/controller-audio.log"
 #define USB_LOG_PATH "/mnt/usb0/controller-audio.log"
 #elif defined(DS5_USB_RESTORE_CONFIG)
-#define LOG_PATH PROBE_DIR "/vpad-usb-call-restore-probe.log"
+#define LOG_PATH PROBE_DIR "/logs/vpad-usb-call-restore-probe.log"
 #define USB_LOG_PATH "/mnt/usb0/vpad-usb-call-restore-probe.log"
 #else
-#define LOG_PATH PROBE_DIR "/vpad-usb-call-probe.log"
+#define LOG_PATH PROBE_DIR "/logs/vpad-usb-call-probe.log"
 #define USB_LOG_PATH "/mnt/usb0/vpad-usb-call-probe.log"
 #endif
 #elif PROBE_USB_TONE
-#define LOG_PATH PROBE_DIR "/vpad-usb-audio-probe.log"
+#define LOG_PATH PROBE_DIR "/logs/vpad-usb-audio-probe.log"
 #define USB_LOG_PATH "/mnt/usb0/vpad-usb-audio-probe.log"
 #elif defined(DS5_USB_RESTORE_CONFIG)
-#define LOG_PATH PROBE_DIR "/vpad-usb-restore-probe.log"
+#define LOG_PATH PROBE_DIR "/logs/vpad-usb-restore-probe.log"
 #define USB_LOG_PATH "/mnt/usb0/vpad-usb-restore-probe.log"
 #else
-#define LOG_PATH PROBE_DIR "/vpad-usb-probe.log"
+#define LOG_PATH PROBE_DIR "/logs/vpad-usb-probe.log"
 #define USB_LOG_PATH "/mnt/usb0/vpad-usb-probe.log"
 #endif
 #elif PROBE_RESUME_GAME
-#define LOG_PATH PROBE_DIR "/vpad-game-probe.log"
+#define LOG_PATH PROBE_DIR "/logs/vpad-game-probe.log"
 #define USB_LOG_PATH "/mnt/usb0/vpad-game-probe.log"
 #else
-#define LOG_PATH PROBE_DIR "/vpad-probe.log"
+#define LOG_PATH PROBE_DIR "/logs/vpad-probe.log"
 #define USB_LOG_PATH "/mnt/usb0/vpad-probe.log"
 #endif
 #define USER_PATH PROBE_DIR "/vpad-probe-user"
@@ -617,6 +617,8 @@ static int save_orphan_handle(void)
 
 int main(void)
 {
+    // parked: remove this service gate with core cv_usb_audio_enabled() to restore controller-audio.elf.
+    if (PROBE_USB_SERVICE) return 0;
 #if PROBE_USB_SERVICE
     /* Shared heartbeat lets the guard bound stalled calls, not call duration. */
     g_heartbeat = mmap(NULL, sizeof *g_heartbeat, PROT_READ | PROT_WRITE,
@@ -676,6 +678,7 @@ int main(void)
         log_line("mkdir %s failed errno=%d", PROBE_DIR, errno);
         goto done;
     }
+    if (mkdir(PROBE_DIR "/logs", 0700) && errno != EEXIST) return 1;
     g_log = fopen(LOG_PATH, "a");
     if (!g_log) {
         log_line("open append log %s failed errno=%d", LOG_PATH, errno);

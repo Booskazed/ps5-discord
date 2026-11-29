@@ -10,6 +10,55 @@
 #include <cstdarg>
 #include <cstdio>
 
+// The production mute state machine runs unchanged, with only its external services faked.
+struct TvFake
+{
+    std::atomic<int> marker{0}, inits{0}, calls{0}, muted{0}, unmuted{0};
+    std::atomic<int> unmuteRc{0}, muteRc{0}, failedUnmutes{0}, notices{0};
+    std::atomic<int> markerAttempts{0}, markerFailureLogs{0}, mutedLogs{0}, audioErrorLogs{0};
+    std::atomic<bool> headset{false}, failMarker{false};
+} tv;
+void gaTestLog(const char* format, ...)
+{
+    char line[256];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    const std::string text(line);
+    if (text.find("tv audio: not muting: marker write failed (") == 0) {
+        assert(text == "tv audio: not muting: marker write failed (" + std::to_string(EACCES) + ")");
+        ++tv.markerFailureLogs;
+    }
+    if (text == "tv audio: muted (headset has game audio)") ++tv.mutedLogs;
+    if (text.find("tv audio: sceAudioOut init ") == 0) ++tv.audioErrorLogs;
+}
+extern "C" int data_tv_muted(const char*, int action)
+{
+    if (action < 0) return tv.marker;
+    if (action == 1) {
+        ++tv.markerAttempts;
+        if (tv.failMarker) { errno = EACCES; return -1; }
+    }
+    tv.marker = action;
+    return action;
+}
+extern "C" int sceAudioOutInit() { ++tv.inits; return 0; }
+extern "C" int sceAudioOutSetAllMute(int value)
+{
+    assert(tv.marker == 1); // creation precedes mute; removal follows successful unmute
+    ++tv.calls;
+    if (value) { ++tv.muted; return tv.muteRc; }
+    ++tv.unmuted;
+    const int rc = tv.unmuteRc;
+    if (rc != 0) ++tv.failedUnmutes;
+    return rc;
+}
+extern "C" void notify_tv(int value, const char*) { tv.notices += value ? 1 : -1; }
+bool tvHeadsetOut() { return tv.headset; }
+bool tvPref() { return true; }
+std::string tvHeadsetName() { return "test headset"; }
+
 namespace bluev
 {
 void logLine(const char*, ...)
@@ -147,6 +196,185 @@ bool increasing(const std::vector<unsigned>& v)
 int main()
 {
     int cases = 0;
+    // No marker: startup and quit do not initialize or call sceAudioOut.
+    {
+        Fake lib;
+        GameAudio g(lib, [] { return true; }, quick());
+        g.tvStart("test-data");
+        g.tvAppReady();
+        g.tvOff(true);
+        assert(tv.inits == 0 && tv.calls == 0 && tv.marker == 0);
+        cases++;
+    }
+    // Marker recovery waits for app readiness, even with no capture consumer.
+    {
+        tv.marker = 1;
+        Fake lib;
+        GameAudio g(lib, [] { return true; }, quick());
+        g.tvStart("test-data");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(tv.calls == 0);
+        g.tvAppReady();
+        assert(until([] { return tv.marker == 0; }));
+        assert(tv.inits == 1 && tv.unmuted == 1 && tv.notices == 0);
+        g.tvOff(true);
+        assert(tv.calls == 1);
+        cases++;
+    }
+    // No app: recovery falls back to the startup deadline; failed unmute retains marker.
+    {
+        tv.marker = 1;
+        tv.unmuteRc = -1;
+        const int before = tv.calls;
+        Fake lib;
+        Options o = quick();
+        o.tvRecoveryMs = 80;
+        GameAudio g(lib, [] { return true; }, o);
+        g.tvStart("test-data");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(tv.calls == before);
+        assert(until([] { return tv.failedUnmutes == 1; }));
+        assert(tv.marker == 1);
+        tv.unmuteRc = 0;
+        g.tvOff(true); // quit retries a possibly muted TV, despite failed recovery
+        assert(tv.marker == 0);
+        cases++;
+    }
+    // Real mute writes marker first; successful unmute removes it and balances notifications.
+    {
+        tv.headset = true;
+        Fake lib;
+        GameAudio g(lib, [] { return true; }, quick());
+        g.tvStart("test-data");
+        const int id = g.acquire(true);
+        assert(until([&] { return g.live(); }));
+        float buf[960];
+        g.read(id, buf, sizeof buf);
+        assert(until([] { return tv.muted == 1 && tv.notices == 1; }));
+        assert(tv.marker == 1);
+        tv.unmuteRc = -1;
+        g.tvOff(true);
+        assert(tv.marker == 1 && tv.notices == 1);
+        tv.unmuteRc = 0;
+        g.tvOff(true);
+        assert(tv.marker == 0 && tv.notices == 0);
+        g.release(id);
+        tv.headset = false;
+        cases++;
+    }
+    // Marker failures log once per attempt and back off while the wanted state stays true.
+    {
+        assert(Options().tvMarkerRetryMs == 30000);
+        const int before = tv.calls, initBefore = tv.inits;
+        const int attempts = tv.markerAttempts, logs = tv.markerFailureLogs;
+        const int mutedLogs = tv.mutedLogs, errors = tv.audioErrorLogs;
+        tv.headset = true;
+        tv.failMarker = true;
+        Fake lib;
+        Options o = quick();
+        o.tvMarkerRetryMs = 200;
+        GameAudio g(lib, [] { return true; }, o);
+        g.tvStart("test-data");
+        const int id = g.acquire(true);
+        assert(until([&] { return g.live(); }));
+        float buf[960];
+        assert(until([&] {
+            g.read(id, buf, sizeof buf);
+            return tv.markerFailureLogs == logs + 1;
+        }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        assert(tv.markerAttempts == attempts + 1 && tv.markerFailureLogs == logs + 1);
+        assert(tv.calls == before && tv.inits == initBefore && tv.marker == 0);
+        assert(tv.mutedLogs == mutedLogs && tv.audioErrorLogs == errors);
+        // A short test interval stands in for the production 30 seconds.
+        assert(until([&] {
+            g.read(id, buf, sizeof buf);
+            return tv.markerFailureLogs == logs + 2;
+        }));
+        assert(tv.markerAttempts == attempts + 2);
+        assert(tv.mutedLogs == mutedLogs && tv.audioErrorLogs == errors);
+        tv.headset = false;
+        g.tvOff(true);
+        g.release(id);
+        tv.failMarker = false;
+        cases++;
+    }
+    // Wanted false then true clears the failure backoff without waiting 30 seconds.
+    {
+        const int logs = tv.markerFailureLogs;
+        tv.headset = true;
+        tv.failMarker = true;
+        Fake lib;
+        GameAudio g(lib, [] { return true; }, quick());
+        g.tvStart("test-data");
+        const int id = g.acquire(true);
+        assert(until([&] { return g.live(); }));
+        float buf[960];
+        assert(until([&] {
+            g.read(id, buf, sizeof buf);
+            return tv.markerFailureLogs == logs + 1;
+        }));
+        tv.headset = false;
+        g.tvOff(false); // synchronously observe wanted=false
+        tv.failMarker = false;
+        const int mutedLogs = tv.mutedLogs;
+        tv.headset = true;
+        assert(until([&] {
+            g.read(id, buf, sizeof buf);
+            return tv.mutedLogs == mutedLogs + 1;
+        }));
+        assert(tv.marker == 1);
+        g.tvOff(true);
+        g.release(id);
+        tv.headset = false;
+        cases++;
+    }
+    // A real SetAllMute failure must not produce a successful "muted" log either.
+    {
+        const int errors = tv.audioErrorLogs, mutedLogs = tv.mutedLogs;
+        tv.headset = true;
+        tv.muteRc = -1;
+        Fake lib;
+        GameAudio g(lib, [] { return true; }, quick());
+        g.tvStart("test-data");
+        const int id = g.acquire(true);
+        assert(until([&] { return g.live(); }));
+        float buf[960];
+        assert(until([&] {
+            g.read(id, buf, sizeof buf);
+            return tv.audioErrorLogs == errors + 1;
+        }));
+        assert(tv.mutedLogs == mutedLogs && tv.marker == 1);
+        g.tvOff(true);
+        g.release(id);
+        tv.headset = false;
+        tv.muteRc = 0;
+        cases++;
+    }
+    // Queue snapshots count unread frames, preserve pending gaps, and are per consumer.
+    {
+        Fake lib;
+        lib.mode = 2;
+        GameAudio g(lib, [] { return true; }, quick());
+        const int a = g.acquire(), b = g.acquire();
+        int gap = 1;
+        assert(g.queued(-1, &gap) == 0 && !gap);
+        assert(g.queued(a, &gap) == 0 && !gap);
+        assert(until([&] { return g.live(); }));
+        lib.mode = 0;
+        assert(until([&] { return g.queued(a) >= 2400; }));
+        lib.mode = 2;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const unsigned queued = g.queued(a);
+        assert(queued == g.queued(b));
+        float pcm[200];
+        assert(g.read(a, pcm, sizeof pcm) == sizeof pcm);
+        assert(g.queued(a) == queued - 100 && g.queued(b) == queued);
+        g.release(a);
+        assert(g.queued(a, &gap) == 0 && !gap);
+        g.release(b);
+        cases++;
+    }
 
     // Headset and Go Live: one capture (one Initialize), both get the records in order; Go Live
     // letting go leaves the headset receiving; the last release terminates exactly once.
@@ -172,6 +400,38 @@ int main()
         assert(lib.terms == 1 && lib.closes == 1 && lib.stops == 1 && !g.live());
         g.release(headset); // twice is harmless
         assert(lib.terms == 1);
+        cases++;
+    }
+
+    // Three simultaneous consumers: BT, Go Live, USB headset. Releasing each
+    // independently preserves the other queues and the one underlying capture.
+    {
+        Fake lib;
+        lib.mode = 2; // Hold production until every consumer has subscribed.
+        GameAudio g(lib, [] { return true; }, quick());
+        const int bt = g.acquire(), golive = g.acquire(), usb = g.acquire();
+        assert(bt >= 0 && golive >= 0 && usb >= 0 && bt != golive && bt != usb && usb != golive);
+        assert(until([&] { return g.live(); }));
+        lib.mode = 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        lib.mode = 2; // Freeze queues before comparing their shared records.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto a = drain(g, bt), b = drain(g, golive), c = drain(g, usb);
+        assert(a.size() > 5 && b.size() > 5 && c.size() > 5);
+        assert(increasing(a) && increasing(b) && increasing(c));
+        assert(a.front() == b.front() && b.front() == c.front());
+        assert(lib.inits == 1);
+        lib.mode = 0;
+        g.release(bt);
+        assert(lib.terms == 0 && g.live());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(drain(g, usb).size() > 3 && drain(g, golive).size() > 3);
+        g.release(golive);
+        assert(lib.terms == 0 && g.live());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(drain(g, usb).size() > 3);
+        g.release(usb);
+        assert(lib.inits == 1 && lib.terms == 1 && !g.live());
         cases++;
     }
 
@@ -265,6 +525,10 @@ int main()
         }
         assert(seen.size() > 600 && increasing(seen)); // 480-frame records, nothing lost for the reader
         assert(g.dropped(idle) > 0 && g.dropped(busy) == 0);
+        int gap = 0;
+        assert(g.queued(idle, &gap) <= kQueueFrames && gap);
+        g.queued(idle, &gap);
+        assert(gap); // observing a discontinuity must not consume it
         const auto kept = drain(g, idle);
         assert(kept.size() * 480 <= kQueueFrames + 480 && increasing(kept));
         assert(kept.back() + 100 > seen.back()); // what is kept is the newest

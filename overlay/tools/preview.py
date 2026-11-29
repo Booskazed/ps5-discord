@@ -43,6 +43,7 @@ def render(txt):
         kind, x, y, w, h = f[0], *map(float, f[1:5])
         valign = int(f[12]) if len(f) > 12 else 2
         path, tint, size, weight, ink, align, text = f[5], f[6], float(f[7]), int(f[8]), f[9], int(f[10]), f[11]
+        text = text.replace("\\n", "\n")
         size *= scale
         box = (int(round(x * scale)), int(round(y * scale)), max(1, int(round(w * scale))), max(1, int(round(h * scale))))
         if kind == "i":
@@ -72,13 +73,17 @@ def render(txt):
             if col[3] == 0:  # inkless labels only measure text (the console draws nothing)
                 continue
             d = ImageDraw.Draw(screen)
-            tw = d.textlength(text, font=font)
-            while tw > box[2] and len(text) > 1:  # PUI ends long text in an ellipsis
-                text = text[:-2] + "…"
-                tw = d.textlength(text, font=font)
-            tx = box[0] if align == 0 else box[0] + (box[2] - tw) / 2 if align == 1 else box[0] + box[2] - tw
-            ty = box[1] + box[3] / 2 if valign == 2 else box[1] + size / 2 if valign == 0 else box[1] + box[3] - size / 2
-            d.text((tx, ty), text, font=font, fill=col, anchor="lm")
+            lines = text.split("\n")
+            line_height = size * 1.1
+            block_height = line_height * len(lines)
+            top = box[1] + (box[3] - block_height) / 2 if valign == 2 else box[1] if valign == 0 else box[1] + box[3] - block_height
+            for index, line in enumerate(lines):
+                tw = d.textlength(line, font=font)
+                while tw > box[2] and len(line) > 1:  # PUI ends long text in an ellipsis
+                    line = line[:-2] + "…"
+                    tw = d.textlength(line, font=font)
+                tx = box[0] if align == 0 else box[0] + (box[2] - tw) / 2 if align == 1 else box[0] + box[2] - tw
+                d.text((tx, top + index * line_height + size / 2), line, font=font, fill=col, anchor="lm")
             if os.environ.get("OVERLAY_PREVIEW_BOXES"):
                 d.rectangle(box[:2] + (box[0] + box[2], box[1] + box[3]), outline=(255, 0, 255, 60))
     out = txt[:-4] + ".png"

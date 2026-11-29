@@ -27,6 +27,7 @@ struct Request
         remoteplay_pair, // pair Go Live's Remote Play for console user user_id ("" on screen): content = the PIN or ""
         remoteplay_unpair, // forget user_id's pairing
         remoteplay_use, // Go Live runs as console user user_id
+        relay_pick, // enable in-game voice: content = output or input; core commits the preference
         overlay_reload, // restart the system UI and load the in-game overlay again
         bt, // the headset: content = power (on), scan, connect or forget (user_id = the address), disconnect
         voice_join,   // join a server voice channel: guild_id, channel_id

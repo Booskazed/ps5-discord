@@ -1,7 +1,7 @@
-# ps5-discord
+# Dcord
 #
 #   make deps                     fetch pinned SDK + sources into .deps/
-#   make                          build/ps5-discord.elf (payload)
+#   make                          build/dcord.elf (payload)
 #   make deploy PS5_HOST=<ip>     stop the running copy, send the new one to elfldr
 #   make stop PS5_HOST=<ip>       stop the running copy
 #   control API: 127.0.0.1:9041 for the app (CORE_LAN=1: the LAN too, for make stop)
@@ -32,7 +32,7 @@ OPUS_FLAGS := -DOPUS_BUILD -DFIXED_POINT=1 -DDISABLE_FLOAT_API -DVAR_ARRAYS '-DP
 OPUS_INCLUDES := -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/fixed
 
 DS5 := tools/ds5-usb-bridge
-APP_SRC := src/main.c src/log.c src/status.c src/web.c src/chat.c src/gateway.c src/remote_auth.c src/browser_auth.c src/browser_storage.c src/http.c src/props.c src/ws.c src/tls.c src/zstream.c src/ratelimit.c \
+APP_SRC := src/main.c src/data_paths.c src/log.c src/status.c src/web.c src/chat.c src/gateway.c src/remote_auth.c src/browser_auth.c src/browser_storage.c src/http.c src/props.c src/ws.c src/tls.c src/zstream.c src/ratelimit.c \
 	src/core_key.c src/voice.c src/voice_proto.c src/voice_audio.c src/controller_voice.c src/broadcast.c src/capture_bc.c src/golive_opus.c src/rp_pair.c src/prefs.c src/notify.c src/stream.c src/playing.c src/update.c src/update_verify.c src/resample.c src/overlay.c src/png_circle.c $(DS5)/pcm_stream.c
 # Go Live (console only): a loopback Remote Play session (vendored chiaki-ng,
 # third_party/README.md) and the DualSense USB runtime from tools/ds5-usb-bridge.
@@ -118,8 +118,8 @@ PS5_CFLAGS += -Ibuild
 HOST_CFLAGS += -Ibuild
 
 PS5_OBJ = $(patsubst %.c,build/ps5/%.o,$(APP_SRC) $(PS5_ONLY_SRC) $(PS5_DAVE_SRC) src/platform/entropy_ps5.c build/ca_bundle.c $(DEP_SRC)) \
-	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX))
-HOST_OBJ = $(patsubst %.c,build/host/%.o,$(APP_SRC) src/headset_stub.c $(HOST_DAVE_SRC) build/ca_bundle.c $(DEP_SRC))
+	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX) src/usb_headset.cpp)
+HOST_OBJ = $(patsubst %.c,build/host/%.o,$(APP_SRC) src/headset_stub.c src/usb_headset_stub.c $(HOST_DAVE_SRC) build/ca_bundle.c $(DEP_SRC))
 
 .PHONY: all deps dave ffmpeg host test deploy stop clean release capture capture-test controller-audio-test FORCE
 .DEFAULT_GOAL := all
@@ -142,10 +142,10 @@ release:
 	$(MAKE) test
 	cd app && RELEASE=1 $(MAKE)
 	rm -rf dist && mkdir -p dist
-	cp build/ps5-discord.elf dist/ps5-discord-core-v$(VERSION).elf
-	cp app/dist/PPSA99072.zip dist/ps5-discord-app-v$(VERSION).zip
-	cd dist && sha256sum ps5-discord-* > SHA256SUMS && cat SHA256SUMS
-all: build/ps5-discord.elf capture
+	cp build/dcord.elf dist/dcord-core-v$(VERSION).elf
+	cp app/dist/PPSA99072.zip dist/dcord-app-v$(VERSION).zip
+	cd dist && sha256sum dcord-* > SHA256SUMS && cat SHA256SUMS
+all: build/dcord.elf capture
 
 capture:
 	$(MAKE) -C capture PS5_PAYLOAD_SDK=$(abspath $(SDK))
@@ -171,10 +171,10 @@ build/ca_bundle.c: $(CA_PEM) tools/embed.py
 	@mkdir -p $(@D)
 	@python3 tools/embed.py $< $@ ca_bundle_pem
 
-build/ps5-discord.elf: $(PS5_OBJ)
+build/dcord.elf: $(PS5_OBJ)
 	@echo "  LD    $@"
 	@PS5_PAYLOAD_SDK=$(abspath $(SDK)) $(PS5_CXX) -nostdlib++ -o $@ $^ $(PS5_DAVE_LINK) $(FFMPEG_LINK) -lc++ -lc++abi -lunwind \
-		-lkernel_sys -lpthread -lSceSystemService -lSceUserService
+		-lkernel_sys -lpthread -lSceSystemService -lSceUserService -lSceAudioOut
 
 build/ps5/%.o: %.c
 	@mkdir -p $(@D)
@@ -190,19 +190,28 @@ $(patsubst %.c,build/ps5/%.o,$(SBC_SRC)): PS5_CFLAGS += -include $(BLUEV)/src/co
 host: build/host/ps5-discord
 build/host/ps5-discord: $(HOST_OBJ)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 
 build/host/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
-test: build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/gif-frames-test \
+test: build/host/data-logs-test build/host/aacp-control-test build/host/selftest build/host/browser-storage-test build/host/client-read-state-test build/host/client-core-connection-test build/host/gif-frames-test build/host/audio-settings-test build/host/call-audio-test \
 		build/host/pcm-clients-test build/host/pcm-engine-test build/host/controller-prefs-test \
-		build/host/usb-owner-test \
+		build/host/usb-owner-test build/host/headset-volume-test build/host/mic-agc-test build/host/bt-profile-test build/host/resample-test build/host/usb-headset-test build/host/call-mix-test build/host/uac-desc-test \
 		build/host/ds5-usb-test build/host/web-test build/host/gateway-test build/host/update-test $(HOST_DAVE_TEST) \
 		build/host/golive-opus-test build/host/game-audio-test build/host/game-audio-tsan-test build/host/capture-test build/host/capture-io-test capture-test controller-audio-test
+	./build/host/data-logs-test
 	./build/host/selftest
 	./build/host/pcm-clients-test
+	./build/host/headset-volume-test
+	./build/host/mic-agc-test
+	./build/host/aacp-control-test
+	./build/host/bt-profile-test
+	./build/host/resample-test
+	./build/host/usb-headset-test
+	./build/host/call-mix-test
+	./build/host/uac-desc-test
 	./build/host/pcm-engine-test
 	./build/host/usb-owner-test
 	./build/host/controller-prefs-test
@@ -217,12 +226,21 @@ test: build/host/selftest build/host/browser-storage-test build/host/client-read
 	./build/host/update-test
 	./build/host/browser-storage-test
 	./build/host/client-read-state-test
+	./build/host/client-core-connection-test
 	./build/host/gif-frames-test
+	./build/host/audio-settings-test
+	./build/host/call-audio-test
 	$(if $(HOST_DAVE_TEST),./build/host/dave-test)
 
 # Controller audio: ownership, preference persistence, and physical-input forwarding.
 controller-audio-test:
 	$(MAKE) -C tools/vpad-probe test HOST_CC="$(HOST_CC)"
+
+# Startup migration and log handling, isolated from console and networking code.
+build/host/data-logs-test: tests/data_logs.c tests/data_paths_fs.c src/data_paths.c src/data_paths.h src/log.c src/log.h src/status.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Werror -pthread -I$(CJSON) tests/data_logs.c tests/data_paths_fs.c src/data_paths.c -o $@ \
+		$(foreach call,link linkat lstat fstatat mkdir mkdirat fchmodat symlinkat readlinkat open openat unlink unlinkat rmdir rename renameat,-Wl,--wrap=$(call))
 
 build/host/usb-owner-test: tests/usb_owner.c $(DS5)/ds5_usb_owner.c $(DS5)/ds5_usb_owner.h $(DS5)/ds5_usb.h
 	@mkdir -p $(@D)
@@ -232,7 +250,39 @@ build/host/pcm-clients-test: tests/pcm_clients.c src/pcm_clients.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
 
-build/host/controller-prefs-test: tests/controller_prefs.c src/prefs.c src/prefs.h $(CJSON)/cJSON.c
+build/host/headset-volume-test: tests/headset_volume.c src/headset_volume.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $< -lm
+
+build/host/mic-agc-test: tests/mic_agc.c src/mic_agc.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $< -lm
+
+build/host/bt-profile-test: tests/bt_profile.c src/bt/profile.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
+
+build/host/aacp-control-test: tests/aacp_control.cpp src/bt/aacp_control.hpp
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
+
+build/host/resample-test: tests/resample.c src/resample.c src/resample.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ tests/resample.c src/resample.c -lm
+
+build/host/usb-headset-test: tests/usb_headset.c src/usb_headset_audio.h src/uac_desc.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $< -lm
+
+build/host/call-mix-test: tests/call_mix.cpp src/call_mix.h src/audio_limiter.h src/voice_audio_format.h src/prefs.h
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -Isrc -I$(CJSON) -o $@ $< -lm
+
+build/host/uac-desc-test: tools/usb-audio-probe/uac_desc_test.c tools/usb-audio-probe/uac_desc.h src/uac_desc.h src/usb_headset_audio.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o $@ $<
+
+build/host/controller-prefs-test: tests/controller_prefs.c src/controller_voice.h src/prefs.c src/prefs.h $(CJSON)/cJSON.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I$(CJSON) -o $@ tests/controller_prefs.c src/prefs.c $(CJSON)/cJSON.c -lpthread
 
@@ -280,9 +330,26 @@ build/host/client-read-state-test: tests/client_read_state.cpp app/src/discord/r
 	@mkdir -p $(@D)
 	$(CXX) -std=c++17 -Wall -Wextra -Iapp/src -isystem .deps/src -o $@ $<
 
+build/host/client-core-connection-test: tests/client_core_connection.cpp app/src/discord/core_connection.hpp
+	@mkdir -p $(@D)
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -Iapp/src -o $@ $<
+
 build/host/gif-frames-test: tests/gif_frames.cpp app/src/discord/gif.hpp
 	@mkdir -p $(@D)
 	$(CXX) -std=c++17 -Wall -Wextra -Iapp/src -o $@ $<
+
+AUDIO_SETTINGS_TEST_SUPPORT = app/src/core/save_file.cpp app/src/core/version.cpp \
+	app/src/ui/theme.cpp app/src/ui/components/component.cpp app/src/ui/components/scroll_area.cpp
+
+build/host/audio-settings-test: tests/audio_settings.cpp src/settings_help.h src/settings_help_lookup.h overlay/src/app/overlay_buttons.hpp app/src/screens/settings.cpp app/src/screens/settings.hpp app/src/discord/model.hpp app/src/discord/audio_devices.hpp $(AUDIO_SETTINGS_TEST_SUPPORT)
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -ffunction-sections -fdata-sections \
+		-Iapp/src -Wl,--gc-sections -o $@ $< $(AUDIO_SETTINGS_TEST_SUPPORT)
+
+build/host/call-audio-test: tests/call_audio.cpp app/src/screens/voice.cpp app/src/screens/voice.hpp app/src/discord/audio_devices.hpp app/src/discord/model.hpp
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -ffunction-sections -fdata-sections \
+		-Iapp/src -Wl,--gc-sections -o $@ $<
 
 build/host/browser-storage-test: tests/browser_storage.c src/browser_storage.c \
 		$(patsubst %.c,build/host/%.o,$(CJSON)/cJSON.c $(SQLITE)/sqlite3.c $(wildcard $(MBED)/library/*.c))
@@ -292,14 +359,14 @@ build/host/browser-storage-test: tests/browser_storage.c src/browser_storage.c \
 build/host/web-test: build/host/tests/web.o $(filter-out build/host/src/main.o build/host/src/web.o,$(HOST_OBJ))
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 build/host/tests/web.o: src/web.c | build/build_config.h
 # gateway.c's session choices over a fake WebSocket (tests/gateway.c stands in for ws.c).
 build/host/gateway-test: build/host/tests/gateway.o \
 		$(filter-out build/host/src/main.o build/host/src/gateway.o build/host/src/ws.o,$(HOST_OBJ))
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 build/host/tests/gateway.o: src/gateway.c | build/build_config.h
 # The updater's checks, swap, watch and restore on temporary folders (tests/update.c); its
 # zips are deflated with zlib's deflate, which the core itself does not need.
@@ -307,7 +374,7 @@ build/host/update-test: build/host/tests/update.o build/host/$(ZLIB)/deflate.o b
 		$(filter-out build/host/src/main.o build/host/src/update.o build/host/src/update_verify.o,$(HOST_OBJ))
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 build/host/tests/update.o: src/update.c src/update_verify.c | build/build_config.h
 # The bridge's checks (tools/ds5-usb-bridge: make test there adds sanitizers).
 build/host/ds5-usb-test: $(DS5)/test_usb.c $(DS5)/pcm_stream.c $(wildcard $(DS5)/*.h)
@@ -321,19 +388,19 @@ SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/png_circle.c s
 build/host/selftest: $(patsubst %.c,build/host/%.o,$(SELFTEST_SRC)) | build/build_config.h
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 
 # pcm_engine.c includes the engine for deterministic routing/partial-write checks.
 build/host/tests/pcm_engine.o: src/voice_audio.c
 build/host/pcm-engine-test: build/host/tests/pcm_engine.o $(filter-out build/host/tests/selftest.o build/host/src/voice_audio.o,$(patsubst %.c,build/host/%.o,$(SELFTEST_SRC))) | build/build_config.h
 	@mkdir -p $(@D)
-	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm
 
 # A development core (CORE_LAN=1: make stop can reach it). The console must then run this
 # build: a core that kept the port (a release build answers only the console) makes the new
 # one exit at once ("already running").
 deploy: CORE_LAN = 1
-deploy: build/ps5-discord.elf stop
+deploy: build/dcord.elf stop
 	bash -c 'cat $< > /dev/tcp/$(PS5_HOST)/$(ELFLDR_PORT)'
 	@for i in 1 2 3 4 5 6 7 8 9 10; do sleep 2; \
 		curl -s -m 3 http://$(PS5_HOST):9041/api/state | grep -q '"version":"$(CORE_VERSION)"' && exit 0; done; \

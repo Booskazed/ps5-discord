@@ -108,6 +108,8 @@ int ws_open(ws_conn *ws, const char *url)
     return 0;
 }
 
+static int sent_self_mute;
+
 int ws_send(ws_conn *ws, int opcode, const void *data, size_t len)
 {
     (void)ws, (void)opcode, (void)len;
@@ -118,6 +120,8 @@ int ws_send(ws_conn *ws, int opcode, const void *data, size_t len)
     cJSON *d = cJSON_GetObjectItem(m, "d");
     const char *sid = cJSON_GetStringValue(cJSON_GetObjectItem(d, "session_id"));
     snprintf(sent_session, sizeof sent_session, "%s", sid ? sid : "");
+    if (sent_op == OP_VOICE_STATE)
+        sent_self_mute = cJSON_IsTrue(cJSON_GetObjectItem(d, "self_mute"));
     cJSON *seq = cJSON_GetObjectItem(d, "seq");
     sent_seq = cJSON_IsNumber(seq) ? seq->valuedouble : -2;
     cJSON_Delete(m);
@@ -138,6 +142,12 @@ int ws_recv(ws_conn *ws, int timeout_ms)
     return 0;
 }
 
+int ws_recv_wake(ws_conn *ws, int timeout_ms, int wake_fd)
+{
+    (void)wake_fd; // Voice is linked here; this script only drives the gateway.
+    return ws_recv(ws, timeout_ms);
+}
+
 void ws_close(ws_conn *ws, uint16_t code)
 {
     (void)code;
@@ -153,6 +163,14 @@ static int64_t elapsed_since(int64_t t)
 int main(void)
 {
     gateway g = {.token = "t", .seq = -1};
+
+    // UMM is serialized as self_mute independently of the saved user mute.
+    for (int user_mute = 0; user_mute <= 1; user_mute++) {
+        voice_op4 v = {.mute = user_mute, .system_mute = 1};
+        assert(send_voice_state(&g, &v) == 0 && sent_self_mute);
+        v.system_mute = 0;
+        assert(send_voice_state(&g, &v) == 0 && sent_self_mute == user_mute);
+    }
 
     // No session: HELLO identifies.
     assert(on_message(&g, "{\"op\":10,\"d\":{\"heartbeat_interval\":45000}}") == 0);

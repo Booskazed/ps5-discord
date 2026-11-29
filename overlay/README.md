@@ -1,87 +1,62 @@
-# ps5-overlay-poc
+# In-game overlay
 
-An in-game overlay for PS5 homebrew (firmware 13.00, GPL-3.0-or-later):
-panels and labels drawn over a running game or app, opened and closed with
-the L3+R3 chord, live-updated from a text channel. Proven on console end to
-end: injection, render and pad hooks at 60 Hz, visible UI, gesture toggling,
-clean teardown.
+The app's overlay. It runs inside the PS5 system UI (SceShellUI) and shows call controls,
+who is talking, the Go Live status, chat and settings on top of any game. It also carries
+the **TV / Controller** call audio while a game is running.
 
-## Where things live
+It loads on firmware 13.00 only for now.
 
-| Path | What it is | Who edits it |
-|---|---|---|
-| `src/app/` | The UI: `oui` Builder API + the current overlay app | UI tasks — start at `src/app/README.md` |
-| `src/core/` | The engine: loader, hooks, scene lifecycle, Builder impl | Engine features only |
-| `vendor/shellui-loader/` | GPL loader lineage (see its SOURCES.md) | Nobody, pinned |
-| `tests/` | Host suites: protocol/hook safety, fake-runtime app+engine tests | With their owners |
-| `tools/` | ELF embedding and validation | Rarely |
-| `evidence/` | Console session notes and findings | Append-only |
+## Layout
 
-## Quick start
+| Path | What it is |
+| --- | --- |
+| [`src/app/`](src/app/README.md) | The overlay UI |
+| [`src/core/`](src/core/README.md) | Loader, hooks, lifecycle and the TV / Controller audio relay |
+| [`vendor/shellui-loader/`](vendor/shellui-loader/SOURCES.md) | The pinned loader and our changes |
+| `tests/` | Host tests |
+| `tools/` | ELF embedding, checks and UI previews |
 
-```
-make test CXX=clang++ CC=clang   # host tests (PC)
-make all                         # payloads (build PC; needs PS5_PAYLOAD_SDK)
-```
+## Build
 
-`overlay-widget.elf` runs the UI overlay; `overlay-input.elf` observes pad
-events; `overlay-resolve.elf`/`overlay-observe.elf` are engine diagnostics;
-`overlay-restart.elf` recycles the system UI for a fresh attempt. Run logs
-and the live text channel land in the overlay data folder on the console.
-
-Status, console findings and the full session history:
-`evidence/notes-our-overlay-20261102.md`.
-
-## Standalone pill lab
-
-Build on the build PC, from `overlay/`: `make pill-lab` (requires
-`PS5_PAYLOAD_SDK`). This produces `build/pill-lab.elf`, with its own worker,
-blob and matching build ID. It is opt-in and is not part of the Discord app
-package. Host checks: `make test CXX=clang++` (lab PNG checks also need host
-zlib headers/library). `make lab-preview CXX=clang++` writes editor-on,
-editor-off, four-corner and long/muted scenarios under `build/lab-preview-out/`;
-`tools/preview.py` uses Pillow. These previews approximate PUI text metrics;
-final text measurement and tuning happen on the TV.
-
-Before launching, quit **both the Discord app and its core**. Send
-`build/overlay-restart.elf` or reboot ShellUI so the overlay injection slot
-is free. Then, from `overlay/`, send:
+From the repository root:
 
 ```sh
-nc <ps5> 9021 < build/pill-lab.elf
+make -C overlay PS5_PAYLOAD_SDK="$(pwd)/.deps/ps5-payload-sdk"
+make -C overlay test CC=clang CXX=clang++
 ```
 
-The lab starts captured, showing a synthetic live pill and a centre-screen
-editor. It ignores Discord feeds and needs no Discord core. Its mode-5
-loader supplies the normal worker keepalive; losing that loader still tears
-down safely. The lab alone disables the 30-second capture idle release.
+Build the overlay before the app: `cd app && make` packages `dcord-overlay.elf`,
+`dcord-overlay-restart.elf` and `dcord-overlay.build` into the app's `assets/`, and skips them
+silently if they're missing.
 
-- D-pad up/down: select parameter; left/right: adjust one step.
-- L1/R1: decrease/increase by ten steps (clamped).
-- Cross: toggle boolean or cycle choice; numeric values use left/right.
-- Triangle: reset all values to the next preset, Original or Notch.
-- Square: hide/show editor; held repeats do not toggle it again.
-- R2: save now. Circle: release controller capture; pill stays visible.
-- L3+R3 or hold Options for 600 ms: recapture, even with editor hidden.
+## How it runs
 
-All 66 parameters live in one table. The `preset` row also selects/resets a
-preset; other edits retain that preset's name as their starting point.
-`long_time` switches the timer between 12:34 and 1:02:45, `viewers` edits the
-count, and `muted` switches the mic glyph/tint. Corner values are TL/TR/BL/BR
-(0/1/2/3). Radius roles map to the screen-facing outer corner, its two
-adjacent edge corners, and the centre-facing inner corner. Radii clamp to
-half the current height. RGB uses 0–255, alpha uses percent, and all layout
-rectangles snap to 0.5 layout pixels (one physical 4K pixel). Font size is
-integer. Fixed time slots measure all ten repeated-digit strings and keep
-the widest; measured mode follows the actual timer width. Glass is a
-translucent fill, matching the reference's colours; no backdrop blur.
+- The overlay is on by default; the core loads it and reloads the home screen if needed.
+- Hold **Options**, or your custom buttons (Settings, Overlay), to open the panel.
+  In the panel, Settings, Overlay, **Set custom buttons** records two or more buttons held together for 2 seconds.
+- The core sends call state and chat through small files in `/data/dcord/overlay/`.
+  If the core stops, the overlay goes idle.
+- Logs: `/data/dcord/logs/overlay-loader.log` and `overlay-worker.log`, rolling over
+  at 1 MiB to `.prev.log` backups. ShellUI sees `/user/data/dcord/logs/`.
 
-Values autosave after 150 ms without a value change, using temp-file plus
-rename, to `/user/data/discord-overlay-poc/lab/pill-lab.txt`. Startup loads
-known valid keys, clamps values and ignores malformed records. Each save
-also appends one copyable `PILL_LAB name=value ...` line to
-`/user/data/discord-overlay-poc/worker.log`. Copy the values file for later
-integration into the real overlay; the lab does not apply them there.
-Background PNGs are versioned under the same `lab/` directory and regenerate
-only when raster geometry/materials change and input settles. The previous
-PNG is deleted after switching images; the final PNG remains on teardown.
+Runtime files and regenerated avatar/pill caches live in `/data/dcord/overlay/`
+(ShellUI: `/user/data/dcord/overlay/`). The loader refuses to start alongside a legacy
+service or worker holding its old locks. Startup cleanup removes the old
+`/data/discord-overlay-poc` tree only when those locks are free and fresh status
+confirms the running overlay matches the packaged Dcord build; otherwise it retries
+on a later start. Reload the home screen or reboot to retire a legacy worker.
+Share only `/data/dcord/logs/`, never runtime files.
+
+## Development tools
+
+Optional, never packaged. Run from `overlay/`.
+
+- `make preview CXX=clang++`: renders the UI to `build/preview-out/` (needs Python Pillow).
+  Look at it before deploying layout changes.
+- `make pill-lab`: an on-console editor for the live-status pill.
+- `make audioprobe`: plays a test tone and samples the mic from SceShellUI. Needs the
+  overlay unloaded.
+
+## License
+
+GPL-3.0-or-later ([LICENSE](LICENSE)); the loader keeps its own [COPYING](vendor/shellui-loader/COPYING).

@@ -21,6 +21,8 @@ using hui::gfx::Color;
 using hui::gfx::DrawList;
 using hui::gfx::Rect;
 
+void chevron(DrawList &list, float x, float cy, Color c);
+
 // What the drawing pieces need from the app.
 struct Ink
 {
@@ -79,6 +81,9 @@ void mic_off(DrawList &list, float cx, float cy, float s, Color c);
 // The call's controls in line: a microphone (mic_off slashes the same shape), headphones
 // (slashed when deafened) and the hang-up handset; s is the icon's size, centred on (cx, cy).
 void mic(DrawList &list, float cx, float cy, float s, Color c);
+void speaker(DrawList &list, float cx, float cy, float s, Color c);
+void broadcast(DrawList &list, float cx, float cy, float s, Color c);
+void shield(DrawList &list, float cx, float cy, float s, Color c);
 void headphones(DrawList &list, float cx, float cy, float s, Color c, bool slash);
 void hang_up(DrawList &list, float cx, float cy, float s, Color c);
 
@@ -117,6 +122,7 @@ float draw_marked(DrawList &list, const Ink &ink, const hui::ui::FontRef &font, 
 void sticker_picture(DrawList &list, const Ink &ink, const discord::Sticker &sticker, const Rect &r);
 
 // A yes-or-no question over a dimmed screen: Cross does it (yes is its label), Circle cancels.
+// NULL no makes a taller notice with one Cross action; the caller blocks Back input.
 void confirm_card(DrawList &list, const Ink &ink, const std::string &title, const std::string &text,
                   const char *yes, const char *no = "Cancel");
 // Home's top right, left of the headset badge: the in-game overlay is on in Settings but

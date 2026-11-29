@@ -41,6 +41,7 @@ static std::map<void*,std::string> accessor_name;
 static std::string pending_prop;
 static std::vector<std::pair<std::string,void*>> property_sets;
 static std::uint32_t pad_buttons_next=0;
+static std::uint32_t pad_down_next=0x22;
 static unsigned char fake_appended=0;
 static unsigned add_scene_calls=0;
 static int pad_device_seen=-1;
@@ -180,11 +181,19 @@ static int munmap_fake(void*,std::size_t){return 0;}
 static void* object_class_fake(void* o){return o==ptr(c_root_scene_obj)?ptr(c_runtime_root):o?ptr(60):nullptr;}
 static const char* class_name_fake(void*){return "FakeException";}
 static void* class_parent_fake(void* c){return c==ptr(70)?nullptr:nullptr;}
-static void prior(void*){++prior_calls;}
-static PadData fake_pad(int device){pad_device_seen=device;
-    PadData d;d.skip=true;d.buttons=pad_buttons_next;d.prev=0x11;d.down=0x22;d.up=0x33;
+static void prior(void*){
+    assert(hook_diag::counters[hook_diag::upd].in>hook_diag::counters[hook_diag::upd].out);
+    assert(hook_diag::counters[hook_diag::upd].stage==2);++prior_calls;
+}
+static PadData fake_pad(int device){
+    assert(hook_diag::counters[hook_diag::pad].in>hook_diag::counters[hook_diag::pad].out);
+    assert(hook_diag::counters[hook_diag::pad].stage==2);pad_device_seen=device;
+    PadData d;d.skip=true;d.buttons=pad_buttons_next;d.prev=0x11;d.down=pad_down_next;d.up=0x33;
     d.lx=0.25f;d.ly=0.75f;d.rx=-0.5f;d.ry=0.5f;return d;}
-static void fake_share(void*){++share_orig_calls;}
+static void fake_share(void*){
+    assert(hook_diag::counters[hook_diag::share].in>hook_diag::counters[hook_diag::share].out);
+    assert(hook_diag::counters[hook_diag::share].stage==2);++share_orig_calls;
+}
 static void bind(){
     std::uint64_t values[]={reinterpret_cast<std::uintptr_t>(&root),reinterpret_cast<std::uintptr_t>(&attach),
         reinterpret_cast<std::uintptr_t>(&detach),reinterpret_cast<std::uintptr_t>(&assembly),
@@ -208,24 +217,32 @@ static void bind(){
         reinterpret_cast<std::uintptr_t>(&name_none),
         reinterpret_cast<std::uintptr_t>(&iter_none),reinterpret_cast<std::uintptr_t>(&name_none),
         reinterpret_cast<std::uintptr_t>(&big_app_fake),reinterpret_cast<std::uintptr_t>(&impose_fake),
-        reinterpret_cast<std::uintptr_t>(&focus_fake)};
+        reinterpret_cast<std::uintptr_t>(&focus_fake),
+        0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0}; // Audio and relay functions remain optional.
     static_assert(sizeof values==sizeof request.functions);std::memcpy(request.functions,values,sizeof values);
     request.mode=Mode::Resolve;request.deadline_ms=now_ms()+18000;
 }
 static void reset_runtime(){
+    for(int i=0;i<8;i++){held_by_pad[i]=0;held_at[i]=0;}
     attaches=detaches=invokes=prior_calls=object_inits=setter_calls=getter_calls=ctor_calls=0;
     children.clear();object_name.clear();object_class.clear();handles.clear();freed_handles=0;
     prop_accessors.clear();accessor_kind.clear();accessor_name.clear();pending_prop.clear();property_sets.clear();
-    pad_buttons_next=0;share_orig_calls=0;fake_appended=0;add_scene_calls=0;
+    pad_buttons_next=0;pad_down_next=0x22;share_orig_calls=0;fake_appended=0;add_scene_calls=0;
     request=Request{};update_hook_store=Hook{};pad_hook_store=Hook{};share_hook_store=Hook{};
     domain=nullptr;find_scene=nullptr;root_getter=nullptr;resolved_update_entry=nullptr;
     original.store(nullptr);pad_original.store(nullptr);share_original.store(nullptr);
     enabled.store(false);input_enabled.store(false);teardown.store(false);
+    for(auto& c:hook_diag::counters){c.in=0;c.out=0;c.stage=0;}
+    hook_diag::last_upd_ms=0;
     updates.store(0);pad_polls.store(0);scene_attempts.store(0);create_attempts.store(0);text_updates.store(0);
     share_events.store(0);chords.store(0);double_presses.store(0);last_buttons.store(0);last_share_at.store(0);
-    game_found.store(0);root_found.store(0);widgets_created.store(0);widget_removed.store(0);chord_held.store(false);
+    game_found.store(0);root_found.store(0);widgets_created.store(0);widget_removed.store(0);
+    opening_buttons.store(bit_options);recording_buttons.store(false);gesture_release.store(false);
+    options_since.store(0);options_fired.store(false);options_hold_ms.store(600);
     gesture_requested.store(false);oui::app::reset();last_text[0]=0;
     capture.store(false);pending_down.store(0);pad_logged.store(0);holding.store(false);
+    clear_deferred_down();for(auto& consumed:consumed_buttons)consumed.store(0);
     for(auto&slot:widget_slots)slot=WidgetSlot{};
     app_handle=0;root_scene_handle=0;scene_handle=0;
     scene_root_handle=0;removal_requested=false;cleanup_retry_used=false;
@@ -241,7 +258,40 @@ static void bind_widget_runtime(){
     class_widget=ptr(c_widget);class_panel=ptr(c_panel);class_label=ptr(c_label);
     class_font=ptr(c_uifont);
     method_append=ptr(m_append);method_find=ptr(m_find_widget);method_font_ctor=ptr(m_font_ctor);}
+static unsigned relay_open_out,relay_open_in,relay_close_out,relay_close_in;
+static int relay_input_result=22;
+static int relay_init(){return 0;}
+static int relay_out_open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
+    assert(user==0xff&&type==0&&index==0&&grain==256&&rate==48000&&format==1);++relay_open_out;return 11;} // MAIN only: no verified jack detector
+static int relay_in_open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
+    assert(user==7&&type==0&&index==0&&grain==256&&rate==48000&&format==1);++relay_open_in;return relay_input_result;}
+static int relay_out_close(int handle){assert(handle==11);++relay_close_out;return 0;}
+static int relay_in_close(int handle){assert(handle==22);++relay_close_in;return 0;}
+static int relay_user(int* user){*user=7;return 0;}
+static ssize_t relay_send(int,const void*,size_t n,int){return ssize_t(n);}
+static void relay_lifecycle(){
+    bind();
+    auto set=[](Function index,auto value){request.functions[index]=reinterpret_cast<std::uintptr_t>(value);};
+    set(AudioOutInit,relay_init);set(AudioOutOpen,relay_out_open);set(AudioInOpen,relay_in_open);
+    set(AudioOutClose,relay_out_close);set(AudioInClose,relay_in_close);set(UserGetForegroundUser,relay_user);set(RelaySend,relay_send);
+    RelayWorker relay;relay.fd=123; // fake send only; no OS socket is touched
+    assert(relay.update_audio()&&!relay_open_out&&!relay_open_in); // standby closes both
+    assert(RelayWorker::frame(&relay,'C',3,nullptr,0));assert(relay.update_audio());
+    assert(relay_open_out==1&&relay_open_in==1&&relay.status()==3);
+    assert(relay.update_audio()&&relay_open_out==1&&relay_open_in==1); // no repeated opens
+    assert(RelayWorker::frame(&relay,'C',0,nullptr,0));assert(relay.update_audio());
+    assert(relay_close_out==1&&relay_close_in==1&&relay.status()==0);
+    relay_input_result=-1;
+    assert(RelayWorker::frame(&relay,'C',2,nullptr,0));assert(relay.update_audio());
+    assert(relay.status()==4&&relay_open_in==2);
+    assert(relay.update_audio()&&relay_open_in==2); // unavailable latches per connection
+    assert(!RelayWorker::frame(&relay,'C',0,nullptr,1));
+    const std::uint8_t odd[3]{};assert(!RelayWorker::frame(&relay,'P',0,odd,3));
+    RelayWorker missing;missing.start();assert(!missing.started); // optional absence doesn't fail overlay
+    bind();
+}
 int main(){
+    relay_lifecycle();
     // Resolver refusal paths (mode Resolve).
     for(scenario=0;scenario<=5;++scenario){reset_runtime();bind();
         State result=run();assert(result==(scenario==0?State::Resolved:State::Refused));assert(!invokes);
@@ -252,6 +302,8 @@ int main(){
         original=&prior;enabled=true;
         for(unsigned i=0;i<130;i++)update_hook(nullptr);
         enabled=false;update_hook(nullptr);assert(prior_calls==131&&updates.load()==130);
+        assert(hook_diag::counters[hook_diag::upd].in==131&&hook_diag::counters[hook_diag::upd].out==131);
+        assert(hook_diag::counters[hook_diag::upd].stage==0);
         assert(handles.empty());
         if(!scenario){assert(scene_attempts==1&&game_found&&root_found&&invokes==2);}
         else{assert(scene_attempts==3&&!root_found);assert(game_found==(scenario==8?1:0));}
@@ -275,7 +327,9 @@ int main(){
         assert(widget_removed==0&&!handles.empty()&&fake_appended==0);
         update_hook(ptr(88)); // next callback confirms not appended, frees handles
         assert(widget_removed==1&&handles.empty()&&!attached(panel)&&!attached(label));
-        assert(prior_calls==202&&create_attempts==1);}
+        assert(prior_calls==202&&create_attempts==1);
+        assert(hook_diag::counters[hook_diag::add_panel].in>0&&hook_diag::counters[hook_diag::add_label].in>0);
+        for(auto& c:hook_diag::counters)assert(c.in==c.out&&c.stage==0);}
     // Widget refusal: Label class missing, three bounded attempts, nothing attached.
     {scenario=10;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
         bind_widget_runtime();original=&prior;enabled=true;
@@ -308,15 +362,39 @@ int main(){
         assert(pad_device_seen==3&&out.skip&&out.buttons==(bit_l3|128u)&&out.prev==0x11&&out.down==0x22&&
                out.up==0x33&&out.lx==0.25f&&out.ly==0.75f&&out.rx==-0.5f&&out.ry==0.5f);
         assert(pad_polls==1&&chords==0);
-        pad_buttons_next=bit_l3|bit_r3;pad_hook(0);assert(chords==1&&gesture_requested.load());
-        pad_hook(0);assert(chords==1); // held, no new edge
-        pad_buttons_next=0;pad_hook(0);pad_buttons_next=bit_l3|bit_r3;pad_hook(0);assert(chords==2);
-        // Hold Options 0.6 s: one gesture per hold, none for a press.
-        gesture_requested.store(false);pad_buttons_next=0;pad_hook(0);
-        pad_buttons_next=bit_options;pad_hook(0);pad_hook(0);assert(chords==2&&!gesture_requested.load());
-        usleep(650000);pad_hook(0);assert(chords==3&&gesture_requested.load());
-        pad_hook(0);assert(chords==3); // still held: no repeat
-        pad_buttons_next=0;pad_hook(0);gesture_requested.store(false);
+        // Default mode: L3+R3 never fires, even after the hold duration.
+        engine_set_open(nullptr,0,bit_l3|bit_r3);
+        poll_open_gesture(bit_l3|bit_r3,1000);poll_open_gesture(bit_l3|bit_r3,3000);
+        assert(chords==0&&!gesture_requested.load());
+        poll_open_gesture(0,3001);
+        // Hold Options: exact threshold, one gesture per hold, release rearms.
+        poll_open_gesture(bit_options,4000);poll_open_gesture(bit_options,4599);
+        assert(chords==0);poll_open_gesture(bit_options,4600);assert(chords==1&&gesture_requested.load());
+        poll_open_gesture(bit_options,5000);assert(chords==1);
+        poll_open_gesture(0,5001);gesture_requested=false;
+        // Custom mode: all bits held together, extras allowed; partial release resets.
+        engine_set_open(nullptr,1,0x480);poll_open_gesture(0,5002);
+        poll_open_gesture(0x400,6000);poll_open_gesture(0x400,7000);assert(chords==1);
+        poll_open_gesture(0x480,8000);poll_open_gesture(0x80,8500);
+        poll_open_gesture(0x480,9000);poll_open_gesture(0x480,9599);assert(chords==1);
+        poll_open_gesture(0x4c0,9600);assert(chords==2);
+        poll_open_gesture(0x480,11000);assert(chords==2);
+        // L3+R3 remains available when explicitly configured, with the same hold.
+        engine_set_open(nullptr,1,bit_l3|bit_r3);poll_open_gesture(0,11001);
+        poll_open_gesture(bit_l3|bit_r3,12000);poll_open_gesture(bit_l3|bit_r3,12600);assert(chords==3);
+        // Empty and one-bit masks fall back to Options, including a configured L3.
+        for(unsigned mask:{0u,bit_l3}){
+            engine_set_open(nullptr,1,mask);poll_open_gesture(0,13000);
+            const auto before=chords.load();
+            poll_open_gesture(bit_l3,14000);poll_open_gesture(bit_l3,15000);assert(chords==before);
+            poll_open_gesture(bit_options,16000);poll_open_gesture(bit_options,16600);assert(chords==before+1);
+        }
+        // Recorder suppresses gestures; finishing requires release before a new hold.
+        engine_set_recording(nullptr,true);poll_open_gesture(bit_options,17000);poll_open_gesture(bit_options,20000);
+        const auto before=chords.load();assert(!gesture_requested.load());
+        engine_set_recording(nullptr,false);poll_open_gesture(bit_options,22000);assert(chords==before);
+        poll_open_gesture(0,22001);poll_open_gesture(bit_options,23000);poll_open_gesture(bit_options,23600);
+        assert(chords==before+1);poll_open_gesture(0,23601);gesture_requested=false;
         note_share(1000);note_share(1150);assert(double_presses==1);
         note_share(3000);assert(double_presses==1);note_share(3100);assert(double_presses==2);
         assert(share_events==4);
@@ -338,7 +416,86 @@ int main(){
         assert(pad_hook(0).down==0x22); // released: ShellUI sees the pad again
         // Teardown never leaves it held.
         b.set_capture(true);release_game("test");assert(focus_now==0x60000001&&impose_now==0);
-        input_enabled.store(false);std::uint64_t before=pad_polls.load();pad_hook(0);assert(pad_polls==before);}
+        input_enabled.store(false);std::uint64_t polls_before=pad_polls.load();pad_hook(0);assert(pad_polls==polls_before);
+        assert(hook_diag::counters[hook_diag::share].in==1);
+        for(auto& c:hook_diag::counters)assert(c.in==c.out&&c.stage==0);}
+    // Custom closing chord: fake pad presses cannot reach on_pad before the
+    // hold completes; an abandoned chord delivers each member exactly once.
+    {scenario=0;reset_runtime();bind();request.mode=Mode::Input;
+        input_enabled=true;pad_original=&fake_pad;
+        oui::Builder b=ui_builder();b.set_capture(true);
+        engine_set_open(nullptr,1,0x80|bit_l3);
+        pad_down_next=0;pad_buttons_next=0;pad_hook(0); // configuration release gate
+        pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
+        // An idle second controller cannot release controller 0's reserved Cross.
+        pad_buttons_next=0;pad_down_next=0;pad_hook(1);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80&&deferred_down[1].load()==0);
+        assert(engine_held_buttons(nullptr)==0x80); // the recorder still sees controller 0's Cross
+        pad_buttons_next=0x80;pad_hook(0);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
+        pad_buttons_next|=bit_l3;pad_down_next=bit_l3;pad_hook(0);
+        assert(pending_down.load()==0);
+        options_since=now_ms()-options_hold_ms.load();pad_down_next=0;pad_hook(0);
+        assert(gesture_requested.load()&&pending_down.load()==0&&deferred_down[0].load()==0);
+        assert(consumed_buttons[0].load()==(0x80|bit_l3));
+        pad_buttons_next=0;pad_hook(1);
+        assert(pending_down.load()==0&&consumed_buttons[0].load()==(0x80|bit_l3));
+        pad_buttons_next=bit_l3;pad_hook(0); // release before the UI processes closure
+        assert(pending_down.load()==0&&deferred_down[0].load()==0);
+        b.set_capture(false); // UI consumes the close gesture before on_pad
+        pad_buttons_next=0;pad_hook(0);assert(pending_down.load()==0);
+        gesture_requested=false;b.set_capture(true);
+        // Cross alone: buffered while down, delivered once on release.
+        pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
+        pad_buttons_next=0;pad_down_next=0;pad_hook(1);
+        assert(pending_down.load()==0&&deferred_down[0].load()==0x80);
+        pad_buttons_next=0x80;
+        pad_down_next=0;pad_hook(0);assert(pending_down.load()==0);
+        pad_buttons_next=0;pad_hook(0);assert(pending_down.exchange(0)==0x80);
+        assert(deferred_down[0].load()==0);
+        pad_hook(0);assert(pending_down.load()==0);
+        // Full chord released early: same single delivery.
+        pad_buttons_next=0x80|bit_l3;pad_down_next=pad_buttons_next;pad_hook(0);
+        assert(pending_down.load()==0&&!gesture_requested.load());
+        pad_buttons_next=0;pad_down_next=0;pad_hook(0);
+        assert(pending_down.exchange(0)==0x80);pad_hook(0);assert(pending_down.load()==0);
+        // Releasing one member abandons the full chord and delivers that press.
+        pad_buttons_next=0x80|bit_l3;pad_down_next=pad_buttons_next;pad_hook(0);
+        pad_buttons_next=bit_l3;pad_down_next=0;pad_hook(0);
+        assert(pending_down.exchange(0)==0x80&&!gesture_requested.load());
+        pad_buttons_next=0;pad_hook(0);assert(pending_down.load()==0);
+        // Nonmembers stay immediate, even during chord recognition.
+        pad_buttons_next=0x80|0x20;pad_down_next=pad_buttons_next;pad_hook(0);
+        assert(pending_down.exchange(0)==0x20);
+        b.set_capture(false);pad_buttons_next=0;pad_down_next=0;pad_hook(0);
+        engine_set_open(nullptr,0,0x80|bit_l3);pad_hook(0);b.set_capture(true);
+        pad_buttons_next=0x80;pad_down_next=0x80;pad_hook(0);
+        assert(pending_down.exchange(0)==0x80); // Options mode unchanged
+        // Idle watchdog forces closure and returns focus, even if already hidden.
+        request.mode=Mode::Widget; // Input mode returns before the UI/watchdog path.
+        enabled=true;widgets_created=1;root_found=1;
+        for(bool shown:{true,false})for(bool recording:{false,true}){
+            b.set_capture(true);oui::app::shown=shown;
+            b.set_recording(recording); // forced close must cancel even an active recorder
+            gesture_requested=true;pending_down=0x80; // stale chord must never reopen
+            last_input_ms=now_ms()-hold_idle_ms-1;update_hook(nullptr);
+            assert(!capture.load()&&!holding.load()&&!oui::app::shown);
+            assert(!recording_buttons.load()&&!gesture_requested.load()&&pending_down.load()==0);
+            assert(focus_now==0x60000001&&impose_now==0);
+            update_hook(nullptr); // hidden stays hidden on the next update too
+            assert(!capture.load()&&!holding.load()&&!oui::app::shown);
+        }
+        // Repeatable combo members also stay reserved until release.
+        enabled=false;engine_set_open(nullptr,1,0x80|0x10);b.set_capture(true);
+        pad_buttons_next=0;pad_down_next=0;pad_hook(0);
+        pad_buttons_next=0x90;pad_down_next=0x90;pad_hook(0);
+        assert(pending_down.load()==0);
+        pad_buttons_next=0;pad_down_next=0;pad_hook(0);
+        assert(pending_down.exchange(0)==0x90);pad_hook(0);assert(pending_down.load()==0);
+        b.set_capture(false);
+    }
     // Input mode run(): hooks cannot prepare against the fake query, refusal stays clean.
     {scenario=0;reset_runtime();bind();request.mode=Mode::Input;
         State result=run();assert(result==State::Refused);assert(attaches==1&&detaches==1);}

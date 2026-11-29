@@ -19,6 +19,7 @@
 #include "../src/overlay.h"
 #include "../src/png_circle.h"
 #include "../src/ratelimit.h"
+#include "../src/status.h"
 #include "../src/resample.h"
 #include "../src/voice.h"
 #include "../src/voice_audio.h"
@@ -511,7 +512,10 @@ static void test_voice_state(void)
     assert(voice_take_request(&op) == 0);
 
     voice_set_self("1");
+    assert(voice_call_id() == 0);
     voice_join(NULL, "55"); // a DM call
+    const unsigned first_call = voice_call_id();
+    assert(first_call != 0);
     assert(voice_take_request(&op) == 1 && strcmp(op.channel, "55") == 0 && op.guild[0] == 0 && op.mute == 1);
     assert(voice_take_request(&op) == 0); // sent once
     j = parse_free(voice_state_json());
@@ -524,6 +528,7 @@ static void test_voice_state(void)
     cJSON_Delete(vs);
     vs = cJSON_Parse("{\"user_id\":\"1\",\"channel_id\":\"55\",\"session_id\":\"abc\",\"guild_id\":null}");
     voice_on_state(vs); // our state: joining until the server details arrive
+    assert(voice_call_id() == first_call);
     cJSON_Delete(vs);
     j = parse_free(voice_state_json());
     assert(strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "state")), "joining") == 0);
@@ -561,9 +566,12 @@ static void test_voice_state(void)
     cJSON_Delete(ready);
     assert(voice_take_request(&op) == 1 && op.channel[0] == 0 && strcmp(op.guild, "9") == 0);
     voice_join("9", "56");
+    const unsigned next_call = voice_call_id();
+    assert(next_call != 0 && next_call != first_call);
     voice_take_request(&op);
     ready = cJSON_Parse("{\"session_id\":\"D\",\"guilds\":[]}");
     voice_on_ready(ready); // reconnected mid-call: rejoin
+    assert(voice_call_id() == next_call);
     cJSON_Delete(ready);
     assert(voice_take_request(&op) == 1 && strcmp(op.channel, "56") == 0 && strcmp(op.guild, "9") == 0);
     char file[64];
@@ -703,7 +711,7 @@ static void test_audio(void)
     assert(built == 12 + 3 + 20);
     assert(vau_open_packet(NULL, key, sealed, built, got, sizeof got, &ssrc) == 3 && ssrc == 9);
 
-    // Playback: two frames to start, the oldest drops when full; the mixer adds and clamps.
+    // Playback: two frames to start, the oldest drops when full; the mixer adds and limits.
     vau_fifo *f = calloc(1, sizeof *f);
     assert(f);
     int16_t one[2 * VAU_FRAME], two[2 * VAU_FRAME], mixed[2 * VAU_FRAME];
@@ -726,7 +734,8 @@ static void test_audio(void)
     for (int i = 0; i < 2 * VAU_FRAME; i++)
         acc[i] = i % 2 ? 40000 : -40000;
     vau_mix_out(acc, mixed);
-    assert(mixed[0] == -32768 && mixed[1] == 32767);
+    assert(mixed[0] < -29000 && mixed[0] > -29300);
+    assert(mixed[1] == -mixed[0]); // linked channels, with 1 dB of headroom
 
     // The audio socket serves loopback only.
     assert(vau_loopback(htonl(0x7f000001)));
@@ -859,14 +868,17 @@ static void test_overlay_line(void)
     char line[4096];
     overlay_person p[3] = {{"1", "1_ab", "Ana", 'm'}, {"2", "", "Ki|m,o~", '-'}, {"3", "3_cd", "Mira", 't'}};
     overlay_headset bt = {1, 2, "68:A5:93:5E:57:B2", {"68:A5:93:5E:57:B2", "00:1B:66:00:00:02"}, {"Air;Pods^", "Buds"}};
-    overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "Raid Night", "42:10", "720p", "0.5.5", &bt, p, 3);
+    overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "Raid Night", "42:10", "720p", "0.5.5", &bt, p, 3, "");
     // Talking first; the line's separators in a name become spaces.
     assert(strcmp(line, "3|c|o|1||0|Raid Night|42:10|720p|0.5.5|1~68:A5:93:5E:57:B2~68:A5:93:5E:57:B2^Air Pods ;"
                         "00:1B:66:00:00:02^Buds|3~3_cd~Mira~t,1~1_ab~Ana~m,2~~Ki m o ~-") == 0);
     overlay_headset none = {0};
+    const char *settings = "0.5.5.1.0.12.1.2.1.4.1.2.3.10.1.65535";
+    overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "Raid", "", "", settings, &none, p, 0, "");
+    assert(strstr(line, "|0.5.5.1.0.12.1.2.1.4.1.2.3.10.1.65535|0~~|"));
     // Live must not keep mode 1's card up when nobody talks.
     assert(!overlay_glance_enabled(1, 0));
-    overlay_line(line, sizeof line, 'c', 'm', overlay_glance_enabled(1, 0), "18:42", 3, "R", "", "", "", &none, p, 0);
+    overlay_line(line, sizeof line, 'c', 'm', overlay_glance_enabled(1, 0), "18:42", 3, "R", "", "", "", &none, p, 0, "");
     assert(strcmp(line, "3|c|m|0|18:42|3|R||||0~~|") == 0);
     // More than fits: whole people only.
     overlay_person many[40];
@@ -876,8 +888,101 @@ static void test_overlay_line(void)
         snprintf(many[i].name, sizeof many[i].name, "Ünïcödé %02d", i);
         many[i].flag = '-';
     }
-    const int n = overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "A room", "1:00:00", "1080p", "", &none, many, 40);
+    const int n = overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "A room", "1:00:00", "1080p", "", &none, many, 40, "");
     assert(n <= 2047 && (int)strlen(line) == n && line[n - 2] == '~' && line[n - 1] == '-');
+    usb_headset_device usb[3] = {{0}};
+    usb[0].vid = 4660; usb[0].pid = 22136; usb[0].can_record = 1;
+    snprintf(usb[0].name, sizeof usb[0].name, "Mic|,;:~%% é");
+    usb[1].vid = 4660; usb[1].pid = 22137; usb[1].can_play = 1;
+    snprintf(usb[1].name, sizeof usb[1].name, "DAC");
+    const int audio_len = overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 4, 4, 4660, 22136, 4660, 22136, NULL, NULL);
+    assert(audio_len == (int)strlen(line));
+    assert(!strcmp(line, "4660.22136.4660.22136;in:3:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods,4.4660.22136~Mic%7C%2C%3B%3A%7E%25 %C3%A9;out:0:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods,4.4660.22137~DAC"));
+    overlay_audio_field(line, sizeof line, 0, "", 0, usb, 3, 4, 4, 4660, 22137, 4660, 22136, NULL, NULL);
+    assert(strstr(line, "4660.22137.4660.22136;in:2:") && strstr(line, ";out:2:"));
+    overlay_audio_field(line, sizeof line, 0, "AirPods", 0, usb, 0, 3, 3, 0, 0, 0, 0, NULL, NULL);
+    assert(!strcmp(line, "0.0.0.0;in:0:0.0.0~Automatic,1.0.0~TV / Controller;out:2:0.0.0~Automatic,1.0.0~TV / Controller,3.0.0~AirPods"));
+    assert(!overlay_audio_field(line, 32, 0, "", 0, usb, 0, 0, 0, 0, 0, 0, 0, NULL, NULL) && !line[0]);
+    usb[0].active_in = 1; usb[1].active_out = 1;
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 9, 9, 8, 8, "usb_headset", "usb_headset");
+    assert(strstr(line, ";out:0:0.0.0~Automatic (DAC),"));
+    assert(strstr(line, ";in:0:0.0.0~Automatic (Mic%7C%2C%3B%3A%7E%25 %C3%A9),"));
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 0, 0, 0, 0, "bluetooth", "app");
+    assert(strstr(line, ";out:0:0.0.0~Automatic (AirPods),"));
+    assert(strstr(line, ";in:0:0.0.0~Automatic (TV / Controller),"));
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 1, 0, 0, 0, 0, 0, "bluetooth", "app");
+    assert(strstr(line, ";out:1:0.0.0~Automatic,")); // a device picked: Automatic names nothing
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, usb, 3, 0, 0, 0, 0, 0, 0, "controller", "remote_play");
+    assert(strstr(line, ";in:0:0.0.0~Automatic (TV / Controller),"));
+    assert(strstr(line, ";out:0:0.0.0~Automatic (TV / Controller),"));
+    overlay_audio_field(line, sizeof line, 1, "", 0, usb, 0, 2, 2, 0, 0, 0, 0, "app", "app");
+    assert(strstr(line, ";in:1:") && strstr(line, ";out:1:") && !strstr(line, "USB controller"));
+    const char *long_bt = "xxxxxxxxxxxxxxxxxxxxxxxxxxé long"; // 26 ASCII bytes, then a split UTF-8 character.
+    overlay_audio_field(line, sizeof line, 0, long_bt, 1, usb, 0, 0, 0, 0, 0, 0, 0, "bluetooth", "bluetooth");
+    assert(strstr(line, "0.0.0~Automatic (xxxxxxxxxxxxxxxxxxxxxxxxxx),"));
+    usb_headset_device many_usb[8] = {{0}};
+    for (int i = 0; i < 8; i++) {
+        many_usb[i].vid = 1; many_usb[i].pid = i + 1;
+        many_usb[i].can_record = many_usb[i].can_play = 1;
+        snprintf(many_usb[i].name, sizeof many_usb[i].name, "Device %d", i);
+    }
+    overlay_audio_field(line, sizeof line, 1, "AirPods", 1, many_usb, 8, 4, 4, 1, 8, 1, 8, NULL, NULL);
+    assert(strstr(line, ";in:3:") && strstr(line, ";out:3:") && strstr(line, "4.1.8~Device 7"));
+    int commas = 0;
+    for (const char *p = line; *p; p++) commas += *p == ',';
+    assert(commas == 10); // Six per direction, with saved device retained despite inventory order.
+
+    // Exercise the same full-line assembly as compose(), with real and worst-case names.
+    const char *airpods = "Abhiram’s AirPods Pro - Find";
+    snprintf(many_usb[0].name, sizeof many_usb[0].name, "Headphone Zone x ddHiFi DAC");
+    snprintf(many_usb[1].name, sizeof many_usb[1].name, "Jabra Evolve2 30 SE");
+    memset(many_usb[2].name, 'x', sizeof many_usb[2].name - 1);
+    // Long UTF-8 names whose every byte needs escaping on the wire.
+    for (int i = 3; i < 8; ++i) {
+        many_usb[i].name[0] = 0;
+        for (int j = 0; j < 40; ++j) strcat(many_usb[i].name, "’");
+    }
+    char audio[1440];
+    const int full_audio_len = overlay_audio_field(audio, sizeof audio, 1, airpods, 1, many_usb, 8, 4, 4, 1, 1, 1, 3, NULL, NULL);
+    assert(full_audio_len == (int)strlen(audio) && full_audio_len < (int)sizeof audio);
+    assert(strstr(audio, "Abhiram%E2%80%99s AirPods") && strstr(audio, "Headphone Zone x ddHiFi DAC") &&
+           strstr(audio, "Jabra Evolve2 30 SE") && strstr(audio, "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"));
+    for (const char *name = audio; *name; ++name)
+        if (*name == '%') {
+            assert(name[1] && name[2] && strspn(name + 1, "0123456789ABCDEF") >= 2);
+            name += 2;
+        }
+    // Even a small supplied cap either holds complete fields/entries, or emits nothing.
+    for (int cap = 1; cap <= 2048; ++cap) {
+        char *bounded = malloc((size_t)cap + 1);
+        assert(bounded);
+        memset(bounded, 0x5a, (size_t)cap + 1);
+        int used = overlay_line(bounded, cap - 1, 'c', 'o', 1, "18:42", 8, "A room", "1:00:00", "1080p", "",
+                                &bt, many, 40, audio);
+        assert(used >= 0 && used < cap && bounded[cap] == 0x5a);
+        if (cap == 1) { assert(!used && bounded[0] == 0x5a); free(bounded); continue; }
+        assert((int)strlen(bounded) == used);
+        if (cap == 2048) assert(used > full_audio_len);
+        if (used) {
+            const char *tail = bounded + used - full_audio_len;
+            assert(tail > bounded && tail[-1] == '|' && !strcmp(tail, audio));
+            // The people field ends on a complete entry, even when people were omitted.
+            assert(tail[-2] == '|' || (tail[-3] == '~' && tail[-2] == '-'));
+            memmove(bounded + 4, bounded + 3, (size_t)used - 2);
+            bounded[3] = '7'; // compose()'s heartbeat uses its reserved byte.
+            assert((int)strlen(bounded) == used + 1 && used + 1 < cap);
+            if (cap == 2048) assert(used + 1 < 2048 && strstr(bounded, "3|c7|"));
+        }
+        assert(bounded[cap] == 0x5a);
+        free(bounded);
+    }
+    // All-escaped names and maximum IDs still fit the audio encoder's local buffers.
+    for (int i = 0; i < 8; ++i) many_usb[i].vid = many_usb[i].pid = 65535;
+    many_usb[3].active_out = many_usb[3].active_in = 1;
+    const int escaped_len = overlay_audio_field(audio, sizeof audio, 0, many_usb[3].name, 1,
+        many_usb + 3, 5, 0, 0, 65535, 65535, 65535, 65535, "usb_headset", "usb_headset");
+    assert(escaped_len > 0 && escaped_len == (int)strlen(audio) && escaped_len < (int)sizeof audio);
+    assert(strstr(audio, "~Automatic (%E2%80%99%E2%80%99"));
 }
 
 // send.bin: the overlay's typed message, and the JSON body it is posted with.
@@ -1333,8 +1438,56 @@ static void test_overlay_sink(void)
     chat_set_message_sink(NULL);
 }
 
+static void assert_reinstall(int expected)
+{
+    char *text = status_json(0, NULL);
+    cJSON *state = text ? cJSON_Parse(text) : NULL;
+    const cJSON *field = cJSON_GetObjectItemCaseSensitive(state, "reinstall_needed");
+    assert(cJSON_IsBool(field) && cJSON_IsTrue(field) == expected);
+    cJSON_Delete(state);
+    free(text);
+}
+
+static void test_reinstall(void)
+{
+    char directory[] = "/tmp/dcord-reinstall-XXXXXX";
+    assert(mkdtemp(directory));
+    char registered[256], package[256];
+    snprintf(registered, sizeof registered, "%s/registered.json", directory);
+    snprintf(package, sizeof package, "%s/package.json", directory);
+    const char *current = "{\"localizedParameters\":{\"en-US\":{\"titleName\":\"Dcord\"}}}";
+    FILE *file = fopen(package, "wb");
+    assert(file && fputs(current, file) >= 0 && fclose(file) == 0);
+    file = fopen(registered, "wb");
+    assert(file && fputs("{\"localizedParameters\":{\"en-US\":{\"titleName\":\"ps5-discord\"}}}", file) >= 0 && fclose(file) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(1);
+    // Startup/reinitialization refreshes changed registration metadata.
+    file = fopen(registered, "wb");
+    assert(file && fputs(current, file) >= 0 && fclose(file) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(0);
+    assert(unlink(registered) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(0); // missing appmeta never nags
+    file = fopen(registered, "wb");
+    assert(file && fputs("invalid JSON", file) >= 0 && fclose(file) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(0);
+    status_reinstall_init(directory, package); // unreadable as a regular JSON file
+    assert_reinstall(0);
+    file = fopen(registered, "wb");
+    assert(file && fputs(current, file) >= 0 && fclose(file) == 0);
+    assert(unlink(package) == 0);
+    status_reinstall_init(registered, package);
+    assert_reinstall(0); // unknown package title also cannot establish a mismatch
+    status_reinstall_init(NULL, NULL);
+    assert(unlink(registered) == 0 && rmdir(directory) == 0);
+}
+
 int main(void)
 {
+    test_reinstall();
     test_resample();
     test_overlay_line();
     test_outbox();

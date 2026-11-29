@@ -54,4 +54,25 @@ void PcmFifo::dropFront(int frames)
                  static_cast<std::size_t>(m_size) * 4);
 }
 
+void PcmFifo::trimTo(int keep, int fade)
+{
+    const int drop = m_size - keep;
+
+    if (drop <= 0)
+    {
+        return;
+    }
+    fade = std::min(fade, keep);
+    for (int i = 0; i < fade; i++)
+    {
+        const std::size_t a = static_cast<std::size_t>(i) * 2, b = static_cast<std::size_t>(drop + i) * 2;
+        const int w = i + 1, n = fade + 1; // weight of the audio after the cut
+        for (int c = 0; c < 2; c++)
+        {
+            m_samples[b + c] = static_cast<std::int16_t>((m_samples[a + c] * (n - w) + m_samples[b + c] * w) / n);
+        }
+    }
+    dropFront(drop);
+}
+
 } // namespace bluev

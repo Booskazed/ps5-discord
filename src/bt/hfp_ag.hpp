@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "core/bluetooth/bt_stack.hpp"
+#include "audio_limiter.h"
+#include "headset_volume.h"
 #include "resample.h"
 #include "sbc.h"
 
@@ -28,10 +30,11 @@ class HfpAg
     bool connect();
     bool slcUp() const
     {
-        return m_slc;
+        return m_bt.linkUp() && m_ch.up && !m_ch.closed && m_dlciOpen && m_slc;
     }
-    // The voice link: 2 mSBC, 1 CVSD, 0 none.
-    int openAudio(bool allowWide);
+    // The voice link: 2 mSBC, 1 CVSD, 0 none. beforeSco runs after codec
+    // agreement, before SCO setup; false cancels without changing the audio route.
+    int openAudio(bool allowWide, const std::function<bool()>& beforeSco);
     void closeAudio();
 
   private:
@@ -59,6 +62,7 @@ class HfpAg
     bool m_initiator = false; // we sent the first SABM
     bool m_ua[64] = {};       // UA seen per DLCI
     bool m_pnDone = false;
+    bool m_outAttempted = false; // at most one outgoing RFCOMM attempt per ACL connection
     bluev::L2Channel m_sdpOut{"sdp-out", 0x48};
     std::vector<std::uint8_t> m_sdpReply;
     std::uint32_t m_hfFeatures = 0;
@@ -79,7 +83,7 @@ class HfpVoice
     // 48 kHz mono samples for the headset (the game and the call, mixed).
     void play(const float* mono, int n);
     // Queues packets on the endpoint, about 30 ms ahead of the clock.
-    void pump();
+    void pump(bool output = true);
     long frames() const
     {
         return m_frames;
@@ -89,11 +93,14 @@ class HfpVoice
     void packet(std::uint8_t* out); // the next 24 bytes to send
 
     bool m_wide;
+    bool m_output = true;
     std::uint16_t m_handle;
     sbc_t m_enc{}, m_dec{};
     rs_state m_up{}, m_down{};
+    audio_limiter m_playLimiter{};
+    headset_volume m_volume{};
     std::vector<std::uint8_t> m_in, m_voice, m_out;
-    std::vector<float> m_play; // at the link's rate
+    std::vector<std::int16_t> m_play; // at the link's rate, after limiting and volume
     unsigned m_seq = 0;
     long m_frames = 0;
     std::int64_t m_nextUs = 0;

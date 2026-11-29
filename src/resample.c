@@ -6,14 +6,16 @@
 
 int rs_init(rs_state *r, int up, int down)
 {
-    if (up < 1 || up > RS_MAX_UP || down < 1)
+    if (up < 1 || up > RS_MAX_UP || down < 1 || down > RS_MAX_DOWN)
         return -1;
     memset(r, 0, sizeof *r);
     r->up = up;
     r->down = down;
     // The filter runs at in * up; it cuts at 0.45 of the lower of the two rates.
-    const int n = up * RS_TAPS;
-    const double cut = 0.45 / (up > down ? up : down);
+    const int factor = up > down ? up : down;
+    r->taps = (RS_TAPS * factor + up - 1) / up;
+    const int n = up * r->taps;
+    const double cut = 0.45 / factor;
     double sum = 0;
     for (int k = 0; k < n; k++) {
         const double m = k - (n - 1) / 2.0;
@@ -32,13 +34,13 @@ int rs_process(rs_state *r, const float *in, int n, float *out, int cap)
     int w = 0;
     for (int i = 0; i < n; i++) {
         r->hist[r->pos] = in[i];
-        r->pos = (r->pos + 1) % RS_TAPS;
+        r->pos = (r->pos + 1) % r->taps;
         // Outputs fall on every down-th sample of the up-times rate; phase is where the
         // next one lands after this input sample.
         for (; r->phase < r->up; r->phase += r->down) {
             float y = 0;
-            for (int j = 0; j < RS_TAPS; j++) // hist newest first
-                y += r->coef[r->phase + j * r->up] * r->hist[(r->pos - 1 - j + RS_TAPS) % RS_TAPS];
+            for (int j = 0; j < r->taps; j++) // hist newest first
+                y += r->coef[r->phase + j * r->up] * r->hist[(r->pos - 1 - j + r->taps) % r->taps];
             if (w < cap)
                 out[w++] = y;
         }

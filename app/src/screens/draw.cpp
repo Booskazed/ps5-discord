@@ -56,6 +56,12 @@ std::string initial(const std::string &name)
 
 } // namespace
 
+void chevron(DrawList &list, float x, float cy, Color c)
+{
+    list.line(x - 6.0f, cy - 10.0f, x + 4.0f, cy, 3.0f, c);
+    list.line(x + 4.0f, cy, x - 6.0f, cy + 10.0f, 3.0f, c);
+}
+
 void focus_outline(DrawList &list, const Rect &r, float radius, float strength)
 {
     if (strength <= 0.01f)
@@ -284,9 +290,7 @@ void row_label(DrawList &list, const Ink &ink, float baseline, const std::string
 
 void mic_off(DrawList &list, float cx, float cy, float s, Color c)
 {
-    list.rounded_rect({cx - s * 0.18f, cy - s * 0.5f, s * 0.36f, s * 0.62f}, s * 0.18f, c);
-    list.arc(cx, cy - s * 0.05f, s * 0.34f, s * 0.07f, 0.0f, 3.14159f, c);
-    list.line(cx, cy + s * 0.3f, cx, cy + s * 0.48f, s * 0.07f, c);
+    mic(list, cx, cy, s, c);
     list.line(cx - s * 0.42f, cy - s * 0.5f, cx + s * 0.42f, cy + s * 0.42f, s * 0.08f, c);
 }
 
@@ -326,10 +330,10 @@ float voice_pill(DrawList &list, const Ink &ink, const discord::Voice &voice, fl
 {
     if (!voice.active())
         return 0.0f;
-    const std::string text = voice_status(voice) + (voice.muted && voice.state == discord::VoiceState::connected ? " · muted" : "");
+    const std::string text = voice_status(voice) + ((voice.muted || voice.system_mute) && voice.state == discord::VoiceState::connected ? " · muted" : "");
     const float right = 1920.0f - style::kMargin;
     const float tw = ink.fonts.regular.measure(text, 24.0f);
-    const bool muted = voice.muted && voice.state == discord::VoiceState::connected;
+    const bool muted = (voice.muted || voice.system_mute) && voice.state == discord::VoiceState::connected;
     const float w = tw + (muted ? 120.0f : 84.0f);
     const Rect pill{right - w, y, w, h};
     list.rounded_rect(pill, pill.h * 0.5f, kRaised);
@@ -403,7 +407,7 @@ void voice_dock(DrawList &list, const Ink &ink, const discord::Snapshot &s, floa
     if (!voice.active())
         return;
     const std::string text = voice_status(voice);
-    const bool muted = voice.muted && voice.state == discord::VoiceState::connected;
+    const bool muted = (voice.muted || voice.system_mute) && voice.state == discord::VoiceState::connected;
     const auto seats = s.seats.find(voice.channel_id);
     const std::size_t people = seats == s.seats.end() ? 0 : seats->second.size();
     // Faces: up to four, overlapping; a "+N" chip for the rest.
@@ -498,8 +502,44 @@ void headphones(DrawList &list, float cx, float cy, float s, Color c, bool slash
 void mic(DrawList &list, float cx, float cy, float s, Color c)
 {
     list.rounded_rect({cx - s * 0.18f, cy - s * 0.5f, s * 0.36f, s * 0.62f}, s * 0.18f, c);
-    list.arc(cx, cy - s * 0.05f, s * 0.34f, s * 0.07f, 0.0f, 3.14159f, c);
+    list.arc(cx, cy - s * 0.05f, s * 0.34f, s * 0.07f, 1.5708f, 3.14159f, c); // arc angles start at 12 o'clock: the U under the capsule
     list.line(cx, cy + s * 0.3f, cx, cy + s * 0.48f, s * 0.07f, c);
+}
+
+void speaker(DrawList &list, float cx, float cy, float s, Color c)
+{
+    const float t = s * 0.10f;
+    list.rounded_rect({cx - s * 0.45f, cy - s * 0.14f, s * 0.18f, s * 0.28f}, t, c);
+    list.line(cx - s * 0.28f, cy - s * 0.14f, cx, cy - s * 0.36f, t, c);
+    list.line(cx, cy - s * 0.36f, cx, cy + s * 0.36f, t, c);
+    list.line(cx, cy + s * 0.36f, cx - s * 0.28f, cy + s * 0.14f, t, c);
+    curve(list, cx, cy, s * 0.24f, -0.8f, 0.8f, t, c);
+    curve(list, cx, cy, s * 0.44f, -0.8f, 0.8f, t, c);
+}
+
+void broadcast(DrawList &list, float cx, float cy, float s, Color c)
+{
+    const float t = s * 0.10f;
+    list.circle(cx, cy, s * 0.10f, c);
+    for (float r : {s * 0.28f, s * 0.47f})
+    {
+        curve(list, cx, cy, r, -0.8f, 0.8f, t, c);
+        curve(list, cx, cy, r, 3.14159f - 0.8f, 3.14159f + 0.8f, t, c);
+    }
+}
+
+void shield(DrawList &list, float cx, float cy, float s, Color c)
+{
+    // Sloping shoulders and tapered sides meet at a pointed base.
+    const float points[][2] = {{0, -0.46f}, {0.36f, -0.30f}, {0.30f, 0.12f},
+                               {0.18f, 0.32f}, {0, 0.47f}, {-0.18f, 0.32f},
+                               {-0.30f, 0.12f}, {-0.36f, -0.30f}, {0, -0.46f}};
+    const float t = s * 0.10f;
+    for (int i = 1; i < 9; ++i)
+        list.line(cx + points[i - 1][0] * s, cy + points[i - 1][1] * s,
+                  cx + points[i][0] * s, cy + points[i][1] * s, t, c);
+    list.line(cx - s * 0.14f, cy, cx - s * 0.03f, cy + s * 0.11f, t, c);
+    list.line(cx - s * 0.03f, cy + s * 0.11f, cx + s * 0.16f, cy - s * 0.12f, t, c);
 }
 
 // The handset: an arch with its two ends turned down.
@@ -605,18 +645,21 @@ void confirm_card(DrawList &list, const Ink &ink, const std::string &title, cons
 {
     namespace ui = hui::ui;
     list.rounded_rect({0, 0, 1920, 1080}, 0.0f, Color::rgb(0x0d0e12, 0.78f));
-    const Rect card{560.0f, 340.0f, 800.0f, 400.0f};
+    const bool notice = no == nullptr;
+    const Rect card = notice ? Rect{400.0f, 230.0f, 1120.0f, 620.0f} : Rect{560.0f, 340.0f, 800.0f, 400.0f};
     list.shadow(card, 28.0f, 50.0f, Color::rgb(0, 0.5f));
     list.rounded_rect(card, 28.0f, style::kRaised);
-    ui::text(list, ink.fonts.display, title, card.x + 56.0f, card.y + 92.0f, 50.0f, style::kText);
+    const float title_size = notice ? 44.0f : 50.0f;
+    ui::text(list, ink.fonts.display, fit(ink.fonts.display, title, title_size, card.w - 112.0f),
+             card.x + 56.0f, card.y + 92.0f, title_size, style::kText);
     ui::paragraph(list, ink.fonts.regular, text, card.x + 58.0f, card.y + 150.0f, 26.0f, card.w - 116.0f, 36.0f,
-                  style::kDim, 4, hui::gfx::Align::left);
+                  style::kDim, notice ? 10 : 4, hui::gfx::Align::left);
     const ui::Hint hints[] = {{ui::Button::cross, yes}, {ui::Button::circle, no}};
     ui::HintLayout layout;
     layout.size = 34.0f;
     layout.text_size = 23.0f;
     layout.cy = card.y + card.h - 44.0f;
-    ui::draw_hints(list, ink.fonts, hint_glyphs(), hints, 2, card.x + card.w - 48.0f, true, layout);
+    ui::draw_hints(list, ink.fonts, hint_glyphs(), hints, notice ? 1 : 2, card.x + card.w - 48.0f, true, layout);
 }
 
 void spinner(DrawList &list, float cx, float cy, float r, float t)

@@ -26,6 +26,13 @@ namespace screens
 
 namespace
 {
+constexpr const char *kReinstallTitle = "One more step to finish the update";
+constexpr const char *kReinstallBody =
+    "The app's name has changed. To fully migrate everything, the PS5 needs to add the app again:\n"
+    "1. Press OK. The app closes.\n"
+    "2. On the home screen, highlight the app, press Options, then Delete.\n"
+    "3. ShadowMount adds it back with the new name. Your sign-in and settings are kept.\n"
+    "If it doesn't come back, run ShadowMount again.";
 
 using hui::Action;
 using hui::Direction;
@@ -38,9 +45,9 @@ constexpr const char *kTechniques[] = {
 };
 
 const app::ConceptInfo kInfo{
-    "ps5-discord",
-    "ps5-discord",
-    "Discord on the TV",
+    "Dcord",
+    "Dcord",
+    "Dcord on the TV",
     "src/screens/app.cpp",
     hui::audio::SoundSet::glass,
     style::kCoral,
@@ -50,98 +57,113 @@ const app::ConceptInfo kInfo{
 // Screen names in captures follow the framework's frame numbers.
 constexpr app::TourStep kTour[] = {
     {0.9f, 0, Direction::none, "home"},
-    // Settings (frame 11): Options from Home, sign out, Voice & audio, Go Live (pairing, quality),
-    // Overlay (including its last row), notifications, Appearance.
+    // Settings (frame 11): each section first previews its rows beside the full
+    // section list, then shows the icon rail and focused row's help. Captures
+    // happen before a TourStep's input, so keep capture steps input-free.
     {0.4f, action_bit(Action::menu)},
     {0.8f, 0, Direction::none, "settings"},
+    {0.6f, 0, Direction::none, "settings-account"},
     {0.4f, 0, Direction::right},
+    {0.6f, 0, Direction::none, "settings-account-help"},
+    {0.4f, 0, Direction::down}, // Sign out, after the focusable Account row.
     {0.4f, action_bit(Action::confirm)},
     {0.6f, 0, Direction::none, "settings-signout"},
-    {0.4f, action_bit(Action::back)},
-    {0.4f, action_bit(Action::back)},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::right},
-    {0.4f, 0, Direction::right},
+    {0.4f, action_bit(Action::back)}, // dismiss confirmation
+    {0.4f, action_bit(Action::back)}, // return to sections
+
+    {0.4f, 0, Direction::down}, // Voice
     {0.6f, 0, Direction::none, "settings-voice"},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::down},
-    {0.4f, action_bit(Action::confirm)},
-    {0.6f, 0, Direction::none, "settings-controller-audio-on"},
-    {0.4f, action_bit(Action::confirm)},
-    {0.6f, 0, Direction::none, "settings-controller-audio-off"},
-    // Go Live: quality, bitrate, capture method; choose Remote Play to show pairing.
-    {0.4f, action_bit(Action::back)},
-    {0.4f, 0, Direction::down},
     {0.4f, 0, Direction::right},
-    {0.6f, 0, Direction::none, "settings-golive"},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::down},
+    {0.6f, 0, Direction::none, "settings-voice-help"},
+    {0.4f, action_bit(Action::back)},
+
+    {0.4f, 0, Direction::down}, // Headsets
+    {0.6f, 0, Direction::none, "settings-headsets"},
     {0.4f, 0, Direction::right},
-    {0.6f, 0, Direction::none, "settings-golive-remote-play"},
-    {0.4f, 0, Direction::down},
-    {0.4f, action_bit(Action::confirm)},
-    {0.6f, 0, Direction::none, "settings-pair-users"},
-    {0.4f, action_bit(Action::confirm)},
-    {1.8f, 0, Direction::none, "settings-pair"},
-    {0.4f, action_bit(Action::confirm)},
-    {0.4f, 0, Direction::down},
-    {0.6f, 0, Direction::none, "settings-pair-other"},
-    {0.4f, 0, Direction::up},
-    {0.4f, action_bit(Action::confirm)},
-    {0.6f, 0, Direction::none, "settings-pair-menu"},
-    {0.4f, action_bit(Action::back)},
-    {0.6f, 0, Direction::none, "settings-pair-users-paired"},
-    {0.4f, action_bit(Action::back)},
-    {0.4f, 0, Direction::up},
-    {0.4f, 0, Direction::up},
+    {0.4f, 0, Direction::down}, // Bluetooth: show the adapter/status line.
+    {0.6f, 0, Direction::none, "settings-headsets-help"},
+    // USB headset: Automatic -> Always -> Manual, then its device picker.
     {0.4f, 0, Direction::up},
     {0.4f, 0, Direction::right},
-    {0.6f, 0, Direction::none, "settings-quality"},
-    {0.4f, action_bit(Action::confirm)},
-    {0.6f, 0, Direction::none, "settings-paired"},
-    {0.4f, action_bit(Action::back)},
-    // Headset: the dialog, a search (the sample finds one at once), AirPods connected.
-    {0.4f, 0, Direction::down},
     {0.4f, 0, Direction::right},
+    {0.6f, 0, Direction::none, "settings-usb-manual"},
     {0.4f, 0, Direction::down},
+    {0.4f, action_bit(Action::confirm)},
+    {0.6f, 0, Direction::none, "settings-usb-devices"},
+    {0.4f, action_bit(Action::back)},
+    {0.4f, 0, Direction::up},
+    {0.4f, 0, Direction::left}, // Manual -> Always -> Automatic
+    {0.4f, 0, Direction::left},
+    {0.4f, 0, Direction::down}, // Bluetooth
+    {0.4f, 0, Direction::down}, // Bluetooth headset
     {0.4f, action_bit(Action::confirm)},
     {0.6f, 0, Direction::none, "settings-headset-devices"},
     {0.4f, action_bit(Action::west)},
+    {0.6f, 0, Direction::none, "settings-headset-scanning"},
     {0.6f, 0, Direction::none, "settings-headset-found"},
     {0.4f, action_bit(Action::confirm)},
+    {0.6f, 0, Direction::none, "settings-headset-connecting"},
     {0.6f, 0, Direction::none, "settings-headset-dialog-connected"},
     {0.4f, action_bit(Action::back)},
-    {0.6f, 0, Direction::none, "settings-headset"},
+    {0.6f, 0, Direction::none, "settings-headsets-connected"},
     {0.4f, action_bit(Action::back)},
-    {0.4f, 0, Direction::down},
+
+    {0.4f, 0, Direction::down}, // Go Live
+    {0.6f, 0, Direction::none, "settings-go-live"},
     {0.4f, 0, Direction::right},
+    {0.4f, 0, Direction::down}, // Bitrate: show the quality's recommended bitrate status.
+    {0.6f, 0, Direction::none, "settings-go-live-help"},
+    {0.4f, 0, Direction::up}, // Stream quality
+    {0.4f, 0, Direction::right}, // quality confirmation; no Remote Play rows
+    {0.6f, 0, Direction::none, "settings-quality"},
+    {0.4f, action_bit(Action::confirm)},
+    {0.4f, action_bit(Action::back)},
+
+    {0.4f, 0, Direction::down}, // Overlay
     {0.6f, 0, Direction::none, "settings-overlay"},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::down},
+    {0.4f, 0, Direction::right}, // Overlay row: show the live loading state.
+    {0.6f, 0, Direction::none, "settings-overlay-help"},
+    {0.4f, 0, Direction::down}, // Overlay button
+    {0.4f, 0, Direction::down}, // Button hold time
+    {0.4f, 0, Direction::down}, // Speaker card
+    {0.4f, action_bit(Action::confirm)},
+    {0.6f, 0, Direction::none, "settings-overlay-dropdown"},
+    {0.4f, action_bit(Action::back)}, // close without changing the speaker card
+    {0.4f, 0, Direction::down}, // Speaker card position
+    {0.4f, 0, Direction::down}, // Live badge position
+    {0.4f, 0, Direction::down}, // Load when Dcord starts
+    {0.4f, 0, Direction::down}, // Reload overlay
     {0.6f, 0, Direction::none, "settings-overlay-scrolled"},
     {0.4f, action_bit(Action::confirm)},
     {0.6f, 0, Direction::none, "settings-overlay-reload"},
     {0.4f, action_bit(Action::back)},
     {0.4f, action_bit(Action::back)},
-    {0.4f, 0, Direction::down},
-    {0.4f, 0, Direction::right},
-    {0.4f, 0, Direction::down},
-    {0.4f, action_bit(Action::confirm)},
+
+    {0.4f, 0, Direction::down}, // Notifications
     {0.6f, 0, Direction::none, "settings-notifications"},
-    {0.4f, action_bit(Action::back)},
-    {0.4f, 0, Direction::down},
     {0.4f, 0, Direction::right},
-    {0.6f, 0, Direction::none, "settings-appearance"},
+    {0.6f, 0, Direction::none, "settings-notifications-help"},
     {0.4f, action_bit(Action::back)},
-    {0.4f, 0, Direction::down},
+
+    {0.4f, 0, Direction::down}, // Sounds and controls
+    {0.6f, 0, Direction::none, "settings-sounds-and-controls"},
+    {0.4f, 0, Direction::right},
+    {0.6f, 0, Direction::none, "settings-sounds-and-controls-help"},
+    {0.4f, action_bit(Action::back)},
+
+    {0.4f, 0, Direction::down}, // Privacy
     {0.6f, 0, Direction::none, "settings-privacy"},
-    {0.4f, 0, Direction::down},
-    {0.6f, 0, Direction::none, "settings-about"},
+    {0.4f, 0, Direction::right},
+    {0.6f, 0, Direction::none, "settings-privacy-help"},
     {0.4f, action_bit(Action::back)},
+
+    {0.4f, 0, Direction::down}, // About
+    {0.6f, 0, Direction::none, "settings-about"},
+    {0.4f, 0, Direction::right},
+    {0.4f, 0, Direction::down}, // Updates, after the focusable Version row.
+    {0.6f, 0, Direction::none, "settings-about-help"},
+    {0.4f, action_bit(Action::back)}, // rows -> sections
+    {0.4f, action_bit(Action::back)}, // sections -> Home
     {0.6f, 0, Direction::none, "home-after-settings"},
     {0.4f, action_bit(Action::back)},
     {0.6f, 0, Direction::none, "home-quit"},
@@ -169,10 +191,21 @@ constexpr app::TourStep kTour[] = {
     {0.4f, 0, Direction::right},
     {0.4f, 0, Direction::right},
     {0.4f, action_bit(Action::confirm)},
-    {0.6f, 0, Direction::none, "voice-replug"},
+    {0.6f, 0, Direction::none, "voice-audio"},
+    {0.4f, action_bit(Action::confirm)},
+    {0.6f, 0, Direction::none, "voice-audio-input"},
+    {0.4f, action_bit(Action::back)},
+    {0.4f, 0, Direction::down},
+    {0.4f, action_bit(Action::confirm)},
+    {0.6f, 0, Direction::none, "voice-audio-output"},
     {0.4f, action_bit(Action::back)},
     {0.4f, action_bit(Action::back)},
-    {0.4f, action_bit(Action::back)},
+    {0.4f, 0, Direction::right},
+    {0.4f, action_bit(Action::confirm)},
+    {0.6f, 0, Direction::none, "voice-live"},
+    {0.4f, action_bit(Action::confirm)}, // stop the hardware stream; no replug dialog to dismiss
+    {0.4f, action_bit(Action::back)}, // voice room -> server
+    {0.4f, action_bit(Action::back)}, // server -> server tab
     {0.6f, 0, Direction::none, "tab-servers-back"},
     {0.4f, action_bit(Action::page_next)},
     {0.8f, 0, Direction::none, "tab-mentions"},
@@ -287,6 +320,21 @@ class DiscordApp final : public app::Concept
     void update(const hui::InputFrame &input, float dt, app::Feedback &feedback) override
     {
         time_ += dt;
+        // Registration repair takes precedence over Home, login, calls and other dialogs.
+        // No Back dismissal; reuse the normal core-then-app quit request exactly once.
+        if (context_.snapshot.reinstall_needed)
+        {
+            if (input.is_pressed(Action::confirm) && !reinstall_quitting_)
+            {
+                reinstall_quitting_ = true;
+                discord::Request request;
+                request.kind = discord::Request::Kind::quit;
+                context_.submit(request);
+                feedback.play(hui::audio::Cue::select);
+            }
+            return;
+        }
+        reinstall_quitting_ = false;
         browser_cooldown_ = std::max(0.0f, browser_cooldown_ - dt);
         std::vector<discord::Request> requests;
         const discord::Call *ring = discord::ringing_call(context_.snapshot);
@@ -586,6 +634,11 @@ class DiscordApp final : public app::Concept
         frame.backdrop.mode = hui::gfx::BackdropMode::none;
         // A short fade in on every screen change.
         frame.scene.rounded_rect({0, 0, 1920, 1080}, 0.0f, style::kGround);
+        if (context_.snapshot.reinstall_needed)
+        {
+            confirm_card(frame.scene, ink_, kReinstallTitle, kReinstallBody, "OK", nullptr);
+            return;
+        }
         frame.scene.push_opacity(std::clamp(fade_.value, 0.0f, 1.0f));
         const bool reconnecting = context_.snapshot.connection == discord::Connection::reconnecting;
         if (context_.snapshot.connection == discord::Connection::signing_in)
@@ -609,7 +662,7 @@ class DiscordApp final : public app::Concept
             ring && ring->channel_id != dismissed_ring_)
             draw_incoming(frame.scene, ink_, context_.snapshot, *ring);
         if (quitting_)
-            confirm_card(frame.scene, ink_, "Quit Discord?", kQuitText, "Quit");
+            confirm_card(frame.scene, ink_, "Quit Dcord?", kQuitText, "Quit");
         if (context_.snapshot.connection == discord::Connection::ready && (leaving_ || !joining_.empty()))
         {
             const std::string room = room_title(context_.snapshot, joining_);
@@ -659,6 +712,7 @@ class DiscordApp final : public app::Concept
     std::string cued_ring_;          // the ring whose chime has played
     bool from_server_ = false; // the open chat came from a server's page
     bool quitting_ = false;    // the Quit question is up (Circle on Home)
+    bool reinstall_quitting_ = false;
     bool overlay_prompt_ = false; // "Load the in-game overlay?" is up
     bool overlay_asked_ = false;  // asked once per app run
     float browser_cooldown_ = 0.0f;

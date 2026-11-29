@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/core/relay_audio.hpp"
+#include "../src/core/hook_diagnostics.hpp"
+#include "../../src/voice_relay.h"
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include <atomic>
+#include <cstdarg>
+#include <cerrno>
+#include <string>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include "../src/core/protocol.hpp"
+namespace relay_test {
+using namespace overlay;
+static Request request;
+template<class T>T fn(Function which){return reinterpret_cast<T>(request.functions[which]);}
+static std::vector<std::string> logs;
+static void note(const char* format,...){
+    char text[4096];va_list args;va_start(args,format);
+    std::vsnprintf(text,sizeof text,format,args);va_end(args);logs.emplace_back(text);
+}
+#include "../src/core/relay_worker.inc"
+static void hook_diagnostics(){
+    using namespace overlay::hook_diag;
+    for(auto& c:counters){c.in=0;c.out=0;c.stage=0;}
+    last_upd_ms=0;logs.clear();
+    {
+        Scope update(upd);stage(upd,13);
+        {Scope text(set_text);stage(set_text,3);
+            report(note);
+            assert(logs.size()==2);
+            assert(logs[0]=="HOOKS upd_in=1 upd_out=0 upd_stage=13 h2_in=0 h2_out=0 h2_stage=0 share_in=0 share_out=0 share_stage=0 last_upd_ms=0");
+            assert(logs[1].find("set_text=1/0/3")!=std::string::npos);
+            assert(counters[upd].out==0&&counters[set_text].out==0);
+        }
+        assert(counters[set_text].in==1&&counters[set_text].out==1&&counters[set_text].stage==0);
+    }
+    auto early_return=[](){Scope pad_read(pad);stage(pad,2);return;};
+    early_return();
+    assert(counters[upd].in==1&&counters[upd].out==1&&counters[upd].stage==0);
+    assert(counters[pad].in==1&&counters[pad].out==1&&counters[pad].stage==0);
+    for(auto& c:counters){c.in=UINT64_MAX;c.out=UINT64_MAX;c.stage=~0u;}
+    last_upd_ms=UINT64_MAX;logs.clear();report(note);
+    assert(logs.size()==2);
+    assert(logs[0].find("last_upd_ms=18446744073709551615")!=std::string::npos);
+    for(unsigned i=add_panel;i<Count;i++)
+        assert(logs[1].find(std::string(names[i])+"=18446744073709551615/18446744073709551615/4294967295")!=std::string::npos);
+    for(auto& c:counters){c.in=0;c.out=0;c.stage=0;}
+    last_upd_ms=0;logs.clear();
+}
+static unsigned personal_opens,main_opens,closes;
+static int user_rc,foreground_user,personal_rc,main_rc;
+static int init(){return 0;}
+static int foreground(int* user){*user=foreground_user;return user_rc;}
+static int open(int user,int type,int index,unsigned grain,unsigned rate,unsigned format){
+    assert(index==0&&grain==256&&rate==48000&&format==1);
+    if(type==3){assert(user==foreground_user);++personal_opens;return personal_rc;}
+    assert(type==0&&user==0xff);++main_opens;return main_rc;
+}
+static int close(int handle){assert(handle==17||handle==18);++closes;return 0;}
+static ssize_t send(int,const void* bytes,size_t n,int){
+    auto* frame=static_cast<const std::uint8_t*>(bytes);
+    assert(n==4&&frame[0]=='S'&&frame[1]==relay_worker.status());return ssize_t(n);
+}
+static void ports(){
+    static_assert(optional(UserGetForegroundUser)&&optional(AudioOutOpen));
+    request.functions[AudioOutInit]=reinterpret_cast<std::uintptr_t>(init);
+    request.functions[AudioOutOpen]=reinterpret_cast<std::uintptr_t>(open);
+    request.functions[AudioOutClose]=reinterpret_cast<std::uintptr_t>(close);
+    request.functions[UserGetForegroundUser]=reinterpret_cast<std::uintptr_t>(foreground);
+    request.functions[RelaySend]=reinterpret_cast<std::uintptr_t>(send);
+    auto& r=relay_worker;r.fd=42;r.wanted=1;
+    // Even a working PERSONAL port and foreground user must not enable it:
+    // without a verified jack detector, either jack state must stay on MAIN.
+    for(unsigned test=0;test<5;test++){
+        personal_opens=main_opens=closes=0;logs.clear();
+        foreground_user=test==3?-1:7;user_rc=test==2?-1:0;
+        personal_rc=17;main_rc=test==4?-1:18;
+        assert(r.update_audio()==(test!=4));
+        assert(personal_opens==0&&main_opens==1);
+        assert(r.out==(test==4?-1:18));
+        if(test!=4){
+            assert(logs.back().find("MAIN")!=std::string::npos);
+            assert(r.update_audio()); // An open port is retained.
+            assert(personal_opens==0&&main_opens==1);
+            r.close_audio();assert(r.out==-1&&closes==1);
+        }
+    }
+    // Failed MAIN never falls back to PERSONAL; retry and reopen remain on MAIN.
+    main_rc=18;assert(r.update_audio()&&r.out==18&&personal_opens==0);
+    r.wanted=0;assert(r.update_audio()&&r.out==-1);
+    r.wanted=1;assert(r.update_audio()&&r.out==18&&personal_opens==0);
+    r.close_audio();r.fd=-1;
+}
+}
+static unsigned frames,play_bytes;
+static int frame(void*,std::uint8_t type,std::uint8_t flags,const std::uint8_t*,unsigned n){
+    ++frames;
+    if(type=='C')assert(flags==3&&n==0);
+    if(type=='P'){assert(n%4==0);play_bytes+=n;}
+    return 1;
+}
+static void framing(){
+    // Fragment every boundary; unknown frames must not desynchronize subsequent PCM.
+    const std::uint8_t wire[]={'C',3,0,0,'?',0,3,0,1,2,3,'P',0,4,0,1,0,2,0};
+    for(unsigned split=0;split<=sizeof wire;split++){
+        voice_relay_parser parser{};frames=play_bytes=0;
+        assert(voice_relay_feed(&parser,wire,split,frame,nullptr));
+        assert(voice_relay_feed(&parser,wire+split,sizeof wire-split,frame,nullptr));
+        assert(frames==3&&play_bytes==4&&parser.used==0);
+    }
+    voice_relay_parser parser{};frames=0;
+    for(auto byte:wire)assert(voice_relay_feed(&parser,&byte,1,frame,nullptr));
+    assert(frames==3);
+    const std::uint8_t oversized[]={'P',0,1,16};
+    assert(!voice_relay_feed(&parser,oversized,sizeof oversized,frame,nullptr));
+}
+static std::vector<std::uint8_t> ramp(unsigned n){
+    std::vector<std::uint8_t> bytes(n*4);
+    for(unsigned i=0;i<n;i++)for(unsigned c=0;c<2;c++){
+        const auto v=std::uint16_t(c?-(int)i:(int)i);
+        bytes[4*i+2*c]=v&255;bytes[4*i+2*c+1]=v>>8;
+    }
+    return bytes;
+}
+static void drift(){
+    overlay::RelayAudio audio;
+    auto bytes=ramp(12000);std::int16_t out[512];
+    audio.push(bytes.data(),2560*4);
+    assert(audio.render(out)&&audio.ratio()==65536&&audio.count==2304);
+    for(unsigned i=0;i<256;i++){assert(out[2*i]==int(i));assert(out[2*i+1]==-int(i));}
+    audio.clear();audio.push(bytes.data(),6000*4);
+    std::int16_t previous=-1;bool fractional=false;
+    for(unsigned grain=0;grain<10;grain++){
+        const unsigned head=audio.head,phase=audio.phase;
+        assert(audio.render(out));
+        // First sample retains the previous grain's fractional source position.
+        assert(out[0]==int(head+(phase>>16)));
+        assert(out[0]>previous&&out[0]<=previous+2);
+        for(unsigned i=1;i<256;i++){
+            assert(out[2*i]>=out[2*i-2]&&out[2*i]<=out[2*i-2]+2);
+            assert(out[2*i+1]==-out[2*i]||out[2*i+1]==-out[2*i]-1);
+        }
+        previous=out[510];fractional|=audio.phase!=0;
+    }
+    assert(fractional&&audio.count<6000-2560&&audio.ratio()<65536);
+    // Returning below target switches to 1:1, preserving fractional phase.
+    while(audio.count>overlay::RelayAudio::target)audio.render(out);
+    unsigned phase=audio.phase;audio.render(out);
+    assert(audio.ratio()==65536&&audio.phase==phase);
+    audio.clear();audio.push(bytes.data(),unsigned(bytes.size()));
+    assert(audio.count==audio.capacity);
+    audio.render(out);assert(out[0]==2400); // Oldest 50 ms discarded at cap.
+    audio.clear();assert(audio.render(out)&&!audio.primed);
+    for(auto sample:out)assert(sample==0);
+}
+static void priming(){
+    overlay::RelayAudio audio;auto bytes=ramp(3000);std::int16_t out[512]; // ramp covers the 2560-frame prime
+    audio.push(bytes.data(),2559*4);
+    assert(audio.render(out)&&!audio.primed&&audio.count==2559);
+    for(auto sample:out)assert(sample==0);
+    audio.push(bytes.data(),4);
+    assert(audio.render(out)&&audio.primed&&audio.count==2304);
+    assert(out[2]==1);
+    for(unsigned i=0;i<9;i++)assert(audio.render(out));
+    assert(!audio.count&&!audio.primed); // Exact grain boundary: no dropout.
+    audio.push(bytes.data(),960*4);
+    assert(audio.render(out)&&!audio.primed&&audio.count==960);
+    for(auto sample:out)assert(sample==0);
+    audio.push(bytes.data(),1700*4);
+    for(unsigned i=0;i<10;i++)assert(audio.render(out));
+    assert(!audio.render(out)&&!audio.primed&&!audio.count); // One mid-grain dropout.
+    assert(audio.render(out)); // Idle silence does not count again.
+    audio.push(bytes.data(),2560*4);assert(audio.render(out)&&audio.primed);
+    audio.clear();assert(!audio.primed);
+    // Fractional drift phase must not strand the last frame and prevent re-priming.
+    audio.push(bytes.data(),2560*4);audio.phase=32768;
+    for(unsigned i=0;i<11;i++)assert(audio.render(out));
+    assert(!audio.count&&!audio.primed);
+}
+static void jitter(){
+    overlay::RelayAudio audio;auto bytes=ramp(960);std::int16_t out[512];
+    // Fixed 20 ms source cadence; arrival offsets span -10..+10 ms.
+    const int offsets[]={0,480,0,-480,0};
+    unsigned burst=0,played=0,primes=0;
+    for(int at=0;at<48000*10;at+=256){
+        while(int(burst*960)+offsets[burst%5]<=at){
+            audio.push(bytes.data(),unsigned(bytes.size()));++burst;
+        }
+        const bool primed=audio.primed;
+        assert(audio.render(out));
+        if(!primed&&audio.primed)++primes;
+        if(audio.primed)++played;
+    }
+    assert(played>1800&&primes==1);
+}
+int main(){relay_test::hook_diagnostics();relay_test::ports();framing();drift();priming();jitter();puts("PASS: relay MAIN-only safety, failure and reopen, fragmented/unknown/oversize frames, Q16 drift, phase continuity, queue cap, priming, jitter, dropout-only underruns");}

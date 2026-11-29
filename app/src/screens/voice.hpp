@@ -13,7 +13,7 @@ namespace screens
 {
 
 // A voice room: who is in it, how the connection is, and the controls: Mute, Deafen,
-// Go Live and Leave.
+// Audio, Go Live and Leave.
 class VoiceRoom
 {
   public:
@@ -40,10 +40,15 @@ class VoiceRoom
   private:
     const Ink &ink_;
     std::string channel_;
-    int focus_ = 0; // index into the controls: Mute, Deafen, Go Live, Leave
+    int focus_ = 0; // index into the controls: Mute, Deafen, Audio, Go Live, Leave
     bool need_pair_ = false;     // the note: Go Live is not paired yet
     bool need_replug_ = false;   // the question: the controller should be replugged first
     bool open_settings_ = false;
+    bool audio_open_ = false, audio_list_ = false;
+    bool relay_prompt_ = false, relay_input_ = false, relay_wait_ = false, relay_pending_ = false;
+    std::uint64_t relay_seen_ = 0, relay_reply_ = 0;
+    float relay_notice_ = 0.0f;
+    int audio_row_ = 0, audio_at_ = 0;
 };
 
 // The incoming call over whatever is on screen: the caller, Cross to answer, Circle to decline.

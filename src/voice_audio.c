@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
@@ -13,17 +14,31 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "audio_limiter.h"
+#include "mic_agc.h"
+#include "headset_volume.h"
 #include "core_key.h"
 #include "log.h"
 #include "pcm_stream.h"
 #include "pcm_clients.h"
+#include "voice_relay.h"
+#include "overlay.h"
+#include "controller_voice.h"
+#include "notify.h"
 #ifdef __PROSPERO__
 #include "broadcast.h"
 #endif
 #include "prefs.h"
 #include "voice_proto.h"
+#include "voice.h"
 
-// ponytail: fixed thresholds, tuned by ear. add a knob when a mic needs another level.
+#ifdef __PROSPERO__
+int32_t sceShellCoreUtilGetUmmStatus(int32_t user, void *out8);
+int32_t sceShellCoreUtilSwitchMicMute(int32_t userId, int32_t mode);
+int sceUserServiceInitialize(void *params);
+int sceUserServiceGetForegroundUser(int32_t *user);
+#endif
+
 #define RMS_THRESHOLD 150 // speech frame RMS (DualSense mic: ~20-50 in quiet, hundreds+ in speech)
 #define HANG_FRAMES 40    // 800 ms after the last speech frame: no drop-outs between words
 #define MIC_LAG_FRAMES 4  // more mic than this waiting (80 ms): drop the oldest, keep latency low
@@ -69,7 +84,8 @@ int vau_vad_frame(vau_vad *v, const int16_t *mono, int n)
     int64_t e = 0;
     for (int i = 0; i < n; i++)
         e += (int64_t)mono[i] * mono[i];
-    if (n > 0 && e / n > (int64_t)RMS_THRESHOLD * RMS_THRESHOLD)
+    const double threshold = v->threshold > 0 ? v->threshold : RMS_THRESHOLD;
+    if (n > 0 && e / n > threshold * threshold)
         v->hang = HANG_FRAMES;
     else if (v->hang > 0)
         v->hang--;
@@ -202,10 +218,16 @@ void vau_mix_add(int32_t *acc, const int16_t *stereo)
         acc[i] += stereo[i];
 }
 
+static audio_limiter voice_limiter;
+
 void vau_mix_out(const int32_t *acc, int16_t *stereo)
 {
+    float pcm[2 * VAU_FRAME];
     for (int i = 0; i < 2 * VAU_FRAME; i++)
-        stereo[i] = acc[i] > INT16_MAX ? INT16_MAX : acc[i] < INT16_MIN ? INT16_MIN : (int16_t)acc[i];
+        pcm[i] = acc[i] / 32768.0f;
+    audio_limit(&voice_limiter, pcm, VAU_FRAME, 2, VAU_RATE);
+    for (int i = 0; i < 2 * VAU_FRAME; i++)
+        stereo[i] = (int16_t)(pcm[i] * 32768.0f);
 }
 
 int vau_loopback(uint32_t addr_be)
@@ -228,13 +250,35 @@ typedef struct {
 typedef struct {
     int speaking;
     uint32_t ssrc;
+    uint64_t ticket;
 } speak_req;
 
 // Everything below is guarded by mu. The voice thread and the engine both touch libdave.
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static OpusEncoder *enc_opus;
-static int listen_fd = -1, usb_listen_fd = -1;
+static int listen_fd = -1, usb_listen_fd = -1, relay_listen_fd = -1;
 static pcm_clients audio_clients = PCM_CLIENTS_INIT;
+#ifdef SO_NOSIGPIPE
+#define RELAY_SEND_FLAGS MSG_DONTWAIT
+#else
+#define RELAY_SEND_FLAGS (MSG_DONTWAIT | MSG_NOSIGNAL)
+#endif
+// Framed transport stays outside raw PCM byte alignment.
+static pcm_client relay_client = PCM_CLIENT_INIT;
+static voice_relay_parser relay_parser, relay_sent_parser;
+static unsigned relay_status_flags;
+static int relay_control = -1, relay_discarding;
+static uint8_t relay_tx[32768];
+static size_t relay_tx_len;
+static uint64_t relay_play_bytes, relay_mic_bytes;
+static int64_t relay_log_ms;
+static struct {
+    unsigned seq;
+    int input, previous_overlay, pending;
+    int64_t deadline;
+    const char *result;
+} relay_pick;
+
 static _Atomic int usb_client, app_client;
 static _Atomic int usb_paused, remote_play_reserved;
 
@@ -263,17 +307,32 @@ static char self_id[VAU_ID];
 static DAVESessionHandle session;
 static int dave_version, dave_ready, dave_dirty;
 static DAVEEncryptorHandle encryptor;
-static int mute = 1, deaf = 0;
+static int mute = 1, deaf = 0, system_mute;
+static int mic_wanted;
+static int64_t app_mic_ms, mic_wanted_ms;
 static peer peers[MAX_PEERS];
 
 // our stream: counters never reset, so a key is never reused with a nonce
 static uint16_t seq;
 static uint32_t ts, counter, ka_counter;
-static int64_t last_tx_ms, last_ka_ms, last_self_ms;
+static int64_t last_ka_ms, last_self_ms;
+static int64_t rtp_next_ms;
 static vau_vad vad;
 static int vad_on, audio_ok; // audio_ok: the voice thread sent our SPEAKING start
 static speak_req reqs[REQ_CAP];
 static int req_head, req_count;
+static uint64_t req_ticket, start_ticket;
+static int wake_pipe[2] = {-1, -1}; // process lifetime: never closed under a waiting poll
+static pthread_once_t wake_once = PTHREAD_ONCE_INIT;
+
+// Booskazed's diagnosis in issue #9: gating on SPEAKING dropped the speech onset.
+// Keep PCM, not Opus: pre-roll and pending frames must enter the encoder in order.
+static int16_t pre_roll[VAU_PREROLL_FRAMES][VAU_FRAME];
+static int pre_head, pre_count;
+static int16_t pending_pcm[VAU_PENDING_FRAMES][VAU_FRAME];
+static int pending_head, pending_count, onset_abandoned;
+static int64_t speech_trip_ms, speaking_sent_ms;
+static int onset_log;
 
 // the mic (bytes from the app, 16-bit little endian mono) and playback (stereo, same format)
 static int16_t mic[MIC_CAP];
@@ -282,16 +341,31 @@ static int64_t mic_last_ms; // when mic data last arrived from the app
 static unsigned st_rx, st_nopeer, st_nokey, st_open_fail, st_decoded, st_mixed, st_out_bytes, st_mic_bytes,
     st_sent, st_seal_fail;
 static int64_t st_at;
+static struct {
+    double rms_sum, rms_max;
+    unsigned frames, open, peak, clipped;
+    int gain;
+    float threshold, agc_db;
+    const char *source;
+} st_mic;
+static mic_agc agc;           // automatic level of the outgoing mic, per input source
+static int agc_owner = -1;
 
 static int mic_head, mic_count, mic_carry = -1, mic_skip;
 static uint8_t out_buf[OUT_CAP * OUT_FRAME_BYTES];
 static size_t out_len;
+static headset_volume controller_volume;
 
 // The external device (vau_ext_*). Its thread must never wait on the engine, which
 // holds mu through Opus and DAVE, so the two meet only in these rings under ext_mu.
 static pthread_mutex_t ext_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned ext_available; // mu: owners remain available while USB overrides them
-static _Atomic int ext_owner;  // changes under mu and ext_mu; getters may read atomically
+static unsigned ext_no_mic; // mu: playback-only or failed external inputs
+static unsigned ext_no_speaker; // mu: capture-only external devices
+enum { ROUTE_APP = 0, ROUTE_CONTROLLER = 8 }; // External owner classes keep their existing values.
+static _Atomic int output_owner, input_owner; // effective output/input, changed under mu then ext_mu
+static int speaker_choice, microphone_choice, speaker_fallback, microphone_fallback;
+static int output_fd = -1, input_fd = -1;
 static int16_t ext_mic[MIC_CAP];
 static int ext_mic_head, ext_mic_count;
 static ds5_pcm_stream ext_out; // playback with a 60 ms prefill (tools/ds5-usb-bridge)
@@ -303,14 +377,59 @@ static int64_t now_ms(void)
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+static void wake_init(void)
+{
+    int fds[2];
+    if (pipe(fds) != 0)
+        return;
+    for (int i = 0; i < 2; i++) {
+        int flags = fcntl(fds[i], F_GETFL, 0);
+        if (flags < 0 || fcntl(fds[i], F_SETFL, flags | O_NONBLOCK) < 0 ||
+            fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0) {
+            close(fds[0]);
+            close(fds[1]);
+            return;
+        }
+    }
+    wake_pipe[0] = fds[0];
+    wake_pipe[1] = fds[1];
+}
+
+int vau_speaking_fd(void)
+{
+    pthread_once(&wake_once, wake_init);
+    return wake_pipe[0];
+}
+
+void vau_speaking_drain(void)
+{
+    int fd = vau_speaking_fd();
+    char bytes[64];
+    ssize_t n;
+    if (fd >= 0)
+        do {
+            n = read(fd, bytes, sizeof bytes);
+        } while (n > 0 || (n < 0 && errno == EINTR));
+}
+
 static void req_push(int speaking)
 {
+    speak_req r = {speaking, my_ssrc, ++req_ticket};
+    if (speaking)
+        start_ticket = r.ticket;
     if (req_count == REQ_CAP) { // the voice thread is stuck: the newest replaces the last
-        reqs[(req_head + req_count - 1) % REQ_CAP] = (speak_req){speaking, my_ssrc};
-        return;
+        reqs[(req_head + req_count - 1) % REQ_CAP] = r;
+    } else {
+        reqs[(req_head + req_count) % REQ_CAP] = r;
+        req_count++;
     }
-    reqs[(req_head + req_count) % REQ_CAP] = (speak_req){speaking, my_ssrc};
-    req_count++;
+    if (vau_speaking_fd() >= 0) {
+        ssize_t n;
+        do {
+            n = write(wake_pipe[1], "s", 1);
+        } while (n < 0 && errno == EINTR);
+        // EAGAIN means a wake is already pending; never block the audio engine.
+    }
 }
 
 static void peer_free(peer *p)
@@ -387,34 +506,242 @@ static void mic_push(const uint8_t *b, size_t n)
     }
 }
 
-static void client_buffers_reset(void)
+static void external_select(void);
+static void mic_state_reset(void);
+
+static void mic_wanted_update(void)
 {
-    mic_head = mic_count = 0;
-    mic_carry = -1;
-    mic_skip = audio_clients.resume_skip;
-    out_len = pcm_clients_playback_padding(&audio_clients);
-    memset(out_buf, 0, out_len);
+    int wanted = attached && !mute && !system_mute && !deaf;
+    if (wanted && !mic_wanted) mic_wanted_ms = now_ms();
+    mic_wanted = wanted;
 }
 
+static int app_mic_live(void)
+{
+    int64_t now = now_ms();
+    return audio_clients.app.fd >= 0 &&
+           ((app_mic_ms && now - app_mic_ms < 500) ||
+            (mic_wanted && now - mic_wanted_ms < 1000));
+}
+
+static void client_discard(pcm_client *socket)
+{
+    if (pcm_clients_discard(socket) && socket == &audio_clients.app)
+        app_mic_ms = now_ms();
+}
+
+static pcm_client *route_client_dir(int owner, int input)
+{
+    return owner == ROUTE_APP ? (relay_client.fd >= 0 && (!input || (!app_mic_live() && !(relay_status_flags & 4)))
+                                ? &relay_client : &audio_clients.app)
+           : owner == ROUTE_CONTROLLER ? &audio_clients.controller : NULL;
+}
+
+static pcm_client *route_client(int owner) { return route_client_dir(owner, 0); }
+
+static void relay_pick_finish(int ok, const char *reason)
+{
+    if (!relay_pick.pending) return;
+    if (ok && now_ms() >= relay_pick.deadline) { ok = 0; reason = "timeout"; }
+    relay_pick.pending = 0;
+    relay_pick.result = ok ? "ok" : "failed";
+    if (ok) prefs_set(relay_pick.input ? "microphone" : "speaker", 1);
+    else prefs_set("overlay", relay_pick.previous_overlay);
+    LOG("voice relay: pick %u %s %s (%s)", relay_pick.seq,
+        relay_pick.input ? "input" : "output", relay_pick.result, reason);
+}
+
+static void relay_drop(void)
+{
+    if (relay_client.fd >= 0) {
+        close(relay_client.fd);
+        LOG("voice relay: disconnected");
+    }
+    relay_client = (pcm_client)PCM_CLIENT_INIT;
+    relay_parser = (voice_relay_parser){0};
+    relay_sent_parser = (voice_relay_parser){0};
+    relay_status_flags = 0;
+    relay_tx_len = 0;
+    relay_control = -1;
+    if (!relay_discarding) external_select();
+}
+
+static int relay_queue(uint8_t type, uint8_t flags, const void *payload, unsigned n)
+{
+    if (relay_client.fd < 0) return 0;
+    // Never drop a partially sent frame: reconnect if the bounded wire queue fills.
+    if (n > VOICE_RELAY_MAX || n + 4 > sizeof relay_tx - relay_tx_len) { relay_drop(); return 0; }
+    voice_relay_header(relay_tx + relay_tx_len, type, flags, n);
+    if (n) memcpy(relay_tx + relay_tx_len + 4, payload, n);
+    relay_tx_len += n + 4;
+    return 1;
+}
+
+static int relay_sent(void *context, uint8_t type, uint8_t flags, const uint8_t *data, unsigned n)
+{
+    (void)context; (void)flags; (void)data;
+    if (type == 'P') relay_play_bytes += n;
+    else if (type == 'C') LOG("voice relay: C sent play=%d mic=%d", flags & 1, !!(flags & 2));
+    return 1;
+}
+
+static void relay_flush(void)
+{
+    while (relay_client.fd >= 0 && relay_tx_len) {
+        ssize_t n = send(relay_client.fd, relay_tx, relay_tx_len, RELAY_SEND_FLAGS);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        if (n <= 0) { relay_drop(); return; }
+        voice_relay_feed(&relay_sent_parser, relay_tx, (size_t)n, relay_sent, NULL);
+        memmove(relay_tx, relay_tx + n, relay_tx_len - (size_t)n);
+        relay_tx_len -= (size_t)n;
+    }
+}
+
+// Owner changes discard queued old playback. A frame already started on the wire
+// must finish before a new C, otherwise the receiver would lose framing.
+static void relay_output_reset(void)
+{
+    unsigned keep = 0;
+    if (relay_sent_parser.used) {
+        uint8_t header[4];
+        memcpy(header, relay_sent_parser.header, 4);
+        if (relay_sent_parser.used < 4)
+            memcpy(header + relay_sent_parser.used, relay_tx, 4 - relay_sent_parser.used);
+        keep = 4 + (header[2] | (unsigned)header[3] << 8) - relay_sent_parser.used;
+    }
+    relay_tx_len = keep;
+    relay_control = -1;
+}
+
+static void relay_controls(void)
+{
+    if (relay_client.fd < 0) return;
+    int flags = (attached && !deaf && output_owner == ROUTE_APP && output_fd == relay_client.fd ? 1 : 0)
+              | (attached && !mute && !system_mute && !deaf && input_owner == ROUTE_APP && input_fd == relay_client.fd ? 2 : 0);
+    if (relay_control != flags && relay_queue('C', (uint8_t)flags, NULL, 0)) {
+        relay_control = flags;
+    }
+}
+
+static int relay_frame(void *context, uint8_t type, uint8_t flags, const uint8_t *data, unsigned n)
+{
+    (void)context;
+    if (type == 'S') {
+        if (n) return 0;
+        relay_status_flags = flags;
+        LOG("voice relay: S out=%d in=%d mic_unavailable=%d", flags & 1, !!(flags & 2), !!(flags & 4));
+    } else if (type == 'M') {
+        if (n & 1) return 0;
+        relay_mic_bytes += n;
+        if (!relay_discarding && input_owner == ROUTE_APP && input_fd == relay_client.fd) {
+            mic_push(data, n);
+            st_mic_bytes += n;
+        }
+    }
+    return 1;
+}
+
+static void relay_read(void)
+{
+    uint8_t bytes[4096];
+    for (int i = 0; i < 16 && relay_client.fd >= 0; ++i) {
+        ssize_t n = recv(relay_client.fd, bytes, sizeof bytes, MSG_DONTWAIT);
+        if (n > 0) {
+            if (!voice_relay_feed(&relay_parser, bytes, (size_t)n, relay_frame, NULL)) { relay_drop(); break; }
+        } else if (n < 0 && errno == EINTR) continue;
+        else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        else { relay_drop(); break; }
+        if (i == 15 && relay_discarding) relay_drop();
+    }
+}
+
+// Engine mutex held. Call intent survives voice reconnects; reset only after leaving.
+static unsigned relay_call_active;
+static int relay_call_notified, relay_call_seen;
+static int64_t relay_call_deadline, relay_next_check;
+static void relay_notice_tick(unsigned call, int64_t now)
+{
+    if (!call) { relay_call_active = relay_call_notified = relay_call_seen = 0; relay_next_check = 0; return; }
+    if (relay_call_active != call) {
+        relay_call_active = call;
+        relay_call_notified = relay_call_seen = 0;
+        relay_call_deadline = now + 90000;
+        relay_next_check = 0;
+    }
+    if (relay_client.fd >= 0) relay_call_seen = 1;
+    // The relay connected, or already warned: nothing to check. Otherwise overlay_state() reads
+    // files, so look at most once a second (this runs on the audio engine thread).
+    if (relay_call_seen || relay_call_notified || (output_owner != ROUTE_APP && input_owner != ROUTE_APP) ||
+        now < relay_next_check) return;
+    relay_next_check = now + 1000;
+    const char *state = overlay_state();
+    // "stopped" also shows while the overlay is still loading: only the deadline covers it.
+    if (!strcmp(state, "failed") || !strcmp(state, "error") || !strcmp(state, "off") ||
+        (!relay_call_seen && now >= relay_call_deadline)) {
+        relay_call_notified = 1;
+        notify_call_audio();
+    }
+}
+
+static void relay_tick(void)
+{
+    const int64_t now = now_ms();
+    if (relay_pick.pending) {
+        // ponytail: deadline only; "stopped" shows up between reload and launch and
+        // when a slow worker passes the 20 s "starting" window, so it is no failure signal.
+        if (now >= relay_pick.deadline) relay_pick_finish(0, "timeout");
+        else if (!strcmp(overlay_state(), "off")) relay_pick_finish(0, "overlay off");
+    }
+    relay_controls();
+    relay_flush();
+    if (relay_client.fd >= 0 && relay_control > 0 && now - relay_log_ms >= 5000) {
+        LOG("voice relay: playback=%llu mic=%llu bytes/5s", (unsigned long long)relay_play_bytes,
+            (unsigned long long)relay_mic_bytes);
+        relay_play_bytes = relay_mic_bytes = 0;
+        relay_log_ms = now;
+    }
+}
+
+// mu and ext_mu held; only the selected input's state is reset.
+static void client_buffers_reset(void)
+{
+    int stop = vad_on || audio_ok || start_ticket || req_count;
+    mic_state_reset();
+    mic_last_ms = 0;
+    ext_mic_head = ext_mic_count = 0;
+    if (stop)
+        req_push(0);
+}
+
+// mu and ext_mu held; per-socket stereo alignment survives output switches.
 static void external_buffers_reset(void)
 {
-    pthread_mutex_lock(&ext_mu);
-    ext_mic_head = ext_mic_count = 0;
+    pcm_client *socket = route_client(output_owner);
+    out_len = socket ? pcm_clients_playback_padding(socket) : 0;
+    memset(out_buf, 0, out_len);
     memset(&ext_out, 0, sizeof ext_out);
-    pthread_mutex_unlock(&ext_mu);
+    relay_output_reset();
+    controller_volume = (headset_volume){0};
+}
+
+static void client_flags(void)
+{
+    usb_client = audio_clients.controller.fd >= 0;
+    app_client = audio_clients.app.fd >= 0;
+}
+
+static void client_drop_role(int usb)
+{
+    pcm_clients_drop(&audio_clients, usb);
+    if (!usb) app_mic_ms = 0;
+    client_flags();
+    external_select();
 }
 
 static void client_drop(void)
 {
-    int was_usb = audio_clients.usb;
-    pcm_clients_drop(&audio_clients);
-    usb_client = audio_clients.usb;
-    app_client = audio_clients.current >= 0;
-    client_buffers_reset();
-    if (was_usb)
-        external_buffers_reset();
-    if (was_usb && audio_clients.current >= 0)
-        LOG("voice audio: app PCM resumed after USB release");
+    client_drop_role(audio_clients.controller.fd >= 0);
 }
 
 // A new connection first sends the core key (core_key.h); until then it is only a
@@ -455,8 +782,30 @@ static void check_pending(void)
         pending_drop();
         return;
     }
+    if (pending_usb == 2) {
+        int one = 1;
+#ifdef SO_NOSIGPIPE
+        if (setsockopt(pending_fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one) != 0) { pending_drop(); return; }
+#endif
+        if (relay_client.fd >= 0 || send(pending_fd, "OK", 2, RELAY_SEND_FLAGS) != 2) {
+            pending_drop(); return;
+        }
+        setsockopt(pending_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        relay_client.fd = pending_fd;
+        pending_fd = -1; pending_len = 0;
+        relay_control = -1;
+        relay_log_ms = now_ms();
+        relay_play_bytes = relay_mic_bytes = 0;
+        LOG("voice relay: connected");
+        relay_pick_finish(1, "connected");
+        external_select();
+        relay_controls();
+        relay_flush();
+        return;
+    }
     if (pending_usb) {
-        int busy = audio_clients.usb || vau_usb_blocked();
+        // parked: enable cv_usb_audio_enabled() before admitting USB bridge clients.
+        int busy = !cv_usb_audio_enabled() || (audio_clients.controller.fd >= 0) || vau_usb_blocked();
 #ifdef __PROSPERO__
         busy = busy || bc_holds_controller();
 #endif
@@ -470,32 +819,25 @@ static void check_pending(void)
     }
     int one = 1;
     setsockopt(pending_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    int app_phase = mic_carry >= 0 || mic_skip;
-    int changed = pcm_clients_take(&audio_clients, pending_fd, pending_usb);
-    if (changed < 0) {
+    if (pcm_clients_take(&audio_clients, pending_fd, pending_usb) < 0) {
         pending_drop();
         return;
     }
-    if (changed && pending_usb && audio_clients.parked >= 0)
-        audio_clients.parked_phase = app_phase;
-    if (changed)
-        client_buffers_reset();
-    if (changed && pending_usb)
-        external_buffers_reset();
-    usb_client = audio_clients.usb;
-    app_client = audio_clients.parked >= 0 || (audio_clients.current >= 0 && !audio_clients.usb);
+    if (!pending_usb) app_mic_ms = 0;
+    client_flags();
+    external_select();
     pending_fd = -1;
     pending_len = 0;
-    LOG("voice audio: %s PCM %s", pending_usb ? "USB" : "app", changed ? "active" : "parked");
+    LOG("voice audio: %s PCM connected", pending_usb ? "USB" : "app");
 }
 
 static void accept_client(void)
 {
     if (pending_fd >= 0)
         return;
-    /* USB first; each role remains IPv4 loopback-only and key-authenticated. */
-    for (int role = 1; role >= 0; --role) {
-        int listener = role ? usb_listen_fd : listen_fd;
+    /* Relay, then USB, then app; all IPv4 loopback-only and key-authenticated. */
+    for (int role = 2; role >= 0; --role) {
+        int listener = role == 2 ? relay_listen_fd : role ? usb_listen_fd : listen_fd;
         if (listener < 0)
             continue;
         struct sockaddr_in a;
@@ -522,40 +864,62 @@ static void accept_client(void)
 static void read_mic(void)
 {
     uint8_t buf[4096];
-    for (int i = 0; i < 8 && audio_clients.current >= 0; i++) {
-        ssize_t r = recv(audio_clients.current, buf, sizeof buf, MSG_DONTWAIT);
-        if (r > 0 && ext_owner && !audio_clients.usb) { // drain app mic, retaining sample alignment
-            mic_skip = ((mic_carry >= 0 || mic_skip) + (int)(r & 1)) & 1;
-            mic_carry = -1;
+    for (int usb = 0; usb < 2; ++usb) {
+        pcm_client *socket = pcm_clients_socket(&audio_clients, usb);
+        if (socket != route_client_dir(input_owner, 1)) {
+            socket->mic_stale = 1;
+            client_discard(socket);
+            client_flags();
+            external_select();
             continue;
         }
-        if (r > 0) {
-            size_t skip = mic_skip ? 1u : 0u;
-            mic_skip = 0;
-            mic_push(buf + skip, (size_t)r - skip);
-            st_mic_bytes += (unsigned)((size_t)r - skip);
+        for (int i = 0; i < 8 && socket->fd >= 0; ++i) {
+            ssize_t r = recv(socket->fd, buf, sizeof buf, MSG_DONTWAIT);
+            if (r > 0) {
+                if (!usb) app_mic_ms = now_ms();
+                socket->mic_phase ^= (unsigned)(r & 1);
+                size_t skip = mic_skip ? 1u : 0u;
+                mic_skip = 0;
+                mic_push(buf + skip, (size_t)r - skip);
+                st_mic_bytes += (unsigned)((size_t)r - skip);
+            } else if (r < 0 && errno == EINTR)
+                continue;
+            else if (r == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+                LOG("voice audio: %s disconnected", usb ? "USB" : "app");
+                client_drop_role(usb);
+                break;
+            } else
+                break;
         }
-        else if (r == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
-            LOG("voice audio: %s disconnected", audio_clients.usb ? "USB" : "app");
-            client_drop();
-        } else
-            break;
     }
 }
 
 static void out_flush(void)
 {
-    while (audio_clients.current >= 0 && out_len) {
-        ssize_t w = send(audio_clients.current, out_buf, out_len, MSG_DONTWAIT);
+    pcm_client *socket = route_client(output_owner);
+    if (socket == &relay_client) {
+        while (out_len) {
+            unsigned n = out_len > VOICE_RELAY_MAX ? VOICE_RELAY_MAX : (unsigned)out_len;
+            if (!relay_queue('P', 0, out_buf, n)) break;
+            st_out_bytes += n;
+            memmove(out_buf, out_buf + n, out_len - n); out_len -= n;
+        }
+        relay_flush();
+        return;
+    }
+    while (socket && socket->fd >= 0 && out_len) {
+        ssize_t w = send(socket->fd, out_buf, out_len, MSG_DONTWAIT);
         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             return;
+        if (w < 0 && errno == EINTR)
+            continue;
         if (w <= 0) {
-            LOG("voice audio: playback send to the app failed (%d)", errno);
-            client_drop();
+            LOG("voice audio: playback send failed (%d)", errno);
+            client_drop_role(output_owner == ROUTE_CONTROLLER);
             return;
         }
         st_out_bytes += (unsigned)w;
-        pcm_clients_sent(&audio_clients, (size_t)w);
+        pcm_clients_sent(socket, (size_t)w);
         memmove(out_buf, out_buf + w, out_len - (size_t)w);
         out_len -= (size_t)w;
     }
@@ -572,29 +936,49 @@ static void out_push(const int16_t *stereo)
 }
 
 // Sends one Opus frame as a UDP packet. Nothing goes out while DAVE is up but not ready.
-static void send_opus(const uint8_t *opus, size_t n)
+static int send_opus(const uint8_t *opus, size_t n)
 {
     if (udp < 0 || (dave_version > 0 && (!encryptor || !dave_ready)))
-        return;
-    // The RTP clock runs while we are silent too. Without this a pause looks like late
-    // packets to the listener, whose jitter buffer grows by the pause: seconds of delay.
-    int64_t now = now_ms();
-    if (last_tx_ms && now - last_tx_ms > 100)
-        ts += (uint32_t)((now - last_tx_ms) / 20 - 1) * VAU_FRAME;
+        return 0;
     uint8_t pkt[VAU_MAX_PKT];
     size_t len = vau_build_packet(dave_version > 0 ? encryptor : NULL, key, my_ssrc, seq, ts, counter, opus, n,
                                   pkt, sizeof pkt);
     if (!len) {
         st_seal_fail++;
-        return;
+        return 0;
     }
     counter++;
     seq++;
     ts += VAU_FRAME;
-    st_sent++;
-    if (send(udp, pkt, len, 0) < 0)
+    if (!rtp_next_ms)
+        rtp_next_ms = now_ms();
+    rtp_next_ms += TICK_MS;
+    if (send(udp, pkt, len, 0) < 0) {
         udp_error("send");
-    last_tx_ms = last_self_ms = now_ms();
+        return 0;
+    }
+    st_sent++;
+    last_self_ms = now_ms();
+    return 1;
+}
+
+static void onset_clear(void)
+{
+    pending_head = pending_count = pre_head = pre_count = 0;
+    start_ticket = 0;
+    onset_log = 0;
+}
+
+static void mic_state_reset(void)
+{
+    onset_clear();
+    vad.hang = vad_on = audio_ok = onset_abandoned = 0;
+    req_head = req_count = 0;
+    mic_head = mic_count = 0;
+    mic_carry = -1;
+    pcm_client *socket = route_client_dir(input_owner, 1);
+    mic_skip = socket ? (int)socket->mic_phase : 0;
+    vau_speaking_drain();
 }
 
 // Speech over: five silence frames (sent as they are), then SPEAKING off.
@@ -605,47 +989,155 @@ static void speak_stop(void)
     if (audio_ok)
         for (int i = 0; i < 5; i++)
             send_opus(silence, sizeof silence);
+    audio_ok = 0;
+    onset_clear();
     req_push(0);
+}
+
+static void pending_expire(void)
+{
+    if (vad_on && !audio_ok && now_ms() - speech_trip_ms >= VAU_SPEAK_WAIT_MS) {
+        LOG("voice audio: onset abandoned, SPEAKING not sent within %d ms", VAU_SPEAK_WAIT_MS);
+        speak_stop();
+        onset_abandoned = 1; // Wait for this utterance to end; do not log/retry every tick.
+    }
+}
+
+static void pending_push(const int16_t *pcm)
+{
+    // Preserve the onset if the sender stalls; newer frames beyond the bound go.
+    if (pending_count == VAU_PENDING_FRAMES)
+        return;
+    memcpy(pending_pcm[(pending_head + pending_count) % VAU_PENDING_FRAMES], pcm,
+           sizeof pending_pcm[0]);
+    pending_count++;
+}
+
+static void pending_flush(uint8_t *scratch)
+{
+    if (!attached || mute || system_mute || deaf || !audio_ok || !enc_opus || udp_dead ||
+        (dave_version > 0 && (!encryptor || !dave_ready)))
+        return;
+    while (pending_count) {
+        int n = opus_encode(enc_opus, pending_pcm[pending_head], VAU_FRAME, scratch, VAU_MAX_PKT);
+        pending_head = (pending_head + 1) % VAU_PENDING_FRAMES;
+        pending_count--;
+        if (n > 0 && send_opus(scratch, (size_t)n) && onset_log) {
+            LOG("voice audio: onset VAD->SPEAKING %lld ms, VAD->first audio %lld ms",
+                (long long)(speaking_sent_ms - speech_trip_ms),
+                (long long)(now_ms() - speech_trip_ms));
+            onset_log = 0; // One timing line per speech start, never per packet.
+        }
+        if (udp_dead)
+            break;
+    }
 }
 
 // One 20 ms mic frame. The VAD decides; SPEAKING goes out before the first audio.
 // The input volume (prefs mic_gain) comes first, so the VAD hears what the call will.
-static void mic_frame(const int16_t *in, uint8_t *scratch)
+static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
 {
     int16_t pcm[VAU_FRAME];
     int gain = prefs_get("mic_gain"); // 5 = as captured
+    int sensitivity = prefs_get("mic_sensitivity");
+    vad.threshold = RMS_THRESHOLD * powf(10.0f, -(sensitivity - 5) * 2.0f / 20.0f);
+    int64_t energy = 0;
+    unsigned peak = 0, clipped = 0;
     for (int i = 0; i < VAU_FRAME; i++) {
-        int v = in[i] * gain / 5;
+        int raw = in[i];
+        energy += (int64_t)raw * raw;
+        unsigned abs_raw = (unsigned)(raw < 0 ? -raw : raw);
+        if (abs_raw > peak)
+            peak = abs_raw;
+        int v = raw * gain / 5;
+        clipped += v > 32767 || v < -32768;
         pcm[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
     int sp = vau_vad_frame(&vad, pcm, VAU_FRAME);
+    // The VAD heard the mic as set; the call gets it at a normal speaking level. A new
+    // source starts from unity (an AirPods mic is ~10 dB quieter than a wired one).
+    if (agc_owner != input_owner) {
+        agc = (mic_agc){0};
+        agc_owner = input_owner;
+    }
+    const float agc_db = prefs_get("mic_agc") ? mic_agc_apply(&agc, pcm, VAU_FRAME, sp, 3.0f * vad.threshold) : 0.0f;
+    if (attached && captured) {
+        double rms = sqrt((double)energy / VAU_FRAME);
+        st_mic.rms_sum += rms;
+        if (rms > st_mic.rms_max)
+            st_mic.rms_max = rms;
+        if (peak > st_mic.peak)
+            st_mic.peak = peak;
+        st_mic.clipped += clipped;
+        st_mic.frames++;
+        st_mic.open += sp != 0;
+        st_mic.gain = gain;
+        st_mic.threshold = vad.threshold;
+        st_mic.agc_db = agc_db;
+        st_mic.source = input_owner == ROUTE_CONTROLLER ? "controller_usb"
+                        : input_owner == VAU_EXT_USB ? "usb_headset"
+                        : input_owner == VAU_EXT_BT ? "bt"
+                        : input_owner == VAU_EXT_REMOTE_PLAY ? "remote_play" : "app";
+    }
+    pending_expire();
+    if (onset_abandoned) {
+        if (sp)
+            return;
+        onset_abandoned = 0;
+    }
     if (sp && !vad_on) {
         vad_on = 1;
+        audio_ok = 0;
+        speech_trip_ms = now_ms();
+        onset_log = 1;
+        // Advance over the pause once, using capture time, not the delayed send time.
+        // All pre-roll, queued and live frames then get consecutive RTP timestamps.
+        int64_t first_ms = speech_trip_ms - pre_count * TICK_MS;
+        if (!rtp_next_ms)
+            rtp_next_ms = first_ms;
+        else if (first_ms > rtp_next_ms) {
+            uint32_t frames = (uint32_t)((first_ms - rtp_next_ms) / TICK_MS);
+            ts += frames * VAU_FRAME;
+            rtp_next_ms += (int64_t)frames * TICK_MS;
+        }
+        for (int i = 0; i < pre_count; i++)
+            pending_push(pre_roll[(pre_head + i) % VAU_PREROLL_FRAMES]);
+        pre_head = pre_count = 0;
         req_push(1);
-        return;
     }
-    if (!vad_on)
-        return;
     if (!sp) {
-        speak_stop();
+        if (vad_on)
+            speak_stop();
+        if (pre_count == VAU_PREROLL_FRAMES) {
+            pre_head = (pre_head + 1) % VAU_PREROLL_FRAMES;
+            pre_count--;
+        }
+        memcpy(pre_roll[(pre_head + pre_count) % VAU_PREROLL_FRAMES], pcm, sizeof pcm);
+        pre_count++;
         return;
     }
-    if (!audio_ok)
-        return;
-    int n = opus_encode(enc_opus, pcm, VAU_FRAME, scratch, VAU_MAX_PKT);
-    if (n > 0)
-        send_opus(scratch, (size_t)n);
+    pending_push(pcm); // Includes the triggering frame, even while SPEAKING is in flight.
+    pending_flush(scratch);
+}
+
+static void mic_frame(const int16_t *in, uint8_t *scratch)
+{
+    mic_process(in, scratch, 1);
 }
 
 static void tx(void)
 {
-    if (mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
+    if (mute || system_mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
         if (vad_on)
             speak_stop();
+        onset_clear();
+        vad.hang = onset_abandoned = 0;
         mic_count = 0;
         return;
     }
     uint8_t scratch[VAU_MAX_PKT];
+    pending_expire();
+    pending_flush(scratch);
     int16_t f[VAU_FRAME];
     if (mic_count > MIC_LAG_FRAMES * VAU_FRAME) { // fell behind: the oldest audio goes, not the delay
         int drop = mic_count - 2 * VAU_FRAME;
@@ -661,9 +1153,9 @@ static void tx(void)
     }
     // The app sends 5 ms grains, so a tick often finds a little under a frame: wait for it.
     // Only a real gap (the app stopped sending) is filled with silence, so the hang time runs out.
-    if (mic_count < VAU_FRAME && vad_on && now_ms() - mic_last_ms > MIC_GAP_MS) {
+    if (mic_count < VAU_FRAME && (vad_on || onset_abandoned) && now_ms() - mic_last_ms > MIC_GAP_MS) {
         memset(f, 0, sizeof f);
-        mic_frame(f, scratch);
+        mic_process(f, scratch, 0);
     }
 }
 
@@ -678,6 +1170,11 @@ static void stats(int64_t now)
             st_out_bytes, st_mic_bytes, st_sent, st_seal_fail);
     st_rx = st_nopeer = st_nokey = st_open_fail = st_decoded = st_mixed = st_out_bytes = st_mic_bytes = st_sent = 0;
     st_seal_fail = 0;
+    if (attached && st_mic.frames)
+        LOG("voice mic: 5 s raw RMS mean %.1f max %.1f peak %u, clipped %u, gate %u/%u, threshold %.1f gain %d agc %+.1f dB source %s",
+            st_mic.rms_sum / st_mic.frames, st_mic.rms_max, st_mic.peak, st_mic.clipped,
+            st_mic.open, st_mic.frames, st_mic.threshold, st_mic.gain, st_mic.agc_db, st_mic.source);
+    memset(&st_mic, 0, sizeof st_mic);
     st_at = now;
 }
 
@@ -783,16 +1280,17 @@ static void play(void)
     const int volume = prefs_get("call_volume"); // 5 = as received
     if (any && volume != 5)
         for (int i = 0; i < 2 * VAU_FRAME; i++)
-            acc[i] = acc[i] * volume / 5; // vau_mix_out clips
-    if (any && ext_owner && !audio_clients.usb) {
-        vau_mix_out(acc, out);
+            acc[i] = acc[i] * volume / 5; // the limiter keeps headroom for the game
+    vau_mix_out(acc, out); // silence also releases the limiter
+    if (any && (output_owner & (VAU_EXT_BT | VAU_EXT_REMOTE_PLAY | VAU_EXT_USB))) {
         pthread_mutex_lock(&ext_mu);
         ds5_pcm_receive(&ext_out, (const uint8_t *)out, sizeof out); // little endian
         pthread_mutex_unlock(&ext_mu);
         st_out_bytes += sizeof out;
         st_mixed++;
-    } else if (any && audio_clients.current >= 0) {
-        vau_mix_out(acc, out);
+    } else if (any && output_fd >= 0) {
+        if (output_owner == ROUTE_CONTROLLER) // Only the controller worker; PS5 app output uses system volume.
+            headset_volume_apply(&controller_volume, out, VAU_FRAME, 2, prefs_get("headset_volume"));
         out_push(out);
         st_mixed++;
     }
@@ -817,7 +1315,7 @@ static void keepalive(int64_t now)
 // Moves the device's mic samples into the mic ring (bytes, as the app sends them).
 static void read_ext_mic(void)
 {
-    if (usb_client)
+    if (!(input_owner & (VAU_EXT_BT | VAU_EXT_REMOTE_PLAY | VAU_EXT_USB)))
         return;
     uint8_t b[2 * 1024];
     for (;;) {
@@ -838,13 +1336,123 @@ static void read_ext_mic(void)
     }
 }
 
+// mu held. Both mute sources discard queued speech before another frame can leave.
+static void mute_update(void)
+{
+    mic_wanted_update();
+    if (mute || system_mute || deaf) {
+        if (vad_on)
+            speak_stop();
+        onset_clear();
+        vad.hang = onset_abandoned = 0;
+        mic_count = 0;
+        mic_skip = mic_carry >= 0 || mic_skip;
+        mic_carry = -1;
+    }
+}
+
+// The poller and mute requests take sys_mu around read, switch and apply, so the engine and
+// voice.c always end on the console's value. Order: sys_mu, then mu or voice.c's lock.
+static pthread_mutex_t sys_mu = PTHREAD_MUTEX_INITIALIZER;
+
+// sys_mu held, mu not held (host checks call it directly).
+static void system_mute_update(int muted)
+{
+    pthread_mutex_lock(&mu);
+    int changed = system_mute != muted;
+    system_mute = muted;
+    if (changed)
+        mute_update();
+    pthread_mutex_unlock(&mu);
+    // voice.c may take mu while holding its own lock; never notify under mu.
+    if (changed) {
+        LOG("voice audio: controller mute %s", muted ? "on" : "off");
+        voice_set_system_mute(muted);
+    }
+}
+
+#ifndef __PROSPERO__
+// Deterministic host checks inject success/failure; no system mic exists on a host.
+static int (*system_mute_set_hook)(int muted);
+static int system_mute_readback = -1; // -1: the set takes; 0/1: the state the "console" reports after it
+#endif
+
+// Sets the console mute and confirms it by reading it back. The switch is only called when the
+// state differs, so it is safe whether the console treats it as "set" or as "toggle"; a wrong
+// mode mapping fails the read-back and the caller falls back to the Discord-only mute.
+int vau_system_mute_set(int muted)
+{
+    muted = !!muted;
+    pthread_mutex_lock(&sys_mu);
+    int now = -1;
+#ifdef __PROSPERO__
+    sceUserServiceInitialize(NULL); // Already initialized is fine.
+    int32_t user = -1;
+    uint8_t status[8] = {0};
+    int32_t rc = sceUserServiceGetForegroundUser(&user);
+    if (rc == 0 && (rc = sceShellCoreUtilGetUmmStatus(user, status)) == 0)
+        now = status[0] == 2;
+    if (rc == 0 && now != muted && (rc = sceShellCoreUtilSwitchMicMute(user, muted ? 0 : 1)) == 0 &&
+        (rc = sceShellCoreUtilGetUmmStatus(user, status)) == 0)
+        now = status[0] == 2;
+#else
+    int rc = 0;
+    now = system_mute;
+    if (now != muted && (rc = system_mute_set_hook ? system_mute_set_hook(muted) : -1) == 0)
+        now = system_mute_readback >= 0 ? system_mute_readback : muted;
+#endif
+    if (rc == 0)
+        system_mute_update(now);
+    LOG("voice audio: set controller mute %d rc=0x%x now %d", muted, (unsigned)rc, now);
+    pthread_mutex_unlock(&sys_mu);
+    return rc == 0 && now == muted ? 0 : -1;
+}
+
+static void system_mute_poll(void)
+{
+    static int64_t next;
+    int64_t now = now_ms();
+    if (now < next)
+        return;
+    next = now + 250;
+    int muted = 0;
+#ifdef __PROSPERO__
+    static int initialized, logged;
+    if (!initialized) {
+        sceUserServiceInitialize(NULL); // Already initialized is fine.
+        initialized = 1;
+    }
+#endif
+    pthread_mutex_lock(&sys_mu); // read and apply together: a mute request can't land in between
+#ifdef __PROSPERO__
+    int32_t user = -1;
+    uint8_t status[8] = {0};
+    int32_t rc = sceUserServiceGetForegroundUser(&user);
+    if (rc == 0)
+        rc = sceShellCoreUtilGetUmmStatus(user, status);
+    if (rc != 0) {
+        if (!logged) {
+            LOG("voice audio: UMM status failed rc=0x%x, keeping the last state", (unsigned)rc);
+            logged = 1;
+        }
+        pthread_mutex_unlock(&sys_mu);
+        return; // a failed read never unmutes
+    }
+    muted = status[0] == 2;
+#endif
+    system_mute_update(muted);
+    pthread_mutex_unlock(&sys_mu);
+}
+
 static void tick(void)
 {
     accept_client();
     check_pending();
-    pcm_clients_discard_parked(&audio_clients);
-    app_client = audio_clients.parked >= 0 || (audio_clients.current >= 0 && !audio_clients.usb);
+    external_select();
     read_mic();
+    relay_read();
+    external_select();
+    relay_tick();
     read_ext_mic();
     if (!attached) { // no call: the mic is not wanted
         mic_count = 0;
@@ -871,8 +1479,11 @@ static void *engine_main(void *arg)
             usleep((useconds_t)left * 1000);
         else if (left < -100) // far behind (suspended): start again from now
             next = now_ms();
+        system_mute_poll(); // IPC stays outside the audio mutex.
+        const unsigned call = voice_call_id(); // Read voice intent outside mu (voice teardown takes mu).
         pthread_mutex_lock(&mu);
         tick();
+        relay_notice_tick(call, now_ms());
         pthread_mutex_unlock(&mu);
     }
     return NULL;
@@ -897,11 +1508,15 @@ static int listen_loopback(int port)
 
 void vau_init(void)
 {
+    if (vau_speaking_fd() < 0)
+        LOG("voice audio: SPEAKING wake pipe unavailable, using 20 ms polling");
     enc_opus = vau_encoder_new();
     if (!enc_opus)
         LOG("voice audio: Opus encoder failed, no audio");
     listen_fd = listen_loopback(VAU_PORT);
     usb_listen_fd = listen_loopback(VAU_USB_PORT);
+    relay_listen_fd = listen_loopback(VOICE_RELAY_PORT);
+    if (relay_listen_fd < 0) LOG("voice relay: listener unavailable port=%d", VOICE_RELAY_PORT);
     if (usb_listen_fd < 0)
         LOG("voice audio: USB PCM listener unavailable on 127.0.0.1:%d", VAU_USB_PORT);
     if (listen_fd < 0)
@@ -938,6 +1553,7 @@ void vau_attach(int fd, const uint8_t k[32], uint32_t ssrc, const char *self, in
     dave_ready = 0;
     udp_dead = 0;
     peers_clear();
+    voice_limiter.gain = 0;
     if (encryptor)
         daveEncryptorDestroy(encryptor);
     encryptor = daveEncryptorCreate();
@@ -952,9 +1568,12 @@ void vau_attach(int fd, const uint8_t k[32], uint32_t ssrc, const char *self, in
     my_ssrc = ssrc;
     snprintf(self_id, sizeof self_id, "%s", self ? self : "");
     attached = 1;
+    mic_wanted_update();
+    memset(&st_mic, 0, sizeof st_mic);
+    st_at = now_ms();
     dave_dirty = 1;
-    vad_on = audio_ok = 0;
-    req_head = req_count = 0;
+    mic_state_reset();
+    rtp_next_ms = 0;
     last_ka_ms = now_ms();
     pthread_mutex_unlock(&mu);
 }
@@ -963,6 +1582,7 @@ void vau_detach(void)
 {
     pthread_mutex_lock(&mu);
     attached = 0;
+    mic_wanted_update();
     udp = -1;
     session = NULL;
     dave_version = dave_ready = 0;
@@ -970,8 +1590,7 @@ void vau_detach(void)
     if (encryptor)
         daveEncryptorDestroy(encryptor);
     encryptor = NULL;
-    vad_on = audio_ok = 0;
-    req_head = req_count = 0;
+    mic_state_reset();
     pthread_mutex_unlock(&mu);
 }
 
@@ -990,6 +1609,7 @@ void vau_set_flags(int m, int d)
     pthread_mutex_lock(&mu);
     mute = m;
     deaf = d;
+    mute_update();
     pthread_mutex_unlock(&mu);
 }
 
@@ -1041,7 +1661,7 @@ void vau_forget_user(const char *user_id)
     pthread_mutex_unlock(&mu);
 }
 
-int vau_take_speaking(int *speaking, uint32_t *ssrc)
+int vau_take_speaking(int *speaking, uint32_t *ssrc, uint64_t *ticket)
 {
     pthread_mutex_lock(&mu);
     int got = req_count > 0;
@@ -1049,12 +1669,27 @@ int vau_take_speaking(int *speaking, uint32_t *ssrc)
         speak_req r = reqs[req_head];
         req_head = (req_head + 1) % REQ_CAP;
         req_count--;
-        audio_ok = r.speaking; // audio follows the SPEAKING op that went out
         *speaking = r.speaking;
         *ssrc = r.ssrc;
+        *ticket = r.ticket;
     }
     pthread_mutex_unlock(&mu);
     return got;
+}
+
+void vau_speaking_sent(uint64_t ticket)
+{
+    int64_t sent_ms = now_ms(); // Capture before waiting for the engine mutex.
+    pthread_mutex_lock(&mu);
+    pending_expire();
+    if (attached && vad_on && ticket && ticket == start_ticket) {
+        speaking_sent_ms = sent_ms;
+        audio_ok = 1;
+        start_ticket = 0;
+        uint8_t scratch[VAU_MAX_PKT];
+        pending_flush(scratch); // Release immediately, without waiting for another mic frame.
+    }
+    pthread_mutex_unlock(&mu);
 }
 
 int vau_speaking_pending(void)
@@ -1080,51 +1715,167 @@ int vau_speaking(char ids[][VAU_ID], int max)
     return n;
 }
 
-// mu held. Route switches and owner-checked ring I/O serialize under ext_mu.
+// mu held. Automatic input deliberately follows the legacy output winner,
+// including app mic behind a playback-only USB headset (even when BT is ready).
+static int automatic_owner(unsigned unavailable)
+{
+    unsigned available = ext_available & ~unavailable;
+    // A controller socket can stay parked after an explicit directional pick.
+    // The controller (wired, or through Remote Play) beats a headset only when the user opted
+    // in to controller audio: game sound follows the Output, so otherwise a controller a
+    // broadcast took over would silence the headset the user connected.
+    // parked: enable cv_usb_audio_enabled() and restore prefs reads to select controller transports.
+    const int controller = cv_usb_audio_enabled() && prefs_get("controller_audio") == 1;
+    return controller && audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER
+           : controller && (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
+           : (available & VAU_EXT_USB) ? VAU_EXT_USB
+           : (available & VAU_EXT_BT) ? VAU_EXT_BT
+           : cv_usb_audio_enabled() && (available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY : ROUTE_APP;
+}
+
+static int picked_owner(int choice, int input, int automatic, int *fallback)
+{
+    // parked: choice 2 aliases TV / Controller; restore its branch only with USB audio enabled.
+    if (!cv_usb_audio_enabled() && choice == 2) choice = 1;
+    int owner = choice == 1 ? ROUTE_APP
+                : choice == 2 ? (audio_clients.controller.fd >= 0 ? ROUTE_CONTROLLER : VAU_EXT_REMOTE_PLAY)
+                : choice == 3 ? VAU_EXT_BT : VAU_EXT_USB;
+    int available = owner == ROUTE_APP ? route_client_dir(owner, input)->fd >= 0
+                    : owner == ROUTE_CONTROLLER ? audio_clients.controller.fd >= 0
+                    : (ext_available & (unsigned)owner) != 0;
+    if ((input ? ext_no_mic : ext_no_speaker) & (unsigned)owner)
+        available = 0;
+    *fallback = choice != 0 && !available;
+    return choice && available ? owner : automatic;
+}
+
 static void external_select(void)
 {
-    int owner = (ext_available & VAU_EXT_REMOTE_PLAY) ? VAU_EXT_REMOTE_PLAY
-                : (ext_available & VAU_EXT_BT) ? VAU_EXT_BT : VAU_EXT_NONE;
-    if (owner == ext_owner)
-        return;
+    mic_wanted_update();
+    // Read prefs here, never via a prefs notification while its mutex is held.
+    speaker_choice = prefs_get("speaker");
+    microphone_choice = prefs_get("microphone");
+    int output, input, next_output_fd, next_input_fd;
+    pcm_client *next_input;
+    for (;;) {
+        int automatic = automatic_owner(ext_no_speaker);
+        int mic_owner = automatic_owner(0);
+        int automatic_input = (ext_no_mic & (unsigned)mic_owner) ? ROUTE_APP : mic_owner;
+        output = picked_owner(speaker_choice, 0, automatic, &speaker_fallback);
+        input = picked_owner(microphone_choice, 1, automatic_input, &microphone_fallback);
+        next_input = route_client_dir(input, 1);
+        if (next_input == &relay_client && next_input->mic_stale) {
+            relay_discarding = 1;
+            relay_read(); // Parse status, discard framed stale mic without raw alignment.
+            relay_discarding = 0;
+            relay_client.mic_stale = 0;
+            // A partial old M frame must be discarded when its remainder arrives too.
+            if (relay_parser.used && relay_parser.header[0] == 'M') relay_parser.header[0] = 0;
+            continue; // Status or disconnect may have changed input availability.
+        }
+        if (next_input && next_input->fd >= 0 && next_input->mic_stale) {
+            // Before resuming a retained socket, discard its unselected backlog.
+            client_discard(next_input);
+            client_flags();
+            if (next_input->fd < 0)
+                continue;
+            next_input->mic_stale = 0;
+        }
+        break;
+    }
+    pcm_client *next_output = route_client(output);
+    next_output_fd = next_output ? next_output->fd : -1;
+    next_input_fd = next_input ? next_input->fd : -1;
+    if (next_input != &relay_client)
+        relay_client.mic_stale = 1;
+    if (next_input != &audio_clients.app)
+        audio_clients.app.mic_stale = 1;
+    if (next_input != &audio_clients.controller)
+        audio_clients.controller.mic_stale = 1;
     pthread_mutex_lock(&ext_mu);
-    ext_mic_head = ext_mic_count = 0;
-    memset(&ext_out, 0, sizeof ext_out);
-    ext_owner = owner;
+    if (output != output_owner || next_output_fd != output_fd) {
+        output_owner = output;
+        output_fd = next_output_fd;
+        external_buffers_reset();
+    }
+    if (input != input_owner || next_input_fd != input_fd) {
+        input_owner = input;
+        input_fd = next_input_fd;
+        client_buffers_reset();
+    }
     pthread_mutex_unlock(&ext_mu);
 }
 
 int vau_ext_acquire(vau_ext_owner owner)
 {
-    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY)
+    // parked: restore Remote Play admission only with controller USB audio enabled.
+    if (!cv_usb_audio_enabled() && owner == VAU_EXT_REMOTE_PLAY) return 0;
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
         return 0;
     pthread_mutex_lock(&mu);
     ext_available |= (unsigned)owner;
     external_select();
-    int selected = ext_owner == (int)owner && !audio_clients.usb;
+    int selected = vau_ext_selected(owner);
     pthread_mutex_unlock(&mu);
     return selected;
 }
 
-void vau_ext_release(vau_ext_owner owner)
+void vau_ext_app_mic(vau_ext_owner owner, int on)
 {
-    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY)
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
         return;
     pthread_mutex_lock(&mu);
-    ext_available &= ~(unsigned)owner;
+    ext_no_mic = on ? ext_no_mic | (unsigned)owner : ext_no_mic & ~(unsigned)owner;
     external_select();
     pthread_mutex_unlock(&mu);
 }
 
+void vau_ext_app_speaker(vau_ext_owner owner, int on)
+{
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
+        return;
+    pthread_mutex_lock(&mu);
+    ext_no_speaker = on ? ext_no_speaker | (unsigned)owner : ext_no_speaker & ~(unsigned)owner;
+    external_select();
+    pthread_mutex_unlock(&mu);
+}
+
+void vau_ext_release(vau_ext_owner owner)
+{
+    if (owner != VAU_EXT_BT && owner != VAU_EXT_REMOTE_PLAY && owner != VAU_EXT_USB)
+        return;
+    pthread_mutex_lock(&mu);
+    ext_available &= ~(unsigned)owner;
+    ext_no_mic &= ~(unsigned)owner;
+    ext_no_speaker &= ~(unsigned)owner;
+    external_select();
+    pthread_mutex_unlock(&mu);
+}
+
+int vau_ext_selected(vau_ext_owner owner)
+{
+    return vau_ext_selected_out(owner) || vau_ext_selected_in(owner);
+}
+
+int vau_ext_selected_out(vau_ext_owner owner)
+{
+    return owner != VAU_EXT_NONE && output_owner == (int)owner;
+}
+
+int vau_ext_selected_in(vau_ext_owner owner)
+{
+    return owner != VAU_EXT_NONE && input_owner == (int)owner;
+}
+
 int vau_ext_get(void)
 {
-    return ext_owner != VAU_EXT_NONE;
+    return (output_owner & 7) || (input_owner & 7);
 }
 
 void vau_ext_mic(vau_ext_owner owner, const int16_t *mono, size_t frames)
 {
     pthread_mutex_lock(&ext_mu);
-    if (owner == VAU_EXT_NONE || ext_owner != (int)owner || usb_client) {
+    if (owner == VAU_EXT_NONE || input_owner != (int)owner) {
         pthread_mutex_unlock(&ext_mu);
         return;
     }
@@ -1141,7 +1892,7 @@ void vau_ext_mic(vau_ext_owner owner, const int16_t *mono, size_t frames)
 size_t vau_ext_playback(vau_ext_owner owner, int16_t *stereo, size_t frames)
 {
     pthread_mutex_lock(&ext_mu);
-    size_t n = owner != VAU_EXT_NONE && ext_owner == (int)owner && !usb_client
+    size_t n = owner != VAU_EXT_NONE && output_owner == (int)owner
                    ? ds5_pcm_playback(&ext_out, stereo, frames) : 0;
     pthread_mutex_unlock(&ext_mu);
     return n;
@@ -1157,10 +1908,22 @@ int vau_usb_connected(void)
     return usb_client;
 }
 
+int vau_controller_wanted(void)
+{
+    if (!cv_usb_audio_enabled()) return 0;
+    pthread_mutex_lock(&mu);
+    external_select();
+    int want = speaker_choice == 2 || microphone_choice == 2
+               || (prefs_get("controller_audio")
+                   && (!speaker_choice || speaker_fallback || !microphone_choice || microphone_fallback));
+    pthread_mutex_unlock(&mu);
+    return want;
+}
+
 void vau_usb_release(void)
 {
     pthread_mutex_lock(&mu);
-    if (audio_clients.usb)
+    if (audio_clients.controller.fd >= 0)
         client_drop();
     pthread_mutex_unlock(&mu);
 }
@@ -1169,7 +1932,7 @@ void vau_usb_pause(int on)
 {
     pthread_mutex_lock(&mu);
     usb_paused = !!on;
-    if (on && audio_clients.usb)
+    if (on && audio_clients.controller.fd >= 0)
         client_drop();
     pthread_mutex_unlock(&mu);
 }
@@ -1185,7 +1948,7 @@ int vau_remote_play_reserve(void)
     int acquired = !remote_play_reserved;
     if (acquired) {
         remote_play_reserved = 1;
-        if (audio_clients.usb)
+        if (audio_clients.controller.fd >= 0)
             client_drop();
     }
     pthread_mutex_unlock(&mu);
@@ -1206,12 +1969,54 @@ int vau_remote_play_reserved(void)
     return remote_play_reserved;
 }
 
-const char *vau_effective_owner(void)
+static const char *route_name(int owner)
+{
+    return owner == ROUTE_CONTROLLER ? "controller"
+           : owner == VAU_EXT_REMOTE_PLAY ? "remote_play"
+           : owner == VAU_EXT_USB ? "usb_headset"
+           : owner == VAU_EXT_BT ? "bluetooth" : "app";
+}
+
+void vau_routes(vau_route_status *speaker, vau_route_status *microphone)
 {
     pthread_mutex_lock(&mu);
-    const char *owner = audio_clients.usb ? "controller"
-                        : ext_owner == VAU_EXT_REMOTE_PLAY ? "remote_play"
-                        : ext_owner == VAU_EXT_BT ? "bluetooth" : "app";
+    external_select();
+    *speaker = (vau_route_status){speaker_choice, route_name(output_owner), speaker_fallback};
+    *microphone = (vau_route_status){microphone_choice, route_name(input_owner), microphone_fallback};
     pthread_mutex_unlock(&mu);
-    return owner;
+}
+
+const char *vau_effective_owner(void)
+{
+    vau_route_status speaker, microphone;
+    vau_routes(&speaker, &microphone);
+    return speaker.effective;
+}
+
+int vau_relay_pick(int input)
+{
+    pthread_mutex_lock(&mu);
+    if (relay_pick.pending) { pthread_mutex_unlock(&mu); return -1; }
+    relay_pick.seq++;
+    relay_pick.input = !!input;
+    relay_pick.previous_overlay = prefs_get("overlay");
+    relay_pick.pending = 1;
+    relay_pick.result = "pending";
+    relay_pick.deadline = now_ms() + 90000;
+    LOG("voice relay: pick %u %s pending overlay=%d", relay_pick.seq,
+        input ? "input" : "output", relay_pick.previous_overlay);
+    prefs_set("overlay", 1);
+    if (relay_client.fd >= 0) relay_pick_finish(1, "already connected");
+    else if (overlay_reload() != 0) relay_pick_finish(0, "reload refused");
+    else { LOG("voice relay: pick %u reload started", relay_pick.seq); }
+    external_select();
+    pthread_mutex_unlock(&mu);
+    return 0;
+}
+
+void vau_relay_snapshot(vau_relay_status *status)
+{
+    pthread_mutex_lock(&mu);
+    *status = (vau_relay_status){relay_client.fd >= 0, relay_pick.seq, relay_pick.input, relay_pick.result};
+    pthread_mutex_unlock(&mu);
 }

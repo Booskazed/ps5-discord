@@ -104,6 +104,11 @@ Snapshot sample_snapshot()
     // Two console users for legacy Remote Play pairing.
     s.voice.backend = "wireless";
     s.voice.paired = true; // the default hardware encoder needs no pairing
+    s.voice.controller_available = true;
+    s.voice.usb_devices = {{0x1234, 0x5678, "USB headset", true, true, false, false, ""},
+                           {0x1234, 0x5679, "USB microphone", false, true, false, false, ""}};
+    s.prefs.usb_headset_vid = 0x1234;
+    s.prefs.usb_headset_pid = 0x5678;
     s.voice.replug = "replug"; // the tour shows the question before Go Live
     s.overlay_state = "running";
     s.prefs.overlay = true;
@@ -447,7 +452,29 @@ void sample_picture(Snapshot &s, const std::string &picture)
         const std::string tail = std::string("-") + step;
         return picture.size() >= tail.size() && picture.compare(picture.size() - tail.size(), tail.size(), tail) == 0;
     };
-    if (is("voice-incoming")) // Theo rings us, from the DM, while we are in no call
+    if (is("settings-headset-scanning"))
+        s.bt.state = "scanning";
+    else if (is("settings-headset-found"))
+        s.bt.state = "idle";
+    else if (is("settings-headset-connecting"))
+    {
+        s.bt.connecting_addr = s.bt.addr;
+        s.bt.addr.clear();
+        s.bt.name.clear();
+        s.bt.state = "connecting";
+    }
+    else if (is("settings-headset-dialog-connected"))
+    {
+        for (const auto &device : s.bt.devices)
+            if (device.addr == s.bt.connecting_addr) {
+                s.bt.addr = device.addr;
+                s.bt.name = device.name;
+                break;
+            }
+        s.bt.connecting_addr.clear();
+        s.bt.state = "connected";
+    }
+    else if (is("voice-incoming")) // Theo rings us, from the DM, while we are in no call
     {
         s.voice = Voice{};
         s.calls = {Call{"dm-theo", "theo", {"me"}}};

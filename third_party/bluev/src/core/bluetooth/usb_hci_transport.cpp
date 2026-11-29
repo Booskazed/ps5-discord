@@ -282,7 +282,7 @@ void UsbHciTransport::onTransferComplete(int t)
     (isEvent ? m_events : m_acl).pushTransfer(buf, len, isEvent ? HciPacketKind::Event : HciPacketKind::Acl);
 }
 
-bool UsbHciTransport::sendAcl(const std::uint8_t* packet, std::uint32_t length)
+bool UsbHciTransport::sendAcl(const std::uint8_t* packet, std::uint32_t length, std::uint32_t timeoutMs)
 {
     if (length >= static_cast<std::uint32_t>(kUsbTransferBytes) + 1)
     {
@@ -290,9 +290,18 @@ bool UsbHciTransport::sendAcl(const std::uint8_t* packet, std::uint32_t length)
         return false;
     }
 
-    const std::uint64_t deadline = m_clock.nowMs() + 1000;
+    const std::uint64_t deadline = m_clock.nowMs() + timeoutMs;
+    const auto startErrors = m_dgStartError; // arm in the wait loop until a start fails once
     while (m_pending[kAclOut])
     {
+        // keep the IN transfers armed and queue what arrives (NOCP events
+        // included); the stack handles the queues once we return, so no
+        // re-entrancy into send
+        if (m_dgStartError == startErrors)
+        {
+            armReads(kEventFirst, m_eventReads, m_eventLength);
+            armReads(kAclFirst, m_aclReads, kUsbTransferBytes);
+        }
         reap();
         if (!m_pending[kAclOut])
         {
@@ -300,10 +309,10 @@ bool UsbHciTransport::sendAcl(const std::uint8_t* packet, std::uint32_t length)
         }
         if (m_clock.nowMs() >= deadline)
         {
-            logLine("hci: ACL out still busy after 1 s");
+            logLine("hci: ACL out still busy after %u ms", timeoutMs);
             return false;
         }
-        m_device.wait(500);
+        m_device.wait(10);
     }
 
     std::memcpy(m_device.buffer(kAclOut), packet, length);

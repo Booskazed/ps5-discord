@@ -17,6 +17,7 @@
 #endif
 
 #include "broadcast.h"
+#include "controller_voice.h"
 #include "chat.h"
 #include "headset.h"
 #include "prefs.h"
@@ -26,9 +27,10 @@
 #include "notify.h"
 #include "png_circle.h"
 #include "voice.h"
+#include "voice_audio.h"
 
 // The overlay engine's data folder (overlay/src/core/protocol.hpp parent_dir).
-#define OVERLAY_DIR "/data/discord-overlay-poc"
+#define OVERLAY_DIR "/data/dcord/overlay"
 #define APP_ASSETS "/data/homebrew/PPSA99072/assets" // the app's /app0/assets
 #define IDLE_LINE "3|x|o|0||0||||||" // state x: the core quit (the overlay goes inert)
 // overlay/src/core/protocol.hpp Command, written by the overlay (Builder::send).
@@ -83,12 +85,23 @@ int overlay_glance_enabled(int mode, int talking)
     return mode == 2 || (mode == 1 && talking);
 }
 
-int overlay_line(char *out, int cap, char state, char me, int glance, const char *live, int viewers,
+int overlay_line(char *line, int cap, char state, char me, int glance, const char *live, int viewers,
                  const char *call, const char *timer, const char *quality, const char *settings,
-                 const overlay_headset *bt, const overlay_person *people, int count)
+                 const overlay_headset *bt, const overlay_person *people, int count, const char *audio)
 {
+    if (cap <= 0)
+        return 0;
+    line[0] = 0;
     if (cap > 2048)
         cap = 2048; // the engine reads 2047 bytes at most
+    const int audio_len = (int)strlen(audio);
+    if (audio_len && audio_len + 1 >= cap)
+        return 0;
+    const int limit = cap - (audio_len ? audio_len + 1 : 0);
+    // Build the fixed fields before checking space: never emit a partial field.
+    char header[640];
+    char *out = header;
+    cap = sizeof header;
     int at = snprintf(out, (size_t)cap, "3|%c|%c|%d|", state, me, glance ? 1 : 0);
     at = put(out, cap, at, live, 16);
     at += snprintf(out + at, (size_t)(cap - at), "|%d|", viewers);
@@ -104,7 +117,7 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
     at += snprintf(out + at, (size_t)(cap - at), "%d~", bt->on);
     at = put(out, cap, at, bt->connected, 17);
     at = sep(out, cap, at, '~');
-    for (int i = 0; i < bt->count; i++) {
+    for (int i = 0; i < bt->count && i < 4; i++) {
         if (i)
             at = sep(out, cap, at, ';');
         at = put(out, cap, at, bt->addr[i], 17);
@@ -112,6 +125,11 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
         at = put(out, cap, at, bt->name[i], 32);
     }
     at = sep(out, cap, at, '|');
+    if (at >= limit)
+        return 0;
+    memcpy(line, header, (size_t)at + 1);
+    out = line;
+    cap = limit;
     int first = 1;
     for (int pass = 0; pass < 2; pass++) // talking first
         for (int i = 0; i < count; i++) {
@@ -127,13 +145,95 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
             n = sep(one, (int)sizeof one, n, '~');
             n = sep(one, (int)sizeof one, n, p->flag);
             if (at + !first + n >= cap)
-                return at; // full: the rest do not fit
+                goto done; // full: the rest do not fit
             if (!first)
                 out[at++] = ',';
             memcpy(out + at, one, (size_t)n + 1);
             at += n;
             first = 0;
         }
+done:
+    if (audio_len) {
+        out[at++] = '|';
+        memcpy(out + at, audio, (size_t)audio_len + 1);
+        at += audio_len;
+    }
+    return at;
+}
+
+// Trailing audio field: out_vid.out_pid.in_vid.in_pid;in:selected:choice.vid.pid~name,...;out:selected:...
+// Names are UTF-8 bytes percent-escaped into ASCII; six options per direction.
+// Choice 0 includes the effective device, up to 39 bytes; other names use up to 28.
+int overlay_audio_field(char *out, int cap, int controller, const char *bt_name, int bt_mic,
+                        const usb_headset_device *usb, int count, int speaker, int microphone, int out_vid, int out_pid, int in_vid, int in_pid,
+                        const char *output_owner, const char *input_owner)
+{
+    // parked: restore choice 2 and availability with core cv_usb_audio_enabled().
+    controller = 0;
+    if (speaker == 2) speaker = 1;
+    if (microphone == 2) microphone = 1;
+    if (cap < 32) { if (cap > 0) out[0] = 0; return 0; }
+    int at = snprintf(out, (size_t)cap, "%d.%d.%d.%d", out_vid, out_pid, in_vid, in_pid);
+    for (int input = 1; input >= 0; input--) {
+        const int vid = input ? in_vid : out_vid, pid = input ? in_pid : out_pid;
+        struct { int choice, vid, pid; const char *name; } options[6] = {{0, 0, 0, "Automatic"}};
+        char automatic[40] = "Automatic", usb_name[32];
+        const char *owner = input ? input_owner : output_owner;
+        const char *active = NULL;
+        if (owner && !strcmp(owner, "app")) active = "TV / Controller";
+        else if (owner && (!strcmp(owner, "controller") || !strcmp(owner, "remote_play"))) active = "TV / Controller";
+        else if (owner && !strcmp(owner, "bluetooth")) active = bt_name;
+        else if (owner && !strcmp(owner, "usb_headset"))
+            for (int i = 0; i < count; i++)
+                if (input ? usb[i].active_in : usb[i].active_out) {
+                    snprintf(usb_name, sizeof usb_name, "USB audio %04x:%04x", usb[i].vid, usb[i].pid);
+                    active = usb[i].name[0] ? usb[i].name : usb_name;
+                    break;
+                }
+        if (active && *active && (input ? microphone : speaker) == 0) { // only while Automatic is the choice
+            int bytes = (int)strlen(active);
+            if (bytes > 27) bytes = 27; // 39 bytes minus "Automatic (" and ')'.
+            while (bytes && ((unsigned char)active[bytes] & 0xc0) == 0x80) bytes--;
+            snprintf(automatic, sizeof automatic, "Automatic (%.*s)", bytes, active);
+        }
+        options[0].name = automatic;
+        int n = 1, selected = 0;
+        options[n].choice = 1; options[n++].name = "TV / Controller";
+        if (bt_name && *bt_name && (!input || bt_mic)) {
+            options[n].choice = 3; options[n++].name = bt_name;
+        }
+        if (controller) { options[n].choice = 2; options[n++].name = "USB controller"; }
+        for (int pass = 0; pass < 2; pass++) // Keep the saved device visible within the six-option limit.
+            for (int i = 0; i < count && n < 6; i++)
+                if ((usb[i].vid == vid && usb[i].pid == pid) == (pass == 0) &&
+                    (input ? usb[i].can_record : usb[i].can_play)) {
+                    options[n].choice = 4; options[n].vid = usb[i].vid; options[n].pid = usb[i].pid;
+                    options[n++].name = usb[i].name[0] ? usb[i].name : "USB audio";
+                }
+        for (int i = 0; i < n; i++)
+            if (options[i].choice == (input ? microphone : speaker) &&
+                (options[i].choice != 4 || (options[i].vid == vid && options[i].pid == pid))) selected = i;
+        char direction[720];
+        int len = snprintf(direction, sizeof direction, ";%s:%d:", input ? "in" : "out", selected);
+        for (int i = 0; i < n; i++) {
+            len += snprintf(direction + len, sizeof direction - (size_t)len, "%s%d.%d.%d~",
+                            i ? "," : "", options[i].choice, options[i].vid, options[i].pid);
+            const unsigned char *name = (const unsigned char *)options[i].name;
+            int bytes = (int)strlen(options[i].name);
+            const int max_bytes = i == 0 ? 39 : 28;
+            if (bytes > max_bytes) bytes = max_bytes;
+            while (bytes && (name[bytes] & 0xc0) == 0x80) bytes--;
+            for (int j = 0; j < bytes; j++) {
+                const unsigned char c = name[j];
+                if (c >= 0x20 && c < 0x7f && !strchr("%|;:,~", c)) direction[len++] = (char)c;
+                else len += snprintf(direction + len, sizeof direction - (size_t)len, "%%%02X", c);
+            }
+            direction[len] = 0;
+        }
+        if (at + len >= cap) { out[0] = 0; return 0; }
+        memcpy(out + at, direction, (size_t)len + 1);
+        at += len;
+    }
     return at;
 }
 
@@ -473,6 +573,8 @@ static uint64_t mono_ms(void);
 
 static char cur_call[24]; // the call's channel while in one (the feed thread's)
 
+static int outdated(void);
+
 static void compose(char *line, int cap, time_t *live_since)
 {
     char *text = voice_state_json();
@@ -483,7 +585,8 @@ static void compose(char *line, int cap, time_t *live_since)
     const char state = !st ? '-' : strcmp(st, "connected") == 0 ? 'c'
                        : strcmp(st, "idle") == 0 || strcmp(st, "error") == 0 ? '-' : 'j';
     const char me = cJSON_IsTrue(cJSON_GetObjectItem(v, "deaf")) ? 'd'
-                    : cJSON_IsTrue(cJSON_GetObjectItem(v, "mute")) ? 'm' : 'o';
+                    : (cJSON_IsTrue(cJSON_GetObjectItem(v, "mute")) ||
+                       cJSON_IsTrue(cJSON_GetObjectItem(v, "system_mute"))) ? 'm' : 'o';
     const double since = cJSON_GetNumberValue(cJSON_GetObjectItem(v, "since_ms"));
     chat_person people[MAX_PEOPLE];
     overlay_person shown[MAX_PEOPLE];
@@ -529,10 +632,11 @@ static void compose(char *line, int cap, time_t *live_since)
     char quality[24];
     snprintf(quality, sizeof quality, "%dp \xc2\xb7 %d fps", h, fps);
     // The mini settings' values, in the order discord_app.inc reads them.
+    // No golive_method slot: hardware encoder only; retain all existing slot indexes.
     static const char *const keys[] = {"golive_quality", "mic_gain",     "call_volume",   "overlay_glance",
                                        "overlay_pos",    "overlay_hold", "notify_dm",     "notify_server",
                                        "notify_system",  "quiet_hours",  "bt_handsfree",
-                                       "overlay_pill_corner", "overlay_card_corner"};
+                                       "overlay_pill_corner", "overlay_card_corner", "headset_volume", "overlay_open", "overlay_combo"};
     char settings[96];
     int n = 0;
     for (size_t i = 0; i < sizeof keys / sizeof *keys; i++)
@@ -553,13 +657,26 @@ static void compose(char *line, int cap, time_t *live_since)
             snprintf(bt.name[bt.count], sizeof bt.name[0], "%s", nm && nm[0] ? nm : "Headset");
             bt.count++;
         }
+    char audio[1440];
+    usb_headset_device usb[32];
+    const size_t usb_total = usb_headset_devices(usb, 32);
+    const int usb_count = usb_total < 32 ? (int)usb_total : 32;
+    cJSON *headset = cJSON_GetObjectItem(hs, "headset");
+    const char *bt_name = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "name"));
+    const char *mic = cJSON_GetStringValue(cJSON_GetObjectItem(headset, "mic"));
+    vau_route_status speaker, microphone;
+    vau_routes(&speaker, &microphone);
+    overlay_audio_field(audio, sizeof audio, cv_available(), bt_name,
+        mic && strcmp(mic, "failed") && strcmp(mic, "console"), usb, usb_count,
+        prefs_get("speaker"), prefs_get("microphone"), prefs_get("usb_out_vid"), prefs_get("usb_out_pid"),
+        prefs_get("usb_in_vid"), prefs_get("usb_in_pid"), speaker.effective, microphone.effective);
     cJSON_Delete(hs);
-    overlay_line(line, cap, state, me, glance, live, live[0] ? stream_viewers() : 0, call, timer, quality, settings,
-                 &bt, shown, count);
+    overlay_line(line, cap - 1, state, me, glance, live, live[0] ? stream_viewers() : 0, call, timer, quality, settings,
+                 &bt, shown, count, outdated() ? "" : audio);
     // The beat: a digit after the state ("3|c7|...") that changes every second, so the line is
     // rewritten while the core lives; the overlay goes inert when it stops (crash, kill).
     const size_t len = strlen(line);
-    if (len + 2 <= (size_t)cap) {
+    if (len >= 3 && len + 2 <= (size_t)cap) {
         memmove(line + 4, line + 3, len - 2);
         line[3] = (char)('0' + (mono_ms() / 1000) % 10);
     }
@@ -909,11 +1026,12 @@ static void run_command(const char *what)
     cJSON *v = text ? cJSON_Parse(text) : NULL;
     free(text);
     const int mute = cJSON_IsTrue(cJSON_GetObjectItem(v, "mute")), deaf = cJSON_IsTrue(cJSON_GetObjectItem(v, "deaf"));
+    const int system_mute = cJSON_IsTrue(cJSON_GetObjectItem(v, "system_mute"));
     cJSON_Delete(v);
     const char *why = "";
     int r = 0;
     if (strcmp(what, "mute") == 0)
-        r = deaf ? voice_set_flags(0, 0) : voice_set_flags(!mute, -1); // unmuting also undeafens
+        r = deaf ? voice_set_flags(0, 0) : voice_set_flags(!(mute || system_mute), -1); // unmuting also undeafens
     else if (strcmp(what, "deafen") == 0)
         r = voice_set_flags(-1, !deaf);
     else if (strcmp(what, "golive") == 0)
@@ -931,7 +1049,8 @@ static void run_command(const char *what)
         static const char *const allowed[] = {"golive_quality", "mic_gain",     "call_volume",   "overlay_glance",
                                               "overlay_pos",    "overlay_hold", "notify_dm",     "notify_server",
                                               "notify_system",  "quiet_hours",  "bt_handsfree",
-                                              "overlay_pill_corner", "overlay_card_corner"};
+                                              "overlay_pill_corner", "overlay_card_corner", "headset_volume",
+                                              "speaker", "microphone", "usb_out_vid", "usb_out_pid", "usb_in_vid", "usb_in_pid", "overlay_open", "overlay_combo"};
         char key[32];
         int value = 0, known = 0;
         if (sscanf(what + 4, "%31s %d", key, &value) == 2)
@@ -1065,7 +1184,7 @@ static void send_elf(const char *path)
 // a core restart it may need overlay_reload().
 static void launch(void)
 {
-    send_elf(APP_ASSETS "/overlay.elf");
+    send_elf(APP_ASSETS "/dcord-overlay.elf");
     launched_at = mono_ms();
 }
 
@@ -1095,7 +1214,7 @@ static void *reload_thread(void *arg)
         for (int i = 0; i < 60 && running(); i++)
             usleep(200000);
     }
-    send_elf(APP_ASSETS "/overlay-restart.elf");
+    send_elf(APP_ASSETS "/dcord-overlay-restart.elf");
     sleep(30); // the home screen comes back
     launch();
     reloading = 0;
@@ -1117,7 +1236,7 @@ int overlay_reload(void)
 }
 
 // The running overlay is from another build than the app's (an update came): its build id
-// (request.bin, after the signature) against assets/overlay.build (the overlay Makefile's).
+// (request.bin, after the signature) against assets/dcord-overlay.build (the overlay Makefile's).
 static int outdated(void)
 {
     uint64_t running_build = 0;
@@ -1129,7 +1248,7 @@ static int outdated(void)
             running_build = head[1];
         fclose(f);
     }
-    f = fopen(APP_ASSETS "/overlay.build", "r");
+    f = fopen(APP_ASSETS "/dcord-overlay.build", "r");
     if (f) {
         if (!fgets(want, sizeof want, f))
             want[0] = 0;
@@ -1190,13 +1309,13 @@ static void *feed(void *arg)
             auto_reloaded = 1;
             reload_at = now + 5000;
             LOG("overlay: not loaded at start, reloading the home screen in 5 s");
-            notify_system("Discord", "Reloading the home screen in 5 seconds to load the overlay.", NULL);
+            notify_system("Dcord", "Reloading the home screen in 5 seconds to load the overlay.", NULL);
         } else if (on && up && !auto_reloaded && !reloading && now - started < 60000 && outdated()) {
             // An update came: the home screen still runs the old overlay. Reload it once, with notice.
             auto_reloaded = 1;
             reload_at = now + 5000;
             LOG("overlay: an older build is running, reloading the home screen in 5 s");
-            notify_system("Discord", "Reloading the home screen in 5 seconds to update the overlay.", NULL);
+            notify_system("Dcord", "Reloading the home screen in 5 seconds to update the overlay.", NULL);
         }
         if (reload_at && now >= reload_at) {
             reload_at = 0;

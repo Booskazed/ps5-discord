@@ -23,14 +23,16 @@
 enum scenario { OK, VIDEO_OPEN_FAIL, VIDEO_START_FAIL, BAD_HEADERS, VIDEO_OVERSIZE, TRANSPORT_FAIL, CALLBACK_FAIL,
                 NO_IDR, MODE_120HZ, CLOSE_FAIL, MODE_TRANSITION, MODE_CHANGED, CORE_CLOSES, BAD_PROFILE,
                 HANDLE_READ_FAIL, STOP_SETUP, EOF_SETUP, STOP_HEADERS, SLOW_SETUP, MODE_OTHER, MODE_ZERO, STOP_ATTACH, EOF_ATTACH, STOP_MODE, EOF_MODE, MODE_QUERY_ONCE, MODE_QUERY_FAIL, RESTORED_ABORT,
-                SCENARIO_COUNT,
+                CHANGE_STATE_FAIL, ENABLE_SCAN_FAIL, READ_NOTHING_START,
+                SCENARIO_COUNT, READ_NOTHING_ONCE,
                 RECOVER_OK, RECOVER_ZERO_MODE, RECOVER_REOPEN_FAIL, RECOVER_SECOND_FAULT, RECOVER_BAD_CLEANUP,
-                RECOVER_TRANSPORT, RECOVER_120HZ, RECOVER_EARLY_MODE, RECOVER_LAST = RECOVER_EARLY_MODE };
+                RECOVER_TRANSPORT, RECOVER_120HZ, RECOVER_EARLY_MODE, RECOVER_NOTHING, RECOVER_NOTHING_ALWAYS, RECOVER_LAST = RECOVER_NOTHING_ALWAYS };
 static enum scenario scenario;
 static uint8_t scratch[0x4000], video_mem[FRAME_CAP];
 static const uint64_t video_handle = 0x1234567800000012ull;
 static unsigned calls[FUNCTION_COUNT], vstop, vclose, detached, freed, attachments, mode_samples, reads_in_session;
-static int saw_video_start, saw_bitrate, error_fired;
+static int saw_video_start, saw_bitrate, error_fired, arbitrator_running;
+static unsigned arbitrator_starts, arbitrator_stops;
 static const uint8_t real_sps[] = {
     0x67,0x4d,0x40,0x28,0x91,0x8a,0x01,0x40,0x16,0xec,0x05,0xa8,0x08,0x08,
     0x0a,0x00,0x00,0x1f,0x48,0x00,0x07,0x53,0x01,0x13,0x43,0xc7,0xc5,0x40
@@ -110,7 +112,21 @@ int64_t inj_call_fast(sl_inject *ctx, intptr_t fn, const uint64_t a[6], int save
         assert(a[0] == FEATURE && a[1] == REMOTE_GETPID + 1);
         if (scenario == CALLBACK_FAIL) return -1;
         break;
-    case CHANGE_STATE: assert(!strcmp((const char *)(uintptr_t)a[1], "RUNNING")); break;
+    case CHANGE_STATE:
+        assert(a[0] == FEATURE);
+        if (!strcmp((const char *)(uintptr_t)a[1], "RUNNING")) {
+            assert(!arbitrator_running);
+            if (scenario == CHANGE_STATE_FAIL) return -1;
+            arbitrator_running = 1; arbitrator_starts++;
+        } else {
+            assert(!strcmp((const char *)(uintptr_t)a[1], "STOP") && arbitrator_running);
+            assert(!calls[OPEN_VIDEO] || vclose == calls[OPEN_VIDEO] || scenario == VIDEO_OPEN_FAIL ||
+                   scenario == HANDLE_READ_FAIL || scenario == RECOVER_REOPEN_FAIL);
+            arbitrator_running = 0; arbitrator_stops++;
+        }
+        break;
+    case CLEAR_CALLBACK: assert(!arbitrator_running); break;
+    case ENABLE_SCAN: if (scenario == ENABLE_SCAN_FAIL) return -1; break;
     case OPEN_VIDEO:
         assert(a[0] == (uint64_t)(uintptr_t)scratch && a[1] == a[0] + 8 && a[2] == 0);
         assert(*(uint32_t *)(scratch + 8) == 0x2e0);
@@ -155,7 +171,14 @@ int64_t inj_call_fast(sl_inject *ctx, intptr_t fn, const uint64_t a[6], int save
         reads_in_session++;
         if (scenario == RESTORED_ABORT) { ctx->quarantined = ctx->aborted_restored = 1; return SL_CALL_ERROR; }
         if (scenario == TRANSPORT_FAIL) { ctx->quarantined = 1; return SL_CALL_ERROR; }
-        if (recovery_scenario() && attachments == 1 && reads_in_session == 3) {
+        if (scenario == READ_NOTHING_START || (scenario == READ_NOTHING_ONCE && reads_in_session == 3)) return (int64_t)(int32_t)0x81950002u;
+        if ((scenario == RECOVER_NOTHING || scenario == RECOVER_NOTHING_ALWAYS) &&
+            (attachments == 1 || scenario == RECOVER_NOTHING_ALWAYS) && reads_in_session >= 3) {
+            error_fired = 1;
+            return (int64_t)(int32_t)0x81950002u;
+        }
+        if (recovery_scenario() && scenario != RECOVER_NOTHING && scenario != RECOVER_NOTHING_ALWAYS &&
+            attachments == 1 && reads_in_session == 3) {
             error_fired = 1;
             if (scenario == RECOVER_TRANSPORT) { ctx->quarantined = 1; return SL_CALL_ERROR; }
             return (int64_t)(int32_t)0x81950009u;
@@ -262,7 +285,8 @@ static int run_helper(const struct start_req *req, struct seen *s, int *rc_out, 
         }
         fake_core_fd = fd;
         if (send_start_msg) send_start(fd, req);
-        unsigned want_videos = scenario == RECOVER_OK ? 6 : scenario == RECOVER_SECOND_FAULT ? 1000 : 8; // fault ends it
+        unsigned want_videos = (scenario == RECOVER_OK || scenario == RECOVER_NOTHING) ? 6 :
+                               (scenario == RECOVER_SECOND_FAULT || scenario == RECOVER_NOTHING_ALWAYS) ? 1000 : 8; // fault ends it
         for (;;) {
             r = read_exact(fd, h, sizeof h, scenario == NO_IDR || scenario == MODE_TRANSITION ? 4000 : 3000);
             if (r <= 0) break;
@@ -296,7 +320,7 @@ static int run_helper(const struct start_req *req, struct seen *s, int *rc_out, 
             default: assert(0);
             }
             if (s->videos >= 2 && !keyed) { send_simple(fd, CAP_KEYFRAME); keyed = 1; }
-            if (!stopped && s->videos >= want_videos && (scenario != RECOVER_OK || s->frames_after_recovering >= 3) &&
+            if (!stopped && s->videos >= want_videos && ((scenario != RECOVER_OK && scenario != RECOVER_NOTHING) || s->frames_after_recovering >= 3) &&
                 s->last_state == CAP_LIVE) {
                 stopped = 1;
                 if (scenario == CORE_CLOSES) { close(fd); fd = -1; break; }
@@ -309,6 +333,7 @@ static int run_helper(const struct start_req *req, struct seen *s, int *rc_out, 
     void *res = NULL;
     pthread_join(t, &res);
     *rc_out = (int)(intptr_t)res;
+    assert(arbitrator_stops == arbitrator_starts - (unsigned)(scenario == TRANSPORT_FAIL || scenario == RECOVER_TRANSPORT));
     return 0;
 }
 
@@ -317,7 +342,8 @@ static void reset_fake(void)
     memset(scratch, 0xab, sizeof scratch);
     memset(calls, 0, sizeof calls);
     vstop = vclose = detached = freed = attachments = mode_samples = reads_in_session = 0;
-    saw_video_start = saw_bitrate = error_fired = 0;
+    saw_video_start = saw_bitrate = error_fired = arbitrator_running = 0;
+    arbitrator_starts = arbitrator_stops = 0;
 }
 
 static const struct start_req profiles[] = {
@@ -374,6 +400,10 @@ int main(void)
     assert(watchdog_state(WATCHDOG_SOFT_MS) == 1 && watchdog_state(WATCHDOG_HARD_MS - 1) == 1 && watchdog_state(WATCHDOG_HARD_MS) == 2);
     // no total duration: a run of any length with progress never trips
     assert(watchdog_state(1) == 0);
+    assert(idle_ms(1001, 1000) == 0 && watchdog_state(idle_ms(1001, 1000)) == 0);
+    assert(idle_ms(1000, 1000) == 0);
+    assert(idle_ms(1000, 1000 + WATCHDOG_SOFT_MS) == WATCHDOG_SOFT_MS);
+    assert(idle_ms(1000, 1000 + WATCHDOG_HARD_MS) == WATCHDOG_HARD_MS);
     int cases = 0;
 
     // Every profile: the selector/fps flag/bitrate/size/rate budget reach the encoder, the bitrate
@@ -397,6 +427,7 @@ int main(void)
         assert(s.videos >= 8 && s.keys == s.videos);
         assert(calls[KEYFRAME] >= 2); // once at setup, once for the core's request
         assert(calls[BITRATE_SET] == 1);
+        assert(arbitrator_starts == 1 && arbitrator_stops == 1);
         assert(vstop == 1 && vclose == 1 && freed == 1 && calls[CLEAR_CALLBACK] == 1 && calls[TERMINATE] == 1);
         assert(attachments == 1 && detached == 1);
         for (size_t j = 0; j < sizeof scratch; j++) assert(scratch[j] == 0xab);
@@ -447,6 +478,7 @@ int main(void)
         if (scenario == VIDEO_START_FAIL) assert(vstop == 1 && vclose == 1);
         if (refused_mode) assert(calls[OPEN_VIDEO] == 0 && s.videos == 0);
         if (scenario == MODE_120HZ) assert(strstr(s.error, "120 Hz"));
+        if (scenario == READ_NOTHING_START) assert(!s.videos && !s.states[CAP_RECOVERING] && attachments == 1);
         if (scenario == NO_IDR) assert(s.videos == 0 && !s.states[CAP_LIVE] && calls[KEYFRAME] >= 2);
         if (scenario == BAD_HEADERS) assert(s.headers == 0 && s.videos == 0);
         if (scenario == VIDEO_OVERSIZE || scenario == TRANSPORT_FAIL) assert(attachments == 1 && s.videos == 0);
@@ -455,20 +487,31 @@ int main(void)
         cases++;
     }
 
-    // Recovery as RECOVERY.md: only 0x81950009, three equal nonzero mode readings, a clean
+    // One empty read continues in the same session without recovery.
+    {
+        scenario = READ_NOTHING_ONCE; profile = profiles[0]; reset_fake();
+        struct seen s; int rc;
+        run_helper(&profile, &s, &rc, 1, 1);
+        assert(rc == 0 && s.videos >= 8 && !s.states[CAP_ERROR] && !s.states[CAP_RECOVERING]);
+        assert(attachments == 1 && vstop == 1 && vclose == 1);
+        cases++;
+    }
+
+    // Recovery as RECOVERY.md: 0x81950009 or persistent 0x81950002, three equal nonzero mode readings, a clean
     // teardown, a fresh session with its own SPS/PPS; at most RECOVERY_MAX reopens a minute.
     for (scenario = RECOVER_OK; scenario <= RECOVER_LAST; scenario++) {
         profile = profiles[0];
         reset_fake();
         struct seen s; int rc;
         run_helper(&profile, &s, &rc, 1, 1);
-        const int reopens = scenario == RECOVER_OK || scenario == RECOVER_EARLY_MODE || scenario == RECOVER_REOPEN_FAIL || scenario == RECOVER_SECOND_FAULT;
-        const unsigned expected = scenario == RECOVER_SECOND_FAULT ? RECOVERY_MAX + 1 : reopens ? 2 : 1;
+        const int reopens = scenario == RECOVER_OK || scenario == RECOVER_EARLY_MODE || scenario == RECOVER_REOPEN_FAIL ||
+                            scenario == RECOVER_SECOND_FAULT || scenario == RECOVER_NOTHING || scenario == RECOVER_NOTHING_ALWAYS;
+        const unsigned expected = (scenario == RECOVER_SECOND_FAULT || scenario == RECOVER_NOTHING_ALWAYS) ? RECOVERY_MAX + 1 : reopens ? 2 : 1;
         assert(s.hello);
         assert(attachments == expected && detached == expected && calls[OPEN_VIDEO] == expected);
         assert(calls[TERMINATE] == (scenario == RECOVER_TRANSPORT ? 0 : expected));
         for (size_t j = 0; j < sizeof scratch; j++) assert(scratch[j] == 0xab);
-        if (scenario == RECOVER_OK || scenario == RECOVER_EARLY_MODE) {
+        if (scenario == RECOVER_OK || scenario == RECOVER_EARLY_MODE || scenario == RECOVER_NOTHING) {
             assert(rc == 0 && s.states[CAP_RECOVERING] == 1 && s.states[CAP_LIVE] == 2 && !s.states[CAP_ERROR]);
             assert(s.headers == 2 && s.profiles == 2 && s.profile_mode == 0x13c); // re-read SPS/PPS, new mode
             assert(s.frames_after_recovering >= 3 && s.keys >= 1);
@@ -479,7 +522,7 @@ int main(void)
             if (scenario == RECOVER_ZERO_MODE || scenario == RECOVER_BAD_CLEANUP || scenario == RECOVER_TRANSPORT ||
                 scenario == RECOVER_120HZ) assert(s.states[CAP_LIVE] == 1);
             if (scenario == RECOVER_REOPEN_FAIL) assert(s.states[CAP_LIVE] == 1 && s.states[CAP_RECOVERING] == 1);
-            if (scenario == RECOVER_SECOND_FAULT) // every reopen faults again: RECOVERY_MAX reopens, then the error
+            if (scenario == RECOVER_SECOND_FAULT || scenario == RECOVER_NOTHING_ALWAYS) // every reopen faults again: RECOVERY_MAX reopens, then the error
                 assert(s.states[CAP_RECOVERING] == RECOVERY_MAX && s.states[CAP_LIVE] == RECOVERY_MAX + 1);
             if (scenario == RECOVER_120HZ) assert(strstr(s.error, "120 Hz"));
         }

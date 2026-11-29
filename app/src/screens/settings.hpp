@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,6 +21,49 @@ namespace screens
 inline constexpr const char *kQuitText =
     "The core stops: no calls or alerts until you open the app again. To keep alerts while you play, close "
     "the app with the PS button instead.";
+
+// Pending choice stays separate from the saved value until Cross accepts it.
+struct SettingsDropdown
+{
+    enum class Event { none, moved, picked, closed };
+    bool open = false;
+    int option = 0;
+    std::string key;
+    int count = 0;
+
+    void begin(const char *row_key, int row_count, int current)
+    {
+        key = row_key;
+        count = row_count;
+        option = current;
+        open = true;
+    }
+    bool matches(const char *row_key, int row_count) const
+    {
+        return row_key && key == row_key && count > 0 && count == row_count;
+    }
+    Event handle(const hui::InputFrame &input, const char *row_key, int row_count)
+    {
+        if (!open) return Event::none;
+        if (!matches(row_key, row_count) || input.is_pressed(hui::Action::back))
+        {
+            open = false;
+            return Event::closed;
+        }
+        option = std::clamp(option, 0, count - 1);
+        if (input.nav == hui::Direction::up || input.nav == hui::Direction::down)
+        {
+            option = (option + (input.nav == hui::Direction::down ? 1 : count - 1)) % count;
+            return Event::moved;
+        }
+        if (input.is_pressed(hui::Action::confirm))
+        {
+            open = false;
+            return Event::picked;
+        }
+        return Event::none;
+    }
+};
 
 class SettingsScreen
 {
@@ -42,6 +86,7 @@ class SettingsScreen
     int section_ = 0;
     int row_ = 0;
     bool in_rows_ = false; // focus is on the rows, not the sections
+    SettingsDropdown dropdown_;
     hui::ui::ScrollArea sections_scroll_, rows_scroll_;
     enum class Confirm
     {
@@ -77,14 +122,22 @@ class SettingsScreen
     // The headset dialog: paired and found headsets; connect, disconnect, forget, search.
     bool bt_open_ = false;
     int bt_at_ = 0;
+    std::string bt_connecting_addr_; // request target, independent of row focus while connecting
+    float bt_connect_deadline_ = 0.0f;
+    float time_ = 0.0f;
+    bool usb_open_ = false;
+    int usb_at_ = 0;
 
     bool handle_input(const discord::Snapshot &snapshot, const hui::InputFrame &input,
                       hui::ui::Feedback &feedback, std::vector<discord::Request> &requests,
                       hui::Settings &app_settings, bool &changed);
-    void draw_bt(const discord::Snapshot &snapshot, DrawList &list) const;
+    void draw_usb(const discord::Snapshot &snapshot, DrawList &list) const;
+    void update_usb(const discord::Snapshot &snapshot, const hui::InputFrame &input, hui::ui::Feedback &feedback,
+                    std::vector<discord::Request> &requests);
+    void draw_bt(const discord::Snapshot &snapshot, DrawList &list, float animation_time) const;
     void update_bt(const discord::Snapshot &snapshot, const hui::InputFrame &input, hui::ui::Feedback &feedback,
                    std::vector<discord::Request> &requests);
-    void draw_pair(const discord::Snapshot &snapshot, DrawList &list) const;
+    void draw_pair(const discord::Snapshot &snapshot, DrawList &list, float animation_time) const;
     void update_pair(const discord::Snapshot &snapshot, const hui::InputFrame &input, hui::ui::Feedback &feedback,
                      std::vector<discord::Request> &requests);
     void start_pin();

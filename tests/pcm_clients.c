@@ -19,32 +19,36 @@ int main(void)
     pair(busy);
     assert(pcm_clients_take(&c, app[0], 0) == 1);
     assert(pcm_clients_take(&c, usb[0], 1) == 1);
-    assert(c.current == usb[0] && c.parked == app[0] && c.usb);
+    assert(c.app.fd == app[0] && c.controller.fd == usb[0]);
+    // Each direction keeps its own sample/frame boundary; draining one never reads the other.
+    pcm_clients_sent(&c.app, 1);
+    pcm_clients_sent(&c.controller, 2);
+    assert(pcm_clients_playback_padding(&c.app) == 3);
+    assert(pcm_clients_playback_padding(&c.controller) == 2);
     assert(send(app[1], "stale", 5, 0) == 5);
-    pcm_clients_discard_parked(&c);
-    assert(c.parked_phase == 1); // Odd TCP fragment ends in the middle of S16 sample.
+    assert(send(usb[1], "voice", 5, 0) == 5);
+    pcm_clients_discard(&c.app);
+    assert(c.app.mic_phase == 1 && c.controller.mic_phase == 0);
     char bytes[32];
     assert(recv(app[0], bytes, sizeof bytes, MSG_DONTWAIT) < 0 &&
            (errno == EAGAIN || errno == EWOULDBLOCK));
-    assert(send(usb[1], "voice", 5, 0) == 5);
-    assert(recv(c.current, bytes, sizeof bytes, 0) == 5 && memcmp(bytes, "voice", 5) == 0);
+    assert(recv(c.controller.fd, bytes, sizeof bytes, 0) == 5 && memcmp(bytes, "voice", 5) == 0);
     assert(pcm_clients_take(&c, busy[0], 1) == -1);
-    assert(c.current == usb[0] && c.parked == app[0]);
+    assert(c.app.fd == app[0] && c.controller.fd == usb[0]);
     close(busy[0]);
     close(busy[1]);
-    assert(pcm_clients_take(&c, next[0], 0) == 0);
-    assert(c.parked_phase == 0);
-    assert(recv(app[1], bytes, sizeof bytes, 0) == 0); // restarted app replaced parked one
+    assert(pcm_clients_take(&c, next[0], 0) == 1);
+    assert(c.app.mic_phase == 0 && c.app.playback_phase == 0);
+    assert(c.controller.playback_phase == 2);
+    assert(recv(app[1], bytes, sizeof bytes, 0) == 0);
     close(app[1]);
-    assert(send(next[1], "old", 3, 0) == 3);
-    pcm_clients_drop(&c);
-    assert(c.current == next[0] && c.parked == -1 && !c.usb);
-    assert(c.resume_skip == 1); // Discard stale high byte before accepting fresh S16.
+    pcm_clients_drop(&c, 1);
+    assert(c.app.fd == next[0] && c.controller.fd == -1);
     assert(recv(usb[1], bytes, sizeof bytes, 0) == 0);
     close(usb[1]);
     assert(send(next[1], "fresh", 5, 0) == 5);
-    assert(recv(c.current, bytes, sizeof bytes, 0) == 5 && memcmp(bytes, "fresh", 5) == 0);
-    pcm_clients_drop(&c);
+    assert(recv(c.app.fd, bytes, sizeof bytes, 0) == 5 && memcmp(bytes, "fresh", 5) == 0);
+    pcm_clients_drop(&c, 0);
     close(next[1]);
 
     pair(app);
@@ -52,21 +56,13 @@ int main(void)
     assert(pcm_clients_take(&c, app[0], 0) == 1);
     assert(pcm_clients_take(&c, usb[0], 1) == 1);
     close(app[1]);
-    pcm_clients_discard_parked(&c);
-    assert(c.parked == -1 && c.current == usb[0]);
-    pcm_clients_drop(&c);
+    pcm_clients_discard(&c.app);
+    assert(c.app.fd == -1 && c.controller.fd == usb[0]);
+    pcm_clients_drop(&c, 1);
     close(usb[1]);
-    assert(c.current == -1 && c.parked == -1);
-    pair(app);
-    pair(next);
-    assert(pcm_clients_take(&c, app[0], 0) == 1);
-    assert(pcm_clients_take(&c, next[0], 0) == 1);
-    assert(recv(app[1], bytes, sizeof bytes, 0) == 0);
-    close(app[1]);
-    pcm_clients_drop(&c);
-    close(next[1]);
+    assert(c.app.fd == -1 && c.controller.fd == -1);
 
-    // More than the old 8 * 4096 byte drain limit must be gone before promotion.
+    // More than the old 8 * 4096 byte limit must be drained before reselection.
     pair(app);
     pair(usb);
     assert(pcm_clients_take(&c, app[0], 0) == 1);
@@ -76,17 +72,16 @@ int main(void)
     int room = 2 * (int)sizeof backlog;
     assert(setsockopt(app[1], SOL_SOCKET, SO_SNDBUF, &room, sizeof room) == 0);
     assert(send(app[1], backlog, sizeof backlog, MSG_DONTWAIT) == sizeof backlog);
-    pcm_clients_drop(&c);
-    assert(c.current == app[0] && c.parked == -1 && !c.usb);
-    assert(c.resume_skip == 1);
-    assert(recv(c.current, bytes, sizeof bytes, MSG_DONTWAIT) < 0 &&
+    pcm_clients_discard(&c.app);
+    assert(c.app.mic_phase == 1 && c.controller.fd == usb[0]);
+    assert(recv(c.app.fd, bytes, sizeof bytes, MSG_DONTWAIT) < 0 &&
            (errno == EAGAIN || errno == EWOULDBLOCK));
-    assert(send(app[1], "fresh", 5, 0) == 5);
-    assert(recv(c.current, bytes, sizeof bytes, 0) == 5 && memcmp(bytes, "fresh", 5) == 0);
-    pcm_clients_drop(&c);
+    pcm_clients_drop(&c, 1);
+    assert(c.app.mic_phase == 1); // Controller disconnect cannot reset the app parser.
+    pcm_clients_drop(&c, 0);
     close(app[1]);
     close(usb[1]);
-    puts("PCM ownership: park, discard stale mic, reject second USB, replace "
-         "app, resume, disconnect, >32 KiB backlog passed");
+    puts("PCM clients: simultaneous sockets, independent mic/stereo phases, busy rejection, "
+         "replacement, disconnect and >32 KiB drain passed");
     return 0;
 }

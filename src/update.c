@@ -631,20 +631,35 @@ static int stage(void)
     char from[600], to[600], v[64] = "";
     ok = mkdir(staged, 0777) == 0 && update_unzip(path, staged, MAX_UNPACKED, unpacked, why, sizeof why) == 0;
     unlink(path);
-    const char *need[] = {"eboot.bin", "sce_sys/param.json", "assets/ps5-discord.elf"};
-    for (int i = 0; ok && i < 3; i++) {
+    const char *need[] = {"eboot.bin", "sce_sys/param.json"};
+    for (int i = 0; ok && i < 2; i++) {
         snprintf(to, sizeof to, "%s/%s", staged, need[i]);
         if (!exists(to))
             ok = 0, snprintf(why, sizeof why, "release lacks %s", need[i]);
+    }
+    snprintf(to, sizeof to, "%s/assets/dcord.elf", staged);
+    if (ok && !exists(to)) {
+        snprintf(to, sizeof to, "%s/assets/ps5-discord.elf", staged);
+        if (!exists(to))
+            ok = 0, snprintf(why, sizeof why, "release lacks a core payload");
     }
     snprintf(to, sizeof to, "%s/version.txt", staged);
     if (ok && (read_line(to, v, sizeof v) != 0 || strcmp(v, m.version) != 0))
         ok = 0, snprintf(why, sizeof why, "release is not %s", m.version);
     // The installed core, for an app whose new core will not start (client.cpp start_core).
-    snprintf(from, sizeof from, "%s/assets/ps5-discord.elf", app_dir);
-    snprintf(to, sizeof to, "%s/assets/ps5-discord.prev.elf", staged);
+    snprintf(from, sizeof from, "%s/assets/dcord.elf", app_dir);
+    if (!exists(from))
+        snprintf(from, sizeof from, "%s/assets/ps5-discord.elf", app_dir);
+    snprintf(to, sizeof to, "%s/assets/dcord.prev.elf", staged);
     if (ok && exists(from) && copy_file(from, to) != 0)
         ok = 0, snprintf(why, sizeof why, "cannot keep the old core");
+    // An older target app needs its fallback under the legacy name as well.
+    snprintf(to, sizeof to, "%s/assets/ps5-discord.elf", staged);
+    if (ok && exists(from) && exists(to)) {
+        snprintf(to, sizeof to, "%s/assets/ps5-discord.prev.elf", staged);
+        if (copy_file(from, to) != 0)
+            ok = 0, snprintf(why, sizeof why, "cannot keep the old core");
+    }
     if (ok && (open_modes(staged, 0) != 0 || open_modes(staged, 1) != 0))
         ok = 0, snprintf(why, sizeof why, "cannot set file modes");
     // The zip's hash, so a restore by any core can mark this zip bad.
@@ -726,8 +741,8 @@ static void apply(void)
     set_state("none", NULL);
     LOG("update: %s in place", version);
     char text[128];
-    snprintf(text, sizeof text, "Discord updated to %s. Open it again.", version);
-    notify_system("Discord", text, NULL);
+    snprintf(text, sizeof text, "Dcord updated to %s. Open it again.", version);
+    notify_system("Dcord", text, NULL);
 }
 
 // The zip of a version put back, not its number, is kept off the launch check: a fixed one
@@ -773,8 +788,8 @@ static void go_back(void)
     set_state("none", NULL);
     LOG("update: back to %s from %s", from, version);
     char text[128];
-    snprintf(text, sizeof text, "Discord rolled back to %s. Open it again.", from);
-    notify_system("Discord", text, NULL);
+    snprintf(text, sizeof text, "Dcord rolled back to %s. Open it again.", from);
+    notify_system("Dcord", text, NULL);
 }
 
 // What the journal says previous/ holds, if it still matches the installed version.

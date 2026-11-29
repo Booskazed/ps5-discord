@@ -1,6 +1,8 @@
 #include "ws.h"
 
 #include <stdio.h>
+#include <errno.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -130,7 +132,9 @@ int ws_open(ws_conn *ws, const char *url)
     }
     resp[len] = 0;
     if (strncmp(resp, "HTTP/1.1 101", 12) != 0) {
-        LOG("ws: upgrade refused: %.*s", (int)strcspn(resp, "\r"), resp);
+        int status = -1;
+        sscanf(resp, "HTTP/%*s %d", &status);
+        LOG("ws: upgrade refused: HTTP %d (%zu header bytes)", status, len);
         return -1;
     }
     return 0;
@@ -138,8 +142,27 @@ int ws_open(ws_conn *ws, const char *url)
 
 int ws_recv(ws_conn *ws, int timeout_ms)
 {
+    return ws_recv_wake(ws, timeout_ms, -1);
+}
+
+int ws_recv_wake(ws_conn *ws, int timeout_ms, int wake_fd)
+{
     if (ws->rpos == ws->rlen) {
-        int w = tls_wait(&ws->tls, timeout_ms);
+        int w;
+        if (wake_fd < 0)
+            w = tls_wait(&ws->tls, timeout_ms);
+        else {
+            struct pollfd p[2] = {{.fd = ws->tls.net.fd, .events = POLLIN},
+                                 {.fd = wake_fd, .events = POLLIN}};
+            // Do not sleep over plaintext already buffered by TLS.
+            int buffered = mbedtls_ssl_get_bytes_avail(&ws->tls.ssl) > 0;
+            w = poll(p, 2, buffered ? 0 : timeout_ms);
+            if (w < 0)
+                return errno == EINTR ? 0 : -1; // a signal is not a broken connection
+            if (p[1].revents)
+                return 0; // SPEAKING takes priority over another incoming message.
+            w = buffered || p[0].revents;
+        }
         if (w <= 0)
             return w;
     }
@@ -170,7 +193,7 @@ int ws_recv(ws_conn *ws, int timeout_ms)
                 ws_send(ws, WS_PONG, ctl, (size_t)len);
             } else if (op == WS_CLOSE) {
                 ws->close_code = len >= 2 ? ctl[0] << 8 | ctl[1] : 1005;
-                LOG("ws: server closed %d %.*s", ws->close_code, len > 2 ? (int)len - 2 : 0, ctl + 2);
+                LOG("ws: server closed %d (%zu reason bytes)", ws->close_code, len > 2 ? (size_t)len - 2 : 0);
                 return WS_CLOSE;
             }
             continue;

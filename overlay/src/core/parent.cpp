@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "protocol.hpp"
+#include "log_rotation.hpp"
 #include "stable_shellui_injector.hpp"
 #include <ps5/kernel.h>
 #include <ps5/nid.h>
@@ -22,8 +23,8 @@
 #ifndef OVERLAY_MODE
 #define OVERLAY_MODE 0
 #endif
-#if OVERLAY_MODE<0||OVERLAY_MODE>5
-#error "OVERLAY_MODE must be 0 resolve, 1 observe, 2 widget, 3 input, 4 restart, 5 service"
+#if OVERLAY_MODE<0||OVERLAY_MODE>6
+#error "OVERLAY_MODE must be 0 resolve, 1 observe, 2 widget, 3 input, 4 restart, 5 service, 6 audioprobe"
 #endif
 extern "C" {extern const unsigned char overlay_worker_blob[];extern const unsigned int overlay_worker_blob_size;
 volatile sig_atomic_t overlay_abort_requested=0;
@@ -31,11 +32,16 @@ int sceKernelGetAppInfo(pid_t,void*);}
 using namespace overlay;
 // elfldr deploys every payload as payload.elf, so each mode keeps its own USB
 // xlog to keep runs attributable (workspace payload discipline).
-static constexpr const char* mode_names[]{"resolve","observe","widget","input","restart","service"};
+static constexpr const char* mode_names[]{"resolve","observe","widget","input","restart","service","audioprobe"};
 static FILE* logfile=nullptr,*usblog=nullptr;
+static char logpath[256],usbpath[96];
+static pthread_mutex_t log_lock=PTHREAD_MUTEX_INITIALIZER;
 static void note(const char* fmt,...){
     char line[512];va_list ap;va_start(ap,fmt);std::vsnprintf(line,sizeof line,fmt,ap);va_end(ap);
+    pthread_mutex_lock(&log_lock);
+    logfile=rotate_log(logfile,logpath);usblog=rotate_log(usblog,usbpath);
     FILE* outputs[]={stderr,logfile,usblog};for(auto f:outputs)if(f){std::fprintf(f,"[overlay-loader pid=%d ms=%llu] %s\n",getpid(),(unsigned long long)now_ms(),line);std::fflush(f);}
+    pthread_mutex_unlock(&log_lock);
 }
 static bool target(Request& r){
     int mib[]={CTL_KERN,KERN_PROC,KERN_PROC_PROC,0};std::size_t n=0;
@@ -69,20 +75,52 @@ static int run(){
     note("RESTART done; expect home screen to reload");
     return 0;
 #endif
+    // Lab-only: no hooks or Mono; repeat runs share the usual worker lock.
+    const bool probe=r.mode==Mode::AudioProbe;
+    if(probe){char p[256];path(p,sizeof p,parent_dir,"worker.lock");int fd=open(p,O_RDWR);
+        if(fd>=0){bool busy=flock(fd,LOCK_EX|LOCK_NB)!=0;close(fd);
+            if(busy){note("REFUSED: worker.lock busy; turn visual overlay off before audio probe");return 1;}}}
     Attempt prior;
-    if(read_file(parent_dir,"attempt.bin",prior)&&prior.signature==magic&&prior.pid==r.pid&&prior.epoch==r.epoch){
+    if(!probe&&read_file(parent_dir,"attempt.bin",prior)&&prior.signature==magic&&prior.pid==r.pid&&prior.epoch==r.epoch){
         note("REFUSED: one attempt already recorded for this ShellUI instance; inspect evidence, do not delete marker to retry");return 1;}
     std::uint32_t mono=0,kernel=0;
-    if(kernel_dynlib_handle(r.pid,"libmonosgen-2.0.sprx",&mono)||!mono){
+    if(!probe&&(kernel_dynlib_handle(r.pid,"libmonosgen-2.0.sprx",&mono)||!mono)){
         if(kernel_dynlib_handle(r.pid,"libmonosgen-2.0.0.sprx",&mono)||!mono){note("REFUSED Mono module missing");return 1;}}
-    if(kernel_dynlib_handle(r.pid,"libkernel_sys.sprx",&kernel)||!kernel){note("REFUSED kernel module missing");return 1;}
+    if(!probe&&(kernel_dynlib_handle(r.pid,"libkernel_sys.sprx",&kernel)||!kernel)){note("REFUSED kernel module missing");return 1;}
     std::uint32_t web=0,libc=0,system=0;
     (void)kernel_dynlib_handle(r.pid,"libkernel_web.sprx",&web);
     (void)kernel_dynlib_handle(r.pid,"libSceSystemService.sprx",&system);
     (void)kernel_dynlib_handle(r.pid,"libSceLibcInternal.sprx",&libc);
+    std::uint32_t audioout=0,audioin=0,userservice=0;
+    if(probe||r.mode==Mode::Service){(void)kernel_dynlib_handle(r.pid,"libSceAudioOut.sprx",&audioout);
+        (void)kernel_dynlib_handle(r.pid,"libSceAudioIn.sprx",&audioin);
+        (void)kernel_dynlib_handle(r.pid,"libSceUserService.sprx",&userservice);}
     for(unsigned i=0;i<FunctionCount;i++){
+        if(probe&&i<RunningBigApp)continue; // never resolve Mono for the lab
         std::uint64_t address_value=0;
-        if(optional(i)){
+        if(i>=RelayThreadCreate&&i<FunctionCount){
+            if(r.mode!=Mode::Service)continue;
+            // libkernel handles used by the vendored injector's pt_resolve.
+            const std::uint32_t handles[]={0x1U,0x2001U};
+            for(std::uint32_t handle:handles){
+                address_value=kernel_dynlib_dlsym(r.pid,handle,symbols[i]);
+                if(!address(address_value)){char nid[12]{};if(nid_encode(symbols[i],nid))
+                    address_value=kernel_dynlib_resolve(r.pid,handle,nid);}
+                if(address(address_value))break;
+            }
+            r.functions[i]=address(address_value)?address_value:0;
+            note("RELAY %s address=0x%llx",symbols[i],(unsigned long long)r.functions[i]);continue;
+        }
+        if(i>=AudioOutInit&&i<=UserGetForegroundUser){
+            if(!probe&&r.mode!=Mode::Service)continue;
+            const auto handle=i<=AudioOutClose?audioout:i<=AudioInClose?audioin:userservice;
+            std::uint64_t value=handle?kernel_dynlib_dlsym(r.pid,handle,symbols[i]):0;
+            if(handle&&!address(value)){char nid[12]{};if(nid_encode(symbols[i],nid))value=kernel_dynlib_resolve(r.pid,handle,nid);}
+            r.functions[i]=address(value)?value:0;
+            note("AUDIO %s module=%u address=0x%llx%s",symbols[i],handle,
+                (unsigned long long)r.functions[i],r.functions[i]?"":" MISSING");continue;
+        }
+        if(i>=RunningBigApp&&i<=SetControllerFocus){
             if(system){address_value=kernel_dynlib_dlsym(r.pid,system,symbols[i]);
                 if(!address_value){char nid[12]{};if(nid_encode(symbols[i],nid))address_value=kernel_dynlib_resolve(r.pid,system,nid);}}
             if(!address(address_value)){note("optional %s missing: the overlay cannot hold the game",symbols[i]);address_value=0;}
@@ -107,10 +145,10 @@ static int run(){
     {alignas(16) unsigned char info[256]{};
      if(sceKernelGetAppInfo(r.pid,info)==0)std::memcpy(&r.shell_app,info,sizeof r.shell_app);
      note("ShellUI app id 0x%08x",unsigned(r.shell_app));}
-    r.token=(now_ms()<<17)^std::uint64_t(getpid());r.deadline_ms=now_ms()+75000;
+    r.token=(now_ms()<<17)^std::uint64_t(getpid());r.deadline_ms=now_ms()+(probe?150000:75000);
     if(!write_file(parent_dir,"request.bin",r)){note("request write failed");return 1;}
     Attempt a;a.pid=r.pid;a.epoch=r.epoch;a.token=r.token;
-    if(!write_file(parent_dir,"attempt.bin",a))return 1;
+    if(!probe&&!write_file(parent_dir,"attempt.bin",a))return 1;
     auto result=common_fps::ps5::inject_shellui_stable(r.pid,overlay_worker_blob,overlay_worker_blob_size);
     note("LOADER target=%d epoch=%llu mapped=%u thread=%u detached=%u auth_restored=%u unresolved=%u first=%s",r.pid,
         (unsigned long long)r.epoch,result.elf_loaded,result.pthread_create_ok,result.detached,result.auth_restored,result.imports_unresolved,
@@ -135,23 +173,24 @@ static int run(){
         if(!stop_at&&(overlay_abort_requested||now-last_status>15000)){
             note(overlay_abort_requested?"SERVICE stop requested":"SERVICE worker stopped reporting");
             (void)write_file(parent_dir,"stop.bin",r.token);stop_at=now;}
-        if(stop_at&&now-stop_at>10000){note("SERVICE teardown not confirmed; inspect worker.log");return 1;}
+        if(stop_at&&now-stop_at>10000){note("SERVICE teardown not confirmed; inspect overlay-worker.log");return 1;}
         usleep(250000);
     }
 #endif
-    while(now_ms()<r.deadline_ms&&!overlay_abort_requested){
+    while(now_ms()<r.deadline_ms+(probe?2000:0)&&!overlay_abort_requested){
         Status s;if(read_file(parent_dir,"status.bin",s)&&s.signature==magic&&s.token==r.token&&s.at_ms<=now_ms()+1000&&now_ms()<=s.at_ms+2000){
             if(int(s.state)!=previous){note("STATE=%d updates=%llu game=%d root=%d widgets=%d/%d text=%u pad=%llu share=%u chords=%u doubles=%u hooks=%d/%d",
                 int(s.state),(unsigned long long)s.updates,s.game_found,s.root_found,s.widgets_created,s.widget_removed,
                 s.text_updates,(unsigned long long)s.pad_polls,s.share_events,s.chords,s.double_presses,s.hook_removed,s.hook_installed);
                 previous=int(s.state);}
-            if(s.state==State::Resolved)return 0;
+            if(s.state==State::Resolved||(probe&&s.state==State::Passed))return 0;
             if(s.state==State::Passed&&s.hook_installed&&s.hook_removed==s.hook_installed)return 0;
             if(int(s.state)<0)return 1;
         }
         usleep(100000);
     }
-    (void)write_file(parent_dir,"stop.bin",r.token);note("deadline/stop; worker has independent deadline; inspect worker.log");return 1;
+    if(probe){note("AUDIOPROBE deadline/stop; worker has independent deadline; inspect overlay-worker.log");return 1;}
+    (void)write_file(parent_dir,"stop.bin",r.token);note("deadline/stop; worker has independent deadline; inspect overlay-worker.log");return 1;
 }
 static void stop(int){overlay_abort_requested=1;}
 #if OVERLAY_MODE!=5 // the service runs its loader in its own process (main)
@@ -161,22 +200,41 @@ extern "C" int sceKernelSetProcessName(const char* name);
 int main(){
     // Payload managers list elfldr's processes as payload.elf: say whose this one is.
 #if OVERLAY_MODE==5
-    sceKernelSetProcessName("discord-overlay.elf");
+    sceKernelSetProcessName("dcord-overlay.elf");
 #elif OVERLAY_MODE==4
-    sceKernelSetProcessName("discord-overlay-restart.elf");
+    sceKernelSetProcessName("dcord-overlay-restart.elf");
 #endif
+    if(mkdir("/data/dcord",0700)&&errno!=EEXIST)return 1;
     if(mkdir(parent_dir,0700)&&errno!=EEXIST)return 1;
+    if(mkdir(parent_logs,0700)&&errno!=EEXIST)return 1;
     char p[256];path(p,sizeof p,parent_dir,"parent.lock");int lock=open(p,O_CREAT|O_RDWR,0600);
+    std::snprintf(usbpath,sizeof usbpath,"/mnt/usb0/dcord-overlay-%s.log",mode_names[OVERLAY_MODE]);
 #if OVERLAY_MODE!=4 // restart works with a service running: its worker dies with ShellUI, its loader then stops
-    if(lock<0||flock(lock,LOCK_EX|LOCK_NB))return 1;
+    if(lock<0||flock(lock,LOCK_EX|LOCK_NB)){
+#if OVERLAY_MODE==6
+        usblog=std::fopen(usbpath,"a");
+        note("REFUSED: parent.lock busy/unavailable; turn visual overlay off before audio probe");
+        if(usblog)std::fclose(usblog);
 #endif
-    path(p,sizeof p,parent_dir,"loader.log");logfile=std::fopen(p,"a");
-    char usb[96];std::snprintf(usb,sizeof usb,"/mnt/usb0/discord-overlay-%s.log",mode_names[OVERLAY_MODE]);
-    usblog=std::fopen(usb,"a");
+        return 1;}
+#endif
+    path(logpath,sizeof logpath,parent_logs,"overlay-loader.log");logfile=std::fopen(logpath,"a");
+    usblog=std::fopen(usbpath,"a");
+#if OVERLAY_MODE!=4
+    // Old workers use different runtime files and locks. Never run two engines at once;
+    // leave their files untouched. Restart mode may reload ShellUI to retire the old worker.
+    const char* old_locks[]={"/data/discord-overlay-poc/parent.lock","/data/discord-overlay-poc/worker.lock"};
+    for(const char* old_lock:old_locks){
+        int old=open(old_lock,O_RDWR);
+        if(old<0){if(errno==ENOENT)continue;note("REFUSED: cannot check legacy overlay lock");return 1;}
+        bool busy=flock(old,LOCK_EX|LOCK_NB)!=0;close(old);
+        if(busy){note("REFUSED: legacy overlay still running; reload the home screen or reboot");return 1;}
+    }
+#endif
     std::signal(SIGTERM,stop);std::signal(SIGINT,stop);
 #if OVERLAY_MODE==5
     // Service: one process (it was a parent watching a forked loader; payload managers listed
-    // both as discord-overlay.elf). The loader runs in a thread; this one is its watchdog and
+    // both as dcord-overlay.elf). The loader runs in a thread; this one is its watchdog and
     // ends the whole process if the loader hangs, which also ends its tracing of ShellUI.
     static std::atomic<int> loader_done{0};static std::intptr_t loader_result=1;
     struct Loader{static void* go(void*){loader_result=std::intptr_t(run());loader_done.store(1);return nullptr;}};
@@ -205,8 +263,8 @@ int main(){
         {Status s;if(read_file(parent_dir,"status.bin",s)&&s.signature==magic&&s.state==State::Observing&&
              s.at_ms<=now_ms()+1000&&now_ms()<=s.at_ms+2000&&!overlay_abort_requested)began=now_ms();}
 #endif
-        auto elapsed=now_ms()-began;if(!signaled&&(overlay_abort_requested||elapsed>=80000)){kill(child,SIGTERM);signaled=true;}
-        if(elapsed>=90000){note("WATCHDOG: killing only owned loader worker; inspect ShellUI state before any retry");kill(child,SIGKILL);while(waitpid(child,&status,0)<0&&errno==EINTR){}break;}usleep(50000);}
+        auto elapsed=now_ms()-began;if(!signaled&&(overlay_abort_requested||elapsed>=(OVERLAY_MODE==6?160000:80000))){kill(child,SIGTERM);signaled=true;}
+        if(elapsed>=(OVERLAY_MODE==6?170000:90000)){note("WATCHDOG: killing only owned loader worker; inspect ShellUI state before any retry");kill(child,SIGKILL);while(waitpid(child,&status,0)<0&&errno==EINTR){}break;}usleep(50000);}
 #endif
     note("worker status=0x%x",status);close(lock);if(logfile)std::fclose(logfile);if(usblog)std::fclose(usblog);
     return WIFEXITED(status)?WEXITSTATUS(status):1;
