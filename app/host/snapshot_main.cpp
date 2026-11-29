@@ -188,6 +188,8 @@ int main(int argc, char **argv)
     hui::app::attach_text_engine(shaper, renderer, assets + "/fonts", {&regular, &semibold, &display, &mono});
     const hui::app::ArtSet art = hui::app::load_art(renderer, assets + "/art");
     discord::Snapshot snapshot = discord::sample_snapshot();
+    // Include the Updates row and its status in the About help snapshot.
+    snapshot.update.state = "none"; // Up to date; no check or download is requested.
     int quit_requests = 0;
     const std::function<void(const discord::Request &)> submit = [&snapshot, &quit_requests](const discord::Request &r) {
         if (r.kind == discord::Request::Kind::quit) ++quit_requests;

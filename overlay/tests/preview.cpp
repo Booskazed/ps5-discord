@@ -1,3 +1,6 @@
+// Preview real authored help when present; isolated host checkouts use test prose.
+#if !__has_include("../../src/settings_help.h")
+#endif
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The overlay's layout on a PC: runs the Discord UI (discord_app.inc) through a recording
 // Builder for each scenario and writes every widget, back to front, to <dir>/<scenario>.txt.
@@ -79,9 +82,14 @@ void dump(const char* dir,const char* name){
     for(int i=0;i<used;i++){
         const Widget& w=widgets[i];
         if(!w.visible)continue;
+        char escaped[1400];unsigned n=0;
+        for(const char* p=w.text;*p&&n+2<sizeof escaped;++p){
+            if(*p=='\n'){escaped[n++]='\\';escaped[n++]='n';}else escaped[n++]=*p;
+        }
+        escaped[n]=0;
         std::fprintf(f,"%c\t%.1f\t%.1f\t%.1f\t%.1f\t%s\t%.3f,%.3f,%.3f,%.3f\t%.1f\t%d\t%.3f,%.3f,%.3f,%.3f\t%d\t%s\t%d\n",
             w.kind,w.r.x,w.r.y,w.r.w,w.r.h,w.path,w.tint.r,w.tint.g,w.tint.b,w.tint.a,w.size,w.weight,
-            w.ink.r,w.ink.g,w.ink.b,w.ink.a,w.align,w.text,w.valign);}
+            w.ink.r,w.ink.g,w.ink.b,w.ink.a,w.align,escaped,w.valign);}
     std::fclose(f);
 }
 
@@ -169,24 +177,26 @@ int main(int argc,char** argv){
     feed(four);on_gesture(oui::Gesture::Chord,b);dump(dir,"call-four");
     feed(four,"12:34",kSet,'m');dump(dir,"call-four-muted");
     feed(four);
-    on_pad(0x100,0,0,b);dump(dir,"settings-golive");
-    on_pad(0x80,0,0,b);dump(dir,"settings-golive-open");
-    on_pad(0x8,0,0,b);dump(dir,"settings-golive-nitro");on_pad(0x40,0,0,b);
-    on_pad(0x800,0,0,b);dump(dir,"settings-voice");
-    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-voice-input");
-    on_pad(0x40,0,0,b);
-    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-voice-output");on_pad(0x40,0,0,b);
-    on_pad(0x800,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-card-open");on_pad(0x40,0,0,b);
-    on_pad(0x800,0,0,b);dump(dir,"settings-alerts");
-    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-alerts-open");
-    on_pad(0x40,0,0,b);on_pad(0x800,0,0,b);dump(dir,"settings-headset");
-    on_pad(0x8,0,0,b);on_pad(0x80,0,0,b);dump(dir,"settings-headset-open");on_pad(0x40,0,0,b);
+    on_pad(kOptionsButton,0,0,b);dump(dir,"settings-voice");
+    on_pad(kTriangle,0,0,b);dump(dir,"settings-help-microphone");on_pad(kCircle,0,0,b);
+    row=3;on_pad(kCross,0,0,b);dump(dir,"settings-voice-input");on_pad(kCircle,0,0,b);
+    row=4;on_pad(kCross,0,0,b);dump(dir,"settings-voice-output");on_pad(kCircle,0,0,b);
+    on_pad(kR1,0,0,b);dump(dir,"settings-golive");
+    on_pad(kTriangle,0,0,b);dump(dir,"settings-help-stream");on_pad(kCircle,0,0,b);
+    on_pad(kCross,0,0,b);dump(dir,"settings-golive-open");
+    on_pad(kDown,0,0,b);dump(dir,"settings-golive-nitro");on_pad(kCircle,0,0,b);
+    on_pad(kR1,0,0,b);dump(dir,"settings-overlay");
+    on_pad(kTriangle,0,0,b);dump(dir,"settings-help-overlay-button");on_pad(kCircle,0,0,b);
+    row=4;on_pad(kCross,0,0,b);dump(dir,"settings-card-open");on_pad(kCircle,0,0,b);
+    on_pad(kR1,0,0,b);dump(dir,"settings-alerts");
+    row=3;on_pad(kCross,0,0,b);dump(dir,"settings-alerts-open");on_pad(kCircle,0,0,b);
+    on_pad(kR1,0,0,b);dump(dir,"settings-headset");
+    on_pad(kCross,0,0,b);dump(dir,"settings-headset-open");on_pad(kCircle,0,0,b);
     std::snprintf(line,sizeof line,"3|c|o|1||0|Raid Night|42:10|720p|%s|0~~|%s",kSet,four);on_text(line,b);
     dump(dir,"settings-headset-off");
+    on_pad(kL1,0,0,b);on_pad(kL1,0,0,b);
+    row=1;render(b);on_pad(kTriangle,0,0,b);dump(dir,"settings-help-record-combo");on_pad(kCircle,0,0,b);
     // Recorder preview: release the selection press, then show a held combo.
-    on_pad(0x400,0,0,b);on_pad(0x400,0,0,b); // Headset -> Overlay
-    dump(dir,"settings-overlay");
-    for(int i=0;i<5;i++)on_pad(0x8,0,0,b);
     fake_held=0x80;on_pad(0x80,0,0,b);dump(dir,"settings-record-buttons");
     fake_held=0;on_tick(frame_now+1,b);
     fake_held=0x840;fake_now=100100;on_tick(frame_now+1,b);dump(dir,"settings-record-held");

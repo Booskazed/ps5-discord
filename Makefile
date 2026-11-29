@@ -333,7 +333,7 @@ build/host/gif-frames-test: tests/gif_frames.cpp app/src/discord/gif.hpp
 	@mkdir -p $(@D)
 	$(CXX) -std=c++17 -Wall -Wextra -Iapp/src -o $@ $<
 
-build/host/audio-settings-test: tests/audio_settings.cpp app/src/screens/settings.cpp app/src/screens/settings.hpp app/src/discord/model.hpp app/src/discord/audio_devices.hpp
+build/host/audio-settings-test: tests/audio_settings.cpp src/settings_help.h src/settings_help_lookup.h overlay/src/app/overlay_buttons.hpp app/src/screens/settings.cpp app/src/screens/settings.hpp app/src/discord/model.hpp app/src/discord/audio_devices.hpp
 	@mkdir -p $(@D)
 	$(CXX) -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -ffunction-sections -fdata-sections \
 		-Iapp/src -Wl,--gc-sections -o $@ $<

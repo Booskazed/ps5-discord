@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "overlay_buttons.hpp"
+#include "../../../src/settings_help_lookup.h"
 // The Discord call overlay, laid out from the approved mockups (docs/overlay-plan.md,
 // .impeccable/mocks/overlay/a-dock.png and c-glance.png; their 1672 px measures x 1.148).
 // LIVE pill and trimmed card: tmp/mockups/live-pill-demo.html, at 1920x1080:
@@ -13,7 +14,7 @@
 //    actions as tiles (Mute, Deafen, Go Live, Leave) and the button hints. D-pad left/right
 //    or the stick moves, Cross acts, Circle closes. The game does not get those presses.
 //  - the mini settings (mockups i-settings-tabs + h-settings-inline): Options in the panel
-//    opens them (Options again, or Circle, goes back). Tabs Go Live, Voice, Card, Alerts,
+//    opens them (Options again, or Circle, goes back). Tabs Voice, Go Live, Overlay, Alerts,
 //    Headset (L1/R1); up/down picks a row; Cross flips a toggle or opens a row's choices
 //    inline (up/down, Cross picks, Circle closes); left/right moves a slider or the hold
 //    time. Changes go to the core as set / bt commands.
@@ -96,28 +97,28 @@ constexpr const char* kCorners[]={"Top left","Top right","Bottom left","Bottom r
 constexpr const char* kPlaces[]={"Top right","Top left","Bottom right","Bottom left","Middle right","Middle left"};
 constexpr const char* kOpenModes[]={"Hold Options","Custom buttons"};
 constexpr const char* kOnOff[]={"Off","On"};
-constexpr const char* kServer[]={"Off","As in Discord","Every message"};
+constexpr const char* kServer[]={"Off","Follow Discord","All messages"};
 constexpr const char* kQuiet[]={"Off","22:00 \xe2\x80\x93 07:00","23:00 \xe2\x80\x93 08:00","00:00 \xe2\x80\x93 08:00","21:00 \xe2\x80\x93 06:00"};
 // Low latency: hands-free in calls (less delay, phone-quality sound).
 constexpr const char* kCallModes[]={"High quality","Low latency"};
 // parked: no Go Live method row; restore only with core backend/prefs gates.
 // Wire slots remain unchanged (src/overlay.c keys).
 constexpr Setting kSettings[]={
-    {"Quality","golive_quality",0,3,kQualities,0,nullptr},
-    {"Mic gain","mic_gain",0,10,nullptr,20,"%"},
+    {"Stream quality","golive_quality",0,3,kQualities,0,nullptr},
+    {"Microphone volume","mic_gain",0,10,nullptr,20,"%"},
     {"Call volume","call_volume",0,10,nullptr,20,"%"},
-    {"Show","overlay_glance",0,2,kCardModes,0,nullptr},
+    {"Speaker card","overlay_glance",0,2,kCardModes,0,nullptr},
     {"Position","overlay_pos",0,5,kPlaces,0,nullptr}, // legacy wire slot; no longer shown
-    {"Hold time","overlay_hold",0,12,nullptr,0,"s"}, // 0.3 s + tenths
+    {"Button hold time","overlay_hold",0,12,nullptr,0,"s"}, // 0.3 s + tenths
     {"DMs and mentions","notify_dm",0,1,kOnOff,0,nullptr},
     {"Server messages","notify_server",0,2,kServer,0,nullptr},
-    {"PS5 alerts while playing","notify_system",0,1,kOnOff,0,nullptr},
+    {"PS5 notifications","notify_system",0,1,kOnOff,0,nullptr},
     {"Quiet hours","quiet_hours",0,4,kQuiet,0,nullptr},
-    {"Call mode","bt_handsfree",0,1,kCallModes,0,nullptr},
-    {"Pill corner","overlay_pill_corner",0,3,kCorners,0,nullptr},
-    {"Card corner","overlay_card_corner",0,3,kCorners,0,nullptr},
-    {"Headphone volume","headset_volume",0,10,nullptr,10,"%"},
-    {"Open with","overlay_open",0,1,kOpenModes,0,nullptr},
+    {"Bluetooth call mode","bt_handsfree",0,1,kCallModes,0,nullptr},
+    {"Live badge position","overlay_pill_corner",0,3,kCorners,0,nullptr},
+    {"Speaker card position","overlay_card_corner",0,3,kCorners,0,nullptr},
+    {"Headset volume","headset_volume",0,10,nullptr,10,"%"},
+    {"Overlay button","overlay_open",0,1,kOpenModes,0,nullptr},
     {"Custom buttons","overlay_combo",0,1048575,nullptr,0,""},
 };
 constexpr int kSettingCount=int(sizeof kSettings/sizeof *kSettings);
@@ -126,15 +127,16 @@ constexpr int kHeadset=-1;   // the headset row: the paired headsets and Disconn
 constexpr int kBluetooth=-2; // Bluetooth on or off (the adapter)
 constexpr int kPillCorner=11,kCardCorner=12;
 constexpr int kHeadsetVolume=13,kOpenMode=14,kOpenCombo=15,kSetButtons=-5;
-constexpr int kCallMode=10;  // AirPods only: other headsets are always hands-free in calls
+constexpr int kCallMode=10;  // Other headsets always use hands-free in calls.
 // The tabs and their rows (kSettings indexes).
 struct Tab { const char* name; float w; int rows[6]; int count; };
 constexpr Tab kTabs[]={
+    {"Voice",76,{1,2,kHeadsetVolume,kInput,kOutput},5},
     {"Go Live",92,{0},1},
-    {"Voice",76,{1,2,kInput,kOutput},4},
-    {"Overlay",80,{3,kPillCorner,kCardCorner,5,kOpenMode,kSetButtons},6},
+    {"Overlay",80,{kOpenMode,kSetButtons,5,3,kCardCorner,kPillCorner},6},
+    // Notifications needs ~124 px at 18 px; the fixed strip has room for 76.
     {"Alerts",76,{6,7,8,9},4},
-    {"Headset",96,{kBluetooth,kHeadset,kCallMode,kHeadsetVolume},4}, // Call mode only with AirPods (rows_in)
+    {"Headset",96,{kCallMode},1},
 };
 constexpr int kTabCount=int(sizeof kTabs/sizeof *kTabs),kSettingRows=6,kOptions=6,kSliders=3;
 constexpr float kTabY=150,kItemY=214,kItemH=62,kItemStep=70,kOptionH=48;
@@ -193,6 +195,7 @@ constexpr std::uint64_t kStaleFrames=60*10; // 10 s without one: the core crashe
 constexpr std::uint64_t kPendingFrames=90; // 1.5 s at 60 fps
 bool open=false;
 int focus=0;      // the focused tile
+bool settings_help=false;
 bool settings=false; // the panel shows the mini settings
 int tab=0,row=0;  // the settings' open tab and focused row
 bool recording=false,record_release=false;
@@ -501,6 +504,10 @@ void place(Builder& b,float tiles_top,float content_end){
     for(int i=0;i<4;i++){
         b.set_rect(hint_icon[i],back?back_g[i]:lists?list_g[i]:call_g[i]);
         b.set_rect(hint_text[i],back?back_w[i]:lists?list_w[i]:call_w[i]);}
+    if(settings){
+        b.set_rect(hint_icon[2],{1600,hy+1,37,37});
+        b.set_rect(hint_text[2],{1645,hy+5,86,40});
+    }
 }
 
 void set_avatar(Builder& b,void* w,const Person& who){
@@ -530,7 +537,8 @@ int choices(int s,const char* out[kOptions],int& current){
 }
 
 void value_text(int s,char* out,std::size_t cap){
-    if(s==kSetButtons){std::snprintf(out,cap,"Set");return;}
+    if(s==kSetButtons){std::snprintf(out,cap,"Record");return;}
+    if(s==kOpenMode&&st.set[s]){combo_text(st.set[kOpenCombo],out,cap);return;}
     if(s==kInput||s==kOutput){
         const AudioList& list=st.audio[s==kOutput];
         const char* name=list.options[list.selected].name;
@@ -560,13 +568,10 @@ bool can_open(int s){ // a row whose choices open
     return kind_of(s)==Kind::choice&&!(s==0&&st.live[0]);
 }
 
-// The rows a tab shows now: Call mode only while AirPods are connected.
-int rows_in(const Tab& t){
-    int n=0;for(int i=0;i<t.count;i++)if(t.rows[i]!=kCallMode||st.airpods)++n;return n;
-}
+// Tab order is independent of the stable wire slots.
+int rows_in(const Tab& t){return t.count;}
 int setting_at(const Tab& t,int at){
-    for(int i=0;i<t.count;i++)if(t.rows[i]!=kCallMode||st.airpods){if(!at--)return t.rows[i];}
-    return t.rows[0];
+    return t.rows[at>=0&&at<t.count?at:0];
 }
 
 // The highlighted Quality choice needs Nitro (or a boosted server): a note, shown when going
@@ -574,19 +579,6 @@ int setting_at(const Tab& t,int at){
 bool nitro_choice(){return expanded&&setting_at(kTabs[tab],row)==0&&option>0&&st.set[0]==0;}
 constexpr float kNoteH=76;
 
-// ShellUI/PSM GamePadButtons, not scePad's different bit layout.
-void combo_text(std::uint32_t mask,char* out,std::size_t cap){
-    struct ButtonName { std::uint32_t bit; const char* name; };
-    constexpr ButtonName buttons[]={{kLeft,"D-pad Left"},{kUp,"D-pad Up"},{kRight,"D-pad Right"},{kDown,"D-pad Down"},
-        {kSquare,"Square"},{kTriangle,"Triangle"},{kCircle,"Circle"},{kCross,"Cross"},{kOptionsButton,"Options"},
-        {kTouchpad,"Touchpad"},{kL1,"L1"},{kR1,"R1"},{kL2,"L2"},{kR2,"R2"},{kL3,"L3"},{kR3,"R3"}};
-    if(!cap)return;
-    out[0]=0;
-    auto append=[&](const char* name){const auto used=std::strlen(out);if(used<cap)std::snprintf(out+used,cap-used,"%s%s",used?" + ":"",name);};
-    for(const auto& button:buttons)if(mask&button.bit){append(button.name);mask&=~button.bit;}
-    for(int i=0;i<32;i++)if(mask&(1u<<i)){char unknown[32];std::snprintf(unknown,sizeof unknown,"button 0x%02X",1u<<i);append(unknown);}
-    if(!out[0])std::snprintf(out,cap,"No custom buttons set");
-}
 int combo_lines(char (&lines)[8][64]){
     int line=0;
     if(recording){
@@ -604,11 +596,78 @@ int combo_lines(char (&lines)[8][64]){
     }
     return line;
 }
+const char* setting_help_id(int s){
+    if(s==kInput)return "input";
+    if(s==kOutput)return "output";
+    if(s==kSetButtons)return "record_combo";
+    if(s==kHeadset)return "bt_device";
+    if(s==kBluetooth)return "bluetooth";
+    return s>=0&&s<kSettingCount?kSettings[s].key:nullptr;
+}
+const SettingHelp* selected_help(){return setting_help_entry(setting_help_id(setting_at(kTabs[tab],row)));}
+
+// Conservative glyph widths keep wrapping independent of PUI's delayed measurement.
+// Break only between words; long words get a smaller font, never a partial word.
+float help_width(const char* text,float size){
+    float width=0;
+    for(const unsigned char* p=reinterpret_cast<const unsigned char*>(text);*p;++p){
+        if((*p&0xc0)==0x80)continue;
+        width+=size*(*p==' '?0.3f:std::strchr("ilI.,:;'!|",*p)?0.35f:
+                    std::strchr("mwMW@",*p)?1.0f:*p>=128?1.0f:0.7f);
+    }
+    return width;
+}
+int wrap_help(const char* text,char (*lines)[512],int limit,float size,float width){
+    int n=0;
+    if(!text||!limit)return 0;
+    lines[0][0]=0;
+    while(*text&&n<limit){
+        if(*text=='\n'){++text;++n;if(n<limit)lines[n][0]=0;continue;}
+        if(*text==' '){++text;continue;}
+        const char* end=text;while(*end&&*end!=' '&&*end!='\n')++end;
+        const int len=int(end-text);
+        char candidate[512];
+        std::snprintf(candidate,sizeof candidate,"%s%s%.*s",lines[n],lines[n][0]?" ":"",len,text);
+        if(lines[n][0]&&help_width(candidate,size)>width){
+            if(++n==limit)break;
+            lines[n][0]=0;
+        }
+        const auto used=std::strlen(lines[n]);
+        std::snprintf(lines[n]+used,512-used,"%s%.*s",used?" ":"",len,text);
+        text=end;
+    }
+    return n<limit?n+(lines[n][0]?1:0):n;
+}
+int help_content(char (&lines)[20][512],int& titles){
+    const SettingHelp* help=selected_help();titles=0;
+    if(!help)return 0;
+    titles=wrap_help(help->title,lines,4,28,kRowW-44);
+    return titles+wrap_help(help->text,lines+titles,20-titles,23,kRowW-44);
+}
+
+// Every row keeps its full label/value, using two lines when needed.
+void setting_label(Builder& b,void* widget,const char* text,float x,float y,float width,float size,int weight,int align){
+    char lines[20][512]={};const int count=wrap_help(text,lines,20,size,width);
+    char wrapped[1024]={};float widest=0;
+    for(int i=0;i<count;i++){
+        const auto n=std::strlen(wrapped);
+        std::snprintf(wrapped+n,sizeof wrapped-n,"%s%s",i==1?"\n":i?" ":"",lines[i]);
+    }
+    const char* second=std::strchr(wrapped,'\n');
+    if(second){char first[512];std::snprintf(first,sizeof first,"%.*s",int(second-wrapped),wrapped);
+        widest=help_width(first,size);const float rest=help_width(second+1,size);if(rest>widest)widest=rest;
+    }else widest=help_width(wrapped,size);
+    if(widest>width)size*=width/widest;
+    b.set_text(widget,wrapped);b.set_text_style(widget,size,weight,kText,align);
+    b.set_rect(widget,{x,y+(count>1?5:15),width,count>1?52.0f:36.0f});
+}
 float end_of_combo_rows(){return kItemY+kItemStep*rows_in(kTabs[2])+12;}
 
 // Where settings rows and their current content end.
 float settings_end(){
     const Tab& t=kTabs[tab];
+    if(settings_help){char lines[20][512]={};int titles=0;const int count=help_content(lines,titles);
+        return kItemY+count*34+titles*6+24;}
     float end=kItemY+kItemStep*(rows_in(t)-1)+kItemH;
     if(expanded){const char* names[kOptions];int current=0;end+=20+kOptionH*choices(setting_at(t,row),names,current);}
     if(tab==2&&!expanded){
@@ -638,17 +697,16 @@ void render_settings(Builder& b){
     const float drop_h=expanded?12+kOptionH*count+8:0;
     int slider=0;
     for(int i=0;i<kSettingRows;i++){
-        const bool used=settings&&!recording&&i<rows_in(t);
+        const bool used=settings&&!settings_help&&!recording&&i<rows_in(t);
         const int s=used?setting_at(t,i):0;
         const float y=kItemY+kItemStep*i+(expanded&&i>row?drop_h:0);
-        char text[96];
+        char text[512];
         if(used){
             b.set_rect(set_bg[i],{kRowX,y,kRowW,kItemH});
-            b.set_rect(set_name[i],{kRowX+22,y+15,260,36});
-            b.set_text(set_name[i],s==kInput?"Input":s==kOutput?"Output":s==kHeadset?"Headset":s==kBluetooth?"Bluetooth":s==kSetButtons?"Set custom buttons":kSettings[s].title);
+            const char* name=s==kInput?"Input":s==kOutput?"Output":s==kHeadset?"Bluetooth headset":s==kBluetooth?"Bluetooth":s==kSetButtons?"Record button combo":kSettings[s].title;
+            setting_label(b,set_name[i],name,kRowX+22,y,kind_of(s)==Kind::slider?220:246,22,3,0);
             value_text(s,text,sizeof text);
-            b.set_text(set_value[i],text);
-            b.set_rect(set_value[i],{kRowX+200,y+15,kRowW-(can_open(s)?262:222),36});
+            setting_label(b,set_value[i],text,kRowX+276,y,kRowW-(can_open(s)?338:298),21,0,2);
             b.set_rect(set_chevron[i],{kRowX+kRowW-50,y+19,24,24});
             art(b,set_chevron[i],expanded&&i==row?"chevron_up":"chevron_down");
             b.set_rect(set_toggle[i],{kRowX+kRowW-82,y+14,60,34});}
@@ -668,7 +726,7 @@ void render_settings(Builder& b){
     for(int i=0;i<kSliders;i++){show(b,slider_track[i],settings&&i<slider);show(b,slider_fill[i],settings&&i<slider);
         show(b,slider_knob[i],settings&&i<slider);}
     b.set_rect(set_focus,{kRowX,kItemY+kItemStep*row,kRowW,kItemH});
-    show(b,set_focus,settings&&!recording&&rows_in(t));
+    show(b,set_focus,settings&&!settings_help&&!recording&&rows_in(t));
 
     // The inline choices.
     const float dy=kItemY+kItemStep*row+kItemH+6;
@@ -695,10 +753,25 @@ void render_settings(Builder& b){
     char lines[8][64]={};
     const int line=combo_lines(lines);
     for(int i=0;i<8;i++){
-        const bool shown=settings&&tab==2&&!expanded&&i<line;
+        const bool shown=settings&&!settings_help&&tab==2&&!expanded&&i<line;
+        b.set_text_style(combo_note[i],23,0,kDim,0);
         show(b,combo_note[i],shown);
         if(shown){b.set_text(combo_note[i],lines[i]);
             b.set_rect(combo_note[i],{kRowX+22,(recording?kItemY: end_of_combo_rows())+i*32,kRowW-44,32});}}
+
+    if(settings&&settings_help){
+        char lines[20][512]={};int titles=0;const int count=help_content(lines,titles);
+        float y=kItemY;
+        for(int i=0;i<count;i++){
+            void* w=i<8?combo_note[i]:i<14?set_name[i-8]:set_value[i-14];
+            const float size=i<titles?28:23,width=help_width(lines[i],size);
+            b.set_text(w,lines[i]);
+            b.set_text_style(w,width>kRowW-44?size*(kRowW-44)/width:size,i<titles?3:0,i<titles?kWhite:kText,0);
+            b.set_rect(w,{kRowX+22,y,kRowW-44,40});show(b,w,true);
+            y+=i<titles?40:34;
+            if(i+1==titles)y+=16;
+        }
+    }
 
 }
 
@@ -1157,14 +1230,16 @@ void render(Builder& b){
 
     // Hints: Cross, Circle and Options (Chat and Mentions: the action, L1/R1, Close); their words follow the page.
     const bool lists=!settings&&page>0;
-    b.set_text(hint_text[0],page==2?"Open":page==1?"Type":"Select");
-    art(b,hint_icon[0],page==1?"glyph_triangle":"glyph_cross");
+    b.set_text(hint_text[0],settings?"Select":page==2?"Open":page==1?"Type":"Select");
+    art(b,hint_icon[0],!settings&&page==1?"glyph_triangle":"glyph_cross");
     b.set_text(hint_text[1],settings&&!expanded?"Back":"Close");
-    b.set_text(hint_text[2],lists?"Tabs":"Settings");
-    art(b,hint_icon[2],lists?"chip_l1r1":"chip_options");
+    const bool help_hint=settings&&!settings_help&&!expanded&&!recording&&selected_help();
+    b.set_text(hint_text[2],help_hint?"Help":lists?"Tabs":"Settings");
+    art(b,hint_icon[2],help_hint?"glyph_triangle":lists?"chip_l1r1":"chip_options");
+
     b.set_text(hint_text[3],in_call?"Call chat":"Back");
-    const bool act=settings||page==0||(page==1?chat_ready():chat.nmen>0);
-    const bool hints[4]={act,true,!settings,!settings&&page==1&&chat.focus[0]&&!kb}; // another chat than the default
+    const bool act=settings?!settings_help:page==0||(page==1?chat_ready():chat.nmen>0);
+    const bool hints[4]={act,true,!settings||help_hint,!settings&&page==1&&chat.focus[0]&&!kb}; // another chat than the default
     for(int i=0;i<4;i++){
         const bool on=open&&hints[i];
         show(b,hint_icon[i],on);show(b,hint_text[i],on);}
@@ -1181,7 +1256,7 @@ void reset(){
     for(MsgRow& r:mrow)r=MsgRow{};
     rows_layout=0;strip_page=-1;title_mode=1;for(bool& m:row_mine)m=false;
     kb_channel[0]=0;
-    open=false;focus=0;stick=0;settings=false;tab=row=option=0;expanded=false;frame_now=0;alive_at=0;seen[0]=0;
+    open=false;focus=0;stick=0;settings=false;settings_help=false;tab=row=option=0;expanded=false;frame_now=0;alive_at=0;seen[0]=0;
     for(Pending& p:pending)p=Pending{};
     audio_pick=AudioPick{};
     recording=record_release=false;recorder=ButtonRecorder{};combo_save=recorded_combo=0;combo_next=combo_deadline=0;combo_status="";
@@ -1444,6 +1519,13 @@ void kb_pad(std::uint32_t down,float lx,float ly,Builder& b){
 
 // The mini settings' buttons. ponytail: the D-pad only; the stick moves the call page's tiles.
 void settings_pad(std::uint32_t down,Builder& b){
+    if(settings_help){
+        if(down&kCircle){settings_help=false;render(b);}
+        return;
+    }
+    if((down&kTriangle)&&!expanded&&selected_help()){
+        settings_help=true;render(b);return;
+    }
     const Tab& t=kTabs[tab];
     const int s=setting_at(t,row);
     const int move=((down&kDown)?1:0)-((down&kUp)?1:0);
@@ -1511,7 +1593,7 @@ void on_gesture(Gesture gesture,Builder& b){
         if(!open&&st.state=='x')return; // the core is gone: nothing to show or do
         open=!open;
     }
-    focus=0;stick=0;settings=false;expanded=false;kb=false;page=0; // the draft stays
+    focus=0;stick=0;settings=false;settings_help=false;expanded=false;kb=false;page=0; // the draft stays
     b.set_capture(open);
     render(b);
 }
@@ -1563,7 +1645,7 @@ void on_pad(std::uint32_t down,float lx,float ly,Builder& b){
     if(!open||recording||record_release||combo_save)return;
     const bool repeated=down&kPadRepeat;down&=~kPadRepeat; // the engine's repeat of a held button
     if(kb){kb_pad(down,lx,ly,b);return;}
-    if(down&kOptionsButton){settings=!settings;tab=row=0;expanded=false;render(b);return;}
+    if(down&kOptionsButton){settings=!settings;settings_help=false;tab=row=0;expanded=false;render(b);return;}
     if(settings){settings_pad(down,b);return;}
     if(down&kCircle){on_gesture(Gesture::Chord,b);return;}
     if(down&(kL1|kR1)){ // a held L1/R1 does not cycle the tabs: only new presses switch
@@ -1583,7 +1665,7 @@ void on_pad(std::uint32_t down,float lx,float ly,Builder& b){
 void go_inert(Builder& b){
     recording=record_release=false;combo_save=0;b.set_recording(false);
     if(!open)return;
-    open=settings=expanded=kb=false;
+    open=settings=settings_help=expanded=kb=false;
     b.set_capture(false);
 }
 
@@ -1595,7 +1677,6 @@ void on_text(const char* line,Builder& b){
     const bool same=!std::strcmp(now,seen);
     std::snprintf(seen,sizeof seen,"%s",now);
     if(same&&!combo_save&&st.state!='x'){alive_at=frame_now;return;}
-    const bool was_airpods=st.airpods;
     const int hold=st.set[5];
     if(!parse(line,st))return;
     // Only the actual core echo acknowledges a save, before optimistic values merge.
@@ -1608,13 +1689,12 @@ void on_text(const char* line,Builder& b){
         if(frame_now>=p.until||st.set[i]==p.value)p.until=0;else st.set[i]=p.value;}
     Pending& bt=pending[kSettingCount];
     if(bt.until){if(frame_now>=bt.until||st.bt_on==(bt.value!=0))bt.until=0;else st.bt_on=bt.value!=0;}
-    if(was_airpods&&!st.airpods&&tab==4&&row>=2){--row;expanded=false;}
     if(expanded){
         const char* names[kOptions];int current=0;
         const int count=choices(setting_at(kTabs[tab],row),names,current);
         if(!count)expanded=false;else if(option>=count)option=count-1;
     }
-    if(row>=rows_in(kTabs[tab])){row=rows_in(kTabs[tab])-1;expanded=false;} // AirPods left: Call mode went
+    if(row>=rows_in(kTabs[tab])){row=rows_in(kTabs[tab])-1;expanded=false;}
     if(st.set[5]!=hold)b.set_hold((st.set[5]+3)*100);
     b.set_open(st.set[kOpenMode],std::uint32_t(st.set[kOpenCombo]));
     if(st.state=='x')go_inert(b);

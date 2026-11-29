@@ -35,7 +35,7 @@ still running; the app stops it and starts its own. During a call or Go Live thi
 them to end and for capture cleanup to finish.
 
 **"This app needs core API ...".** The running core is too old or too new for this app.
-Settings, Account, **Quit** stops it; open the app again and it starts its own. Without the
+Settings, Account, **Quit Dcord** stops it; open the app again and it starts its own. Without the
 app, a reboot also stops it.
 
 ## Signing in
@@ -68,9 +68,9 @@ Discord's voice servers. Updates need `api.github.com`, `github.com` and
 ## Voice
 
 **Opening the in-game panel.** Hold Options, or your custom buttons (Settings, Overlay).
-Set buttons inside the overlay: Settings, Overlay, **Set custom buttons**.
-An empty or one-button custom combo falls back to Options. Touchpad cannot fit
-the saved 16-bit mask; choose other buttons.
+Set buttons inside the overlay: Settings, Overlay, **Record button combo**.
+An empty or one-button custom combo falls back to Options. Record two or more
+buttons; Touchpad is supported.
 
 How calls work, step by step: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md).
 
@@ -84,14 +84,14 @@ picked the wrong device, pick yours by name.
 play. If the PS5 shows **Overlay not loaded**, use Settings, Overlay, **Reload overlay**
 (the home screen restarts). Until then it works only with the app on screen.
 
-**A USB headset or DAC doesn't show up.** Check the cable and Settings, Voice & audio,
+**A USB headset or DAC doesn't show up.** Check the cable and Settings, Headsets,
 **USB headset**. A mic-only device can be Input but not Output.
 
 **A Bluetooth headset won't connect, or has no mic.** Check the USB Bluetooth adapter and
-Settings, **Headset**. Mic support depends on the headset.
+Settings, **Headsets**. Mic support depends on the headset.
 
-**The TV is silent with a headset.** That's **Mute TV with a headset** (Settings, Voice &
-audio). The game plays on the headset you picked as Output.
+**The TV is silent with a headset.** That's **Mute TV when using a headset** (Settings,
+Voice). The game plays on the headset you picked as Output.
 
 **Joining a call fails at once** (custom builds only). The build is missing libdave: run
 `make dave` and rebuild.
@@ -115,10 +115,10 @@ the room.
 
 **No PS5 alerts for DMs or mentions.** The core keeps running in the background after you
 close the app, and it shows the PS5's alerts while the app is not in front. Check:
-- Settings, Notifications: Direct messages and mentions, Server messages, PS5 alerts while
-  playing, Alerts during Go Live and Quiet hours.
+- Settings, Notifications: DMs and mentions, Server messages, PS5 notifications,
+  Notifications while streaming and Quiet hours.
 - The channel or server is not muted in Discord (the app follows Discord's mutes).
-- You did not use Settings, Account, **Quit**: that stops the core too, and with it the
+- You did not use Settings, Account, **Quit Dcord**: that stops the core too, and with it the
   alerts, until you open the app again.
 
 ## Updates

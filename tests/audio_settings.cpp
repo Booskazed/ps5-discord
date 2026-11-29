@@ -19,18 +19,58 @@ int main()
         for (const auto &row : screens::rows_for(4, s, app, "test")) {
             if (row.key && !std::strcmp(row.key, "overlay_open")) {
                 found_open = true;
-                assert(row.title == "Open with" && row.level == mode);
-                assert(row.value == (mode ? "Custom buttons" : "Hold Options"));
-                if (mode) assert(row.desc == "Set the buttons in the overlay: open it, then Settings, Set custom buttons.");
+                assert(row.title == "Overlay button" && row.level == mode);
+                assert(row.value == (mode ? "Circle + L1" : "Hold Options"));
+                assert(row.desc.empty());
             }
             if (row.key && !std::strcmp(row.key, "overlay_hold")) {
-                found_hold = true;assert(row.title == "Hold time");
+                found_hold = true;assert(row.title == "Button hold time");
             }
         }
         assert(found_open && found_hold);
     }
+    assert(setting_help_text(nullptr) == nullptr);
+    assert(setting_help_text("missing") == nullptr);
+    assert(setting_help_text("mic_gain") == setting_help_entry("mic_gain")->text); // every row id resolves (below)
+    assert(!std::strcmp(setting_help_entry("mic_gain")->title, "Microphone volume"));
+    const char *sections[] = {"Account", "Voice", "Headsets", "Go Live", "Overlay", "Notifications",
+                              "Sounds and controls", "Privacy", "About"};
+    for (int i=0;i<screens::kSectionCount;++i) assert(!std::strcmp(screens::kSections[i].name,sections[i]));
+    const auto preview = screens::settings_layout(false), focused = screens::settings_layout(true);
+    assert(focused.section_width == 96 && focused.row_width > preview.row_width);
+    auto voice_rows = screens::rows_for(1, s, app, "test");
+    const char *voice[] = {"Microphone volume", "Microphone sensitivity", "Call volume", "Headset volume",
+                          "Game sound during calls", "Mute TV when using a headset"};
+    assert(voice_rows.size()==6);
+    for (unsigned i=0;i<voice_rows.size();++i) {
+        assert(voice_rows[i].title==voice[i] && voice_rows[i].desc.empty());
+        assert(voice_rows[i].help_id==voice_rows[i].key);
+    }
+    assert(screens::focusable(screens::rows_for(7,s,app,"test")[1])); // info rows have help too.
+    s.prefs.overlay_open=1;s.prefs.overlay_combo=0;
+    assert(screens::rows_for(4,s,app,"test")[1].value=="Not set");
+    s.prefs.overlay_combo=0xc00;
+    assert(screens::rows_for(4,s,app,"test")[1].value=="L1 + R1");
+    assert(screens::rows_for(4,s,app,"test")[0].desc=="Ready in your games.");
+    const char *overlay_keys[] = {"overlay", "overlay_open", "overlay_hold", "overlay_glance",
+                                  "overlay_card_corner", "overlay_pill_corner", "overlay_autoload"};
+    auto overlay_rows=screens::rows_for(4,s,app,"test");
+    assert(overlay_rows.size()==8 && !std::strcmp(overlay_rows.back().help_id,"reload_overlay"));
+    for(unsigned i=0;i<7;++i) assert(!std::strcmp(overlay_rows[i].key,overlay_keys[i]));
+    s.prefs.overlay=false;
+    assert(screens::rows_for(4,s,app,"test").size()==8);
+    s.prefs.overlay=true;
+    s.bt.state="ready";s.bt.enabled=true;s.bt.on=false;
+    auto headsets=screens::rows_for(2,s,app,"test");
+    assert(headsets.size()==2 && headsets.back().title=="Bluetooth");
+    s.bt.on=true;s.bt.adapter="USB adapter";s.bt.name="AirPods";s.bt.route="airpods";
+    headsets=screens::rows_for(2,s,app,"test");
+    assert(headsets.size()==4 && headsets[1].desc=="USB adapter");
+    assert(headsets[2].title=="Bluetooth headset" && headsets[2].desc=="Sound and mic in high quality");
+    assert(headsets[3].title=="Bluetooth call mode");
+    s.bt={};
     s.prefs.golive_method = 1;
-    for (const auto &row : screens::rows_for(2, s, app, "test"))
+    for (const auto &row : screens::rows_for(3, s, app, "test"))
         assert((!row.key || std::strcmp(row.key, "golive_method")) && row.title != "Pairing");
     s.prefs.speaker = s.prefs.microphone = 2;
     for (bool input : {false, true}) {
@@ -42,22 +82,22 @@ int main()
     s.prefs.microphone = 1;
     s.voice.speaker = {3, "bluetooth", false};
     s.voice.microphone = {1, "app", false};
-    auto rows = screens::rows_for(1, s, app, "test");
+    auto rows = screens::rows_for(2, s, app, "test");
     assert(rows[0].title == "USB headset");
     for (const auto &row : rows) assert(row.title != "Speaker" && row.title != "Microphone");
     for (int mode = 0; mode < 4; mode++) {
         s.prefs.set("usb_headset", mode);
-        rows = screens::rows_for(1, s, app, "test");
+        rows = screens::rows_for(2, s, app, "test");
         assert(rows[0].level == mode && rows[0].value == screens::kUsbModes[mode]);
-        assert(rows.size() == (mode == 2 ? 8u : 7u));
-        assert(rows.back().title == "Mute TV with a headset");
+        assert(rows.size() == (mode == 2 ? 3u : 2u));
+        assert(rows.back().title == "Bluetooth");
         for (const auto &row : rows) assert(!row.key || std::strcmp(row.key, "controller_audio"));
-        if (mode == 2) assert(rows[1].title == "USB device" && rows[1].value == "None");
+        if (mode == 2) assert(rows[1].title == "USB headset device" && rows[1].value == "None");
     }
     s.prefs.set("usb_headset", 2);
     s.prefs.set("usb_headset_vid", 0x1234);
     s.prefs.set("usb_headset_pid", 0x5678);
-    rows = screens::rows_for(1, s, app, "test");
+    rows = screens::rows_for(2, s, app, "test");
     assert(rows[1].value == "USB audio 1234:5678" && rows[1].desc == "Not connected");
     auto choices = screens::usb_choices(s);
     assert(choices.size() == 1 && choices[0].vid == 0x1234 && choices[0].pid == 0x5678);
@@ -65,15 +105,15 @@ int main()
                                  "PS5 is using it; taken during calls"});
     choices = screens::usb_choices(s);
     assert(choices.size() == 1); // Connected saved device appears once, even when PS5-owned.
-    rows = screens::rows_for(1, s, app, "test");
+    rows = screens::rows_for(2, s, app, "test");
     assert(rows[1].value == "Desk headset" && rows[1].desc == "PS5 is using it; taken during calls");
     s.voice.usb_devices[0].reason = "Replug to use again";
-    rows = screens::rows_for(1, s, app, "test");
+    rows = screens::rows_for(2, s, app, "test");
     assert(rows[1].desc == "Replug to use again");
     s.voice.usb_devices[0].ps5 = false;
     s.voice.usb_devices[0].active = true;
     s.voice.usb_devices[0].reason.clear();
-    rows = screens::rows_for(1, s, app, "test");
+    rows = screens::rows_for(2, s, app, "test");
     assert(rows[1].desc == "In use");
     s.prefs.set("usb_out_vid", 0x1234);
     s.prefs.set("usb_out_pid", 0x5678);

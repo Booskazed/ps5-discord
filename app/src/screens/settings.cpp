@@ -1,19 +1,20 @@
 // ps5-discord - Settings (framework frame 11).
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Left: the sections as cards. Right: the chosen section's rows, each a title, a line
-// of description and a control (a value, a choice, a toggle, a slider or a button).
-// Only controls are cards and focusable; facts (who is signed in, the version) are
-// plain text. D-pad up/down moves, right (or Cross) enters the rows, left or Circle
+// Section focus shows a list and row preview. Row focus shows an icon rail,
+// wider rows and contextual help; descriptions never appear inside rows.
+// Controls are cards; facts (who is signed in, the version) stay plain text.
+// Every row can receive focus for help. D-pad up/down moves, right (or Cross) enters the rows, left or Circle
 // leaves them; on a slider or a choice left/right change it. Circle on the sections
 // leaves the screen.
 
 #include "screens/settings.hpp"
+#include "../../../src/settings_help_lookup.h"
+#include "../../../overlay/src/app/overlay_buttons.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <ctime>
 
 #include "core/save_file.hpp"
 #include "core/version.hpp"
@@ -42,7 +43,7 @@ enum class Act
     pref, // a console-side setting (Row::key, discord::Prefs)
     bt_power,
     bt_devices, // the headset dialog
-    usb_devices, // the Manual USB device picker
+    usb_devices, // the Manual USB headset device picker
     overlay_reload,
     ui_volume,
     sfx_volume,
@@ -69,17 +70,16 @@ struct Row
     bool soon = false; // not in this build: drawn faint, not focusable
     Act act = Act::none;
     int percent = 10;   // a slider's step in percent
-    bool meter = false; // the mic level in place of the description, while in a call
+    bool meter = false; // live mic level, shown in the help pane during a call
     const char *key = nullptr;             // Act::pref: the setting
     const char *const *options = nullptr;  // a choice's values, level indexes them
     int count = 0;
+    const char *help_id = nullptr;
 };
 
 constexpr const char *kOverlayOpen[] = {"Hold Options", "Custom buttons"};
 // Prefs::golive_quality. Remote Play streams 1080p at most; Discord wants H.264.
 constexpr const char *kQualities[] = {"720p · 30 fps", "720p · 60 fps", "1080p · 30 fps", "1080p · 60 fps"};
-// Prefs::golive_method: how Go Live gets the picture.
-constexpr const char *kCaptureMethods[] = {"Hardware encoder", "Remote Play (legacy)"};
 // Prefs::golive_bitrate: 0 follows the quality (the core's broadcast.c recommended_mbps), level n
 // is n + 1 Mbit/s. Custom stops at what the stream tells Discord it may send: 10 Mbit/s at 720p,
 // 20 at 1080p (src/stream.c max_bitrate).
@@ -106,7 +106,7 @@ Row bitrate_row(int quality, int level)
     return r;
 }
 // Prefs::notify_server and quiet_hours (the core's notify.c has the same hours).
-constexpr const char *kServerMessages[] = {"Off", "As in Discord", "Every message"};
+constexpr const char *kServerMessages[] = {"Off", "Follow Discord", "All messages"};
 // Prefs::bt_handsfree: the headset in calls (overlay/src/app/discord_app.inc says the same).
 constexpr const char *kCallModes[] = {"High quality", "Low latency"};
 // Integer route and USB mode preferences.
@@ -114,7 +114,7 @@ constexpr const char *kUsbModes[] = {"Automatic", "Always", "Manual", "Off"};
 constexpr const char *kUsbHelp[] = {"Uses devices the PS5 can't.", "Takes PS5-supported devices during calls. Experimental.",
                                     "Uses saved device; takes PS5-supported devices during calls. Experimental.", "USB audio is off; devices stay listed."};
 // Prefs::call_game_audio: game sound on external headsets during calls.
-constexpr const char *kCallGameAudio[] = {"Off", "Lowered", "Full"};
+constexpr const char *kCallGameAudio[] = {"Off", "Lowered while talking", "Full"};
 // Prefs::overlay_glance.
 constexpr const char *kGlance[] = {"Off", "While someone talks", "Always"};
 constexpr const char *kCorners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
@@ -168,53 +168,25 @@ struct Section
 
 constexpr Section kSections[] = {
     {"Account", "Who is signed in on this console."},
-    {"Voice & audio", "Your microphone and the call's sound."},
+    {"Voice", "Your microphone and the call's sound."},
+    {"Headsets", "USB and Bluetooth headsets for games and calls."},
     {"Go Live", "Streaming your game to the call."},
-    {"Headset", "A Bluetooth headset for the game and calls."},
     {"Overlay", "Your call over your games, without leaving them."},
     {"Notifications", "What shows a banner while you are elsewhere."},
-    {"Appearance", "How the app sounds and moves."},
+    {"Sounds and controls", "How the app sounds and moves."},
     {"Privacy", "What is kept on the console and who can see it."},
     {"About", "This build and where it comes from."},
 };
 constexpr int kSectionCount = sizeof kSections / sizeof *kSections;
 
-std::string day_text(std::int64_t unix_s, int utc_offset_minutes);
-
-// Pairing is only needed by the legacy Remote Play method.
-Row go_live_pair(const discord::Voice &v, const discord::Snapshot &s)
-{
-    Row pair;
-    pair.title = "Pairing";
-    pair.act = Act::pair;
-    pair.kind = Kind::value;
-    const discord::RemotePlayUser *used = nullptr;
-    for (const discord::RemotePlayUser &u : v.rp_users)
-        if (u.id == v.rp_use)
-            used = &u;
-    if (used)
-    {
-        pair.value = "Go Live as " + used->name;
-        pair.desc = "Paired with " + (used->console.empty() ? std::string("this console") : used->console) +
-                    (used->since > 0 ? " since " + day_text(used->since, s.utc_offset_minutes) : std::string()) +
-                    ". Select to manage.";
-    }
-    else
-    {
-        pair.value = "Not paired";
-        pair.desc = "Remote Play needs a console user paired once.";
-    }
-    return pair;
-}
-
-std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Settings &app, const std::string &version)
+std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::Settings &app, const std::string &version)
 {
     const discord::Voice &v = s.voice;
     switch (section)
     {
     case 0:
         return {
-            {Kind::value, "Signed in as", "Your Discord account on this console.", s.me.name},
+            {Kind::value, "Account", "Your Discord account on this console.", s.me.name},
             {Kind::button, "Sign out",
              s.sign_out_error.empty() ? "Ends this session with Discord and forgets it here." : s.sign_out_error,
              "Sign out", 0, false, false, Act::sign_out},
@@ -222,12 +194,12 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
              0, false, false, Act::quit},
         };
     case 1: {
-        Row mic{Kind::slider, "Mic gain", "How loud you are in calls. Join one to see your level here.", "",
+        Row mic{Kind::slider, "Microphone volume", "How loud you are in calls. Join one to see your level here.", "",
                 s.prefs.mic_gain, false, false, Act::pref};
         mic.key = "mic_gain";
         mic.percent = 20;
         mic.meter = v.active();
-        Row sensitivity{Kind::slider, "Voice sensitivity", "Higher picks up quieter speech and more background noise.", "",
+        Row sensitivity{Kind::slider, "Microphone sensitivity", "Higher picks up quieter speech and more background noise.", "",
                         s.prefs.mic_sensitivity, false, false, Act::pref};
         sensitivity.key = "mic_sensitivity";
         Row heard{Kind::slider, "Call volume",
@@ -235,86 +207,56 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
                   s.prefs.call_volume, false, false, Act::pref};
         heard.key = "call_volume";
         heard.percent = 20;
-        Row headphones{Kind::slider, "Headphone volume",
+        Row headphones{Kind::slider, "Headset volume",
                        "Bluetooth and USB headphones. TV / Controller uses the PS5 volume.", "",
                        s.prefs.headset_volume, false, false, Act::pref};
         headphones.key = "headset_volume";
-        const char *controller_help = "Use its mic and speaker in calls. USB cable required.";
-        if (v.effective_owner == "remote_play")
-            controller_help = "Remote Play is using the controller.";
-        else if (v.controller == "remote_play")
-            controller_help = "Controller audio is reserved for Remote Play.";
-        else if (v.controller == "stopping")
-            controller_help = "Releasing controller. Press PS when it stops.";
-        else if (v.effective_owner == "controller")
-            controller_help = "Using controller mic and speaker. Press PS after release.";
-        else if (v.effective_owner == "usb_headset")
-            controller_help = "Call audio is on your USB headset or DAC.";
-        else if (v.effective_owner == "bluetooth")
-            controller_help = "Call audio is on your Bluetooth headset.";
-        else if (s.prefs.controller_audio)
-        {
-            if (v.controller == "starting")
-                controller_help = "Connecting USB controller audio...";
-            else if (v.controller == "missing")
-                controller_help = "Connect your controller with a USB data cable.";
-            else if (v.controller == "error")
-                controller_help = "Could not start. Reconnect USB, then try again.";
-            else
-                controller_help = "Starts automatically in calls. USB cable required.";
-        }
+        return {mic, sensitivity, heard, headphones,
+                choice_row("Game sound during calls", "", "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
+                toggle_row("Mute TV when using a headset", "", "mute_tv", s.prefs.mute_tv)};
+    }
+    case 3: {
+        std::vector<Row> rows = {
+            choice_row("Stream quality", "From the next Go Live on. Above 720p · 30 fps may need Nitro.",
+                       "golive_quality", kQualities, s.prefs.golive_quality),
+            bitrate_row(s.prefs.golive_quality, s.prefs.golive_bitrate),
+        };
+        return rows;
+    }
+    case 2: {
         std::vector<Row> rows = {
             choice_row("USB headset", kUsbHelp[std::clamp(s.prefs.usb_headset, 0, 3)], "usb_headset", kUsbModes, s.prefs.usb_headset),
         };
         if (s.prefs.usb_headset == 2)
         {
-            Row device{Kind::value, "USB device", "Select a connected USB audio device.", "None", 0, false, false, Act::usb_devices};
+            Row device{Kind::value, "USB headset device", "Select a connected USB audio device.", "None", 0, false, false, Act::usb_devices};
             for (const auto &d : usb_choices(s))
                 if (d.vid == s.prefs.usb_headset_vid && d.pid == s.prefs.usb_headset_pid)
                 {
                     device.value = usb_device_label(d);
-                    device.desc = d.reason.empty() ? (d.active ? "In use" : "Saved USB device") : d.reason;
+                    device.desc = d.reason.empty() ? (d.active ? "In use" : "Saved USB headset device") : d.reason;
                     break;
                 }
             rows.push_back(device);
         }
-        rows.insert(rows.end(), {mic, sensitivity, heard, headphones,
-                    choice_row("Game audio in calls", "USB and Bluetooth headsets. Lowered turns the game down while people talk.",
-                               "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
-                    toggle_row("Mute TV with a headset", "Game sound only in your Bluetooth or USB headset.", "mute_tv", s.prefs.mute_tv)});
-        // parked: enable this row with core cv_usb_audio_enabled() to restore USB controller audio.
-        if (false) rows.push_back(toggle_row("Controller audio", controller_help, "controller_audio", s.prefs.controller_audio));
-        return rows;
-    }
-    case 2: {
-        std::vector<Row> rows = {
-            choice_row("Quality", "From the next Go Live on. Above 720p · 30 fps may need Nitro.",
-                       "golive_quality", kQualities, s.prefs.golive_quality),
-            bitrate_row(s.prefs.golive_quality, s.prefs.golive_bitrate),
-        };
-        // parked: restore this block and core backend/prefs gates to re-enable Remote Play.
-        if (false) {
-            rows.push_back(choice_row("Capture method", s.prefs.golive_method == 1
-                           ? "Remote Play needs a USB controller and pairing."
-                           : "Leaves the controller alone. No USB or pairing needed.",
-                       "golive_method", kCaptureMethods, s.prefs.golive_method));
-            rows.push_back(go_live_pair(v, s));
-        }
-        return rows;
-    }
-    case 3: {
         const discord::Bluetooth &b = s.bt;
         if (b.state.empty() || b.state == "unavailable")
-            return {{Kind::info, "Bluetooth", "Not in this build.", ""}};
+        {
+            rows.push_back({Kind::info, "Bluetooth", "Not in this build.", ""});
+            return rows;
+        }
         Row power{Kind::toggle, "Bluetooth",
-                  !b.enabled                    ? "Uses a USB Bluetooth adapter, not the PS5's own."
+                  !b.enabled                    ? "Off"
                   : b.on                        ? b.adapter
-                  : std::isupper(static_cast<unsigned char>(b.message[0])) ? b.message
+                  : !b.message.empty() && std::isupper(static_cast<unsigned char>(b.message[0])) ? b.message
                                                 : "Starting the adapter…",
                   "", 0, b.enabled, false, Act::bt_power};
         if (!b.on)
-            return {power};
-        Row headset{Kind::value, "Headset", "", "None", 0, false, false, Act::bt_devices};
+        {
+            rows.push_back(power);
+            return rows;
+        }
+        Row headset{Kind::value, "Bluetooth headset", "", "None", 0, false, false, Act::bt_devices};
         if (!b.name.empty())
         {
             headset.value = b.name;
@@ -329,76 +271,69 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
             headset.value = "Connecting…", headset.desc = "A paired headset is coming on.";
         else
             headset.desc = "Select to connect or pair one.";
-        if (!b.airpods) // other headsets are always hands-free in calls
-            return {power, headset};
-        return {power, headset,
-                choice_row("Call mode", "Low latency uses hands-free: less delay, phone-quality sound.",
-                           "bt_handsfree", kCallModes, s.prefs.bt_handsfree ? 1 : 0)};
+        rows.insert(rows.end(), {power, headset});
+        rows.push_back(choice_row("Bluetooth call mode", "", "bt_handsfree", kCallModes, s.prefs.bt_handsfree ? 1 : 0));
+        return rows;
     }
     case 4: {
         const std::string &st = s.overlay_state;
         if (st.empty())
-            return {{Kind::info, "In-game overlay", "Not in this build.", ""}};
-        Row on = toggle_row("In-game overlay",
-                            !s.prefs.overlay      ? "Shows the call over your games."
+            return {{Kind::info, "Overlay", "Not in this build.", ""}};
+        Row on = toggle_row("Overlay",
+                            !s.prefs.overlay      ? "Off"
                             : st == "running"     ? "Ready in your games."
                             : st == "outdated"    ? "An update is ready. Reload it below."
                             : st == "starting"    ? "Loading…"
                             : st == "reloading"   ? "Reloading the home screen…"
                                                   : "Not loaded. Reload it below.",
                             "overlay", s.prefs.overlay);
-        if (!s.prefs.overlay)
-            return {on};
         Row reload{Kind::button, "Reload overlay",
-                   st == "reloading" ? "About half a minute." : "Reloads the PS5 home screen once. Your game keeps running.",
+                   st == "reloading" ? "Reloading the home screen…" : "",
                    "Reload", 0, false, false, Act::overlay_reload}; // the core refuses one while reloading
+        Row open = choice_row("Overlay button", "", "overlay_open", kOverlayOpen, s.prefs.overlay_open);
+        if (s.prefs.overlay_open) {
+            char names[512];
+            oui::combo_text(s.prefs.overlay_combo, names, sizeof names);
+            open.value = names;
+        }
         return {
-            on,
-            choice_row("Talking card", "Who is talking, while the panel is closed.", "overlay_glance", kGlance,
-                       s.prefs.overlay_glance),
-            choice_row("Pill corner", "Live status, while the panel is closed.", "overlay_pill_corner", kCorners,
-                       s.prefs.overlay_pill_corner),
-            choice_row("Card corner", "Where the talking card sits.", "overlay_card_corner", kCorners,
-                       s.prefs.overlay_card_corner),
-            choice_row("Open with", s.prefs.overlay_open
-                       ? "Set the buttons in the overlay: open it, then Settings, Set custom buttons."
-                       : "Hold Options to open the panel; most games pause first.",
-                       "overlay_open", kOverlayOpen, s.prefs.overlay_open),
-            choice_row("Hold time", "How long to hold Options or your custom buttons.", "overlay_hold",
-                       kHold, s.prefs.overlay_hold),
-            toggle_row("Load at start", "If it isn't loaded when Dcord starts, the home screen reloads after a notice.",
-                       "overlay_autoload", s.prefs.overlay_autoload),
+            on, open,
+            choice_row("Button hold time", "", "overlay_hold", kHold, s.prefs.overlay_hold),
+            choice_row("Speaker card", "", "overlay_glance", kGlance, s.prefs.overlay_glance),
+            choice_row("Speaker card position", "", "overlay_card_corner", kCorners, s.prefs.overlay_card_corner),
+            choice_row("Live badge position", "", "overlay_pill_corner", kCorners, s.prefs.overlay_pill_corner),
+            toggle_row("Load when Dcord starts", "", "overlay_autoload", s.prefs.overlay_autoload),
             reload,
         };
     }
     case 5:
         return {
-            toggle_row("Direct messages and mentions", "DMs and @mentions. Chats muted in Discord stay quiet.", "notify_dm", s.prefs.notify_dm),
+            toggle_row("DMs and mentions", "DMs and @mentions. Chats muted in Discord stay quiet.", "notify_dm", s.prefs.notify_dm),
             choice_row("Server messages", "As in Discord follows each server's notification setting.",
                        "notify_server", kServerMessages, s.prefs.notify_server),
-            toggle_row("PS5 alerts while playing", "When a game covers the app, the PS5 shows who wrote.",
+            toggle_row("PS5 notifications", "When a game covers the app, the PS5 shows who wrote.",
                        "notify_system", s.prefs.notify_system),
-            toggle_row("Alerts during Go Live", "Off keeps your messages off your stream.", "notify_live",
+            toggle_row("Notifications while streaming", "Off keeps your messages off your stream.", "notify_live",
                        s.prefs.notify_live),
             choice_row("Quiet hours", "No sounds and no PS5 alerts; banners in the app still show.", "quiet_hours",
                        kQuiet, s.prefs.quiet_hours),
         };
     case 6:
         return {
-            {Kind::slider, "Interface sounds", "Moving around, selecting and going back.", "", app.ui_volume, false, false,
+            {Kind::slider, "Navigation sounds", "Moving around, selecting and going back.", "", app.ui_volume, false, false,
              Act::ui_volume},
-            {Kind::slider, "Sound effects", "Calls, banners and other cues.", "", app.sfx_volume, false, false,
+            {Kind::slider, "Notification sounds", "Calls, banners and other cues.", "", app.sfx_volume, false, false,
              Act::sfx_volume},
-            {Kind::toggle, "Reduced motion", "Fewer and shorter animations.", "", 0, app.reduced_motion, false,
+            {Kind::toggle, "Reduce motion", "Fewer and shorter animations.", "", 0, app.reduced_motion, false,
              Act::motion},
             {Kind::toggle, "Swap Cross and Circle", "Circle selects, Cross goes back.", "", 0, app.swap_confirm, false,
              Act::swap},
         };
     case 7:
         return {
-            toggle_row("Show what I'm playing", "Your PS5 game on Discord. Covers: prosperopatches.com",
+            toggle_row("Share game activity", "Your PS5 game on Discord. Covers: prosperopatches.com",
                        "share_game", s.prefs.share_game),
-            {Kind::info, "Kept on this console",
+            {Kind::info, "Data on this console",
              "Your sign-in is encrypted to this console, and nothing on your network can reach the app.", ""},
         };
     default: {
@@ -435,21 +370,53 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
     }
 }
 
-// "Oct 28, 2026" for a unix time in the console's time zone.
-std::string day_text(std::int64_t unix_s, int utc_offset_minutes)
+const char *row_help_id(const Row &row)
 {
-    static const char *kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    const std::time_t t = static_cast<std::time_t>(unix_s + static_cast<std::int64_t>(utc_offset_minutes) * 60);
-    std::tm tm{};
-    gmtime_r(&t, &tm);
-    return std::string(kMonths[tm.tm_mon % 12]) + " " + std::to_string(tm.tm_mday) + ", " +
-           std::to_string(tm.tm_year + 1900);
+    if (row.key) return row.key;
+    switch (row.act) {
+    case Act::sign_out: return "sign_out";
+    case Act::quit: return "quit";
+    case Act::bt_power: return "bluetooth";
+    case Act::bt_devices: return "bt_device";
+    case Act::usb_devices: return "usb_device";
+    case Act::overlay_reload: return "reload_overlay";
+    case Act::update: return "updates";
+    case Act::restore: return "previous_version";
+    case Act::ui_volume: return "ui_volume";
+    case Act::sfx_volume: return "sfx_volume";
+    case Act::motion: return "reduced_motion";
+    case Act::swap: return "swap_confirm";
+    default: break;
+    }
+    if (row.title == "Account") return "account";
+    if (row.title == "Bluetooth") return "bluetooth";
+    if (row.title == "Overlay") return "overlay";
+    if (row.title == "Data on this console") return "privacy_data";
+    if (row.title == "Version") return "version";
+    if (row.title == "License") return "license";
+    if (row.title == "Source") return "source";
+    if (row.title == "Emoji") return "emoji";
+    return nullptr;
+}
+
+std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Settings &app, const std::string &version)
+{
+    auto rows = build_rows(section, s, app, version);
+    for (auto &row : rows) {
+        row.help_id = row_help_id(row);
+        const bool live = row.act == Act::bt_power || row.act == Act::bt_devices || row.act == Act::usb_devices ||
+                          row.act == Act::update || row.act == Act::restore || row.act == Act::overlay_reload ||
+                          (row.key && (!std::strcmp(row.key, "overlay") || !std::strcmp(row.key, "golive_bitrate"))) ||
+                          (row.title == "Bluetooth") || row.title == "Overlay";
+        if (!live) row.desc.clear();
+        if (row.act == Act::sign_out) row.desc = s.sign_out_error;
+    }
+    return rows;
 }
 
 bool focusable(const Row &r)
 {
-    return !r.soon && r.act != Act::none;
+    return !r.soon;
 }
 
 // ---- drawing pieces ------------------------------------------------------------
@@ -460,14 +427,51 @@ constexpr float kRowX = kPanelX + 32.0f, kRowW = kPanelW - 64.0f, kRowY = 282.0f
 constexpr float kScrollMargin = 12.0f;
 
 // Content coordinates include room for the focus outline at both ends.
-Rect section_rect(int index)
+struct SettingsLayout {
+    float section_width, panel_x, panel_width, row_width;
+};
+constexpr SettingsLayout settings_layout(bool in_rows)
 {
-    return {kScrollMargin, kScrollMargin + index * (kSecH + kSecGap), kSecW, kSecH};
+    return in_rows ? SettingsLayout{96.0f, 192.0f, 1240.0f, 1176.0f}
+                   : SettingsLayout{kSecW, kPanelX, kPanelW, kRowW};
 }
 
-Rect row_rect(int index)
+Rect section_rect(int index, bool in_rows = false)
 {
-    return {kScrollMargin, kScrollMargin + index * (kRowH + kRowGap), kRowW, kRowH};
+    return {kScrollMargin, kScrollMargin + index * (kSecH + kSecGap), settings_layout(in_rows).section_width, kSecH};
+}
+
+Rect row_rect(int index, bool in_rows = false)
+{
+    return {kScrollMargin, kScrollMargin + index * (kRowH + kRowGap), settings_layout(in_rows).row_width, kRowH};
+}
+
+// Wrap at word boundaries. An unusually long single word is scaled to fit,
+// never cut or ellipsized. Returns the next baseline.
+float help_paragraph(DrawList &list, const hui::ui::FontRef &font, const std::string &text,
+                     float x, float y, float size, float width, Color color)
+{
+    std::string line;
+    auto draw = [&]() {
+        const float measured = font.measure(line, size);
+        const float actual = measured > width ? size * width / measured : size;
+        ui::text(list, font, line, x, y, actual, color);
+        y += size * 1.4f;
+        line.clear();
+    };
+    for (std::size_t at = 0; at < text.size();) {
+        if (text[at] == '\n') { draw(); ++at; continue; }
+        if (text[at] == ' ') { ++at; continue; }
+        const auto end = text.find_first_of(" \n", at);
+        const auto word = text.substr(at, end == std::string::npos ? end : end - at);
+        const auto candidate = line.empty() ? word : line + " " + word;
+        if (!line.empty() && font.measure(candidate, size) > width) draw();
+        if (!line.empty()) line += " ";
+        line += word;
+        at += word.size();
+    }
+    if (!line.empty()) draw();
+    return y;
 }
 
 void section_icon(DrawList &list, int section, float cx, float cy, Color c)
@@ -481,13 +485,13 @@ void section_icon(DrawList &list, int section, float cx, float cy, Color c)
     case 1:
         speaking_bars(list, cx, cy, 28.0f, c);
         break;
-    case 2: // a screen, live
+    case 3: // a screen, live
         list.rounded_rect({cx - 18.0f, cy - 13.0f, 36.0f, 24.0f}, 5.0f, c);
         list.rounded_rect({cx - 14.0f, cy - 9.0f, 28.0f, 16.0f}, 3.0f, Color::rgb(0x2a2e36));
         list.circle(cx, cy - 1.0f, 4.0f, c);
         list.rounded_rect({cx - 9.0f, cy + 14.0f, 18.0f, 4.0f}, 2.0f, c);
         break;
-    case 3:
+    case 2:
         headphones(list, cx, cy, c);
         break;
     case 4: // two layers: the overlay over the game
@@ -839,6 +843,13 @@ bool SettingsScreen::update(const discord::Snapshot &s, const hui::InputFrame &i
     const bool stay = handle_input(s, input, feedback, requests, app, changed);
 
     const std::vector<Row> rows = rows_for(section_, s, app, version_);
+    const auto layout = settings_layout(in_rows_);
+    sections_scroll_.set_bounds({kSecX - kScrollMargin, kSecY - kScrollMargin,
+                                layout.section_width + 2 * kScrollMargin,
+                                kPanelY + kPanelH - kSecY + 2 * kScrollMargin});
+    rows_scroll_.set_bounds({layout.panel_x + 32 - kScrollMargin, kRowY - kScrollMargin,
+                            layout.row_width + 2 * kScrollMargin,
+                            kPanelY + kPanelH - 16 - kRowY + kScrollMargin});
     sections_scroll_.set_content_size(sections_scroll_.bounds().w,
                                       kSectionCount * (kSecH + kSecGap) - kSecGap + 2.0f * kScrollMargin);
     const float rows_height = rows.empty() ? 0.0f
@@ -848,9 +859,9 @@ bool SettingsScreen::update(const discord::Snapshot &s, const hui::InputFrame &i
         rows_scroll_.scroll_to(0.0f, 0.0f, true);
     sections_scroll_.style.reduced_motion = app.reduced_motion;
     rows_scroll_.style.reduced_motion = app.reduced_motion;
-    sections_scroll_.reveal(section_rect(section_), app.reduced_motion);
+    sections_scroll_.reveal(section_rect(section_, in_rows_), app.reduced_motion);
     if (in_rows_ && row_ >= 0 && row_ < static_cast<int>(rows.size()))
-        rows_scroll_.reveal(row_rect(row_), app.reduced_motion);
+        rows_scroll_.reveal(row_rect(row_, in_rows_), app.reduced_motion);
     // Advance even while a dialog is open so its background can finish scrolling.
     sections_scroll_.update(dt);
     rows_scroll_.update(dt);
@@ -1106,56 +1117,46 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
     list.rounded_rect({0, 0, 1920, 1080}, 0.0f, kGround);
     ui::text(list, ink_.fonts.display, "Settings", kMargin, kTitleBaseline, kTitleSize, kText);
 
+    const auto geometry = settings_layout(in_rows_);
     ui::Canvas canvas{list, ink_.fonts};
     sections_scroll_.begin(canvas);
     for (int i = 0; i < kSectionCount; ++i)
     {
-        const Rect r = section_rect(i);
+        const Rect r = section_rect(i, in_rows_);
         const bool chosen = i == section_;
         list.rounded_rect(r, kCardRadius, kRaised);
-        list.circle(r.x + 56.0f, r.cy(), 34.0f, chosen ? Color::rgb(0xff7a59, 0.22f) : kRaisedHigh);
-        section_icon(list, i, r.x + 56.0f, r.cy(), chosen ? kCoral : kText);
-        ui::text(list, ink_.fonts.semibold, kSections[i].name, r.x + 112.0f, r.cy() + 11.0f, 30.0f, kText);
-        chevron(list, r.x + r.w - 34.0f, r.cy(), chosen ? kCoral : kDim);
+        const float icon_x = r.x + (in_rows_ ? r.w * 0.5f : 56.0f);
+        list.circle(icon_x, r.cy(), 34.0f, chosen ? Color::rgb(0xff7a59, 0.22f) : kRaisedHigh);
+        section_icon(list, i, icon_x, r.cy(), chosen ? kCoral : kText);
+        if (!in_rows_) {
+            ui::text(list, ink_.fonts.semibold, kSections[i].name, r.x + 112.0f, r.cy() + 11.0f, 30.0f, kText);
+            chevron(list, r.x + r.w - 34.0f, r.cy(), chosen ? kCoral : kDim);
+        }
         if (chosen)
             focus_outline(list, r, kCardRadius, in_rows_ ? 0.35f : 1.0f);
     }
     sections_scroll_.end(canvas);
     sections_scroll_.draw(canvas);
 
-    const Rect panel{kPanelX, kPanelY, kPanelW, kPanelH};
+    const Rect panel{geometry.panel_x, kPanelY, geometry.panel_width, kPanelH};
     list.bordered_rect(panel, 28.0f, Color::rgb(0x1b1e24), 1.0f, kLine);
-    ui::text(list, ink_.fonts.display, kSections[section_].name, kPanelX + 40.0f, kPanelY + 76.0f, 50.0f, kText);
-    ui::text(list, ink_.fonts.regular, kSections[section_].about, kPanelX + 42.0f, kPanelY + 122.0f, 26.0f, kDim);
+    ui::text(list, ink_.fonts.display, kSections[section_].name, panel.x + 40.0f, kPanelY + 76.0f, 50.0f, kText);
+    ui::text(list, ink_.fonts.regular, kSections[section_].about, panel.x + 42.0f, kPanelY + 122.0f, 26.0f, kDim);
 
     const std::vector<Row> rows = rows_for(section_, s, app, version_);
     rows_scroll_.begin(canvas);
     for (int i = 0; i < static_cast<int>(rows.size()); ++i)
     {
         const Row &row = rows[i];
-        const Rect r = row_rect(i);
+        const Rect r = row_rect(i, in_rows_);
         const float right = r.x + r.w - 32.0f, cy = r.cy();
         list.push_opacity(row.soon ? 0.4f : 1.0f);
         // Controls are cards; facts are text on the panel, with a rule under them.
-        if (focusable(row) || row.soon)
+        if (row.act != Act::none || row.soon)
             list.rounded_rect(r, kCardRadius, kRaised);
         else
             list.rounded_rect({r.x + 28.0f, r.y + r.h + kRowGap * 0.5f - 1.0f, r.w - 56.0f, 1.0f}, 0.0f, kLine);
-        const std::string desc = row.soon ? "Coming in a later build." : row.desc;
-        const bool alone = desc.empty() && !row.meter; // no line under it: the title sits centred
-        ui::text(list, ink_.fonts.semibold, row.title, r.x + 28.0f, alone ? cy + 10.0f : r.y + 42.0f, 28.0f, kText);
-        // The description gets the row's width, less the control at the right.
-        const float control = row.kind == Kind::info     ? 0.0f
-                              : row.kind == Kind::button ? 260.0f
-                              : row.kind == Kind::toggle ? 120.0f
-                              : row.kind == Kind::value || row.kind == Kind::choice ? r.w * 0.36f
-                                                                                     : 480.0f;
-        if (row.meter)
-            mic_meter(list, r.x + 28.0f, r.y + 67.0f, 280.0f, // as the call hears it: after the volume
-                      std::min(1.0f, s.voice.mic_level * static_cast<float>(row.level) / 5.0f), s.voice.muted);
-        else
-            ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, desc, 22.0f, r.w - 56.0f - control),
-                     r.x + 28.0f, r.y + 74.0f, 22.0f, kDim);
+        ui::text(list, ink_.fonts.semibold, row.title, r.x + 28.0f, cy + 10.0f, 28.0f, kText);
         switch (row.kind)
         {
         case Kind::value: {
@@ -1167,7 +1168,7 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
             break;
         }
         case Kind::choice: { // ‹ value ›, each arrow faint at its end
-            const float w = 300.0f;
+            const float w = 400.0f;
             ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, row.value, 26.0f, w - 48.0f),
                      right - w * 0.5f, cy + 9.0f, 26.0f, kText,
                      gfx::Align::center);
@@ -1198,6 +1199,25 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
     }
     rows_scroll_.end(canvas);
     rows_scroll_.draw(canvas);
+
+    if (in_rows_ && !rows.empty()) {
+        const Row &row = rows[std::clamp(row_, 0, static_cast<int>(rows.size()) - 1)];
+        const SettingHelp *help = setting_help_entry(row.help_id);
+        const float x = panel.x + panel.w + 48.0f;
+        const float width = 1920.0f - kMargin - x;
+        float y = kPanelY + 64.0f;
+        if (help)
+            y = help_paragraph(list, ink_.fonts.semibold, help->title, x, y, 32.0f, width, kText) + 18.0f;
+        if (!row.desc.empty())
+            y = help_paragraph(list, ink_.fonts.regular, row.desc, x, y, 25.0f, width, kCoral) + 18.0f;
+        if (row.meter) {
+            mic_meter(list, x, y, width,
+                      std::min(1.0f, s.voice.mic_level * static_cast<float>(row.level) / 5.0f), s.voice.muted);
+            y += 44.0f;
+        }
+        if (help && setting_help_text(row.help_id))
+            help_paragraph(list, ink_.fonts.regular, help->text, x, y, 25.0f, width, kDim);
+    }
 
     const bool on_slider = in_rows_ && row_ < static_cast<int>(rows.size()) &&
                            (rows[row_].kind == Kind::slider || rows[row_].kind == Kind::choice);
@@ -1280,7 +1300,7 @@ void SettingsScreen::draw_usb(const discord::Snapshot &s, DrawList &list) const
     list.shadow(card, 28.0f, 50.0f, Color::rgb(0, 0.5f));
     list.rounded_rect(card, 28.0f, kRaised);
     const float left = card.x + 56.0f;
-    ui::text(list, ink_.fonts.display, "USB device", left, card.y + 92.0f, 50.0f, kText);
+    ui::text(list, ink_.fonts.display, "USB headset device", left, card.y + 92.0f, 50.0f, kText);
     ui::text(list, ink_.fonts.regular, "Manual takes PS5-supported devices during calls. Experimental.",
              left, card.y + 146.0f, 25.0f, kDim);
     const auto devices = usb_choices(s);
@@ -1324,7 +1344,7 @@ void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list) const
     const discord::Bluetooth &b = s.bt;
     const float left = card.x + 58.0f, width = card.w - 116.0f;
     ui::text(list, ink_.fonts.display, "Headsets", card.x + 56.0f, card.y + 92.0f, 50.0f, kText);
-    const bool failed = b.state == "idle" && std::isupper(static_cast<unsigned char>(b.message[0]));
+    const bool failed = b.state == "idle" && !b.message.empty() && std::isupper(static_cast<unsigned char>(b.message[0]));
     const std::string status = b.state == "scanning"     ? "Searching for 30 seconds…"
                                : b.state == "connecting" ? "Connecting…"
                                : failed                  ? b.message
