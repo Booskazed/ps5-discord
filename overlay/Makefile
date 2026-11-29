@@ -1,3 +1,11 @@
+include ../tools/host-sanitizers.mk
+HOST_BUILD = build/host$(HOST_SAN_SUFFIX)
+ifeq ($(HOST_SAN),)
+HOST_BUILD = build
+endif
+# Function-pointer shims need the Clang UBSan function-check exclusion only.
+HOST_FUNCTION_SAN = $(if $(filter thread,$(HOST_SAN)),,-fno-sanitize=function)
+
 # Build-only. Run on arlp-pc. No target sends anything to a console.
 SDK := $(abspath $(PS5_PAYLOAD_SDK))
 CXX_PS5 := $(SDK)/bin/prospero-clang++
@@ -90,15 +98,15 @@ build/pill-lab.elf: build/parent-lab.o $(filter-out build/blob.o,$(OBJECTS)) bui
 	$(CXX_PS5) $(LAB_FLAGS) $^ -o $@
 inspect: build/dcord-overlay-worker.elf
 	python3 tools/check_elf.py $<
-build/safety-test: tests/safety.cpp src/core/protocol.hpp src/core/hook.hpp
-	@mkdir -p build
-	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-sanitize=function -fno-omit-frame-pointer tests/safety.cpp -o $@
-build/worker-test: src/core/hook_diagnostics.hpp src/core/relay_worker.inc src/core/relay_audio.hpp ../src/voice_relay.h tests/worker.cpp src/core/worker.cpp src/core/protocol.hpp src/core/hook.hpp src/core/log_rotation.hpp src/app/demo_app.inc
-	@mkdir -p build
-	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-sanitize=function -fno-omit-frame-pointer -DOVERLAY_APP_DEMO tests/worker.cpp -o $@
-build/discord-app-test: src/core/hook_diagnostics.hpp tests/discord_app.cpp ../src/settings_help.h ../src/settings_help_lookup.h src/app/discord_app.inc src/app/overlay_ui.hpp src/app/overlay_buttons.hpp src/app/live_pill.hpp
-	@mkdir -p build
-	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -DOVERLAY_BUILD=0x$(BUILD_ID)ULL tests/discord_app.cpp -o $@
+$(HOST_BUILD)/safety-test: tests/safety.cpp src/core/protocol.hpp src/core/hook.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation $(HOST_LEGACY_ASAN) $(HOST_FUNCTION_SAN) -fno-omit-frame-pointer tests/safety.cpp -o $@
+$(HOST_BUILD)/worker-test: src/core/hook_diagnostics.hpp src/core/relay_worker.inc src/core/relay_audio.hpp ../src/voice_relay.h tests/worker.cpp src/core/worker.cpp src/core/protocol.hpp src/core/hook.hpp src/core/log_rotation.hpp src/app/demo_app.inc
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation $(HOST_LEGACY_ASAN) $(HOST_FUNCTION_SAN) -fno-omit-frame-pointer -DOVERLAY_APP_DEMO tests/worker.cpp -o $@
+$(HOST_BUILD)/discord-app-test: src/core/hook_diagnostics.hpp tests/discord_app.cpp ../src/settings_help.h ../src/settings_help_lookup.h src/app/discord_app.inc src/app/overlay_ui.hpp src/app/overlay_buttons.hpp src/app/live_pill.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror $(HOST_LEGACY_ASAN) -fno-omit-frame-pointer -DOVERLAY_BUILD=0x$(BUILD_ID)ULL tests/discord_app.cpp -o $@
 # The overlay's layout as pictures (tools/preview.py), for a look before a console run.
 build/preview: src/core/hook_diagnostics.hpp tests/preview.cpp ../src/settings_help_lookup.h ../src/settings_help.h src/app/discord_app.inc src/app/overlay_ui.hpp src/app/overlay_buttons.hpp src/app/live_pill.hpp
 	@mkdir -p build
@@ -107,12 +115,12 @@ preview: build/preview
 	@mkdir -p build/preview-out
 	./build/preview build/preview-out
 	python3 tools/preview.py build/preview-out
-build/lab-raster-test: tests/lab_raster.cpp src/app/pill_lab_model.hpp src/app/live_pill.hpp src/app/overlay_ui.hpp
-	@mkdir -p build
-	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tests/lab_raster.cpp -lz -o $@
-build/lab-app-test: tests/lab_app.cpp src/app/pill_lab.inc src/app/pill_lab_model.hpp src/app/overlay_ui.hpp tests/preview.cpp src/app/live_pill.hpp
-	@mkdir -p build
-	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tests/lab_app.cpp -o $@
+$(HOST_BUILD)/lab-raster-test: tests/lab_raster.cpp src/app/pill_lab_model.hpp src/app/live_pill.hpp src/app/overlay_ui.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror $(HOST_LEGACY_ASAN) -fno-omit-frame-pointer tests/lab_raster.cpp -lz -o $@
+$(HOST_BUILD)/lab-app-test: tests/lab_app.cpp src/app/pill_lab.inc src/app/pill_lab_model.hpp src/app/overlay_ui.hpp tests/preview.cpp src/app/live_pill.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror $(HOST_LEGACY_ASAN) -fno-omit-frame-pointer tests/lab_app.cpp -o $@
 build/lab-preview: tests/preview.cpp src/app/pill_lab.inc src/app/pill_lab_model.hpp src/app/overlay_ui.hpp src/app/live_pill.hpp
 	@mkdir -p build
 	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -DOVERLAY_APP_LAB -DOVERLAY_BUILD=0x$(LAB_BUILD_ID)ULL tests/preview.cpp -o $@
@@ -120,19 +128,31 @@ lab-preview: build/lab-preview
 	@mkdir -p build/lab-preview-out
 	./build/lab-preview build/lab-preview-out
 	python3 tools/preview.py build/lab-preview-out
-build/relay-test: src/core/hook_diagnostics.hpp tests/relay.cpp src/core/relay_worker.inc src/core/relay_audio.hpp src/core/protocol.hpp ../src/voice_relay.h
-	@mkdir -p build
-	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitize=address,undefined -fno-omit-frame-pointer tests/relay.cpp -o $@
-build/log-rotation-test: tests/log_rotation.cpp src/core/log_rotation.hpp
-	@mkdir -p build
-	$(CXX) -std=c++20 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tests/log_rotation.cpp -o $@
-test: build/log-rotation-test build/relay-test build/safety-test build/worker-test build/discord-app-test build/lab-raster-test build/lab-app-test
-	./build/log-rotation-test
-	./build/relay-test
-	./build/safety-test
-	./build/worker-test
-	./build/discord-app-test
-	./build/lab-raster-test
-	./build/lab-app-test
+$(HOST_BUILD)/relay-test: src/core/hook_diagnostics.hpp tests/relay.cpp src/core/relay_worker.inc src/core/relay_audio.hpp src/core/protocol.hpp ../src/voice_relay.h
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror -Wno-misleading-indentation $(HOST_LEGACY_ASAN) -fno-omit-frame-pointer tests/relay.cpp -o $@
+$(HOST_BUILD)/log-rotation-test: tests/log_rotation.cpp src/core/log_rotation.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror $(HOST_LEGACY_ASAN) -fno-omit-frame-pointer tests/log_rotation.cpp -o $@
+test: $(HOST_BUILD)/log-rotation-test $(HOST_BUILD)/relay-test $(HOST_BUILD)/safety-test $(HOST_BUILD)/worker-test $(HOST_BUILD)/discord-app-test $(HOST_BUILD)/lab-raster-test $(HOST_BUILD)/lab-app-test
+	./$(HOST_BUILD)/log-rotation-test
+	./$(HOST_BUILD)/relay-test
+	./$(HOST_BUILD)/safety-test
+	./$(HOST_BUILD)/worker-test
+	./$(HOST_BUILD)/discord-app-test
+	./$(HOST_BUILD)/lab-raster-test
+	./$(HOST_BUILD)/lab-app-test
 clean:
 	rm -rf build
+
+# parent.cpp is the first-party loader; worker.cpp includes the relay and app.
+.PHONY: analyze-console
+analyze-console:
+	PS5_PAYLOAD_SDK=$(SDK) bash ../tools/ci/analyze-console.sh $(CXX_PS5) --analyze \
+		$(filter-out -Werror,$(FLAGS)) -Wconversion -Wshadow -fno-color-diagnostics \
+		-Xanalyzer -analyzer-output=text src/core/worker.cpp
+	@set -e; for mode in 0 1 2 3 4 5 6; do \
+		PS5_PAYLOAD_SDK=$(SDK) bash ../tools/ci/analyze-console.sh $(CXX_PS5) --analyze \
+			$(filter-out -Werror,$(FLAGS)) -DOVERLAY_MODE=$$mode -Wconversion -Wshadow -fno-color-diagnostics \
+			-Xanalyzer -analyzer-output=text src/core/parent.cpp; \
+	done
