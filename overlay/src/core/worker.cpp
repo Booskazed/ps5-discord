@@ -95,7 +95,7 @@ void note(const char* format,...){
     // writers can't both rotate and replace the backup. Spin lock: the worker imports no pthread.
     static std::atomic_flag busy=ATOMIC_FLAG_INIT;
     while(busy.test_and_set(std::memory_order_acquire)){}
-    char p[256];FILE* f=path(p,sizeof p,worker_dir,"worker.log")?std::fopen(p,"a"):nullptr;
+    char p[256];FILE* f=path(p,sizeof p,worker_logs,"overlay-worker.log")?std::fopen(p,"a"):nullptr;
     if(f)f=rotate_log(f,p);
     if(f){
         std::fprintf(f,"[overlay-worker pid=%d token=%llu ms=%llu] ",getpid(),(unsigned long long)request.token,(unsigned long long)now_ms());

@@ -1,13 +1,13 @@
 <div align="center">
 
-# ps5-discord
+# Dcord
 
 **A native Discord client for the PlayStation 5.**
 
 Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 
-[![Release](https://img.shields.io/github/v/release/abhi245y/ps5-discord?include_prereleases&label=release)](https://github.com/abhi245y/ps5-discord/releases)
-[![Tests](https://github.com/abhi245y/ps5-discord/actions/workflows/test.yml/badge.svg)](https://github.com/abhi245y/ps5-discord/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/abhi245y/dcord?include_prereleases&label=release)](https://github.com/abhi245y/dcord/releases)
+[![Tests](https://github.com/abhi245y/dcord/actions/workflows/test.yml/badge.svg)](https://github.com/abhi245y/dcord/actions/workflows/test.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 ![Firmware 13.00](https://img.shields.io/badge/PS5_firmware-13.00-black)
 
@@ -56,7 +56,7 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 
 ### Steps
 
-1. Download the latest release zip from [Releases](https://github.com/abhi245y/ps5-discord/releases).
+1. Download the latest release zip from [Releases](https://github.com/abhi245y/dcord/releases).
 2. Copy its `PPSA99072` folder to `/data/homebrew/` on the console.
 3. With kstuff and ShadowMount running, the app appears on the home screen. Open it.
 4. Scan the QR code with the Discord mobile app (**Settings → Scan QR Code**).
@@ -102,6 +102,15 @@ make -C overlay                  # overlay (needs PS5_PAYLOAD_SDK set)
 cd app && make                   # app folder in app/dist/PPSA99072, with the core bundled
 ```
 
+The core payload is `build/dcord.elf`. Release assets are `dcord-app-vVERSION.zip`
+and `dcord-core-vVERSION.elf`. The app bundles `assets/dcord.elf` plus an identical
+`assets/ps5-discord.elf` compatibility copy: updaters through v0.6.0-alpha.2 require
+the old entry. Release signing checks both copies match. The app accepts both core
+names and both `dcord.prev.elf` and `ps5-discord.prev.elf` fallback names. New updaters
+keep the installed core as `dcord.prev.elf`, also keeping the legacy fallback name
+when the target package includes the legacy core. Rollback restores the whole old
+assets directory. Update manifest magic and signature namespace stay unchanged.
+
 > [!IMPORTANT]
 > Voice needs `make dave`. Without it the build still passes, but links a stub and every
 > voice call fails. Check the build doesn't warn "building the no-DAVE stub".
@@ -133,7 +142,11 @@ Branch from `develop` (`feat/*` or `fix/*`) and open pull requests against `deve
 - The core's control API listens on the console only. The app proves itself with a key in
   `/data/homebrew/PPSA99072/control.key`, which other homebrew on the console can read.
 - Updates install only from this repo's releases, signed with the project's offline keys.
-- Logs never contain your token, the login QR code or message text.
+- Share only `/data/dcord/logs/`; never share files outside it. Private sign-in tokens,
+  preferences and Bluetooth bonds live in `/data/dcord/`. A one-time real-directory
+  rollback snapshot in `/data/ps5-discord/` also holds private data; it is never synced
+  with later Dcord changes. Logs exclude your sign-in token, login QR code and message
+  text, but may include names and IDs.
 
 ## Credits
 

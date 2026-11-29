@@ -46,7 +46,7 @@ static void *pacer(void *arg)
             notice[0] = 0;
             next_ok = now + GAP_SECONDS;
             pthread_mutex_unlock(&lock);
-            notify_system("Discord", body, NULL);
+            notify_system("Dcord", body, NULL);
             pthread_mutex_lock(&lock);
             continue;
         }
@@ -208,7 +208,7 @@ void notify_system(const char *context, const char *text, const char *icon)
     cJSON *o = cJSON_CreateObject(), *raw = cJSON_AddObjectToObject(o, "rawData");
     cJSON_AddStringToObject(raw, "viewTemplateType", "InteractiveToastTemplateB");
     cJSON_AddStringToObject(raw, "channelType", "ServiceFeedback");
-    cJSON_AddStringToObject(raw, "bundleName", "Discord");
+    cJSON_AddStringToObject(raw, "bundleName", "Dcord");
     cJSON_AddStringToObject(raw, "useCaseId", "IDC");
     cJSON_AddStringToObject(raw, "toastOverwriteType", "No");
     cJSON_AddTrueToObject(raw, "isImmediate");

@@ -47,7 +47,7 @@ static void versions(void)
     assert(update_prerelease("0.5.0-alpha.1") && update_prerelease("0.5.0-dev") && !update_prerelease("0.5.0"));
 }
 
-static const char manifest[] = "ps5-discord-update 1\nversion 0.5.0-alpha.1\nasset ps5-discord-app-v0.5.0-alpha.1.zip\n"
+static const char manifest[] = "ps5-discord-update 1\nversion 0.5.0-alpha.1\nasset dcord-app-v0.5.0-alpha.1.zip\n"
                                "size 1234\nsha256 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\n"
                                "min_from 0.4.0\nlater a key an older core does not know\n";
 
@@ -55,7 +55,8 @@ static void manifests(void)
 {
     update_manifest m;
     assert(update_manifest_parse(manifest, &m) == 0 && strcmp(m.version, "0.5.0-alpha.1") == 0 && m.size == 1234 &&
-           m.sha256[1] == 0x11 && strcmp(m.min_from, "0.4.0") == 0);
+           m.sha256[1] == 0x11 && strcmp(m.min_from, "0.4.0") == 0 &&
+           strcmp(m.asset, "dcord-app-v0.5.0-alpha.1.zip") == 0);
     assert(update_manifest_parse("ps5-discord-update 2\nversion 0.5.0\n", &m) != 0);
     assert(update_manifest_parse("ps5-discord-update 1\nversion 0.5.0\nasset a.zip\nsize 1\nsha256 00\n", &m) != 0);
     assert(update_manifest_parse("ps5-discord-update 1\nversion 0.5.0\nasset ../a.zip\nsize 1\nsha256 "
@@ -433,6 +434,58 @@ static void serve(int i, const char *url, int status, const void *body, size_t l
     memcpy(served[i].body, body, len);
 }
 
+// Both installed core names can update to either package layout. A renamed core wins
+// over a stale compatibility copy, and restoring puts the whole original assets back.
+static void payload_names(void)
+{
+    for (int installed = 0; installed < 2; installed++)
+        for (int legacy = 0; legacy < 2; legacy++) {
+            char path[600], zip[400];
+            remove_tree(app_dir);
+            remove_tree(work);
+            mkdir(app_dir, 0777);
+            snprintf(path, sizeof path, "%s/assets", app_dir), mkdir(path, 0777);
+            snprintf(path, sizeof path, "%s/assets/ps5-discord.elf", app_dir);
+            put_file(path, installed ? "stale compatibility core" : "installed core");
+            if (installed) {
+                snprintf(path, sizeof path, "%s/assets/dcord.elf", app_dir);
+                put_file(path, "installed core");
+            }
+            snprintf(path, sizeof path, "%s/version.txt", app_dir), put_file(path, "0.4.0");
+            const char *names[] = {"PPSA99072/eboot.bin", "PPSA99072/sce_sys/param.json",
+                                  legacy ? "PPSA99072/assets/ps5-discord.elf" : "PPSA99072/assets/dcord.elf",
+                                  "PPSA99072/version.txt"};
+            const char *data[] = {"new boot", "{}", "new core", "0.5.0"};
+            snprintf(zip, sizeof zip, "%s/payload.zip", tmp);
+            make_zip(zip, names, data, 4, 8);
+            FILE *f = fopen(zip, "rb");
+            assert(f);
+            char bytes[8192];
+            const size_t len = fread(bytes, 1, sizeof bytes, f);
+            assert(!ferror(f) && feof(f));
+            fclose(f);
+            memset(&u.manifest, 0, sizeof u.manifest);
+            snprintf(u.manifest.version, sizeof u.manifest.version, "0.5.0");
+            u.manifest.size = len;
+            mbedtls_sha256((unsigned char *)bytes, len, u.manifest.sha256, 0);
+            snprintf(u.zip_url, sizeof u.zip_url, "https://github.com/r/payload.zip");
+            serve(0, "https://github.com/r/payload.zip", 200, bytes, len);
+            assert(stage() == 0);
+            snprintf(path, sizeof path, "%s/staged/assets/dcord.prev.elf", work);
+            assert(has(path, "installed core"));
+            snprintf(path, sizeof path, "%s/staged/assets/ps5-discord.prev.elf", work);
+            assert(legacy ? has(path, "installed core") : !exists(path));
+            assert(swap_in(0) == 0);
+            assert(app_has(legacy ? "assets/ps5-discord.elf" : "assets/dcord.elf", "new core"));
+            assert(restore() == 0);
+            assert(app_has("assets/ps5-discord.elf", installed ? "stale compatibility core" : "installed core"));
+            snprintf(path, sizeof path, "%s/assets/dcord.elf", app_dir);
+            assert(installed ? has(path, "installed core") : !exists(path));
+        }
+    remove_tree(work);
+    set_state("none", NULL);
+}
+
 // Up to 15 s for the thread to get the updater into state (and its check_error set or not).
 static void wait_for(const char *state, int with_error)
 {
@@ -461,10 +514,10 @@ static void flow(void)
     snprintf(p, sizeof p, "%s/version.txt", app_dir), put_file(p, "0.4.0");
     // The release: its zip, update.txt signed by a key the test trusts, and the list.
     snprintf(zip, sizeof zip, "%s/release.zip", tmp);
-    const char *names[] = {"PPSA99072/eboot.bin", "PPSA99072/sce_sys/param.json", "PPSA99072/assets/ps5-discord.elf",
-                           "PPSA99072/version.txt"};
-    const char *data[] = {"new boot", "{}", "new core", "0.5.0"};
-    make_zip(zip, names, data, 4, 8);
+    const char *names[] = {"PPSA99072/eboot.bin", "PPSA99072/sce_sys/param.json", "PPSA99072/assets/dcord.elf",
+                           "PPSA99072/assets/ps5-discord.elf", "PPSA99072/version.txt"};
+    const char *data[] = {"new boot", "{}", "new core", "new core", "0.5.0"};
+    make_zip(zip, names, data, 5, 8);
     FILE *f = fopen(zip, "rb");
     static char bytes[8192];
     size_t len = fread(bytes, 1, sizeof bytes, f);
@@ -533,12 +586,14 @@ static void flow(void)
     assert(update_apply() == 0);
     wait_for("none", -1);
     assert(app_has("eboot.bin", "new boot") && app_has("version.txt", "0.5.0") && app_has("assets/ps5-discord.elf", "new core"));
+    assert(app_has("assets/dcord.elf", "new core") && app_has("assets/dcord.prev.elf", "old core"));
     assert(app_has("assets/ps5-discord.prev.elf", "old core"));
     assert(journal_read(state, version, from) == 0 && strcmp(state, "done") == 0 && strcmp(u.previous, "0.4.0") == 0);
     // Settings' Restore: 0.4.0 back, the zip kept off the launch check, offered by Check.
     assert(update_restore() == 0);
     wait_for("none", -1);
     assert(app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0") && !exists(work) && !u.previous[0]);
+    assert(app_has("assets/ps5-discord.elf", "old core") && !app_has("assets/dcord.elf", "new core"));
     snprintf(p, sizeof p, "%s 0.5.0", hex);
     assert(has(bad_file, p));
     serve(1, "https://github.com/r/update.txt", 200, text, strlen(text));
@@ -568,6 +623,7 @@ int main(void)
     journals();
     notes_and_urls();
     small_stack();
+    payload_names();
     flow(); // last: its thread stays, waiting
     remove_tree(tmp);
     puts("update: versions, manifest, signature, zip, swap and undo, restore, notes, URLs, the thread passed");

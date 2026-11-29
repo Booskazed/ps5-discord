@@ -1,4 +1,4 @@
-# discord-capture.elf
+# dcord-capture.elf
 
 The helper payload for Go Live's only active capture backend: the console hardware encoder.
 It borrows the H.264 encoder (Avcap2) through calls inside SceRemotePlay and sends video
@@ -25,15 +25,19 @@ not a separate build dependency. Its probe sources and research notes are not
 part of this checkout. The current protocol shared with the core is
 `../src/capture_proto.h` (MIT).
 
+Logs live in `/data/dcord/logs/capture.log`, with the previous session in
+`capture.prev.log`. Share only `/data/dcord/logs/`; connection tokens and locks
+remain private under `/data/dcord/`.
+
 ## Shape
 
-* `main`: a single-instance lock (`/data/ps5-discord/capture.lock`), then a fork. The parent is a
+* `main`: a single-instance lock (`/data/dcord/capture.lock`), then a fork. The parent is a
   supervisor with an idle watchdog: 15 s without progress asks the worker to clean up, 25 s
   kills only the worker. Supervisor and worker each use a 2 MiB thread stack. The supervisor
   reaps the worker before recovery, restores the pinned LWP registers, XSAVE x87/SSE/AVX state, return slot, trap bytes,
   scratch writes and page protection with readback checks, clears owned queued stops, then detaches. It keeps the lock and
   retries if any restoration fails. Observed target death is terminal. There is no total duration.
-* The worker (2 MiB thread stack) reads `/data/ps5-discord/capture.conn` (port and token the core
+* The worker (2 MiB thread stack) reads `/data/dcord/capture.conn` (port and token the core
   wrote, mode 0600), connects to the core on 127.0.0.1, presents the token, waits for
   `CAP_START`, then runs the capture sequence: Initialize, wait for a stable output mode, own
   ResourceArbitrator callback, EnableScanInEncode, OpenVideo, bitrate (before Start, never

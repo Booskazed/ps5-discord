@@ -19,8 +19,8 @@
 #include <unistd.h>
 #include "uac_desc.h"
 
-#define PROBE_DIR "/data/ps5-discord"
-#define LOG_PATH PROBE_DIR "/usb-audio-probe.log"
+#define PROBE_DIR "/data/dcord"
+#define LOG_PATH PROBE_DIR "/logs/usb-audio-probe.log"
 #define WAV_PATH PROBE_DIR "/usb-audio-probe.wav"
 #define RATE 48000u
 #define TONE_SAMPLES (RATE * 4u)
@@ -793,6 +793,7 @@ int main(void)
         log_line("mkdir %s errno %d", PROBE_DIR, errno);
         return 1;
     }
+    if (mkdir(PROBE_DIR "/logs", 0700) && errno != EEXIST) return 1;
     pid_t child = fork();
     if (child < 0) {
         log_line("watchdog fork errno %d; probe not started", errno);

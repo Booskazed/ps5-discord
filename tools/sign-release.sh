@@ -16,7 +16,7 @@ zip=${2:-app/dist/PPSA99072.zip}
 min_from=${3:-0.0.0}
 key=${KEY:-$HOME/.ssh/ps5-discord-release-zukey}
 out=dist/release-v$version
-asset=ps5-discord-app-v$version.zip
+asset=dcord-app-v$version.zip
 
 if git rev-parse -q --verify "refs/tags/v$version" >/dev/null ||
     git ls-remote --exit-code --tags origin "v$version" >/dev/null 2>&1; then
@@ -52,9 +52,12 @@ with zipfile.ZipFile(path) as z:
         if (i.external_attr >> 16) & 0o777 != 0o777:
             sys.exit(f"sign-release: {n} is not 0777 (tools/zip-open-modes.py)")
         names.add(n)
-    for need in ("eboot.bin", "sce_sys/param.json", "assets/ps5-discord.elf", "version.txt"):
+    for need in ("eboot.bin", "sce_sys/param.json", "assets/dcord.elf", "assets/ps5-discord.elf", "version.txt"):
         if "PPSA99072/" + need not in names:
             sys.exit(f"sign-release: no {need}")
+    # The compatibility entry is mandatory until released old updaters are retired.
+    if z.read("PPSA99072/assets/dcord.elf") != z.read("PPSA99072/assets/ps5-discord.elf"):
+        sys.exit("sign-release: legacy core copy differs from assets/dcord.elf")
     inside = z.read("PPSA99072/version.txt").decode().strip()
     if inside != version:
         sys.exit(f"sign-release: the zip is {inside}, not {version}")

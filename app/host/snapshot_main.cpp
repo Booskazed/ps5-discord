@@ -318,7 +318,7 @@ int main(int argc, char **argv)
         settle();
         render("00-reconnecting");
         snapshot.connection = discord::Connection::starting;
-        snapshot.status_message = "Waiting for the ps5-discord core. Send its payload to elfldr (port 9021).";
+        snapshot.status_message = "Waiting for the Dcord core. Send its payload to elfldr (port 9021).";
         settle();
         render("00-waiting-core");
         snapshot = ready;

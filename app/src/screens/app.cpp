@@ -38,9 +38,9 @@ constexpr const char *kTechniques[] = {
 };
 
 const app::ConceptInfo kInfo{
-    "ps5-discord",
-    "ps5-discord",
-    "Discord on the TV",
+    "Dcord",
+    "Dcord",
+    "Dcord on the TV",
     "src/screens/app.cpp",
     hui::audio::SoundSet::glass,
     style::kCoral,
@@ -634,7 +634,7 @@ class DiscordApp final : public app::Concept
             ring && ring->channel_id != dismissed_ring_)
             draw_incoming(frame.scene, ink_, context_.snapshot, *ring);
         if (quitting_)
-            confirm_card(frame.scene, ink_, "Quit Discord?", kQuitText, "Quit");
+            confirm_card(frame.scene, ink_, "Quit Dcord?", kQuitText, "Quit");
         if (context_.snapshot.connection == discord::Connection::ready && (leaving_ || !joining_.empty()))
         {
             const std::string room = room_title(context_.snapshot, joining_);

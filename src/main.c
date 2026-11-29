@@ -18,6 +18,7 @@
 #include "chat.h"
 #include "gateway.h"
 #include "log.h"
+#include "data_paths.h"
 #include "remote_auth.h"
 #include "browser_auth.h"
 #include "build_config.h"
@@ -42,7 +43,7 @@
 #include "update.h"
 
 #ifdef __PROSPERO__
-#define DATA_DIR "/data/ps5-discord"
+#define DATA_DIR "/data/dcord"
 #define APP_DIR "/data/homebrew/PPSA99072" // the app's /app0: where it reads the core key
 int sceKernelSetProcessName(const char *name);
 #include <ps5/klog.h>
@@ -271,7 +272,7 @@ int main(void)
 #ifdef __PROSPERO__
     // elfldr names every payload "payload.elf"; payload managers list only names ending in
     // .elf, and the name holds 19 characters at most.
-    sceKernelSetProcessName("discord-core.elf");
+    sceKernelSetProcessName("dcord-core.elf");
 #endif
     // A peer that hangs up mid-write (the app, a browser, Discord) must not kill the core.
     signal(SIGPIPE, SIG_IGN);
@@ -286,6 +287,28 @@ int main(void)
         LOG("already running");
         return 1;
     }
+#ifdef __PROSPERO__
+    int migrated = data_prepare("/data/ps5-discord", DATA_DIR);
+    if (migrated & DATA_FAILED) {
+        LOG("data: cannot prepare %s; leaving existing data untouched", DATA_DIR);
+        close(control);
+        return 1;
+    }
+    if (log_init(DATA_DIR "/logs", "/mnt/sandbox/PPSA99072_000/download0/spt") != 0)
+        LOG("logs: file sink or app log copying unavailable");
+    if (migrated & DATA_MIGRATED)
+        LOG("data: moved /data/ps5-discord to %s", DATA_DIR);
+    if (migrated & DATA_BOTH_EXIST)
+        LOG("data: both old and new directories exist; using %s, leaving old data alone", DATA_DIR);
+    if (migrated & DATA_COPY_FAILED)
+        LOG("data: rollback snapshot copy incomplete; continuing with %s; will retry", DATA_DIR);
+    if (migrated & DATA_COPIED)
+        LOG("data: real /data/ps5-discord rollback snapshot ready");
+    (void)data_cleanup(DATA_DIR, "/data/ps5-discord-probe", "/data/discord-overlay-poc", APP_DIR "/assets");
+#else
+    if (log_init(DATA_DIR "/logs", NULL) != 0)
+        LOG("logs: file sink unavailable");
+#endif
     srand((unsigned)time(NULL) ^ (unsigned)getpid());
     voice_init(DATA_DIR);
     cv_init();
@@ -353,7 +376,7 @@ int main(void)
             pause(); // keep the control API up so the app can show why and quit
         }
         LOG("token rejected, logging in again");
-        app_alert("Discord", "Signed out. Open the app to sign in again.", NULL, 1);
+        app_alert("Dcord", "Signed out. Open the app to sign in again.", NULL, 1);
         char path[64];
         token_path(path, sizeof path);
         remove(path);

@@ -30,7 +30,7 @@
 #include "voice_audio.h"
 
 // The overlay engine's data folder (overlay/src/core/protocol.hpp parent_dir).
-#define OVERLAY_DIR "/data/discord-overlay-poc"
+#define OVERLAY_DIR "/data/dcord/overlay"
 #define APP_ASSETS "/data/homebrew/PPSA99072/assets" // the app's /app0/assets
 #define IDLE_LINE "3|x|o|0||0||||||" // state x: the core quit (the overlay goes inert)
 // overlay/src/core/protocol.hpp Command, written by the overlay (Builder::send).
@@ -1184,7 +1184,7 @@ static void send_elf(const char *path)
 // a core restart it may need overlay_reload().
 static void launch(void)
 {
-    send_elf(APP_ASSETS "/overlay.elf");
+    send_elf(APP_ASSETS "/dcord-overlay.elf");
     launched_at = mono_ms();
 }
 
@@ -1214,7 +1214,7 @@ static void *reload_thread(void *arg)
         for (int i = 0; i < 60 && running(); i++)
             usleep(200000);
     }
-    send_elf(APP_ASSETS "/overlay-restart.elf");
+    send_elf(APP_ASSETS "/dcord-overlay-restart.elf");
     sleep(30); // the home screen comes back
     launch();
     reloading = 0;
@@ -1236,7 +1236,7 @@ int overlay_reload(void)
 }
 
 // The running overlay is from another build than the app's (an update came): its build id
-// (request.bin, after the signature) against assets/overlay.build (the overlay Makefile's).
+// (request.bin, after the signature) against assets/dcord-overlay.build (the overlay Makefile's).
 static int outdated(void)
 {
     uint64_t running_build = 0;
@@ -1248,7 +1248,7 @@ static int outdated(void)
             running_build = head[1];
         fclose(f);
     }
-    f = fopen(APP_ASSETS "/overlay.build", "r");
+    f = fopen(APP_ASSETS "/dcord-overlay.build", "r");
     if (f) {
         if (!fgets(want, sizeof want, f))
             want[0] = 0;
@@ -1309,13 +1309,13 @@ static void *feed(void *arg)
             auto_reloaded = 1;
             reload_at = now + 5000;
             LOG("overlay: not loaded at start, reloading the home screen in 5 s");
-            notify_system("Discord", "Reloading the home screen in 5 seconds to load the overlay.", NULL);
+            notify_system("Dcord", "Reloading the home screen in 5 seconds to load the overlay.", NULL);
         } else if (on && up && !auto_reloaded && !reloading && now - started < 60000 && outdated()) {
             // An update came: the home screen still runs the old overlay. Reload it once, with notice.
             auto_reloaded = 1;
             reload_at = now + 5000;
             LOG("overlay: an older build is running, reloading the home screen in 5 s");
-            notify_system("Discord", "Reloading the home screen in 5 seconds to update the overlay.", NULL);
+            notify_system("Dcord", "Reloading the home screen in 5 seconds to update the overlay.", NULL);
         }
         if (reload_at && now >= reload_at) {
             reload_at = 0;

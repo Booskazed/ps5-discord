@@ -71,6 +71,10 @@ static int send_helper(const capture_params *p, uint64_t deadline)
 {
     const char *path = APP_ASSETS "/" CAP_ELF_NAME;
     FILE *f = fopen(path, "rb");
+    if (!f) { // Accept an older helper left in the installed app's assets.
+        path = APP_ASSETS "/discord-capture.elf";
+        f = fopen(path, "rb");
+    }
     if (!f)
         return -2; // distinguish a missing asset from a loader/upload failure
     fseek(f, 0, SEEK_END);

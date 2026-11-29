@@ -16,8 +16,8 @@ playback, stereo capture (downmixed), and wider PCM (converted to/from S16).
 
 Plays 1 kHz at -12 dBFS for four seconds, then records six seconds while sending
 silence. Playback-only and capture-only devices run their available direction.
-Writes `/data/ps5-discord/usb-audio-probe.log` and, when samples were received,
-`/data/ps5-discord/usb-audio-probe.wav` (48 kHz mono S16). Logs also use the same
+Writes `/data/dcord/logs/usb-audio-probe.log` and, when samples were received,
+`/data/dcord/usb-audio-probe.wav` (48 kHz mono S16). Logs also use the same
 payload-loader stderr channel. Previous outputs are
 replaced. Short recordings contain received samples only; errors/short captures
 produce a failure result and preserve any partial WAV.

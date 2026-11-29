@@ -49,7 +49,7 @@
 #include "live_pill.hpp"
 #include <sys/stat.h>
 #ifndef LIVE_PILL_DIR
-#define LIVE_PILL_DIR "/user/data/discord-overlay-poc/pill"
+#define LIVE_PILL_DIR "/user/data/dcord/overlay/pill"
 #endif
 #ifndef OVERLAY_BUILD
 #define OVERLAY_BUILD 0ULL // Host tests/previews; workers supply the source hash.
@@ -60,7 +60,7 @@ namespace oui { namespace app {
 namespace {
 
 constexpr const char* kArt="/user/data/homebrew/PPSA99072/assets/overlay/";
-constexpr const char* kAvatars="/user/data/discord-overlay-poc/av/";
+constexpr const char* kAvatars="/user/data/dcord/overlay/av/";
 
 const Color kWhite{1,1,1,1};
 const Color kText{0.93f,0.94f,0.96f,1};
@@ -852,7 +852,7 @@ float render_pages(Builder& b){
             b.set_text(head_title,pend_title);b.set_text(head_sub,pend_sub);
             art(b,head_icon,"hash_icon");
         }else if(chat.kind=='-'){
-            b.set_text(head_title,"No chat");b.set_text(head_sub,"Open one in Discord");
+            b.set_text(head_title,"No chat");b.set_text(head_sub,"Open one in Dcord");
             art(b,head_icon,"hash_icon");
         }else{
             b.set_text(head_title,chat.title);b.set_text(head_sub,chat.sub);
@@ -936,7 +936,8 @@ void place_timer(Builder& b){
 bool live_raster(const pill::Layout& layout,Builder& b){
     if(!live_background)return false;
 #ifndef LIVE_PILL_HOST
-    (void)mkdir("/user/data/discord-overlay-poc",0700);
+    (void)mkdir("/user/data/dcord",0700);
+    (void)mkdir("/user/data/dcord/overlay",0700);
 #endif
     (void)mkdir(LIVE_PILL_DIR,0700);
     struct stat directory{};

@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The app is now called Dcord; the repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/dcord).
+- Private data moves to `/data/dcord`; shareable logs live together in `/data/dcord/logs/`.
 - The overlay is on by default.
 - Calls start muted. The app's Mute, the controller's mute button and the PS menu's mic
   toggle stay in sync, and leaving a call unmutes the console.
@@ -305,9 +307,9 @@ First alpha of the native app. Text chat works; voice does not exist yet.
 - The session token is stored unencrypted on the console.
 - The status web UI has no authentication on the local network.
 
-[Unreleased]: https://github.com/abhi245y/ps5-discord/compare/v0.6.0-alpha.2...HEAD
-[0.6.0-alpha.2]: https://github.com/abhi245y/ps5-discord/compare/v0.6.0-alpha.1...v0.6.0-alpha.2
-[0.6.0-alpha.1]: https://github.com/abhi245y/ps5-discord/compare/v0.5.0-alpha.1...v0.6.0-alpha.1
-[0.5.0-alpha.1]: https://github.com/abhi245y/ps5-discord/compare/v0.2.0-alpha.1...v0.5.0-alpha.1
-[0.2.0-alpha.1]: https://github.com/abhi245y/ps5-discord/releases/tag/v0.2.0-alpha.1
-[0.1.0]: https://github.com/abhi245y/ps5-discord/releases/tag/v0.1.0
+[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.2...HEAD
+[0.6.0-alpha.2]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.1...v0.6.0-alpha.2
+[0.6.0-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.5.0-alpha.1...v0.6.0-alpha.1
+[0.5.0-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.2.0-alpha.1...v0.5.0-alpha.1
+[0.2.0-alpha.1]: https://github.com/abhi245y/dcord/releases/tag/v0.2.0-alpha.1
+[0.1.0]: https://github.com/abhi245y/dcord/releases/tag/v0.1.0

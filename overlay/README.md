@@ -25,19 +25,26 @@ make -C overlay PS5_PAYLOAD_SDK="$(pwd)/.deps/ps5-payload-sdk"
 make -C overlay test CC=clang CXX=clang++
 ```
 
-Build the overlay before the app: `cd app && make` packages `overlay-service.elf`,
-`overlay-restart.elf` and `overlay.build` into the app's `assets/`, and skips them
+Build the overlay before the app: `cd app && make` packages `dcord-overlay.elf`,
+`dcord-overlay-restart.elf` and `dcord-overlay.build` into the app's `assets/`, and skips them
 silently if they're missing.
 
 ## How it runs
 
 - The overlay is on by default; the core loads it and reloads the home screen if needed.
 - **L3+R3**, or holding **Options**, opens the panel.
-- The core sends call state and chat through small files in `/data/discord-overlay-poc/`.
+- The core sends call state and chat through small files in `/data/dcord/overlay/`.
   If the core stops, the overlay goes idle.
-- Logs: `loader.log` and `worker.log` in that folder, rolling over at 1 MiB.
+- Logs: `/data/dcord/logs/overlay-loader.log` and `overlay-worker.log`, rolling over
+  at 1 MiB to `.prev.log` backups. ShellUI sees `/user/data/dcord/logs/`.
 
-The folder keeps its old `discord-overlay-poc` name so existing installs keep working.
+Runtime files and regenerated avatar/pill caches live in `/data/dcord/overlay/`
+(ShellUI: `/user/data/dcord/overlay/`). The loader refuses to start alongside a legacy
+service or worker holding its old locks. Startup cleanup removes the old
+`/data/discord-overlay-poc` tree only when those locks are free and fresh status
+confirms the running overlay matches the packaged Dcord build; otherwise it retries
+on a later start. Reload the home screen or reboot to retire a legacy worker.
+Share only `/data/dcord/logs/`, never runtime files.
 
 ## Development tools
 

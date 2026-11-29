@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Go Live's wireless backend (broadcast.c picks it): the picture from the capture helper
-// (capture/, discord-capture.elf; protocol in capture_proto.h), the sound from the core's own
+// (capture/, dcord-capture.elf; protocol in capture_proto.h), the sound from the core's own
 // game-audio capture (game_audio.h) encoded here. No Remote Play pairing, no USB controller.
 #pragma once
 #include <stddef.h>

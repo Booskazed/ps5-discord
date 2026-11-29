@@ -173,7 +173,7 @@ static int run(){
         if(!stop_at&&(overlay_abort_requested||now-last_status>15000)){
             note(overlay_abort_requested?"SERVICE stop requested":"SERVICE worker stopped reporting");
             (void)write_file(parent_dir,"stop.bin",r.token);stop_at=now;}
-        if(stop_at&&now-stop_at>10000){note("SERVICE teardown not confirmed; inspect worker.log");return 1;}
+        if(stop_at&&now-stop_at>10000){note("SERVICE teardown not confirmed; inspect overlay-worker.log");return 1;}
         usleep(250000);
     }
 #endif
@@ -189,8 +189,8 @@ static int run(){
         }
         usleep(100000);
     }
-    if(probe){note("AUDIOPROBE deadline/stop; worker has independent deadline; inspect worker.log");return 1;}
-    (void)write_file(parent_dir,"stop.bin",r.token);note("deadline/stop; worker has independent deadline; inspect worker.log");return 1;
+    if(probe){note("AUDIOPROBE deadline/stop; worker has independent deadline; inspect overlay-worker.log");return 1;}
+    (void)write_file(parent_dir,"stop.bin",r.token);note("deadline/stop; worker has independent deadline; inspect overlay-worker.log");return 1;
 }
 static void stop(int){overlay_abort_requested=1;}
 #if OVERLAY_MODE!=5 // the service runs its loader in its own process (main)
@@ -200,13 +200,15 @@ extern "C" int sceKernelSetProcessName(const char* name);
 int main(){
     // Payload managers list elfldr's processes as payload.elf: say whose this one is.
 #if OVERLAY_MODE==5
-    sceKernelSetProcessName("discord-overlay.elf");
+    sceKernelSetProcessName("dcord-overlay.elf");
 #elif OVERLAY_MODE==4
-    sceKernelSetProcessName("discord-overlay-restart.elf");
+    sceKernelSetProcessName("dcord-overlay-restart.elf");
 #endif
+    if(mkdir("/data/dcord",0700)&&errno!=EEXIST)return 1;
     if(mkdir(parent_dir,0700)&&errno!=EEXIST)return 1;
+    if(mkdir(parent_logs,0700)&&errno!=EEXIST)return 1;
     char p[256];path(p,sizeof p,parent_dir,"parent.lock");int lock=open(p,O_CREAT|O_RDWR,0600);
-    std::snprintf(usbpath,sizeof usbpath,"/mnt/usb0/discord-overlay-%s.log",mode_names[OVERLAY_MODE]);
+    std::snprintf(usbpath,sizeof usbpath,"/mnt/usb0/dcord-overlay-%s.log",mode_names[OVERLAY_MODE]);
 #if OVERLAY_MODE!=4 // restart works with a service running: its worker dies with ShellUI, its loader then stops
     if(lock<0||flock(lock,LOCK_EX|LOCK_NB)){
 #if OVERLAY_MODE==6
@@ -216,12 +218,23 @@ int main(){
 #endif
         return 1;}
 #endif
-    path(logpath,sizeof logpath,parent_dir,"loader.log");logfile=std::fopen(logpath,"a");
+    path(logpath,sizeof logpath,parent_logs,"overlay-loader.log");logfile=std::fopen(logpath,"a");
     usblog=std::fopen(usbpath,"a");
+#if OVERLAY_MODE!=4
+    // Old workers use different runtime files and locks. Never run two engines at once;
+    // leave their files untouched. Restart mode may reload ShellUI to retire the old worker.
+    const char* old_locks[]={"/data/discord-overlay-poc/parent.lock","/data/discord-overlay-poc/worker.lock"};
+    for(const char* old_lock:old_locks){
+        int old=open(old_lock,O_RDWR);
+        if(old<0){if(errno==ENOENT)continue;note("REFUSED: cannot check legacy overlay lock");return 1;}
+        bool busy=flock(old,LOCK_EX|LOCK_NB)!=0;close(old);
+        if(busy){note("REFUSED: legacy overlay still running; reload the home screen or reboot");return 1;}
+    }
+#endif
     std::signal(SIGTERM,stop);std::signal(SIGINT,stop);
 #if OVERLAY_MODE==5
     // Service: one process (it was a parent watching a forked loader; payload managers listed
-    // both as discord-overlay.elf). The loader runs in a thread; this one is its watchdog and
+    // both as dcord-overlay.elf). The loader runs in a thread; this one is its watchdog and
     // ends the whole process if the loader hangs, which also ends its tracing of ShellUI.
     static std::atomic<int> loader_done{0};static std::intptr_t loader_result=1;
     struct Loader{static void* go(void*){loader_result=std::intptr_t(run());loader_done.store(1);return nullptr;}};

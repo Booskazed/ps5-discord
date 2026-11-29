@@ -90,12 +90,12 @@ forwarding. Missing MBus symbols or a failed bind prevent USB forwarding. MBus i
 resolved with `dlopen`/`dlsym`; a failed bind gets at most one credential-assisted
 retry, with saved credentials restored before further input or cleanup.
 
-All variants share `/data/ps5-discord/vpad-probe.lock`, held through cleanup. The
+All variants share `/data/dcord/vpad-probe.lock`, held through cleanup. The
 lock inode stays on disk to prevent competing lock owners. Do not remove it while
 a worker or probe runs. The core also checks this lock before starting or handing
 USB to Remote Play.
 
-Worker logs append to `/data/ps5-discord/controller-audio.log` and, when available,
+Worker logs append to `/data/dcord/logs/controller-audio.log` and, when available,
 `/mnt/usb0/controller-audio.log`. Diagnostic log names match their output basenames.
 Each line records PID and elapsed time. Log failures stop input and trigger cleanup.
 SIGINT/SIGTERM request cleanup; an idempotent `atexit` handler also deletes the
@@ -105,7 +105,7 @@ A hard kill, failed delete, or process crash cannot guarantee virtual-pad remova
 USB handback, or restoration of temporary credentials. A released lock alone does
 not prove cleanup succeeded. Reconnect USB if normal physical wake fails.
 
-For assignment diagnostics, `/data/ps5-discord/vpad-probe-user` may contain an
+For assignment diagnostics, `/data/dcord/vpad-probe-user` may contain an
 existing console user's numeric ID, decimal or `0x` hex. Invalid or unreadable
 overrides fail before creating a pad. Remove the file for foreground/initial-user
 selection. This override does not sign in or create a console user.

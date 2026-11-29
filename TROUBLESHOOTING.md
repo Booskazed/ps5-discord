@@ -26,11 +26,11 @@ folder is open to all users (0777). Some FTP clients and `rsync`/`scp` set other
 the folder again with an FTP client that keeps the zip's modes, or set the modes to 777
 on the whole folder (most FTP clients: select it, Permissions, 777, recursive).
 
-**It stays at "Starting the ps5-discord core...".** The app starts its background core by
+**It stays at "Starting the Dcord core...".** The app starts its background core by
 sending it to elfldr on port 9021. Run elfldr (it comes with most payload loaders) and open
 the app again. If another payload already uses port 9041, the core cannot start: stop it.
 
-**"Updating the ps5-discord core..." for a long time.** After an update the old core is
+**"Updating the Dcord core..." for a long time.** After an update the old core is
 still running; the app stops it and starts its own. During a call or Go Live this waits for
 them to end and for capture cleanup to finish.
 
@@ -147,24 +147,64 @@ installing is safe; it also drops the Roll back.
 
 ## Logs
 
-| Log | Where |
+| Logs to share | Where |
 |---|---|
-| Core | The console's kernel log, lines starting with `[discord]`. Read it with your loader's klog server, if it has one. |
-| App | `/mnt/sandbox/PPSA99072_000/download0/spt/app.log`, and `app.prev.log` from the previous run |
-| Overlay | `/data/discord-overlay-poc/loader.log` and `worker.log` (plus `.prev.log`) |
-| Go Live | `/data/ps5-discord/capture.log` (and `capture.log.prev`) |
+| Core, app, overlay and Go Live | Copy `/data/dcord/logs/` (including previous logs). |
 
-Logs never contain your token, the login QR code or message text, but they do contain
-names and IDs, so check them before sharing. In `/data/ps5-discord`, share only
-`capture.log`: the `token-*` files hold your sign-in.
+Never share files outside `/data/dcord/logs/`. The private directory
+`/data/dcord/` contains sign-in tokens, preferences, Bluetooth bonds and runtime
+files. Logs exclude sign-in tokens, login QR codes and message text, but can include
+names and IDs; review those before sharing.
+
+The core keeps `core.log` and `core.prev.log`, rotating at 1 MiB. It mirrors the app's
+sandbox `app.log` and `app.prev.log` at startup, on app connection/disconnection, and
+about every 60 seconds if changed; each copy contains at most the last 1 MiB.
+Overlay logs are `overlay-loader.log` and `overlay-worker.log`, with `.prev.log`
+backups; Go Live logs are `capture.log` and `capture.prev.log`. Kernel log lines
+still start with `[discord]`.
+
+Core file logging uses a bounded background queue. If it is busy or full, a file
+copy may be dropped so logging does not hold up calls; kernel logging continues.
+
+At first start, the core renames `/data/ps5-discord` to `/data/dcord` if only the
+old directory exists. It then creates a **real** `/data/ps5-discord` rollback snapshot:
+legacy/per-user tokens and preferences, the full Bluetooth bond tree, per-user
+Remote Play `.bin`/`.txt` files and `remoteplay-use`, and `update-bad`. Token copies
+are owner-only (`0600`); other file permissions are preserved. Logs, locks,
+`capture.conn` and `voice_session` are never copied.
+
+The snapshot is built in private staging and published only when every file is
+complete. `.rollback-copy-v1` records completion; interrupted copies retry safely.
+A dev-build symlink pointing to `/data/dcord` is replaced with the real directory.
+If both real directories already exist, Dcord uses `/data/dcord` and leaves the old
+one untouched. The snapshot is one-time: later sign-ins and settings changes do not
+sync between directories. Rolled-back versions can save new sign-ins in their real
+directory; updating again keeps Dcord's canonical data without merging either copy.
+Copy failures are non-fatal and logged; Dcord continues with `/data/dcord`.
+
+One-time cleanup moves old capture logs into `logs/` without overwriting existing
+logs, removes obsolete probe output and merged old-name app assets, and records
+completion in `/data/dcord/.cleanup-v1`. Active controller helper locks defer their
+cleanup until a later start. Tokens, preferences, Bluetooth bonds, voice/Remote Play
+state, `update-bad` and capture runtime files are kept. Cleanup never deletes the
+real `/data/ps5-discord` snapshot or `assets/ps5-discord.elf` compatibility copy.
+
+The old `/data/discord-overlay-poc` tree is removed only after its parent/worker
+locks are free and a fresh running overlay matches the packaged Dcord build.
+Otherwise it is left alone and retried on a later core start; reload the home
+screen or reboot if a legacy overlay blocks the new loader. Its separate marker,
+`/data/dcord/.cleanup-v1-overlay`, is written only after that tree is gone.
+Cleanup failures and interrupted runs retry safely; actions appear as `INFO cleanup:`
+in `core.log`. The cleanup markers are private state, outside the shared logs folder.
 
 ## Starting over or removing the app
 
 With the app closed (and the core stopped: Settings, Account, Quit, or a reboot), delete by
 FTP:
 
-- `/data/ps5-discord`: every PS5 user's sign-in, settings and any saved legacy pairing data.
-  Deleting it signs everyone out; the app starts at the QR code.
+- `/data/dcord` and the real `/data/ps5-discord` rollback snapshot: every PS5 user's
+  sign-in, settings and any saved legacy pairing data. Delete both directories to
+  remove both copies of private data; the app starts at the QR code.
 - `/data/homebrew/.PPSA99072.update`: updates in progress and the previous version.
 - `/data/homebrew/PPSA99072`: the app itself.
 
@@ -172,9 +212,9 @@ Sign out first if you want Discord to end the session too (Settings, Account, Si
 
 ## Reporting a bug
 
-Open an issue on [GitHub](https://github.com/abhi245y/ps5-discord/issues) with:
+Open an issue on [GitHub](https://github.com/abhi245y/dcord/issues) with:
 - the version (Settings, About) and the console's firmware,
 - what you did, what you expected and what happened,
 - the log lines around it, if you can get them.
 
-Never post the `token-*` files from `/data/ps5-discord`: they hold your sign-in.
+Never post the `token-*` files from `/data/dcord`: they hold your sign-in.

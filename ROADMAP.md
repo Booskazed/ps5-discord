@@ -100,4 +100,4 @@ the app archive, signed `update.txt` and `update.sig`, and `SHA256SUMS`.
 Release notes come from the changelog. The app archive bundles its payloads
 and required license files.
 
-Track bugs and planned work in [GitHub issues](https://github.com/abhi245y/ps5-discord/issues).
+Track bugs and planned work in [GitHub issues](https://github.com/abhi245y/dcord/issues).

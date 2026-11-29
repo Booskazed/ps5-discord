@@ -25,7 +25,7 @@ before rotation so concurrent hooks and relay activity cannot replace a backup t
 
 The relay is part of the Service worker, not a separate injection.
 Booskazed proposed and investigated SceShellUI audio that survives game foregrounding
-in [issue #11](https://github.com/abhi245y/ps5-discord/issues/11).
+in [issue #11](https://github.com/abhi245y/dcord/issues/11).
 
 The core owns routing and Discord audio. The relay only plays stereo PCM and
 captures mono PCM. It does not call Mono. Missing optional audio/socket functions

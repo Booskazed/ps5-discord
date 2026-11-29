@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// discord-capture.elf: the wireless Go Live backend's helper. It borrows the console's own
+// dcord-capture.elf: the wireless Go Live backend's helper. It borrows the console's own
 // hardware H.264 encoder (Avcap2) through calls made inside SceRemotePlay, with the sequence
 // the PoC (ps5-encoder-poc, tools/encoder-probe/capture_record.c) proved on the console, and
 // sends the video over a loopback socket to the core (src/capture_bc.c, protocol in
@@ -40,7 +40,7 @@ int sceKernelSetProcessName(const char *name); // the SDK's kernel header does n
 #endif
 
 #ifndef CAP_DIR
-#define CAP_DIR "/data/ps5-discord"
+#define CAP_DIR "/data/dcord"
 #endif
 #ifndef CONN_FILE
 #define CONN_FILE CAP_CONN_FILE
@@ -49,7 +49,7 @@ int sceKernelSetProcessName(const char *name); // the SDK's kernel header does n
 #define LOCK_PATH CAP_LOCK_FILE
 #endif
 #ifndef LOG_PATH
-#define LOG_PATH CAP_DIR "/capture.log"
+#define LOG_PATH CAP_DIR "/logs/capture.log"
 #endif
 // Mode 0x40 is the output mode Glint treats as 120 Hz. The PoC refused it (its baseline) and
 // only experiments allowed it; no capture was ever shown to work in it, so production refuses.
@@ -853,9 +853,10 @@ int main(void)
     sceKernelSetProcessName(CAP_PROCESS_NAME);
 #endif
     if (mkdir(CAP_DIR, 0700) && errno != EEXIST) return 1;
+    if (mkdir(CAP_DIR "/logs", 0700) && errno != EEXIST) return 1;
     int lock_fd = open(LOCK_PATH, O_CREAT | O_RDWR, 0600);
     if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB)) return 1; // one helper at a time
-    (void)rename(LOG_PATH, LOG_PATH ".prev"); // the session before, kept for diagnosis
+    (void)rename(LOG_PATH, CAP_DIR "/logs/capture.prev.log"); // the previous session
     log_file = fopen(LOG_PATH, "w");
     progress = mmap(NULL, sizeof *progress, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
     if (progress == MAP_FAILED) return 1;

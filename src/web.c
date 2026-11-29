@@ -817,6 +817,7 @@ static void handle(int c, int local)
     }
     if (local && header_line(req, body, "\r\nX-Discord-Native: 1\r\n") && key_header_ok(req, body)) {
         app_seen = time(NULL);
+        log_app_activity();
         app_front = !header_line(req, body, "\r\nX-App-Front: 0\r\n");
     }
     // A development core (CORE_LAN) also takes the headset's calls and the settings from the
