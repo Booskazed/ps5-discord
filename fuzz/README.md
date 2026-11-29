@@ -6,9 +6,9 @@ harness with Clang and `-fsanitize=fuzzer,address,undefined`. For one harness:
 
 ```sh
 make fuzz FUZZ_NAMES=voice_relay
-mkdir -p fuzz-artifacts/voice_relay
-build/fuzz/voice_relay fuzz/corpus/voice_relay/ -max_total_time=600 \
-  -max_len=65536 -artifact_prefix=fuzz-artifacts/voice_relay/
+mkdir -p build/fuzz/corpus/voice_relay build/fuzz/artifacts/voice_relay
+build/fuzz/voice_relay build/fuzz/corpus/voice_relay/ fuzz/corpus/voice_relay/ \
+  -max_total_time=600 -max_len=65536 -artifact_prefix=build/fuzz/artifacts/voice_relay/
 ```
 
 These commands are for CI or an authorized build machine. No builds or fuzz runs
@@ -16,7 +16,9 @@ were performed locally for this change. To replay a crash, pass its artifact pat
 as the sole input argument to the matching executable. CI uses one matrix job per
 harness, disables fail-fast, stops on sanitizer findings, and uploads libFuzzer's
 crash/timeout/OOM artifacts on failure. A finding can stop a job before 600 seconds.
-Mutated corpus files live only in the runner checkout; committed seeds stay small.
+The first corpus directory, `build/fuzz/corpus/<target>/`, receives new inputs.
+The second, `fuzz/corpus/<target>/`, supplies read-only seeds. Crash artifacts go
+under `build/fuzz/artifacts/<target>/`; all generated files stay under ignored `build/`.
 
 | Target | Real entry point | Seeds / format |
 | --- | --- | --- |
@@ -37,19 +39,25 @@ Production parsers are included or linked, never duplicated. The C harnesses
 include implementation files to expose static helpers where needed, following
 `tests/update.c`. JSON includes the real client translation unit to reach its
 internal model parsers; `emoji.cpp` and `sample.cpp` provide real emoji and model
-lookup code. Section GC removes unused client I/O. No `Client` is instantiated,
+lookup code. Section GC is enabled, but sanitizer instrumentation can retain
+references from unused `Client::fetch_images`. Link-only image adapters in
+`support/client_images.cpp` satisfy its stb/Lottie/GIF symbols and abort if called.
+No `Client` is instantiated,
 no threads start, and parsing calls do not read time or use network services. The
 name cache is cleared between inputs, including rejected inputs. JSON model
 exceptions are handled through the same `guarded` boundary as the app.
 
 ZIP parsing actually resides in `src/update_verify.c`, called by `src/update.c`.
 Only that verification file is included. The harness replaces its input `fopen`
-with a read-only memory stream and its output `mkdir/open/write/fsync/close` with
-memory-only adapters. Successful exclusive opens are remembered per input;
-writes consume bytes but never create files. The real directory, local header,
+with a read-only `fopencookie` memory stream: seeking past EOF succeeds, and reads
+there return EOF, matching regular archive files. Its output
+`mkdir/open/write/fsync/close` use memory-only adapters. Files and directories are
+remembered per input; existing paths and file ancestors fail with the corresponding
+`EEXIST`, `EISDIR` or `ENOTDIR` errors. Writes consume bytes but never create real
+files. The real directory, local header,
 path, duplicate-name, deflate, CRC and size checks run unchanged. Unpacked output
-is capped at 1 MiB. This does not test filesystem errors, directory/file conflicts,
-permissions, installation, journal recovery, or networking. No updater lifecycle
+is capped at 1 MiB. Directory/file conflicts are modeled; other filesystem failures,
+permissions, installation, journal recovery and networking are outside coverage. No updater lifecycle
 function is called. BlueV logging is a no-op host stub; no parser is stubbed.
 
 ## Open coverage
@@ -105,3 +113,8 @@ accepts both successful parser return values (0 and 1). Separately linked BlueV
 parser/log and app emoji/model lookup translation units also passed syntax checks. No compilation to objects,
 linking, tests, fuzz runs, deployment, SSH, or device access was performed.
 Link completeness and sanitizer runtime behavior remain for CI to establish.
+
+For the harness/CI follow-up, `core_json.cpp`, its new image adapters and
+`update_zip.c` were checked with Clang `-fsyntax-only` and sanitizer flags.
+No local link or runtime verification was performed; the build-host link and
+adapter behavior remain for the caller to verify.

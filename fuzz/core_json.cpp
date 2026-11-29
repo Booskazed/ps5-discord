@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Include the real translation unit to reach its internal model parsers,
-// as tests/update.c does for updater statics. Unused client I/O is GC'd.
+// as tests/update.c does for updater statics. Image I/O has link-only adapters
+// in support/client_images.cpp that abort if unexpectedly called.
 #include "../app/src/discord/client.cpp"
 
 namespace hui::sys {

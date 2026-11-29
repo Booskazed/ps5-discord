@@ -1,7 +1,7 @@
 name: fuzz
 on:
   push:
-    branches: [main, develop, ci/fuzz]
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -34,13 +34,13 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:allocator_may_return_null=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
-          mkdir -p fuzz-artifacts/${{ matrix.target }}
-          build/fuzz/${{ matrix.target }} fuzz/corpus/${{ matrix.target }}/ \
+          mkdir -p build/fuzz/corpus/${{ matrix.target }} build/fuzz/artifacts/${{ matrix.target }}
+          build/fuzz/${{ matrix.target }} build/fuzz/corpus/${{ matrix.target }}/ fuzz/corpus/${{ matrix.target }}/ \
             -max_total_time=600 -max_len=65536 -timeout=10 -rss_limit_mb=2048 \
-            -artifact_prefix=fuzz-artifacts/${{ matrix.target }}/
+            -artifact_prefix=build/fuzz/artifacts/${{ matrix.target }}/
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: fuzz-${{ matrix.target }}-${{ github.run_attempt }}
-          path: fuzz-artifacts/${{ matrix.target }}/
+          path: build/fuzz/artifacts/${{ matrix.target }}/
           if-no-files-found: warn
