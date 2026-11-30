@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Exercise the production parsers and packet sizing with inert host ports.
+#define private public
+#include "../src/bt/hfp_ag.cpp"
+#include "../third_party/bluev/src/core/bluetooth/bt_stack_events.cpp"
+#include "../third_party/bluev/src/core/bluetooth/bt_stack_controller.cpp"
+#include "../third_party/bluev/src/core/bluetooth/bt_stack_sco.cpp"
+#include "../third_party/bluev/src/core/audio/a2dp_streamer.cpp"
+#include "../third_party/bluev/src/core/audio/a2dp_params.cpp"
+#undef private
+
+using namespace bluev;
+static int sends, commands, records, logs;
+static std::vector<std::uint8_t> lastSend;
+
+struct Transport : IHciTransport
+{
+    void select(const char*, const HciLayout&) override {}
+    bool open() override { return true; }
+    void close() override {}
+    bool command(std::uint16_t, const std::uint8_t*, std::uint8_t) override { return true; }
+    bool pump(std::uint32_t) override { return false; }
+    int nextEvent(std::uint8_t*, int) override { return 0; }
+    int nextAcl(std::uint8_t*, int) override { return 0; }
+    bool sendAcl(const std::uint8_t*, std::uint32_t, std::uint32_t) override { return true; }
+    int detectRoles(std::uint32_t) override { return 1; }
+    std::string describe(const char*) override { return {}; }
+};
+struct Bonds : IBondStore
+{
+    bool hasKey(const BdAddr&, const BdAddr&) override { return false; }
+    bool loadKey(const BdAddr&, const BdAddr&, BondKey&) override { return false; }
+    bool saveKey(const BdAddr&, const BondKey&) override { return true; }
+    void removeKey(const BdAddr&, const BdAddr&) override {}
+    std::string loadName(const BdAddr&) override { return {}; }
+    void saveName(const BdAddr&, const std::string&) override {}
+    std::vector<BondEntry> list(const BdAddr&) override { return {}; }
+    void forget(const BdAddr&) override {}
+};
+struct Usb : IUsbDirectory
+{
+    const char* internalNode() const override { return ""; }
+    std::vector<UsbDevice> adapters() override { return {}; }
+    bool nodeInfo(const char*, UsbDevice&) override { return false; }
+    bool discoverLayout(const char*, HciLayout&) override { return false; }
+};
+struct Firmware : IFirmwareStore
+{
+    bool read(const std::string&, std::vector<std::uint8_t>&) override { return false; }
+    std::string location() const override { return {}; }
+};
+struct Clock : IClock { std::uint64_t nowMs() override { return 0; } };
+struct Audio : IAudioSource
+{
+    int read(float*, std::uint32_t) override { return 0; }
+    bool restart() override { return false; }
+    long overruns() override { return 0; }
+};
+
+namespace bluev
+{
+BtStack::BtStack(IHciTransport& t, IBondStore& b, IUsbDirectory& u, IFirmwareStore& f, IClock& c)
+    : m_transport(t), m_bondStore(b), m_usb(u), m_firmware(f), m_clock(c) {}
+bool BtStack::send(std::uint32_t, const std::uint8_t* p, int n, std::uint32_t)
+{
+    ++sends;
+    lastSend.assign(p, p + n);
+    return true;
+}
+bool BtStack::hciSync(std::uint16_t op, const std::uint8_t*, std::uint8_t, int)
+{
+    return m_ccOp == op && m_ccLen > 5 && m_cc[5] == 0;
+}
+void BtStack::signaling(const std::uint8_t*, int) { ++records; }
+void BtStack::dispatch(std::uint32_t, const std::uint8_t*, int) { ++records; }
+bool BtStack::wait(const std::function<bool()>& done, std::uint32_t, bool) { return done(); }
+bool BtStack::cmd(std::uint16_t, const std::uint8_t*, std::uint8_t) { ++commands; return true; }
+bool BtStack::isTarget(const std::uint8_t* p) const { return std::memcmp(p, m_target.data(), 6) == 0; }
+bool BtStack::hasBond(const BdAddr&) { return false; }
+void BtStack::setBond(const BdAddr&) {}
+void BtStack::clearSecurity() {}
+void BtStack::resetCredits() {}
+void BtStack::popInFlight() { --m_ifCount; }
+bool BtStack::replyIsOurs(std::uint16_t) { return false; }
+void BtStack::onInquiryRecord(const std::uint8_t*, std::int32_t, const std::uint8_t*, int) { ++records; }
+void logLine(const char*, ...) { ++logs; }
+A2dpSession::A2dpSession(BtStack& bt, IClock& clock) : m_bt(bt), m_clock(clock) {}
+}
+
+static void mccBounds(BtStack& bt)
+{
+    HfpAg ag(bt);
+    std::uint8_t payload[127] = {};
+    for (int n : {-1, 63, 127})
+    {
+        sends = 0;
+        ag.sendMcc(kTest, false, payload, n);
+        assert(sends == 0);
+    }
+    ag.sendMcc(kTest, false, payload, 62);
+    assert(sends == 1 && lastSend.size() == 68);
+    std::uint8_t mcc[129] = {};
+    mcc[0] = (kTest << 2) | 3;
+    mcc[1] = (63 << 1) | 1;
+    sends = 0;
+    ag.onMcc(mcc, 65);
+    assert(sends == 1 && lastSend.size() == 7); // oversized TEST command: NSC, never an echo
+    mcc[1] = (62 << 1) | 1;
+    sends = 0;
+    ag.onMcc(mcc, 64);
+    assert(sends == 1);
+    auto expectNsc = [&] (const std::uint8_t* p, int n) {
+        sends = 0;
+        ag.onMcc(p, n);
+        assert(sends == 1 && lastSend.size() == 7);
+        assert(lastSend[3] == (kNsc << 2 | 1) && lastSend[4] == 3 && lastSend[5] == p[0]);
+    };
+    mcc[0] = 0xfb;
+    mcc[1] = (63 << 1) | 1;
+    expectNsc(mcc, 65);
+    const std::uint8_t extended[] = {0xfb, 0, 1};
+    expectNsc(extended, sizeof extended);
+    mcc[0] &= ~2; // unsupported responses must not trigger response loops
+    sends = 0;
+    ag.onMcc(mcc, 65);
+    assert(sends == 0);
+}
+
+static void rfcommBounds(BtStack& bt)
+{
+    HfpAg ag(bt);
+    const std::uint8_t ua[] = {7, kUa, 3, 0, 0};
+    ag.onFrame(ua, 4); // declared payload has no FCS
+    assert(!ag.m_ua[1]);
+    ag.onFrame(ua, 5);
+    assert(ag.m_ua[1]);
+    ag.m_ua[1] = false;
+    const std::uint8_t longHeader[] = {7, kUa, 0, 0, 0};
+    ag.onFrame(longHeader, 4);
+    assert(!ag.m_ua[1]);
+    ag.onFrame(longHeader, 5);
+    assert(ag.m_ua[1]);
+    ag.m_ua[1] = false;
+    const std::uint8_t longPayload[] = {7, kUa, 0, 1, 0};
+    ag.onFrame(longPayload, sizeof longPayload);
+    assert(!ag.m_ua[1]);
+    ag.m_creditFlow = true;
+    const std::uint8_t credit[] = {7, kUih | kPf, 1, 5, 0};
+    ag.onFrame(credit, 4);
+    assert(ag.m_theirCredits == 0);
+    ag.onFrame(credit, 5);
+    assert(ag.m_theirCredits == 5);
+    const std::uint8_t creditPayload[] = {7, kUih | kPf, 3, 5, 'A', 0};
+    ag.onFrame(creditPayload, 5);
+    assert(ag.m_theirCredits == 5 && ag.m_line.empty());
+    ag.onFrame(creditPayload, sizeof creditPayload);
+    assert(ag.m_theirCredits == 10 && ag.m_line == "A");
+    ag.m_line.clear();
+    ag.m_creditFlow = false;
+
+    std::uint8_t pn[10] = {static_cast<std::uint8_t>((kPn << 2) | 3), 17};
+    sends = 0;
+    for (int n = 0; n < 10; ++n)
+        ag.onMcc(pn, n);
+    assert(sends == 0);
+    pn[1] = 15; // complete but too short for PN
+    ag.onMcc(pn, 9);
+    assert(sends == 0);
+    pn[1] = 16; // unsupported two-octet MCC length
+    ag.onMcc(pn, 10);
+    assert(sends == 0);
+    pn[1] = 17;
+    ag.onMcc(pn, 10);
+    assert(sends == 1);
+    pn[0] &= ~2; // PN response, with the same length checks
+    pn[1] = 17;
+    ag.onMcc(pn, 9);
+    assert(!ag.m_pnDone);
+    ag.onMcc(pn, 10);
+    assert(ag.m_pnDone);
+    for (unsigned type : {kMsc, kRls, kRpn})
+    {
+        const std::uint8_t empty[] = {static_cast<std::uint8_t>((type << 2) | 3), 1};
+        sends = 0;
+        ag.onMcc(empty, sizeof empty);
+        assert(sends == 0);
+    }
+
+    auto line = [&](const std::string& s) {
+        assert(s.size() < 128);
+        std::vector<std::uint8_t> frame = {7, kUih, static_cast<std::uint8_t>((s.size() << 1) | 1)};
+        frame.insert(frame.end(), s.begin(), s.end());
+        frame.push_back(0);
+        ag.onFrame(frame.data(), static_cast<int>(frame.size()));
+    };
+    ag.m_creditFlow = false;
+    sends = 0;
+    for (int i = 0; i < 20; ++i)
+    {
+        line(std::string(100, 'X'));
+        assert(ag.m_line.size() <= 1024);
+    }
+    assert(ag.m_lineOverflow);
+    line("AT+CMER=1\r");
+    assert(!ag.m_slc && sends == 0 && !ag.m_lineOverflow);
+    line("AT+CMER=1\r");
+    assert(ag.m_slc && sends == 1);
+    ag.m_lineOverflow = true;
+    ag.reset();
+    assert(!ag.m_lineOverflow && ag.m_line.empty());
+}
+
+static void eventBounds(BtStack& bt)
+{
+    struct Event { std::uint8_t code; int minimum; };
+    const Event events[] = {{1,1}, {2,1}, {3,11}, {4,10}, {5,4}, {6,3}, {8,4},
+        {0x0e,3}, {0x0f,4}, {0x13,1}, {0x16,6}, {0x17,6}, {0x18,23},
+        {0x22,1}, {0x2c,17}, {0x2d,9}, {0x2f,255}, {0x31,6}, {0x33,10}};
+    std::uint8_t byte = 0;
+    bt.handleEvent(&byte, 0);
+    bt.handleEvent(&byte, 1);
+    for (auto event : events)
+    {
+        for (int len = 0; len < event.minimum; ++len)
+        {
+            std::vector<std::uint8_t> e(len + 2);
+            e[0] = event.code;
+            e[1] = static_cast<std::uint8_t>(len);
+            logs = commands = records = 0;
+            bt.handleEvent(e.data(), static_cast<int>(e.size()));
+            assert(logs == 0 && commands == 0 && records == 0);
+            assert(!bt.m_inqDone && !bt.m_connDone && !bt.m_authDone && !bt.m_scoDone && bt.m_ccLen == 0);
+            // Declared length cannot substitute for received bytes.
+            e[1] = static_cast<std::uint8_t>(event.minimum);
+            bt.handleEvent(e.data(), static_cast<int>(e.size()));
+            assert(logs == 0 && commands == 0 && records == 0);
+        }
+    }
+    for (std::uint8_t code : {0x02, 0x22})
+    {
+        std::vector<std::uint8_t> e(31);
+        e[0] = code;
+        e[1] = 29;
+        e[2] = 3; // only two complete records
+        records = 0;
+        bt.handleEvent(e.data(), static_cast<int>(e.size()));
+        assert(records == 0);
+        e[2] = 2;
+        bt.handleEvent(e.data(), static_cast<int>(e.size()));
+        assert(records == 2);
+    }
+    const std::uint8_t completedShort[] = {0x13, 5, 2, 0, 0, 1, 0};
+    bt.m_otherCompleted = 0;
+    bt.handleEvent(completedShort, sizeof completedShort);
+    assert(bt.m_otherCompleted == 0);
+    const std::uint8_t completed[] = {0x13, 5, 1, 0, 0, 1, 0};
+    bt.handleEvent(completed, sizeof completed);
+    assert(bt.m_otherCompleted == 1);
+    const std::uint8_t complete[] = {1, 1, 0};
+    bt.handleEvent(complete, sizeof complete);
+    assert(bt.m_inqDone);
+    // A short Role Discovery return cannot be logged as a full reply.
+    const std::uint8_t role[] = {0x0e, 4, 1, 9, 8, 0};
+    logs = 0;
+    bt.handleEvent(role, sizeof role);
+    assert(bt.m_ccLen == sizeof role && logs == 1);
+
+    const std::uint8_t nop[] = {0x0e, 3, 1, 0, 0};
+    logs = 0;
+    bt.handleEvent(nop, sizeof nop);
+    assert(bt.m_ccOp == 0 && bt.m_ccLen == sizeof nop && logs == 0);
+
+    bt.m_connDone = true;
+    bt.m_connStatus = 0;
+    bt.m_handle = 0;
+    // Backing bytes make the missing guards fail deterministically without ASan.
+    const std::uint8_t auth[] = {0x06, 2, 0, 0, 0};
+    logs = 0;
+    bt.m_authDone = false;
+    bt.handleEvent(auth, 4);
+    assert(!bt.m_authDone && logs == 0);
+    const std::uint8_t encrypt[] = {0x08, 3, 0, 0, 0, 1};
+    bt.m_encOn = false;
+    bt.handleEvent(encrypt, 5);
+    assert(!bt.m_encOn && logs == 0);
+    const std::uint8_t authValid[] = {0x06, 3, 0, 0, 0};
+    bt.handleEvent(authValid, sizeof authValid);
+    assert(bt.m_authDone);
+    const std::uint8_t encryptValid[] = {0x08, 4, 0, 0, 0, 1};
+    bt.handleEvent(encryptValid, sizeof encryptValid);
+    assert(bt.m_encOn);
+    bt.m_connDone = false;
+}
+
+static void controllerBounds(BtStack& bt)
+{
+    std::memset(bt.m_cc, 0x42, sizeof bt.m_cc);
+    const std::uint8_t shortReply[] = {0x0e, 4, 1, 5, 0x10, 0};
+    bt.handleEvent(shortReply, sizeof shortReply);
+    bt.readBufferSize();
+    assert(bt.m_aclMtu == 1021 && bt.m_credits == 7 && bt.m_creditsMax == 7);
+    const std::uint8_t reply[] = {0x0e, 9, 1, 5, 0x10, 0, 0x00, 0x02, 0, 3, 0};
+    bt.handleEvent(reply, sizeof reply);
+    bt.readBufferSize();
+    assert(bt.m_aclMtu == 512 && bt.m_credits == 3 && bt.m_creditsMax == 3);
+}
+
+static void aclBounds(BtStack& bt)
+{
+    const std::uint8_t header[4] = {};
+    bt.m_otherAclLogged = 0;
+    logs = records = 0;
+    for (int n = -1; n < 4; ++n)
+    {
+        bt.handleAcl(header, n);
+        assert(logs == 0 && records == 0 && bt.m_otherAclLogged == 0);
+    }
+    const std::uint8_t shortHeader[2] = {};
+    bt.handleAcl(shortHeader, sizeof shortHeader);
+    assert(logs == 0 && records == 0);
+    const std::uint8_t packet[] = {0, 0x20, 4, 0, 0, 0, 2, 0};
+    bt.handleAcl(packet, 7);
+    assert(records == 0);
+    bt.handleAcl(packet, sizeof packet);
+    assert(records == 1);
+}
+
+static void mediaBounds(BtStack& bt, Clock& clock)
+{
+    A2dpConfig config;
+    const std::uint32_t caps = 0x1511;
+    assert(chooseA2dpParams(caps | (2u << 16) | (255u << 24), kQualityHigh, config));
+    assert(config.poolMin == 2 && config.poolMax == 250 && config.bitpool == 53);
+    assert(!chooseA2dpParams(caps | (251u << 16) | (255u << 24), kQualityHigh, config));
+    assert(!chooseA2dpParams(caps | (50u << 16) | (40u << 24), kQualityHigh, config));
+    assert(!chooseA2dpParams(caps | (1u << 24), kQualityHigh, config));
+    assert(chooseA2dpParams(caps | (40u << 24), kQualityNormal, config));
+    assert(config.poolMin == 2 && config.bitpool == 40);
+    assert(chooseA2dpParams(0x1912 | (2u << 16) | (255u << 24), kQualityHigh, config));
+    assert(config.poolMax == 128);
+
+    A2dpSession session(bt, clock);
+    Audio audio;
+    StreamObserver observer;
+    for (unsigned acl : {0u, 1u, 4u, 1021u, 2000u, 65535u})
+    {
+        bt.m_aclMtu = acl;
+        assert(bt.maxFrame() >= 0 && bt.maxFrame() <= 1092);
+        if (acl == 1021)
+            assert(bt.maxFrame() == 1017);
+        for (unsigned mtu : {0u, 20u, 672u, 65535u, 0xffffffffu})
+        {
+            session.m_media.theirMtu = mtu;
+            assert(chooseA2dpParams(caps | (2u << 16) | (250u << 24), kQualityHigh, session.m_config));
+            for (unsigned pool : {2u, 53u, 128u, 250u})
+            {
+                session.m_config.bitpool = pool;
+                StreamRun run(bt, session, audio, clock, observer, false);
+                if (run.prepareEncoder())
+                {
+                    const auto bytes = kMediaHeaderBytes + run.m_framesPerPacket * run.m_framelen;
+                    assert(run.m_framesPerPacket >= 1 && run.m_framesPerPacket <= 8);
+                    assert(bytes <= sizeof run.m_pkt && bytes <= mtu);
+                    assert(bytes <= static_cast<unsigned>(bt.maxFrame() - 4));
+                }
+                else
+                {
+                    assert(bt.maxFrame() - 4 < kMediaHeaderBytes + static_cast<int>(run.m_framelen) ||
+                           mtu < kMediaHeaderBytes + run.m_framelen);
+                }
+            }
+        }
+    }
+}
+
+int main()
+{
+    Transport transport;
+    Bonds bonds;
+    Usb usb;
+    Firmware firmware;
+    Clock clock;
+    BtStack bt(transport, bonds, usb, firmware, clock);
+    mccBounds(bt);
+    rfcommBounds(bt);
+    eventBounds(bt);
+    controllerBounds(bt);
+    aclBounds(bt);
+    mediaBounds(bt, clock);
+    puts("PASS: R5-1/R5-2 RFCOMM bounds, R5-3 HCI lengths, R5-4 A2DP packet capacity");
+}
