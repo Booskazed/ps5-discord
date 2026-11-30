@@ -7,6 +7,7 @@
 #define CORE_API_VERSION 5
 
 void status_account_reset(void);
+void status_session_begin(void); // new account/sign-in attempt; also sets state to starting
 void status_state(const char *state); // "starting", "login", "scanned", "connecting", "ready", ...
 void status_qr(const char *url);      // NULL clears
 void status_user(const char *name, int guilds, int dms);

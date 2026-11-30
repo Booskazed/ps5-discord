@@ -20,6 +20,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static char state[32] = "starting", user[64];
 static int guilds, dms, attempt;
 static long events;
+static uint64_t session;
 static char qr_url[128], note[256];
 static char qr_bits[177 * 177 + 1]; // row-major '1' = dark module
 static int qr_size;
@@ -109,6 +110,14 @@ void status_account_reset(void)
     pthread_mutex_unlock(&lock);
 }
 
+void status_session_begin(void)
+{
+    pthread_mutex_lock(&lock);
+    ++session;
+    snprintf(state, sizeof state, "starting");
+    pthread_mutex_unlock(&lock);
+}
+
 void status_state(const char *s)
 {
     pthread_mutex_lock(&lock);
@@ -188,6 +197,7 @@ char *status_json(int with_qr, cJSON *update)
     cJSON_AddNumberToObject(j, "api_version", CORE_API_VERSION);
     cJSON_AddStringToObject(j, "version", CORE_VERSION);
     cJSON_AddStringToObject(j, "state", state);
+    cJSON_AddNumberToObject(j, "session", (double)session);
     cJSON_AddStringToObject(j, "user", user);
     cJSON_AddNumberToObject(j, "guilds", guilds);
     cJSON_AddNumberToObject(j, "dms", dms);
