@@ -426,6 +426,8 @@ int main(void)
             code = gateway_run(token);
         }
         if (code == GATEWAY_SWITCH) { // the user on screen changed: their account next
+            // Clear the previous user's overlay before controller handback can block.
+            overlay_account_reset();
             end_calls();
             // What end_calls queued for the old account's gateway is gone with it; on the next
             // account's it would end that account's stream or call.

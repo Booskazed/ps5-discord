@@ -345,9 +345,11 @@ $(HOST_BUILD)/controller-prefs-test: tests/controller_prefs.c src/controller_voi
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -I$(CJSON) -o $@ tests/controller_prefs.c src/prefs.c $(CJSON)/cJSON.c -lpthread $(HOST_LDFLAGS)
 
+OVERLAY_ACCOUNT_TEST_FLAGS = $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -Isrc -I$(CJSON) $(OPUS_INCLUDES) $(HOST_DAVE_INC)
 $(HOST_BUILD)/overlay-account-test: tests/overlay_account.c src/overlay.c src/overlay.h $(CJSON)/cJSON.c
 	@mkdir -p $(@D)
-	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -Isrc -I$(CJSON) $(OPUS_INCLUDES) $(HOST_DAVE_INC) -o $@ tests/overlay_account.c $(CJSON)/cJSON.c -lpthread $(HOST_LDFLAGS)
+	$(HOST_CC) $(OVERLAY_ACCOUNT_TEST_FLAGS) -MM -MP -MT $@ tests/overlay_account.c $(CJSON)/cJSON.c > $@.d
+	$(HOST_CC) $(OVERLAY_ACCOUNT_TEST_FLAGS) -o $@ tests/overlay_account.c $(CJSON)/cJSON.c -lpthread $(HOST_LDFLAGS)
 
 # Wireless Go Live: Opus framing, shared game audio, and helper lifecycle.
 $(HOST_BUILD)/golive-opus-test: tests/golive_opus.c src/golive_opus.c src/golive_opus.h $(patsubst %.c,$(HOST_BUILD)/%.o,$(OPUS_SRC))
@@ -489,7 +491,7 @@ clean:
 HOST_TEST_OBJ = $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/tests/web.o $(HOST_BUILD)/tests/gateway.o \
 	$(HOST_BUILD)/tests/update.o $(HOST_BUILD)/tests/capture_backend.o $(HOST_BUILD)/tests/pcm_engine.o \
 	$(HOST_BUILD)/$(ZLIB)/deflate.o $(HOST_BUILD)/$(ZLIB)/trees.o
--include $(PS5_OBJ:.o=.d) $(HOST_OBJ:.o=.d) $(HOST_TEST_OBJ:.o=.d)
+-include $(PS5_OBJ:.o=.d) $(HOST_OBJ:.o=.d) $(HOST_TEST_OBJ:.o=.d) $(HOST_BUILD)/overlay-account-test.d
 
 # Analyze first-party translation units with console flags so __PROSPERO__ paths
 # are visible. Third-party headers are inputs; third-party sources are excluded.
