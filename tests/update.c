@@ -2,8 +2,15 @@
 // The updater (src/update.c, included for its statics, and update_verify.c): version
 // order, the manifest, the FIDO signature, the release zip, the swap and its undo, the
 // restore, and the whole of it on the update thread against a fake GitHub.
+#include <unistd.h>
+static ssize_t update_test_write(int fd, const void *data, size_t size);
+static int update_test_unlink(const char *path);
+#define write update_test_write
+#define unlink update_test_unlink
 #define http_get_url fake_get_url // GitHub, served from memory (flow())
 #include "../src/update.c"
+#undef write
+#undef unlink
 #include "../src/update_verify.c"
 
 #include <assert.h>
@@ -11,6 +18,32 @@
 #include <mbedtls/ecdsa.h>
 
 #include "tls.h"
+
+static int cleanup_unlink_fault;
+static int update_test_unlink(const char *path)
+{
+    char journal[300];
+    snprintf(journal, sizeof journal, "%s/journal", work);
+    if (cleanup_unlink_fault && !strcmp(path, journal)) {
+        errno = EIO;
+        return -1;
+    }
+    return unlink(path);
+}
+
+static int copy_write_fault, copy_write_calls;
+static ssize_t update_test_write(int fd, const void *data, size_t size)
+{
+    if (copy_write_fault) {
+        copy_write_calls++;
+        if (copy_write_fault == 1) {
+            errno = ENOSPC;
+            return -1;
+        }
+        return write(fd, data, copy_write_fault == 2 ? size / 2 : 0);
+    }
+    return write(fd, data, size);
+}
 
 // main.c's, which this test does not link.
 int core_sign_out(void)
@@ -350,6 +383,122 @@ static void journals(void)
     remove_tree(work);
 }
 
+static void copy_failures(void)
+{
+    char from[400], to[400];
+    snprintf(from, sizeof from, "%s/copy-source", tmp);
+    snprintf(to, sizeof to, "%s/copy-target", tmp);
+    put_file(from, "copy must report failed, short, and zero writes");
+    for (int fault = 1; fault <= 3; fault++) {
+        copy_write_fault = fault;
+        copy_write_calls = 0;
+        assert(copy_file(from, to) == -1);
+        assert(copy_write_calls == 1);
+    }
+    copy_write_fault = 0;
+    assert(copy_file(from, to) == 0 && has(to, "copy must report failed, short, and zero writes"));
+    unlink(from);
+    unlink(to);
+}
+
+static void restore_failure(void)
+{
+    folders("0.4.0", "0.5.0", 0);
+    assert(swap_in(0) == 0);
+    assert(journal_write("restoring", "0.5.0", "0.4.0") == 0);
+    char obstruction[400], child[450], backup[400];
+    snprintf(obstruction, sizeof obstruction, "%s/discard", work);
+    assert(mkdir(obstruction, 0777) == 0);
+    snprintf(obstruction, sizeof obstruction, "%s/discard/eboot.bin.new", work);
+    assert(mkdir(obstruction, 0777) == 0);
+    snprintf(child, sizeof child, "%s/block", obstruction);
+    put_file(child, "block");
+    assert(recover_restore() == 1);
+    char state[16], version[64], extra[64];
+    assert(journal_read(state, version, extra) == 0 && !strcmp(state, "restoring"));
+    snprintf(backup, sizeof backup, "%s/previous/eboot.bin", work);
+    assert(has(backup, "old boot"));
+    char title[128], mount[160], error[96];
+    snprintf(error, sizeof error, "%s", u.error);
+    snprintf(title, sizeof title, "%s/PPSA99072_000", sandbox_dir);
+    snprintf(mount, sizeof mount, "%s/app0", title);
+    assert(mkdir(title, 0777) == 0 && mkdir(mount, 0777) == 0);
+    assert(recover_restore() == 1 && !strcmp(u.state, "failed") && !strcmp(u.error, error));
+    assert(rmdir(mount) == 0 && rmdir(title) == 0);
+    assert(unlink(child) == 0 && rmdir(obstruction) == 0);
+    assert(recover_restore() == 0);
+    assert(!exists(work) && app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0"));
+    unlink(bad_file);
+}
+
+static void startup_guard_wiring(void)
+{
+    FILE *f = fopen("app/src/main.cpp", "r");
+    assert(f);
+    char *line = NULL;
+    size_t capacity = 0;
+    int guarded = 0, checked = 0;
+    while (getline(&line, &capacity, f) >= 0) {
+        if (strstr(line, "update_guard_open(\"/app0\", LOCK_SH)")) guarded = 1;
+        if (strstr(line, "discord::ensure_core();")) { assert(guarded); checked = 1; break; }
+    }
+    assert(checked);
+    free(line);
+    fclose(f);
+}
+
+static void recovery_limits_and_version(void)
+{
+    folders("0.4.0", "0.5.0", 0);
+    assert(swap_in(0) == 0);
+    assert(journal_write("restoring", "0.5.0", "0.4.0") == 0);
+    // A live startup holds the stable root before it opens any assets.
+    int app_guard = update_guard_open(app_dir, LOCK_SH);
+    assert(app_guard >= 0 && restore() != 0);
+    assert(app_has("eboot.bin", "new boot"));
+    close(app_guard);
+    char path[400], title[128], mount[160];
+    snprintf(path, sizeof path, "%s/version.txt", app_dir);
+    put_file(path, "0.6.0"); // FTP install must win over an old rollback journal.
+    restore_failures = 0;
+    assert(recover_restore() == 0 && restore_failures == RESTORE_RETRIES);
+    assert(app_has("version.txt", "0.6.0") && app_has("eboot.bin", "new boot"));
+    assert(exists(work) && strstr(u.error, "another version"));
+
+    // A damaged legacy cleanup (journal survived, previous/ did not) stops retrying.
+    snprintf(path, sizeof path, "%s/previous", work);
+    remove_tree(path);
+    snprintf(path, sizeof path, "%s/version.txt", app_dir);
+    put_file(path, "0.5.0");
+    restore_failures = 0;
+    for (unsigned i = 1; i <= RESTORE_RETRIES; i++) {
+        assert(recover_restore() == (i < RESTORE_RETRIES));
+        assert(restore_failures == i && !strcmp(u.state, "failed"));
+    }
+    char error[96];
+    snprintf(error, sizeof error, "%s", u.error);
+    snprintf(title, sizeof title, "%s/PPSA99072_000", sandbox_dir);
+    snprintf(mount, sizeof mount, "%s/app0", title);
+    assert(mkdir(title, 0777) == 0 && mkdir(mount, 0777) == 0);
+    assert(recover_restore() == 0 && !strcmp(u.error, error));
+    assert(rmdir(mount) == 0 && rmdir(title) == 0);
+    assert(exists(work));
+    remove_tree(work);
+    restore_failures = 0;
+
+    folders("0.4.0", "0.5.0", 0);
+    assert(swap_in(0) == 0 && restore() == 0);
+    assert(journal_write("restoring", "0.5.0", "0.4.0") == 0);
+    cleanup_unlink_fault = 1;
+    assert(finish_restore("0.5.0", "0.4.0") == -1);
+    cleanup_unlink_fault = 0;
+    char state[16], version[64], from[64];
+    assert(journal_read(state, version, from) == 0 && !strcmp(state, "restored"));
+    snprintf(path, sizeof path, "%s/previous", work);
+    assert(exists(path)); // Even interrupted journal removal commits restore before cleanup.
+    assert(finish_restore("0.5.0", "0.4.0") == 0 && !exists(work));
+}
+
 // The update thread's work on a stack as small as a console thread's default: copying the
 // old core once put a 64 KB buffer there, and the core froze.
 static void *copy_small(void *arg)
@@ -554,7 +703,30 @@ static void flow(void)
     // On the update thread, its own stack: a check that fails says why and is not "Up to date".
     char app[256], to[256], bad[256]; // update_init copies them over these
     snprintf(app, sizeof app, "%s", app_dir), snprintf(to, sizeof to, "%s", work), snprintf(bad, sizeof bad, "%s", bad_file);
+    // Boot with an interrupted rollback while the launcher app is still open.
+    assert(mkdir(work, 0777) == 0);
+    snprintf(p, sizeof p, "%s/previous", work);
+    assert(mkdir(p, 0777) == 0);
+    char old[400], saved[400], title[128], mount[160];
+    snprintf(old, sizeof old, "%s/eboot.bin", app_dir);
+    snprintf(saved, sizeof saved, "%s/previous/eboot.bin", work);
+    assert(rename(old, saved) == 0);
+    put_file(old, "interrupted boot");
+    snprintf(old, sizeof old, "%s/version.txt", app_dir);
+    snprintf(saved, sizeof saved, "%s/previous/version.txt", work);
+    assert(rename(old, saved) == 0);
+    put_file(old, "0.5.0");
+    assert(journal_write("restoring", "0.5.0", "0.4.0") == 0);
+    snprintf(title, sizeof title, "%s/PPSA99072_000", sandbox_dir);
+    snprintf(mount, sizeof mount, "%s/app0", title);
+    assert(mkdir(title, 0777) == 0 && mkdir(mount, 0777) == 0);
     update_init(app, to, bad);
+    wait_for("restoring", -1);
+    sleep(6); // Cross a polling interval with the app open.
+    assert(app_has("eboot.bin", "interrupted boot") && has(saved, "0.4.0"));
+    assert(rmdir(mount) == 0 && rmdir(title) == 0);
+    wait_for("none", -1); // No signal or restart: idle worker must retry itself.
+    assert(!exists(work) && app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0"));
     update_check(1);
     wait_for("none", 1);
     assert(strcmp(u.check_error, "Could not reach GitHub") == 0);
@@ -621,6 +793,10 @@ int main(void)
     zips();
     swaps();
     journals();
+    copy_failures();
+    restore_failure();
+    recovery_limits_and_version();
+    startup_guard_wiring();
     notes_and_urls();
     small_stack();
     payload_names();

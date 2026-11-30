@@ -483,10 +483,14 @@ static void api_voice_decline(int c, const char *body)
         return;
     cJSON *in = cJSON_Parse(body ? body : "");
     const char *channel = body_channel(c, in);
-    cJSON_Delete(in);
-    if (!channel)
+    if (!channel) {
+        cJSON_Delete(in);
         return;
-    snprintf(path, sizeof path, "/channels/%s/call/stop-ringing", channel);
+    }
+    char channel_id[32];
+    snprintf(channel_id, sizeof channel_id, "%s", channel);
+    cJSON_Delete(in);
+    snprintf(path, sizeof path, "/channels/%s/call/stop-ringing", channel_id);
     snprintf(json, sizeof json, "{\"recipients\":[\"%s\"]}", me);
     http_response res = rest("POST", path, json);
     free(res.body);
