@@ -28,6 +28,7 @@ static cJSON *tree;
 static long tree_version;
 static time_t pruned; // when users was last cut down to the people still referenced
 static char *events[EVENT_RING];
+static long event_floor; // cursors before this belong to a previous account
 static long next_event; // sequence number of the next event
 
 void chat_set_token(const char *t)
@@ -43,6 +44,12 @@ void chat_reset(void)
     cJSON_Delete(tree);
     tree = NULL;
     token[0] = 0;
+    for (int i = 0; i < EVENT_RING; i++) {
+        free(events[i]);
+        events[i] = NULL;
+    }
+    event_floor = ++next_event; // invalidate even polls waiting at the old end
+    pthread_cond_broadcast(&event_ready);
     pthread_mutex_unlock(&lock);
 }
 
@@ -1097,6 +1104,7 @@ char *chat_events_json(long since, int wait_ms)
                 break;
     }
     long first = next_event > EVENT_RING ? next_event - EVENT_RING : 0;
+    if (first < event_floor) first = event_floor;
     int gap = since < first; // the app missed events (suspended in a game): it reloads
     if (gap)
         since = first;

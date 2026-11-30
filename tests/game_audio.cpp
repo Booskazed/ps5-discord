@@ -14,10 +14,12 @@
 struct TvFake
 {
     std::atomic<int> marker{0}, inits{0}, calls{0}, muted{0}, unmuted{0};
-    std::atomic<int> unmuteRc{0}, muteRc{0}, failedUnmutes{0}, notices{0};
+    std::atomic<int> unmuteRc{0}, muteRc{0}, initFailures{0}, failedUnmutes{0}, notices{0};
     std::atomic<int> markerAttempts{0}, markerFailureLogs{0}, mutedLogs{0}, audioErrorLogs{0};
-    std::atomic<bool> headset{false}, failMarker{false};
+    std::atomic<bool> headset{false}, failMarker{false}, blockInit{false}, initBlocked{false};
+    std::atomic<int> admitted{0};
 } tv;
+void gaTestTvCall() { ++tv.admitted; }
 void gaTestLog(const char* format, ...)
 {
     char line[256];
@@ -43,7 +45,16 @@ extern "C" int data_tv_muted(const char*, int action)
     tv.marker = action;
     return action;
 }
-extern "C" int sceAudioOutInit() { ++tv.inits; return 0; }
+extern "C" int sceAudioOutInit()
+{
+    ++tv.inits;
+    if (tv.blockInit) {
+        tv.initBlocked = true;
+        while (tv.blockInit) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    if (tv.initFailures > 0) { --tv.initFailures; return -1; }
+    return 0;
+}
 extern "C" int sceAudioOutSetAllMute(int value)
 {
     assert(tv.marker == 1); // creation precedes mute; removal follows successful unmute
@@ -240,17 +251,74 @@ int main()
         assert(tv.marker == 0);
         cases++;
     }
+    // Final unmute waits for startup too, and finishes before quit returns.
+    {
+        tv.marker = 1;
+        const int calls = tv.calls;
+        Fake lib;
+        Options o = quick();
+        o.tvRecoveryMs = 60000;
+        GameAudio g(lib, [] { return true; }, o);
+        g.tvStart("test-data");
+        std::atomic<bool> done{false};
+        std::thread quit([&] { g.tvOff(true); done = true; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(!done && tv.calls == calls);
+        g.tvAppReady();
+        quit.join();
+        assert(done && tv.marker == 0 && tv.calls == calls + 1);
+        cases++;
+    }
+    // Recovery and quit both queue while init holds the call lock: only one may unmute.
+    for (bool ready : {true, false})
+    {
+        tv.marker = 1;
+        tv.blockInit = true;
+        tv.initBlocked = false;
+        const int calls = tv.calls, admitted = tv.admitted;
+        Fake lib;
+        Options o = quick();
+        o.tvRecoveryMs = ready ? 60000 : 30;
+        GameAudio g(lib, [] { return true; }, o);
+        g.tvStart("test-data");
+        if (ready) g.tvAppReady();
+        assert(until([] { return tv.initBlocked.load(); }));
+        std::thread quit([&] { g.tvOff(true); });
+        assert(until([&] { return tv.admitted >= admitted + 2; }));
+        tv.blockInit = false;
+        quit.join();
+        assert(tv.marker == 0 && tv.calls == calls + 1);
+        g.tvOff(true);
+        assert(tv.calls == calls + 1);
+        cases++;
+    }
     // Real mute writes marker first; successful unmute removes it and balances notifications.
     {
         tv.headset = true;
         Fake lib;
-        GameAudio g(lib, [] { return true; }, quick());
+        Options o = quick();
+        o.tvRecoveryMs = 60000;
+        o.tvInitRetryMs = 100;
+        const int calls = tv.calls, inits = tv.inits;
+        tv.initFailures = 1;
+        GameAudio g(lib, [] { return true; }, o);
         g.tvStart("test-data");
         const int id = g.acquire(true);
         assert(until([&] { return g.live(); }));
         float buf[960];
         g.read(id, buf, sizeof buf);
-        assert(until([] { return tv.muted == 1 && tv.notices == 1; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        assert(tv.calls == calls && tv.inits == inits);
+        g.tvAppReady();
+        assert(until([] { return tv.initFailures == 0; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(tv.inits == inits + 1 && tv.calls == calls);
+        assert(tv.marker == 0); // failed init must not leave recovery evidence
+        assert(until([&] {
+            g.read(id, buf, sizeof buf);
+            return tv.muted == 1 && tv.notices == 1;
+        }));
+        assert(tv.inits == inits + 2);
         assert(tv.marker == 1);
         tv.unmuteRc = -1;
         g.tvOff(true);
@@ -275,6 +343,7 @@ int main()
         o.tvMarkerRetryMs = 200;
         GameAudio g(lib, [] { return true; }, o);
         g.tvStart("test-data");
+        g.tvAppReady();
         const int id = g.acquire(true);
         assert(until([&] { return g.live(); }));
         float buf[960];
@@ -307,6 +376,7 @@ int main()
         Fake lib;
         GameAudio g(lib, [] { return true; }, quick());
         g.tvStart("test-data");
+        g.tvAppReady();
         const int id = g.acquire(true);
         assert(until([&] { return g.live(); }));
         float buf[960];
@@ -337,6 +407,7 @@ int main()
         Fake lib;
         GameAudio g(lib, [] { return true; }, quick());
         g.tvStart("test-data");
+        g.tvAppReady();
         const int id = g.acquire(true);
         assert(until([&] { return g.live(); }));
         float buf[960];

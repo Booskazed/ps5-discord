@@ -6,6 +6,7 @@
 #include <string.h>
 #include <math.h>
 #include <time.h>
+#include <pthread.h>
 #include <zlib.h>
 
 #include <stdlib.h>
@@ -1485,6 +1486,100 @@ static void test_reinstall(void)
     assert(unlink(registered) == 0 && rmdir(directory) == 0);
 }
 
+static void *account_poll(void *arg)
+{
+    return chat_events_json(*(long *)arg, 5000);
+}
+
+// The session loop is not run by host tests; guard both blocking cleanup call sites.
+static void test_account_cleanup_order(void)
+{
+    FILE *f = fopen("src/main.c", "rb");
+    assert(f && fseek(f, 0, SEEK_END) == 0);
+    long size = ftell(f);
+    assert(size > 0 && fseek(f, 0, SEEK_SET) == 0);
+    char *source = malloc((size_t)size + 1);
+    assert(source && fread(source, 1, (size_t)size, f) == (size_t)size);
+    source[size] = 0;
+    fclose(f);
+    const char *branches[] = {"if (code == GATEWAY_SWITCH)", "if (code == 4004)"};
+    for (size_t i = 0; i < sizeof branches / sizeof *branches; i++) {
+        const char *branch = strstr(source, branches[i]);
+        assert(branch);
+        const char *end = strstr(branch, "end_calls();");
+        assert(end);
+        const char *resets[] = {"overlay_account_reset();", "chat_reset();", "status_account_reset();"};
+        const char *previous = branch;
+        for (size_t j = 0; j < sizeof resets / sizeof *resets; j++) {
+            const char *reset = strstr(branch, resets[j]);
+            assert(reset && reset > previous && reset < end);
+            previous = reset;
+        }
+        const char *voice = strstr(branch, "voice_account_reset();");
+        assert(voice && voice > end);
+    }
+    free(source);
+}
+
+static void test_account_reset(void)
+{
+    cJSON *m = cJSON_Parse("{\"id\":\"990\",\"channel_id\":\"11\",\"content\":\"account A secret\","
+                           "\"author\":{\"id\":\"2\",\"username\":\"A\"}}");
+    chat_dispatch("MESSAGE_CREATE", m);
+    cJSON_Delete(m);
+    cJSON *j = parse_free(chat_events_json(0, 0));
+    long cursor = (long)cJSON_GetNumberValue(cJSON_GetObjectItem(j, "next"));
+    char *snapshot = cJSON_PrintUnformatted(j);
+    assert(snapshot && strstr(snapshot, "account A secret"));
+    free(snapshot);
+    cJSON_Delete(j);
+    pthread_t poll;
+    assert(pthread_create(&poll, NULL, account_poll, &cursor) == 0);
+    struct timespec delay = {.tv_nsec = 30000000};
+    nanosleep(&delay, NULL);
+    time_t before = time(NULL);
+    chat_reset();
+    void *poll_result;
+    assert(pthread_join(poll, &poll_result) == 0);
+    char *result = poll_result;
+    assert(time(NULL) - before < 2);
+    assert(result && strstr(result, "\"gap\":true") && !strstr(result, "account A secret"));
+    free(result);
+    result = chat_events_json(0, 0);
+    assert(result && strstr(result, "\"gap\":true") && !strstr(result, "account A secret"));
+    free(result);
+    j = parse_free(chat_events_json(cursor, 0));
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(j, "gap")));
+    assert(cJSON_GetArraySize(cJSON_GetObjectItem(j, "events")) == 0);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(j, "next")) > cursor);
+    cJSON_Delete(j);
+
+    voice_join("9", "55");
+    voice_set_flags(-1, 1);
+    voice_refuse("account A refusal");
+    voice_leave();
+    voice_account_reset();
+    j = parse_free(voice_state_json());
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(j, "deaf")));
+    assert(!*cJSON_GetStringValue(cJSON_GetObjectItem(j, "refused")));
+    cJSON_Delete(j);
+    status_user("account A", 4, 5);
+    status_note("private note");
+    status_attempt(3);
+    status_event();
+    status_qr("https://example.com/accountA");
+    status_account_reset();
+    status_state("login");
+    j = parse_free(status_json(1, NULL));
+    const char *strings[] = {"user", "note", "qr_url", "qr"};
+    const char *numbers[] = {"guilds", "dms", "attempt", "events", "qr_size"};
+    for (size_t i = 0; i < sizeof strings / sizeof *strings; i++)
+        assert(!*cJSON_GetStringValue(cJSON_GetObjectItem(j, strings[i])));
+    for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++)
+        assert(cJSON_GetNumberValue(cJSON_GetObjectItem(j, numbers[i])) == 0);
+    cJSON_Delete(j);
+}
+
 int main(void)
 {
     test_reinstall();
@@ -1511,6 +1606,8 @@ int main(void)
     test_audio();
     test_overlay_feed();
     test_overlay_sink();
+    test_account_cleanup_order();
+    test_account_reset();
     puts("selftest ok");
     return 0;
 }

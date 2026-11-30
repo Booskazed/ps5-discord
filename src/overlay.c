@@ -997,6 +997,47 @@ static void mentions_seen(void)
     chat_state.unseen = 0;
     pthread_mutex_unlock(&chat_mu);
 }
+// A typed message, posted from its own thread: the feed writes the overlay's beat every second
+// and a slow request must not stall it.
+typedef struct {
+    uint64_t gen;
+    char token[256];
+    char channel[32];
+    char text[];
+} outgoing;
+
+static void *post_thread(void *arg)
+{
+    outgoing *m = arg;
+    pthread_mutex_lock(&chat_mu);
+    const int stale = m->gen != account_gen;
+    pthread_mutex_unlock(&chat_mu);
+    if (stale || !m->token[0]) { free(m); return NULL; }
+    char path[64];
+    char *json = chat_message_json(m->channel, m->text, NULL, NULL, NULL);
+    snprintf(path, sizeof path, "/channels/%s/messages", m->channel);
+    http_response r = http_request("POST", path, json, m->token);
+    LOG("overlay: message of %zu bytes to %s -> %d", strlen(m->text), m->channel, r.status);
+    free(r.body);
+    free(json);
+    free(m);
+    return NULL;
+}
+
+static outgoing *outgoing_new(const char *channel, const char *text)
+{
+    outgoing *m = malloc(sizeof *m + strlen(text) + 1);
+    if (!m) return NULL;
+    pthread_mutex_lock(&chat_mu);
+    m->gen = account_gen;
+    chat_token(m->token, sizeof m->token);
+    pthread_mutex_unlock(&chat_mu);
+    if (!m->token[0]) { free(m); return NULL; }
+    snprintf(m->channel, sizeof m->channel, "%s", channel);
+    strcpy(m->text, text);
+    return m;
+}
+
 #endif
 
 #ifdef __PROSPERO__
@@ -1199,28 +1240,6 @@ static int running(void)
     return 0;
 }
 
-// A typed message, posted from its own thread: the feed writes the overlay's beat every second
-// and a slow request must not stall it.
-typedef struct {
-    char channel[32];
-    char text[];
-} outgoing;
-
-static void *post_thread(void *arg)
-{
-    outgoing *m = arg;
-    char token[256], path[64];
-    chat_token(token, sizeof token);
-    char *json = chat_message_json(m->channel, m->text, NULL, NULL, NULL);
-    snprintf(path, sizeof path, "/channels/%s/messages", m->channel);
-    http_response r = http_request("POST", path, json, token);
-    LOG("overlay: message of %zu bytes to %s -> %d", strlen(m->text), m->channel, r.status);
-    free(r.body);
-    free(json);
-    free(m);
-    return NULL;
-}
-
 // The overlay's keyboard sent text: to the text chat channel it names (digits, checked when the outbox is
 // read), or, with none, to the call's own chat (dropped outside a call).
 static void send_text(const char *text, const char *target)
@@ -1234,10 +1253,8 @@ static void send_text(const char *text, const char *target)
     if (!channel || !channel[0] || strlen(channel) >= sizeof m->channel ||
         (!target[0] && (!st || !strcmp(st, "idle") || !strcmp(st, "error"))))
         LOG("overlay: message dropped, no chat to send it to");
-    else if ((m = malloc(sizeof *m + strlen(text) + 1))) {
-        snprintf(m->channel, sizeof m->channel, "%s", channel);
-        strcpy(m->text, text);
-    }
+    else
+        m = outgoing_new(channel, text);
     cJSON_Delete(v);
     if (!m)
         return;
