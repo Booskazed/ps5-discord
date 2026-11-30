@@ -127,6 +127,7 @@ static int login(char *token, size_t cap)
 // be told: the session stays, so the sign-in is never left alive but unknown here.
 int core_sign_out(void)
 {
+    stream_golive(0, NULL); // restore capture before logout can tear down the session
     char token[256];
     chat_token(token, sizeof token);
     http_response r = http_post_json("/auth/logout", "{\"provider\":null,\"voip_provider\":null}", token);
@@ -200,17 +201,27 @@ static void use_user(int32_t user)
     LOG("console user %08x: their Discord account", (unsigned)user);
 }
 
-// Another user on screen: the session ends within a second or two (gateway_switch).
+static void check_user(int32_t user)
+{
+    if (user == session_user || gateway_switching())
+        return;
+    // Stop capture immediately, before waiting for the old account's gateway to end.
+    // Unknown foreground can mean console sign-out; stop Go Live but keep the account
+    // until a real foreground user is known.
+    stream_golive(0, NULL);
+    if (user < 0)
+        return;
+    LOG("console user %08x came on screen: switching accounts", (unsigned)user);
+    gateway_switch(1);
+}
+
+// Another user on screen: stop Go Live first, then end the account's gateway session.
 static void *watch_user(void *arg)
 {
     (void)arg;
     for (;;) {
         sleep(2);
-        int32_t user = rp_foreground();
-        if (user >= 0 && user != session_user && !gateway_switching()) {
-            LOG("console user %08x came on screen: switching accounts", (unsigned)user);
-            gateway_switch(1);
-        }
+        check_user(rp_foreground());
     }
     return NULL;
 }

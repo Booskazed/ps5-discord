@@ -765,8 +765,11 @@ static int helper_run(void)
 #define WATCHDOG_SOFT_MS 15000u
 #define WATCHDOG_HARD_MS 25000u
 #define TERM_GRACE_MS 10000u
-#define RECOVERY_POLL_US 1000000u
 #endif
+#ifndef RECOVERY_POLL_US
+#define RECOVERY_POLL_US 2000000u // 2 s between restore attempts: a held SceRemotePlay blocks user switches
+#endif
+#define RESTORE_MAX_ATTEMPTS 4u // then release it (about 10 s): the system relaunches SceRemotePlay
 static int watchdog_state(uint64_t idle)
 {
     return idle >= WATCHDOG_HARD_MS ? 2 : idle >= WATCHDOG_SOFT_MS ? 1 : 0;
@@ -820,23 +823,23 @@ static void *supervise(void *arg)
         worker_failed = 1;
         log_line("supervisor recovering owned target after worker exit; encoder cleanup unconfirmed, reboot may be needed");
     }
-    uint64_t last_hold_log = 0;
-    for (;;) {
+    for (unsigned attempts = 1;; attempts++) {
         int recovered = sl_broker_recover(&supervisor);
-        if (recovered == 0 || recovered == SL_END_GONE) break;
+        if ((recovered == 0 || recovered == SL_END_GONE) && !sl_broker_close(&supervisor)) break;
         worker_failed = 1;
-        if (!last_hold_log || now_ms() - last_hold_log >= 30000) {
-            log_line("restoration incomplete at %s; supervisor retaining tracer and retrying; reboot may be needed",
-                     supervisor.context.stage ? supervisor.context.stage : "unknown");
-            last_hold_log = now_ms();
+        if (attempts >= RESTORE_MAX_ATTEMPTS) {
+            // Do not detach into partially restored code. Exiting the entire tracer lets
+            // the kernel terminate the tracee and the system restart SceRemotePlay.
+            log_line("restoration incomplete at %s after %u attempts; supervisor exiting to release target=%d; SceRemotePlay may restart",
+                     supervisor.context.stage ? supervisor.context.stage : "unknown", attempts,
+                     supervisor.context.target_pid);
+            _exit(1);
         }
-        usleep(RECOVERY_POLL_US);
-    }
-    while (sl_broker_close(&supervisor)) {
-        worker_failed = 1;
-        log_line("supervisor close refused; retaining recovery ownership");
-        (void)sl_broker_recover(&supervisor);
-        usleep(RECOVERY_POLL_US);
+        log_line("restoration incomplete at %s; supervisor retaining tracer and retrying (%u/%u)",
+                 supervisor.context.stage ? supervisor.context.stage : "unknown", attempts, RESTORE_MAX_ATTEMPTS);
+        struct timespec delay = {.tv_sec = RECOVERY_POLL_US / 1000000u,
+                                 .tv_nsec = (RECOVERY_POLL_US % 1000000u) * 1000u};
+        while (nanosleep(&delay, &delay) && errno == EINTR) {}
     }
     munmap(progress, sizeof *progress); progress = NULL;
     close(lock_fd);

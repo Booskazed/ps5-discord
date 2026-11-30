@@ -2,10 +2,20 @@
 #define main crash_core_main
 #define usb_headset_rescue crash_usb_rescue
 #define bc_rescue_controller crash_controller_rescue
+#define stream_golive lifecycle_stream_golive
+#define gateway_switch lifecycle_gateway_switch
+#define gateway_switching lifecycle_gateway_switching
+#define chat_token lifecycle_chat_token
+#define http_request lifecycle_http_request
 #include "../src/main.c"
 #undef main
 #undef usb_headset_rescue
 #undef bc_rescue_controller
+#undef stream_golive
+#undef gateway_switch
+#undef gateway_switching
+#undef chat_token
+#undef http_request
 #include <assert.h>
 #include <sys/wait.h>
 
@@ -13,8 +23,62 @@ static int marker;
 void crash_usb_rescue(void) { if (write(marker, "U", 1) != 1) _exit(3); }
 void crash_controller_rescue(void) { if (write(marker, "C", 1) != 1) _exit(3); }
 
+static int lifecycle_step, switching, logout_status;
+int lifecycle_stream_golive(int on, const char **why)
+{
+    assert(!on && !why && lifecycle_step == 0);
+    lifecycle_step = 1;
+    return 0;
+}
+int lifecycle_gateway_switching(void) { return switching; }
+void lifecycle_gateway_switch(int on)
+{
+    assert(on == 1 && lifecycle_step == 1);
+    lifecycle_step = 2;
+    switching = on;
+}
+void lifecycle_chat_token(char *out, size_t cap)
+{
+    assert(lifecycle_step == 1);
+    snprintf(out, cap, "test-token");
+    lifecycle_step = 2;
+}
+http_response lifecycle_http_request(const char *method, const char *path, const char *json, const char *token)
+{
+    assert(lifecycle_step == 2 && !strcmp(method, "POST") && !strcmp(path, "/auth/logout"));
+    assert(json && !strcmp(token, "test-token"));
+    lifecycle_step = 3;
+    return (http_response){.status = logout_status};
+}
+
+static void user_lifecycle_cases(void)
+{
+    session_user = 1;
+    check_user(1);
+    assert(lifecycle_step == 0 && !switching); // unchanged user keeps Go Live
+    check_user(2);
+    assert(lifecycle_step == 2 && switching); // capture stops before gateway switch
+    lifecycle_step = 0;
+    check_user(2);
+    assert(lifecycle_step == 0); // switch already underway
+    switching = 0;
+    check_user(-1);
+    assert(lifecycle_step == 1 && !switching && session_user == 1); // console sign-out/unknown
+    session_user = -1;
+    lifecycle_step = 0;
+    check_user(-1);
+    assert(lifecycle_step == 0 && !switching);
+    const int statuses[] = {204, 401, 500};
+    for (unsigned i = 0; i < sizeof statuses / sizeof *statuses; i++) {
+        lifecycle_step = 0; logout_status = statuses[i];
+        assert(core_sign_out() == (logout_status == 500 ? -1 : 0));
+        assert(lifecycle_step == 3); // Go Live stops even if Discord logout fails
+    }
+}
+
 int main(void)
 {
+    user_lifecycle_cases();
     int pipefd[2];
     assert(pipe(pipefd) == 0);
     pid_t child = fork();

@@ -40,6 +40,7 @@ static const uint8_t real_sps[] = {
 static struct start_req profile;
 static _Atomic int fake_core_fd = -1; // set by main after the helper thread starts, read by it (TSan, R0-5)
 static int end_holds, end_attempts;
+static int end_report_fd = -1;
 static void send_simple(int fd, uint8_t type);
 
 int sl_inject_begin(const char *name, sl_inject *ctx)
@@ -54,7 +55,7 @@ int sl_inject_begin(const char *name, sl_inject *ctx)
     if (scenario == EOF_ATTACH) shutdown(fake_core_fd, SHUT_WR);
     return 0;
 }
-int sl_inject_end(sl_inject *ctx) { if (!ctx->attached) return 0; end_attempts++; if (end_holds > 0) { end_holds--; return SL_END_HELD; } memcpy(scratch, ctx->scratch_backup, sizeof scratch); ctx->attached = 0; detached++; return 0; }
+int sl_inject_end(sl_inject *ctx) { if (!ctx->attached) return 0; end_attempts++; if (end_report_fd >= 0) assert(write(end_report_fd, "R", 1) == 1); if (end_holds > 0) { end_holds--; return SL_END_HELD; } memcpy(scratch, ctx->scratch_backup, sizeof scratch); ctx->attached = 0; detached++; return 0; }
 int sl_inject_safe_to_exit(const sl_inject *ctx) { return !ctx->attached; }
 intptr_t sl_resolve_in(pid_t pid, const char *module, const char *name)
 {
@@ -360,7 +361,7 @@ static int supervisor_cases(void)
             memset(&supervisor.context, 0, sizeof supervisor.context);
             supervisor.context.attached = 1;
             memcpy(supervisor.context.scratch_backup, scratch, sizeof scratch);
-            end_holds = phase == 3 ? 1 : 0;
+            end_holds = phase == 3 ? RESTORE_MAX_ATTEMPTS - 1 : 0;
         }
         progress = mmap(NULL, sizeof *progress, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
         assert(progress != MAP_FAILED);
@@ -384,11 +385,60 @@ static int supervisor_cases(void)
         int result = (int)(intptr_t)supervise(&request);
         assert(result == (phase == 0 ? 0 : 1));
         assert(!supervisor.context.attached && !progress && !supervisor.shared);
-        assert(end_attempts == (phase == 0 ? 0 : phase == 3 ? 2 : 1));
+        assert(end_attempts == (phase == 0 ? 0 : phase == 3 ? (int)RESTORE_MAX_ATTEMPTS : 1));
         int status; assert(waitpid(child, &status, WNOHANG) == -1 && errno == ECHILD);
         log_file = NULL;
     }
-    return 4;
+    // Permanent restoration failure must exit the entire tracer, not return a thread
+    // result or retry forever. A pipe exposes each attempt and closes on process exit.
+    int report[2]; assert(!pipe(report));
+    uint64_t started = now_ms();
+    pid_t tracer = fork(); assert(tracer >= 0);
+    if (!tracer) {
+        close(report[0]); end_report_fd = report[1];
+        assert(!sl_broker_open(&supervisor));
+        supervisor.context.attached = 1;
+        supervisor.context.target_pid = 123;
+        supervisor.context.stage = "end-stop-failed";
+        end_holds = RESTORE_MAX_ATTEMPTS + 1;
+        progress = mmap(NULL, sizeof *progress, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+        assert(progress != MAP_FAILED);
+        memset(progress, 0, sizeof *progress); atomic_init(&progress->heartbeat_ms, now_ms());
+        log_file = fopen(LOG_PATH, "w"); assert(log_file);
+        int lock_fd = open(LOCK_PATH, O_CREAT | O_RDWR, 0600); assert(lock_fd >= 0);
+        pid_t child = fork(); assert(child >= 0);
+        if (!child) { sl_broker_worker(&supervisor); _exit(0); }
+        sl_broker_parent(&supervisor); quit = 0;
+        struct supervision request = {child, lock_fd};
+        (void)supervise(&request);
+        _exit(99); // exhaustion must terminate inside supervise()
+    }
+    close(report[1]);
+    unsigned attempts = 0;
+    for (;;) {
+        struct pollfd p = {.fd = report[0], .events = POLLIN};
+        assert(poll(&p, 1, 3000) > 0); // an unbounded retention loop must fail this test
+        char marker;
+        ssize_t n = read(report[0], &marker, 1);
+        if (!n) break;
+        assert(n == 1 && marker == 'R' && ++attempts <= RESTORE_MAX_ATTEMPTS);
+    }
+    close(report[0]);
+    int status; assert(waitpid(tracer, &status, 0) == tracer);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 1);
+    assert(attempts == RESTORE_MAX_ATTEMPTS);
+    assert(now_ms() - started >= (RESTORE_MAX_ATTEMPTS - 1) * RECOVERY_POLL_US / 1000);
+    FILE *log = fopen(LOG_PATH, "r"); assert(log);
+    char lines[4096] = {0}; assert(fread(lines, 1, sizeof lines - 1, log) > 0); fclose(log);
+    for (unsigned i = 1; i < RESTORE_MAX_ATTEMPTS; i++) {
+        char expect[64];
+        snprintf(expect, sizeof expect, "retaining tracer and retrying (%u/%u)", i, RESTORE_MAX_ATTEMPTS);
+        assert(strstr(lines, expect));
+    }
+    char final_line[96];
+    snprintf(final_line, sizeof final_line, "after %u attempts; supervisor exiting to release target=123", RESTORE_MAX_ATTEMPTS);
+    assert(strstr(lines, final_line));
+    return 5;
 }
 
 int main(void)
