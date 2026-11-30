@@ -183,10 +183,14 @@ class BtStack
     bool sendSignal(std::uint8_t code, std::uint8_t id, std::initializer_list<unsigned> fields);
     // True when a credit is free and not too much is in flight (see send()).
     bool canSend();
-    // The largest `length` send() takes: the controller's ACL size minus the headers.
+    // The largest `length` send() takes, bounded by its local packet buffer.
     int maxFrame() const
     {
-        return m_aclMtu ? static_cast<int>(m_aclMtu) - 4 : 0x444;
+        if (m_aclMtu != 0 && m_aclMtu < 0x448)
+        {
+            return m_aclMtu > 4 ? static_cast<int>(m_aclMtu) - 4 : 0;
+        }
+        return 0x444;
     }
     // The numbers below are for the stream statistics in the log.
     int credits() const
@@ -228,7 +232,7 @@ class BtStack
 
     // events (bt_stack_events.cpp)
     void handleEvent(const std::uint8_t* evt, int n);
-    void onInquiryResults(const std::uint8_t* e, bool withRssi);
+    void onInquiryResults(const std::uint8_t* e, int len, bool withRssi);
     void onPinCodeRequest(const std::uint8_t* e);
     void onLinkKeyRequest(const std::uint8_t* e);
     void onIoCapabilityRequest(const std::uint8_t* e);

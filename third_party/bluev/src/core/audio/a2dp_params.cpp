@@ -77,6 +77,20 @@ bool chooseA2dpParams(std::uint32_t caps, int quality, A2dpConfig& c)
 
     c.poolMin = static_cast<std::uint8_t>(caps >> 16);
     c.poolMax = static_cast<std::uint8_t>(caps >> 24);
+    const unsigned limit = c.subbands8 ? 250 : 128;
+    if (c.poolMin < 2)
+    {
+        c.poolMin = 2;
+    }
+    if (c.poolMax > limit)
+    {
+        c.poolMax = static_cast<std::uint8_t>(limit);
+    }
+    if (c.poolMin > c.poolMax)
+    {
+        logLine("sbc: no valid bitpool range");
+        return false;
+    }
     c.bitpool = wanted;
     if (c.poolMax < wanted)
     {
