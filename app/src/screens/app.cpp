@@ -322,6 +322,7 @@ class DiscordApp final : public app::Concept
         time_ += dt;
         if (account_ != context_.snapshot.account)
         {
+            banners_.clear(); // the previous account's banners must not stay up while the keyboard closes
             if (!chat_.reset_account())
                 return; // retry next frame, before accepting any new-account input
             account_ = context_.snapshot.account;
