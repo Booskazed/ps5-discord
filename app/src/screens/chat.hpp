@@ -21,6 +21,9 @@ class Chat
   public:
     explicit Chat(const Ink &ink);
 
+    // Drop drafts and interaction state when the signed-in account changes.
+    void reset_account();
+
     // guild_id empty: a DM channel.
     const std::string &channel() const
     {

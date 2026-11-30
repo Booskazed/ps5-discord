@@ -1339,6 +1339,7 @@ void Client::poll_state()
         events_next_ = -1;
         chat_version_ = -1;
         prefetched_ = false;
+        last_chat_ms_ = last_mentions_ms_ = 0;
         last_voice_ms_ = 0;
         been_ready_ = false;
         open_ = Request{};
@@ -1386,12 +1387,15 @@ void Client::poll_state()
     snapshot_.status_message.clear();
     snapshot_.reconnect_attempt = clamp_num(num(state, "attempt", 0.0), 0);
     if (snapshot_.connection == Connection::ready)
+    {
+        if (!been_ready_)
+            last_chat_ms_ = last_mentions_ms_ = 0; // first ready for this account
         been_ready_ = true;
+    }
     const bool was_ready = ready_;
     ready_ = snapshot_.connection == Connection::ready;
     if (ready_ && !was_ready)
     {
-        last_chat_ms_ = last_mentions_ms_ = 0; // fetch everything now
         chat_version_ = -1;
     }
     publish();
@@ -1468,14 +1472,18 @@ void Client::poll_chat()
     publish();
 }
 
-// GET /api/voice. A core without the route (or not answering) is idle.
+// GET /api/voice. Keep the last observation until the core answers successfully.
 void Client::poll_voice()
 {
     const Reply reply = http(port_, "GET", "/api/voice");
     last_voice_ms_ = now_ms();
-    const json v = reply.status == 200 ? json::parse(reply.body, nullptr, false) : json::object();
+    if (reply.status != 200)
+        return;
+    const json v = json::parse(reply.body, nullptr, false);
+    if (!v.is_object() || !v.contains("state") || !v["state"].is_string())
+        return;
     std::lock_guard<std::mutex> lock(mutex_);
-    voice_known_ |= reply.status == 200;
+    voice_known_ = true;
     Voice &voice = snapshot_.voice;
     voice = Voice{};
     if (v.is_object())
@@ -2172,6 +2180,7 @@ void Client::handle(const Request &request)
         }
         const bool reinstall = snapshot_.reinstall_needed;
         snapshot_ = Snapshot{};
+        ++account_;
         snapshot_.reinstall_needed = reinstall;
         snapshot_.waiting_title = "Signing out…";
         snapshot_.status_message = "Back to the QR code in a moment.";

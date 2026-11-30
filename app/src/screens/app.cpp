@@ -323,6 +323,7 @@ class DiscordApp final : public app::Concept
         if (account_ != context_.snapshot.account)
         {
             account_ = context_.snapshot.account;
+            chat_.reset_account();
             route_ = voice_from_ = settings_from_ = Route::home;
             joining_.clear();
             join_error_.clear();
@@ -345,7 +346,7 @@ class DiscordApp final : public app::Concept
                 fade_.snap(0.0f);
             }
             if (settings_from_ == Route::voice)
-                settings_from_ = voice_from_;
+                settings_from_ = voice_from_ == Route::settings ? Route::home : voice_from_;
         }
         // Registration repair takes precedence over Home, login, calls and other dialogs.
         // No Back dismissal; reuse the normal core-then-app quit request exactly once.

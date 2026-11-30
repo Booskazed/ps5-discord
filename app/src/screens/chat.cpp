@@ -364,6 +364,28 @@ bool Chat::can_send(const discord::Snapshot &s) const
     return true; // DMs
 }
 
+void Chat::reset_account()
+{
+    keys_.clear();
+    picker_.close();
+    guild_id_.clear();
+    channel_id_.clear();
+    editing_id_.clear();
+    draft_before_edit_.clear();
+    reply_to_.clear();
+    focus_id_.clear();
+    older_asked_for_.clear();
+    mode_ = Mode::browse;
+    pick_for_ = PickFor::react;
+    focus_ = focus_at_ = -1;
+    list_index_ = action_ = image_at_ = 0;
+    delete_armed_ = voice_ = false;
+    size_note_ = 0.0f;
+    list_scroll_.snap(0.0f);
+    scroll_.snap(0.0f);
+    menu_show_.snap(0.0f);
+}
+
 void Chat::open(const discord::Snapshot &s, const std::string &guild_id, const std::string &channel_id,
                 std::vector<discord::Request> &requests)
 {
