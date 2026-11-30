@@ -1,14 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The control API's request helpers (src/web.c, included for its statics): ids, query
 // strings, %-decoding, the image proxy's allowlist, the REST reply wrapper and the core key.
+#define http_request web_http_request
 #define vau_routes web_routes
 #define usb_headset_devices web_usb_devices
 #include "../src/web.c"
+#undef http_request
 #undef vau_routes
 #undef usb_headset_devices
 
 #include <assert.h>
 #include <sys/stat.h>
+
+http_response http_request(const char *, const char *, const char *, const char *);
+static int declining, decline_requests;
+http_response web_http_request(const char *method, const char *path, const char *json, const char *token)
+{
+    if (!declining) return http_request(method, path, json, token);
+    assert(!strcmp(method, "POST"));
+    assert(!strcmp(path, "/channels/1165665327712063540/call/stop-ringing"));
+    assert(!strcmp(json, "{\"recipients\":[\"123\"]}"));
+    decline_requests++;
+    return (http_response){.status = 204};
+}
+
+static struct { void *p; size_t size; } decline_allocations[32];
+static size_t decline_allocated;
+static void *decline_malloc(size_t size)
+{
+    assert(decline_allocated < 32);
+    void *p = malloc(size);
+    assert(p);
+    decline_allocations[decline_allocated].p = p;
+    decline_allocations[decline_allocated++].size = size;
+    return p;
+}
+static void decline_free(void *p)
+{
+    for (size_t i = 0; i < decline_allocated; i++)
+        if (decline_allocations[i].p == p) {
+            memset(p, 'x', decline_allocations[i].size - 1);
+            ((char *)p)[decline_allocations[i].size - 1] = 0;
+            return; // Retain poisoned allocations until the handler returns.
+        }
+    assert(!p);
+}
+static void decline_call(void)
+{
+    cJSON *ready = cJSON_Parse("{\"user\":{\"id\":\"123\",\"username\":\"Tester\"}}");
+    chat_dispatch("READY", ready);
+    cJSON_Delete(ready);
+    cJSON_Hooks hooks = {decline_malloc, decline_free};
+    cJSON_InitHooks(&hooks);
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    declining = 1;
+    api_voice_decline(sv[0], "{\"channel\":\"1165665327712063540\"}");
+    declining = 0;
+    assert(decline_requests == 1);
+    cJSON_InitHooks(NULL);
+    for (size_t i = 0; i < decline_allocated; i++) free(decline_allocations[i].p);
+    close(sv[0]);
+    close(sv[1]);
+}
 
 static const char *audio_owner = "app";
 static int audio_choice, audio_fallback;
@@ -320,6 +374,7 @@ static void concurrent_quit(void)
 
 int main(void)
 {
+    decline_call();
     effective_owner_json();
     usb_prefs_api();
     assert(is_id("1165665327712063540") && !is_id("") && !is_id("12a") && !is_id("1/../2"));

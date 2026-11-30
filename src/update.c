@@ -3,10 +3,11 @@
 // a download, a swap, and going back to the previous version when asked.
 //
 // The work folder sits beside the app folder (same filesystem, so renames are atomic) and
-// holds a one-line journal: "staged V F", "swapping V F", "done V F" or "restoring V F",
+// holds a one-line journal: "staged V F", "swapping V F", "done V F", "restoring V F" or "restored V F",
 // F the version before V. A core of any version reads it at start and carries on. After a
 // swap, previous/ keeps F until the next download: Settings can put it back.
 #include "update.h"
+#include "update_guard.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -42,6 +43,8 @@ static int key_count = (int)(sizeof update_keys / sizeof *update_keys);
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
+static unsigned restore_failures;
+#define RESTORE_RETRIES 3u
 static struct {
     const char *state; // none checking available downloading unpacking ready applying restoring failed
     char version[64], installed[64], error[96];
@@ -183,8 +186,10 @@ static int copy_file(const char *from, const char *to)
     char *buf = malloc(1 << 20); // not on the stack: a thread's is small on the console
     ssize_t n = buf ? 0 : -1;
     while (buf && out >= 0 && (n = read(in, buf, 1 << 20)) > 0)
-        if (write(out, buf, (size_t)n) != n)
+        if (write(out, buf, (size_t)n) != n) {
             n = -1;
+            break;
+        }
     free(buf);
     int ok = in >= 0 && out >= 0 && n == 0 && fsync(out) == 0;
     if (in >= 0)
@@ -324,9 +329,18 @@ static int swap_in(int finish)
     return r;
 }
 
+static int app_running(void);
+
 // previous/ back in place; what the new version added goes out. Carried on if cut short.
 static int restore(void)
 {
+    int guard = update_guard_open(app_dir, LOCK_EX | LOCK_NB);
+    // Only a lock the app holds stops us; if this filesystem can't lock, carry on unguarded.
+    if (guard < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) return -1;
+    if (app_running()) {
+        if (guard >= 0) close(guard);
+        return -1;
+    }
     char previous[300], added[300], discard[300];
     snprintf(previous, sizeof previous, "%s/previous", work);
     snprintf(added, sizeof added, "%s/added", work);
@@ -357,6 +371,7 @@ static int restore(void)
     if (n > 0)
         free_entries(list, n);
     sync_dir(app_dir);
+    if (guard >= 0) close(guard);
     return n < 0 ? -1 : r;
 }
 
@@ -758,6 +773,18 @@ static void mark_bad(const char *version)
     }
 }
 
+static int finish_restore(const char *version, const char *from)
+{
+    if (journal_write("restored", version, from) != 0)
+        return -1;
+    char path[300];
+    snprintf(path, sizeof path, "%s/journal", work);
+    if (unlink(path) != 0 || sync_dir(work) != 0)
+        return -1;
+    remove_tree(work);
+    return 0;
+}
+
 // Settings' Restore: previous/ back in place once the app has closed.
 static void go_back(void)
 {
@@ -773,14 +800,17 @@ static void go_back(void)
     }
     if (r != 0)
         return set_state("none", "The app is still open");
-    journal_write("restoring", version, from);
+    if (journal_write("restoring", version, from) != 0)
+        return set_state("failed", "Could not save rollback journal");
+    restore_failures = 0;
     if (restore() != 0) {
         LOG("update: restore of the previous version failed");
         return set_state("failed", "Rollback failed: install a release by FTP");
     }
     refresh_registered();
     mark_bad(version);
-    remove_tree(work);
+    if (finish_restore(version, from) != 0)
+        return set_state("failed", "Rollback finished; backup cleanup failed");
     pthread_mutex_lock(&lock);
     u.previous[0] = 0;
     snprintf(u.installed, sizeof u.installed, "%s", from);
@@ -809,6 +839,50 @@ static void load_previous(void)
     pthread_mutex_unlock(&lock);
 }
 
+static int recover_restore(void)
+{
+    char state[16], version[64], from[64], installed[64];
+    if (journal_read(state, version, from) != 0 || strcmp(state, "restoring") != 0)
+        return 0;
+    if (restore_failures >= RESTORE_RETRIES)
+        return 0;
+    if (app_running()) {
+        if (!restore_failures) set_state("restoring", NULL);
+        return 1;
+    }
+    sleep(3); // Let the console finish with the app's files, as in wait_closed.
+    if (app_running()) return 1;
+    installed_version(installed, sizeof installed);
+    // A partial restore may already have moved version.txt back to 'from'.
+    if (installed[0] && strcmp(installed, version) && strcmp(installed, from)) {
+        restore_failures = RESTORE_RETRIES;
+        set_state("failed", "Rollback stopped: another version was installed; backup kept");
+        return 0;
+    }
+    LOG("update: finishing going back from %s", version);
+    if (restore() != 0) {
+        restore_failures++;
+        set_state("failed", restore_failures >= RESTORE_RETRIES ?
+                  "Rollback failed after 3 attempts; backup kept; install a release by FTP" :
+                  "Rollback incomplete: keeping the backup and retrying");
+        return restore_failures < RESTORE_RETRIES;
+    }
+    refresh_registered();
+    mark_bad(version);
+    if (finish_restore(version, from) != 0) {
+        restore_failures = RESTORE_RETRIES;
+        set_state("failed", "Rollback finished; backup cleanup failed");
+        return 0;
+    }
+    restore_failures = 0;
+    pthread_mutex_lock(&lock);
+    u.previous[0] = 0;
+    snprintf(u.installed, sizeof u.installed, "%s", from);
+    pthread_mutex_unlock(&lock);
+    set_state("none", NULL);
+    return 0;
+}
+
 static void *run(void *unused)
 {
     (void)unused;
@@ -817,9 +891,19 @@ static void *run(void *unused)
     if (alt.ss_sp)
         sigaltstack(&alt, NULL);
     for (;;) {
+        int recovering = recover_restore();
         pthread_mutex_lock(&lock);
-        while (!u.want_check && !u.want_start && !u.want_apply && !u.want_restore)
-            pthread_cond_wait(&wake, &lock);
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_sec += 5;
+        // Poll pending recovery even when the launcher never sends another request.
+        while (recovering || (!u.want_check && !u.want_start && !u.want_apply && !u.want_restore))
+            if (pthread_cond_timedwait(&wake, &lock, &until) == ETIMEDOUT)
+                break;
+        if (recovering) {
+            pthread_mutex_unlock(&lock);
+            continue;
+        }
         int do_check = u.want_check, do_start = u.want_start, do_apply = u.want_apply, do_restore = u.want_restore;
         int force = u.force;
         u.want_check = u.want_start = u.want_apply = u.want_restore = u.force = 0;
@@ -845,19 +929,16 @@ void update_init(const char *app, const char *work_dir, const char *bad)
     snprintf(app_dir, sizeof app_dir, "%s", app);
     snprintf(work, sizeof work, "%s", work_dir);
     snprintf(bad_file, sizeof bad_file, "%s", bad);
+    restore_failures = 0;
     char state[16], version[64], extra[64];
     if (journal_read(state, version, extra) != 0) {
         remove_tree(work); // a download a power cut ended
+    } else if (strcmp(state, "restored") == 0) {
+        remove_tree(work); // Restore committed; only interrupted cleanup remains.
     } else if (strcmp(state, "swapping") == 0) {
         LOG("update: finishing the swap to %s", version);
         if (swap_in(1) == 0 && journal_write("done", version, extra) == 0)
             refresh_registered();
-    } else if (strcmp(state, "restoring") == 0) {
-        LOG("update: finishing going back from %s", version);
-        restore();
-        refresh_registered();
-        mark_bad(version);
-        remove_tree(work);
     } else if (strcmp(state, "staged") == 0) {
         pthread_mutex_lock(&lock);
         u.state = "ready";

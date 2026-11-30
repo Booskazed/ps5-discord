@@ -52,9 +52,13 @@ with zipfile.ZipFile(path) as z:
         if (i.external_attr >> 16) & 0o777 != 0o777:
             sys.exit(f"sign-release: {n} is not 0777 (tools/zip-open-modes.py)")
         names.add(n)
-    for need in ("eboot.bin", "sce_sys/param.json", "assets/dcord.elf", "assets/ps5-discord.elf", "version.txt"):
-        if "PPSA99072/" + need not in names:
-            sys.exit(f"sign-release: no {need}")
+    for need in ("eboot.bin", "sce_sys/param.json", "assets/dcord.elf", "assets/ps5-discord.elf", "version.txt",
+                 "assets/dcord-overlay.elf", "assets/dcord-overlay-restart.elf", "assets/dcord-overlay.build",
+                 "assets/dcord-capture.elf", "assets/dcord-capture-LICENSE.txt", "assets/controller-audio.elf",
+                 "firmware/rtl8761bu_fw.bin", "firmware/LICENCE.rtlwifi_firmware.txt"):
+        entry = "PPSA99072/" + need
+        if entry not in names or not z.getinfo(entry).file_size or z.getinfo(entry).is_dir():
+            sys.exit(f"sign-release: missing or empty {need}")
     # The compatibility entry is mandatory until released old updaters are retired.
     if z.read("PPSA99072/assets/dcord.elf") != z.read("PPSA99072/assets/ps5-discord.elf"):
         sys.exit("sign-release: legacy core copy differs from assets/dcord.elf")
