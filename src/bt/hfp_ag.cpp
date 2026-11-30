@@ -300,8 +300,18 @@ void HfpAg::onMcc(const std::uint8_t* p, int n)
         sendMcc(kNsc, false, r, 1);
         return;
     }
-    if (!(p[1] & 1) || length > n - 2 || length > 62)
+    if (!(p[1] & 1) || length > n - 2)
     {
+        return;
+    }
+    if (length > 62)
+    {
+        // A complete command too long to echo (TEST) gets "not supported"; responses stay silent.
+        if (command)
+        {
+            const std::uint8_t r[1] = {p[0]};
+            sendMcc(kNsc, false, r, 1);
+        }
         return;
     }
     const std::uint8_t* v = p + 2;

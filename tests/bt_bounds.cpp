@@ -118,7 +118,7 @@ static void mccBounds(BtStack& bt)
     mcc[1] = (63 << 1) | 1;
     sends = 0;
     ag.onMcc(mcc, 65);
-    assert(sends == 0);
+    assert(sends == 1 && lastSend.size() == 7); // oversized TEST command: NSC, never an echo
     mcc[1] = (62 << 1) | 1;
     ag.onMcc(mcc, 64);
     assert(sends == 1);
