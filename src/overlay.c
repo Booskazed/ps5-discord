@@ -1132,8 +1132,10 @@ static void run_command(const char *what)
         r = voice_set_flags(-1, !deaf);
     else if (strcmp(what, "golive") == 0)
         r = stream_golive(strcmp(stream_state(), "off") == 0 || strcmp(stream_state(), "error") == 0, &why);
-    else if (strcmp(what, "leave") == 0)
+    else if (strcmp(what, "leave") == 0) {
         voice_leave();
+        stream_forget_error();
+    }
     else if (strcmp(what, "seen") == 0)
         mentions_seen(); // the Mentions tab was opened
     else if (strcmp(what, "chat back") == 0)
