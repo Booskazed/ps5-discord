@@ -22,7 +22,8 @@ class Chat
     explicit Chat(const Ink &ink);
 
     // Drop drafts and interaction state when the signed-in account changes.
-    void reset_account();
+    // False while the native keyboard is closing; retry before using the new account.
+    bool reset_account();
 
     // guild_id empty: a DM channel.
     const std::string &channel() const

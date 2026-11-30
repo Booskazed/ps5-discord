@@ -364,8 +364,10 @@ bool Chat::can_send(const discord::Snapshot &s) const
     return true; // DMs
 }
 
-void Chat::reset_account()
+bool Chat::reset_account()
 {
+    if (mode_ == Mode::typing && (!ink_.art.keyboard_close || !ink_.art.keyboard_close()))
+        return false;
     keys_.clear();
     picker_.close();
     guild_id_.clear();
@@ -384,6 +386,7 @@ void Chat::reset_account()
     list_scroll_.snap(0.0f);
     scroll_.snap(0.0f);
     menu_show_.snap(0.0f);
+    return true;
 }
 
 void Chat::open(const discord::Snapshot &s, const std::string &guild_id, const std::string &channel_id,

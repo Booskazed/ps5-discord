@@ -322,8 +322,9 @@ class DiscordApp final : public app::Concept
         time_ += dt;
         if (account_ != context_.snapshot.account)
         {
+            if (!chat_.reset_account())
+                return; // retry next frame, before accepting any new-account input
             account_ = context_.snapshot.account;
-            chat_.reset_account();
             route_ = voice_from_ = settings_from_ = Route::home;
             joining_.clear();
             join_error_.clear();
