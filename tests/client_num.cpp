@@ -2,15 +2,29 @@
 // Exercise double-to-integer clamping and apply_tree against out-of-range JSON numbers.
 #include "../app/src/discord/client.cpp"
 
+#include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <fcntl.h>
 #include <iostream>
 #include <limits>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+namespace
+{
+std::atomic<int> g_log_calls{0};
+} // namespace
 
 namespace hui::sys
 {
-void log(const char *, ...) {}
+void log(const char *, ...)
+{
+    g_log_calls.fetch_add(1, std::memory_order_relaxed);
+}
 } // namespace hui::sys
 
 namespace discord
@@ -160,5 +174,49 @@ int main()
     assert(m.stickers.size() == 1 && m.stickers[0].format == imax);
     assert(m.reactions.size() == 1 && m.reactions[0].count == imax);
 
-    std::cout << "client num: NaN/inf/out-of-range clamping and apply_tree passed\n";
+    // R10-2: failed() deduplicates, closes its fd, and is safe across concurrent HTTP worker threads.
+    {
+        g_log_calls.store(0, std::memory_order_relaxed);
+        int pfd[2] = {-1, -1};
+        assert(pipe(pfd) == 0);
+        errno = ECONNREFUSED;
+        const discord::Reply r1 = discord::failed(discord::Reply{}, "connect-test-stage", pfd[0]);
+        assert(r1.status == -1);
+        assert(fcntl(pfd[0], F_GETFD) == -1 && errno == EBADF);
+        close(pfd[1]);
+        const int after_first = g_log_calls.load(std::memory_order_relaxed);
+        assert(after_first == 1);
+
+        errno = ECONNREFUSED;
+        (void)discord::failed(discord::Reply{}, "connect-test-stage");
+        assert(g_log_calls.load(std::memory_order_relaxed) == after_first);
+
+        errno = ETIMEDOUT;
+        (void)discord::failed(discord::Reply{}, "connect-test-stage");
+        assert(g_log_calls.load(std::memory_order_relaxed) == after_first + 1);
+
+        // Concurrent calls with non-SSO strings across 4 threads must not race or corrupt heap.
+        static constexpr const char *kStages[] = {
+            "recv (over 16 MiB) worker",
+            "recv (over 256 MiB) worker",
+            "recv (no HTTP head) worker",
+            "connect (loopback core) worker",
+        };
+        static constexpr int kErrnos[] = {ECONNREFUSED, EPIPE, ETIMEDOUT, ECONNRESET};
+        std::vector<std::thread> workers;
+        for (int t = 0; t < 4; ++t)
+        {
+            workers.emplace_back([t] {
+                for (int i = 0; i < 1000; ++i)
+                {
+                    errno = kErrnos[(i + t) & 3];
+                    (void)discord::failed(discord::Reply{}, kStages[(i * 3 + t) & 3]);
+                }
+            });
+        }
+        for (std::thread &w : workers)
+            w.join();
+    }
+
+    std::cout << "client num: NaN/inf/out-of-range clamping, apply_tree and failed() concurrency passed\n";
 }

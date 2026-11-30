@@ -64,7 +64,7 @@ typedef struct {
     int mine; // mentions the account
 } overlay_msg;
 typedef struct {
-    char id[24], chan[24], author[24], ahash[40], avatar[64], place[80], name[48], text[160];
+    char id[24], chan[24], author[24], ahash[40], avatar[64], place[136], name[48], text[160];
     time_t at;
     int dm; // a DM message: one entry per DM
 } overlay_mention;
@@ -98,3 +98,5 @@ int overlay_write_file(const char *path, const char *data);
 
 // The channel the app showed last (api_messages): the Chat tab follows it when there is no call.
 void overlay_note_channel(const char *channel_id);
+// Console user / account switched: clear the overlay's cached chat, mentions and in-flight jobs.
+void overlay_account_reset(void);

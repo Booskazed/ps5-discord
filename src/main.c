@@ -432,6 +432,7 @@ int main(void)
             voice_op4 old;
             voice_take_request(&old);
             chat_reset();
+            overlay_account_reset();
             status_state("starting");
             continue;
         }
@@ -446,6 +447,8 @@ int main(void)
         }
         LOG("token rejected, logging in again");
         app_alert("Dcord", "Signed out. Open the app to sign in again.", NULL, 1);
+        chat_reset();
+        overlay_account_reset();
         forget_token_files();
     }
 }

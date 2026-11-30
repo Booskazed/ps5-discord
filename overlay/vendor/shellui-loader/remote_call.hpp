@@ -22,6 +22,7 @@ namespace common_fps::ps5 {
     std::uint64_t arg3 = 0,
     std::uint64_t arg4 = 0,
     std::uint64_t arg5 = 0,
-    std::uintptr_t expected_trap = 0) noexcept;
+    std::uintptr_t expected_trap = 0,
+    bool* registers_restored = nullptr) noexcept;
 
 } // namespace common_fps::ps5

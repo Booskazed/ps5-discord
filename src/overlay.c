@@ -692,11 +692,13 @@ static int write_line(const char *line)
 }
 
 static volatile int quitting; // overlay_shutdown: the feed writes no more lines (the beat would undo IDLE_LINE)
+#endif
 
+#if defined(__PROSPERO__) || defined(OVERLAY_ACCOUNT_TEST)
 // ---- the Chat and Mentions tabs ------------------------------------------------------------
 // One chat is shown: an Open chat's (until the call changes), else the call's own, else the channel the
 // app showed last. Its latest messages are fetched on a thread when it changes, live ones come from the
-// gateway (on_message); the mentions come from Discord's inbox once, then live. chat.bin has both.
+// gateway (on_message); the mentions come from Discord's inbox once per account, then live. chat.bin has both.
 static pthread_mutex_t chat_mu = PTHREAD_MUTEX_INITIALIZER;
 static overlay_chat chat_state;              // chat_mu: msgs of chat_chan, and the mentions
 static char chat_chan[24], loaded_focus[24]; // the channel the messages are of, the message they were fetched around
@@ -707,6 +709,8 @@ static int open_rev; // Open chat commands so far (in the feed: a repeat of the 
 static int fetch_busy;
 static char fail_chan[24];
 static time_t fail_at;
+static uint64_t account_gen = 1; // bumped on overlay_account_reset(): invalidates in-flight jobs and re-arms mentions
+static uint64_t mentions_done_gen;
 
 void overlay_note_channel(const char *channel_id)
 {
@@ -718,6 +722,28 @@ void overlay_note_channel(const char *channel_id)
         open_chan[0] = open_focus[0] = 0; // the user opened another: that one holds now
     }
     pthread_mutex_unlock(&chat_mu);
+}
+
+void overlay_account_reset(void)
+{
+    pthread_mutex_lock(&chat_mu);
+    account_gen++;
+    memset(&chat_state, 0, sizeof chat_state);
+    chat_chan[0] = loaded_focus[0] = 0;
+    app_chan[0] = 0;
+    open_chan[0] = open_focus[0] = 0;
+    last_call[0] = 0;
+    fail_chan[0] = 0;
+    fail_at = 0;
+    fetch_busy = 0;
+    open_rev++;
+    pthread_mutex_unlock(&chat_mu);
+#ifdef __PROSPERO__
+    pthread_mutex_lock(&avatar_mu);
+    avatar_count = 0;
+    extra_count = 0;
+    pthread_mutex_unlock(&avatar_mu);
+#endif
 }
 
 // A message as the feed lists it. Not under chat_mu: it takes the chat's own lock.
@@ -763,13 +789,15 @@ static void on_message(const char *type, cJSON *d, int mention)
                *id = cJSON_GetStringValue(cJSON_GetObjectItem(d, "id"));
     if (!chan || !id || strlen(id) >= sizeof(((overlay_msg *)0)->id))
         return;
+    pthread_mutex_lock(&chat_mu);
+    const uint64_t gen = account_gen;
     if (strcmp(type, "MESSAGE_DELETE") == 0) {
-        pthread_mutex_lock(&chat_mu);
         if (strcmp(chan, chat_chan) == 0)
             overlay_msg_remove(&chat_state, id);
         pthread_mutex_unlock(&chat_mu);
         return;
     }
+    pthread_mutex_unlock(&chat_mu);
     chat_msg m;
     if (!cJSON_GetObjectItem(d, "content") || !chat_msg_read(d, &m))
         return; // an update without text (an embed arriving) changes nothing here
@@ -780,19 +808,22 @@ static void on_message(const char *type, cJSON *d, int mention)
     if (!edit && mention)
         to_mention(&m, &men);
     pthread_mutex_lock(&chat_mu);
-    if (strcmp(m.channel, chat_chan) == 0) {
-        if (edit)
-            overlay_msg_edit(&chat_state, om.id, om.text);
-        else
-            overlay_msg_add(&chat_state, &om);
+    if (account_gen == gen) {
+        if (strcmp(m.channel, chat_chan) == 0) {
+            if (edit)
+                overlay_msg_edit(&chat_state, om.id, om.text);
+            else
+                overlay_msg_add(&chat_state, &om);
+        }
+        if (!edit && mention && overlay_mention_add(&chat_state, &men))
+            chat_state.unseen++;
     }
-    if (!edit && mention && overlay_mention_add(&chat_state, &men))
-        chat_state.unseen++;
     pthread_mutex_unlock(&chat_mu);
 }
 
 typedef struct {
     char chan[24], around[24];
+    uint64_t gen;
 } fetch_job;
 
 // The latest messages of a channel (around a message, for Open chat), off the feed loop.
@@ -802,6 +833,13 @@ static void *fetch_thread(void *arg)
     free(arg);
     char token[256], path[160];
     chat_token(token, sizeof token);
+    if (!token[0]) {
+        pthread_mutex_lock(&chat_mu);
+        if (job.gen == account_gen)
+            fetch_busy = 0;
+        pthread_mutex_unlock(&chat_mu);
+        return NULL;
+    }
     if (job.around[0])
         snprintf(path, sizeof path, "/channels/%s/messages?limit=%d&around=%s", job.chan, OVERLAY_MSGS, job.around);
     else
@@ -809,7 +847,7 @@ static void *fetch_thread(void *arg)
     http_response r = http_request("GET", path, NULL, token);
     cJSON *list = r.status == 200 && r.body ? cJSON_Parse(r.body) : NULL;
     free(r.body);
-    static overlay_msg got[OVERLAY_MSGS]; // one fetch at a time (fetch_busy)
+    overlay_msg got[OVERLAY_MSGS]; // per-thread so an old-generation fetch cannot race a new one
     int n = 0;
     cJSON *one;
     cJSON_ArrayForEach(one, list) // newest first
@@ -821,69 +859,120 @@ static void *fetch_thread(void *arg)
     const int ok = cJSON_IsArray(list);
     cJSON_Delete(list);
     pthread_mutex_lock(&chat_mu);
-    if (ok) {
-        chat_state.nmsg = 0;
-        for (int i = n - 1; i >= 0; i--) // oldest first, the ids that came live meanwhile kept once
-            overlay_msg_add(&chat_state, &got[i]);
-        snprintf(chat_chan, sizeof chat_chan, "%s", job.chan);
-        snprintf(loaded_focus, sizeof loaded_focus, "%s", job.around);
-    } else {
-        snprintf(fail_chan, sizeof fail_chan, "%s", job.chan);
-        fail_at = time(NULL);
-        LOG("overlay: chat %s not fetched (%d)", job.chan, r.status);
+    if (job.gen == account_gen) {
+        if (ok) {
+            chat_state.nmsg = 0;
+            for (int i = n - 1; i >= 0; i--) // oldest first, the ids that came live meanwhile kept once
+                overlay_msg_add(&chat_state, &got[i]);
+            snprintf(chat_chan, sizeof chat_chan, "%s", job.chan);
+            snprintf(loaded_focus, sizeof loaded_focus, "%s", job.around);
+        } else {
+            snprintf(fail_chan, sizeof fail_chan, "%s", job.chan);
+            fail_at = time(NULL);
+            LOG("overlay: chat %s not fetched (%d)", job.chan, r.status);
+        }
+        fetch_busy = 0;
     }
-    fetch_busy = 0;
     pthread_mutex_unlock(&chat_mu);
     return NULL;
 }
 
-// The inbox, once (retried every 30 s until it comes): the mentions from before the core ran.
+// One inbox mentions check for the current account generation.
+// Returns 1 when done for this generation, 0 when not ready or switched mid-fetch, -1 on HTTP error.
+static int mentions_step(uint64_t *checked_gen)
+{
+    char token[256], me[24];
+    pthread_mutex_lock(&chat_mu);
+    const uint64_t gen = account_gen;
+    const int done = mentions_done_gen == gen;
+    pthread_mutex_unlock(&chat_mu);
+    if (checked_gen)
+        *checked_gen = gen;
+    if (done)
+        return 1;
+    if (!chat_me_id(me, sizeof me))
+        return 0;
+    chat_token(token, sizeof token);
+    if (!token[0])
+        return 0;
+    http_response r = http_request("GET", "/users/@me/mentions?limit=25&roles=true&everyone=true", NULL, token);
+    cJSON *list = r.status == 200 && r.body ? cJSON_Parse(r.body) : NULL;
+    free(r.body);
+    if (cJSON_IsArray(list)) {
+        int stale = 0;
+        cJSON *one;
+        cJSON_ArrayForEach(one, list)
+        {
+            chat_msg m;
+            overlay_mention men;
+            if (!chat_msg_read(one, &m))
+                continue;
+            to_mention(&m, &men);
+            pthread_mutex_lock(&chat_mu);
+            if (account_gen != gen)
+                stale = 1;
+            else
+                overlay_mention_add(&chat_state, &men); // not unseen: they were there before
+            pthread_mutex_unlock(&chat_mu);
+            if (stale)
+                break;
+        }
+        cJSON_Delete(list);
+        if (stale)
+            return 0;
+        pthread_mutex_lock(&chat_mu);
+        if (account_gen == gen)
+            mentions_done_gen = gen;
+        else
+            stale = 1;
+        pthread_mutex_unlock(&chat_mu);
+        return stale ? 0 : 1;
+    }
+    cJSON_Delete(list);
+    LOG("overlay: mentions not fetched (%d)", r.status);
+    return -1;
+}
+
+#ifdef __PROSPERO__
+// The inbox, once per account (retried every 30 s until it comes): the mentions from before the core ran.
 static void *mentions_thread(void *arg)
 {
     (void)arg;
-    char token[256], me[24];
     for (;;) {
         sleep(5);
-        if (!chat_me_id(me, sizeof me))
-            continue;
-        chat_token(token, sizeof token);
-        http_response r = http_request("GET", "/users/@me/mentions?limit=25&roles=true&everyone=true", NULL, token);
-        cJSON *list = r.status == 200 && r.body ? cJSON_Parse(r.body) : NULL;
-        free(r.body);
-        if (cJSON_IsArray(list)) {
-            cJSON *one;
-            cJSON_ArrayForEach(one, list)
-            {
-                chat_msg m;
-                overlay_mention men;
-                if (!chat_msg_read(one, &m))
-                    continue;
-                to_mention(&m, &men);
+        uint64_t gen = 0;
+        if (mentions_step(&gen) < 0) {
+            for (int i = 0; i < 25; i++) {
+                sleep(1);
                 pthread_mutex_lock(&chat_mu);
-                overlay_mention_add(&chat_state, &men); // not unseen: they were there before
+                const int changed = account_gen != gen;
                 pthread_mutex_unlock(&chat_mu);
+                if (changed)
+                    break;
             }
-            cJSON_Delete(list);
-            return NULL;
         }
-        cJSON_Delete(list);
-        LOG("overlay: mentions not fetched (%d)", r.status);
-        sleep(25);
     }
+    return NULL;
 }
+#endif
 
 // Open chat (cmd.bin "chat <channel> <message>"): digits only, both.
 static void open_chat(const char *what)
 {
     char chan[32], msg[32];
-    if (sscanf(what, "%31s %31s", chan, msg) != 2 || strspn(chan, "0123456789") != strlen(chan) ||
-        strspn(msg, "0123456789") != strlen(msg) || strlen(chan) >= sizeof open_chan || strlen(msg) >= sizeof open_focus) {
+    if (sscanf(what, "%31s %31s", chan, msg) != 2) {
+        LOG("overlay: chat command not valid");
+        return;
+    }
+    const size_t chan_len = strlen(chan), msg_len = strlen(msg);
+    if (strspn(chan, "0123456789") != chan_len || strspn(msg, "0123456789") != msg_len ||
+        chan_len >= sizeof open_chan || msg_len >= sizeof open_focus) {
         LOG("overlay: chat command not valid");
         return;
     }
     pthread_mutex_lock(&chat_mu);
-    snprintf(open_chan, sizeof open_chan, "%s", chan);
-    snprintf(open_focus, sizeof open_focus, "%s", msg);
+    memcpy(open_chan, chan, chan_len + 1);
+    memcpy(open_focus, msg, msg_len + 1);
     open_rev++;
     chat_state.unseen = 0; // Open chat is pressed on the Mentions tab: they were seen (a "seen" sent just before is overwritten in cmd.bin)
     fail_chan[0] = 0;
@@ -906,7 +995,9 @@ static void mentions_seen(void)
     chat_state.unseen = 0;
     pthread_mutex_unlock(&chat_mu);
 }
+#endif
 
+#ifdef __PROSPERO__
 // One pass of the Chat and Mentions feed (the feed thread): picks the chat, starts a fetch when it changed,
 // and writes chat.bin when it did.
 static void chat_tick(void)
@@ -930,6 +1021,7 @@ static void chat_tick(void)
                !(strcmp(target, fail_chan) == 0 && now - fail_at < 10) && (job = malloc(sizeof *job))) {
         snprintf(job->chan, sizeof job->chan, "%s", target);
         snprintf(job->around, sizeof job->around, "%s", around);
+        job->gen = account_gen;
         fetch_busy = 1;
     }
     memcpy(&snap, &chat_state, sizeof snap);
@@ -945,9 +1037,11 @@ static void chat_tick(void)
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
         pthread_t t;
         if (pthread_create(&t, &attr, fetch_thread, job) != 0) {
+            const uint64_t gen = job->gen;
             free(job);
             pthread_mutex_lock(&chat_mu);
-            fetch_busy = 0;
+            if (gen == account_gen)
+                fetch_busy = 0;
             pthread_mutex_unlock(&chat_mu);
         }
         pthread_attr_destroy(&attr);
@@ -1385,10 +1479,16 @@ int overlay_reload(void)
     return -1;
 }
 
+#ifndef OVERLAY_ACCOUNT_TEST
 void overlay_note_channel(const char *channel_id)
 {
     (void)channel_id;
 }
+
+void overlay_account_reset(void)
+{
+}
+#endif
 
 const char *overlay_state(void)
 {
