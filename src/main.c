@@ -316,6 +316,7 @@ static void on_crash(int sig, siginfo_t *info, void *context)
     (void)context;
 #endif
     bc_rescue_controller();
+    usb_headset_rescue();
     // Do not remove ds5-usb.taken here. Rescue cannot verify handback, nor reach a
     // separate worker's USB fd; the next lock holder must recover any surviving marker.
     // End the process here: re-raising the signal left a crashed core alive on the console,

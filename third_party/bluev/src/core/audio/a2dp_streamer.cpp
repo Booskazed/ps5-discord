@@ -77,7 +77,7 @@ class StreamRun
     int m_trimLimit = 0;    // 100 ms
 
     std::vector<float> m_rec;                     // capture record (float PCM)
-    std::uint8_t m_pkt[kMediaHeaderBytes + 1096]; // room for the largest frame BtStack::send accepts
+    std::uint8_t m_pkt[kMediaHeaderBytes + 1096];
     PcmFifo m_fifo;
     LinearResampler m_resampler;
 
@@ -110,7 +110,15 @@ bool StreamRun::prepareEncoder()
     m_codesize = sbc_get_codesize(&m_enc);
     m_framelen = sbc_get_frame_length(&m_enc);
 
-    int mtu = static_cast<int>(m_media.theirMtu);
+    if (m_framelen == 0)
+    {
+        return false;
+    }
+    int mtu = static_cast<int>(sizeof m_pkt);
+    if (m_media.theirMtu < static_cast<std::uint32_t>(mtu))
+    {
+        mtu = static_cast<int>(m_media.theirMtu);
+    }
 
     if (mtu > m_bt.maxFrame() - 4)
     {
