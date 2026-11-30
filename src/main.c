@@ -171,6 +171,7 @@ void core_end_calls(void)
 void core_quit(int forget_token)
 {
     core_end_calls();
+    voice_mute_shutdown(); // do not exit with a queued or in-flight console release
     usb_headset_shutdown();
     hs_shutdown();
     ga_tv_unmute(1);
@@ -209,6 +210,7 @@ static void *watch_user(void *arg)
         int32_t user = rp_foreground();
         if (user >= 0 && user != session_user && !gateway_switching()) {
             LOG("console user %08x came on screen: switching accounts", (unsigned)user);
+            voice_leave(); // release the previous console user before switching accounts
             gateway_switch(1);
         }
     }

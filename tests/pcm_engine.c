@@ -1183,6 +1183,17 @@ static void relay_picks(void)
     route_picks(0, 0);
 }
 
+// Release retries use virtual time: exercise backoff without sleeping or threads.
+static _Atomic int64_t mute_test_ms;
+static _Atomic int mute_clock_live;
+int64_t voice_mute_test_now(void) { return mute_clock_live ? now_ms() : mute_test_ms; }
+void voice_mute_test_finish(void);
+static void mute_retry_tick(void)
+{
+    mute_test_ms += 1000; // at least the maximum retry delay
+    voice_tick();
+}
+
 static int system_set_result, system_set_calls, system_set_muted;
 static int engine_system_mute_set(int muted)
 {
@@ -1193,6 +1204,142 @@ static int engine_system_mute_set(int muted)
     system_set_calls++;
     system_set_muted = muted;
     return system_set_result;
+}
+
+static int r6_race_mode, r6_gap_checked;
+static _Atomic int32_t sim_fg_user;
+static _Atomic int sim_user_muted[2], sim_user_switches[2], sim_user_fail_mask;
+static _Atomic int sim_user_failures[2];
+static int sim_readback_fail_once, sim_get_fail_once;
+static int32_t sim_foreground_after_get;
+
+static void assert_mic_blocked_in_gap(void)
+{
+    // Runs after stale unmute (or poll seeing unmuted console) and before corrective remute IPC.
+    pthread_mutex_lock(&mu);
+    assert(!system_mute && mute && !mic_wanted);
+    int16_t loud[VAU_FRAME];
+    for (int i = 0; i < VAU_FRAME; i++)
+        loud[i] = 10000;
+    mic_push((const uint8_t *)loud, sizeof loud);
+    unsigned sent_before = st_sent;
+    tx();
+    relay_controls();
+    assert(!mic_count && !vad_on && !req_count && st_sent == sent_before && !(relay_control & 2));
+    pthread_mutex_unlock(&mu);
+    r6_gap_checked++;
+}
+
+static void r6_before_hook(int32_t user, int muted)
+{
+    (void)user;
+    if (r6_race_mode == 1 && !muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        voice_join(NULL, "r6-rejoin");
+        r6_race_mode = 7;
+        system_mute_before_hook = r6_before_hook;
+    } else if (r6_race_mode == 7 && muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        assert_mic_blocked_in_gap();
+    } else if (r6_race_mode == 3 && !muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        voice_join(NULL, "r6-rejoin-fail");
+        r6_race_mode = 6;
+        system_mute_before_hook = r6_before_hook;
+    } else if (r6_race_mode == 6 && muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        assert_mic_blocked_in_gap();
+        system_set_result = -1;
+    } else if (r6_race_mode == 2 && muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        voice_leave();
+    } else if (r6_race_mode == 4 && muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        voice_leave();
+        r6_race_mode = 5;
+        system_mute_before_hook = r6_before_hook;
+    } else if (r6_race_mode == 5 && !muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        system_set_result = -1;
+    } else if (r6_race_mode == 8 && !muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        voice_join(NULL, "r6-rb-rejoin");
+        sim_readback_fail_once = 1; // switch-to-unmuted succeeds, subsequent readback fails
+        r6_race_mode = 9;
+        system_mute_before_hook = r6_before_hook;
+    } else if (r6_race_mode == 9 && muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        assert(sim_user_muted[0] == 0); // switch-to-unmuted took effect before readback failed
+        system_mute_update(0);          // simulate poll seeing the unmuted console in the gap
+        assert_mic_blocked_in_gap();
+    } else if (r6_race_mode == 10 && !muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        voice_join(NULL, "r6-rb-rejoin-fail");
+        sim_readback_fail_once = 1;
+        r6_race_mode = 11;
+        system_mute_before_hook = r6_before_hook;
+    } else if (r6_race_mode == 11 && muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        assert(sim_user_muted[0] == 0);
+        system_mute_update(0);
+        assert_mic_blocked_in_gap();
+        sim_user_fail_mask = 1; // corrective remute also fails
+    } else if (r6_race_mode == 12 && !muted) {
+        r6_race_mode = 0;
+        system_mute_before_hook = NULL;
+        assert(voice_set_flags(1, -1) == 0);
+        sim_readback_fail_once = 1;
+        r6_race_mode = 9;
+        system_mute_before_hook = r6_before_hook;
+    }
+}
+
+static int sim_user_index(int32_t user)
+{
+    return user == 0x10000001 ? 0 : user == 0x10000002 ? 1 : -1;
+}
+static int sim_fg(int32_t *user) { *user = sim_fg_user; return 0; }
+static int sim_get_user(int32_t user, int *muted)
+{
+    int idx = sim_user_index(user);
+    if (idx < 0) return -1;
+    if (sim_get_fail_once) {
+        sim_get_fail_once = 0;
+        return -1;
+    }
+    *muted = sim_user_muted[idx];
+    if (sim_foreground_after_get) {
+        sim_fg_user = sim_foreground_after_get;
+        sim_foreground_after_get = 0;
+    }
+    return 0;
+}
+static int sim_switch_user(int32_t user, int muted)
+{
+    int idx = sim_user_index(user);
+    if (idx < 0) return -1;
+    if (sim_user_fail_mask & (1 << idx)) {
+        ++sim_user_failures[idx]; // failure is decided before the test enables recovery
+        return -1;
+    }
+    sim_user_muted[idx] = !!muted;
+    sim_user_switches[idx]++;
+    if (sim_readback_fail_once) {
+        sim_readback_fail_once = 0;
+        sim_get_fail_once = 1;
+    }
+    return 0;
 }
 
 // Exercise the real engine and voice state together, without a PS5 SDK or thread.
@@ -1323,12 +1470,506 @@ static void universal_mute(void)
     voice_leave();
     assert(system_mute);
     system_set_result = 0;
-    voice_tick();
-    assert(!system_mute);
     calls = system_set_calls;
-    voice_tick(); // released: nothing more to do
+    voice_tick(); // failed release must not spin before its first 50 ms deadline
+    assert(system_set_calls == calls && system_mute);
+    mute_test_ms += 49;
+    voice_tick();
+    assert(system_set_calls == calls && system_mute);
+    ++mute_test_ms;
+    voice_tick();
+    assert(!system_mute && system_set_calls == calls + 1);
+    calls = system_set_calls;
+    mute_retry_tick(); // released: nothing more to do
     assert(system_set_calls == calls);
     voice_take_request(&request);
+
+    // Backoff progresses through every delay, then stays capped at one second.
+    voice_join(NULL, "backoff");
+    system_set_result = -1;
+    voice_leave();
+    const int delays[] = {50, 100, 200, 400, 800, 1000, 1000};
+    for (unsigned i = 0; i < sizeof delays / sizeof *delays; ++i) {
+        calls = system_set_calls;
+        mute_test_ms += delays[i] - 1;
+        voice_tick();
+        assert(system_set_calls == calls);
+        ++mute_test_ms;
+        voice_tick();
+        assert(system_set_calls == calls + 1 && system_mute);
+    }
+    system_set_result = 0;
+    mute_retry_tick();
+    assert(!system_mute);
+
+    // A new owner cancels an older backed-off job before its own mute IPC.
+    voice_join(NULL, "dedupe-first");
+    system_set_result = -1;
+    voice_leave();
+    system_set_result = 0;
+    r6_race_mode = 2; // retire the second owner while its mute IPC is in flight
+    system_mute_before_hook = r6_before_hook;
+    voice_join(NULL, "dedupe-second");
+    assert(!r6_race_mode && !system_mute);
+    system_mute_update(1); // manual mute after the newer release succeeded
+    calls = system_set_calls;
+    mute_retry_tick();
+    assert(system_set_calls == calls && system_mute);
+    system_mute_update(0);
+    voice_take_request(&request);
+
+    // R6-1: a new call starting in release_try's unlocked gap must not transmit before remute.
+    r6_gap_checked = 0;
+    voice_join(NULL, "r6-first");
+    voice_take_request(&request);
+    assert(system_mute && !mute && !mic_wanted);
+    system_set_result = -1;
+    voice_leave();
+    assert(system_mute);
+    system_set_result = 0;
+    r6_race_mode = 1;
+    system_mute_before_hook = r6_before_hook;
+    mute_retry_tick();
+    assert(r6_race_mode == 0 && r6_gap_checked == 1 && system_mute && !mute && !mic_wanted);
+    voice_take_request(&request);
+    voice_leave();
+    assert(!system_mute);
+    voice_take_request(&request);
+
+    // R6-1: if re-muting fails after a raced unmute, stay blocked across the gap and fall back.
+    voice_join(NULL, "r6-first-fail");
+    voice_take_request(&request);
+    system_set_result = -1;
+    voice_leave();
+    system_set_result = 0;
+    r6_race_mode = 3;
+    system_mute_before_hook = r6_before_hook;
+    mute_retry_tick();
+    assert(r6_race_mode == 0 && r6_gap_checked == 2 && !system_mute && mute && !mic_wanted);
+    system_set_result = 0;
+    voice_take_request(&request);
+    voice_leave();
+    assert(!system_mute);
+    voice_take_request(&request);
+
+    // R6-1: voice_set_flags(1) racing voice_leave must arm release and undo the late mute.
+    voice_join(NULL, "r6-flags");
+    assert(voice_set_flags(0, -1) == 0 && !system_mute && !mute);
+    voice_take_request(&request);
+    r6_race_mode = 2;
+    system_mute_before_hook = r6_before_hook;
+    assert(voice_set_flags(1, -1) == -1);
+    assert(r6_race_mode == 0 && !system_mute);
+    voice_take_request(&request);
+
+    // R6-1: if the immediate undo after a late mute fails, voice_tick retries and clears it.
+    voice_join(NULL, "r6-flags-retry");
+    assert(voice_set_flags(0, -1) == 0 && !system_mute);
+    voice_take_request(&request);
+    r6_race_mode = 4;
+    system_mute_before_hook = r6_before_hook;
+    assert(voice_set_flags(1, -1) == -1);
+    assert(r6_race_mode == 0 && system_mute);
+    system_set_result = 0;
+    mute_retry_tick();
+    assert(!system_mute);
+    voice_take_request(&request);
+
+    // R14-1: a console user switch mid-call releases user A's mute without touching user B.
+    system_mute_fg_hook = sim_fg;
+    system_mute_get_user_hook = sim_get_user;
+    system_mute_switch_user_hook = sim_switch_user;
+    // A manual mute predating the call creates a target, but no release obligation.
+    sim_fg_user = 0x10000001;
+    sim_user_muted[0] = 1;
+    sim_user_muted[1] = 0;
+    sim_user_fail_mask = 0;
+    calls = sim_user_switches[0];
+    voice_join(NULL, "review-manual-mute");
+    voice_leave();
+    assert(sim_user_muted[0] == 1 && sim_user_switches[0] == calls);
+    voice_take_request(&request);
+
+    // Bind A at acceptance while the drain is blocked; B must never become its target.
+    sim_user_muted[0] = 0;
+    assert(vau_system_mute_begin(1));
+    voice_join(NULL, "review-bound-user");
+    sim_fg_user = 0x10000002;
+    vau_system_mute_end();
+    voice_tick();
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0 && mute && !mic_wanted);
+    voice_leave();
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+    voice_take_request(&request);
+
+    // Missing identity at acceptance must not be resolved later by the drain.
+    sim_fg_user = -1;
+    assert(vau_system_mute_begin(1));
+    voice_join(NULL, "review-no-user");
+    sim_fg_user = 0x10000001;
+    vau_system_mute_end();
+    voice_tick();
+    assert(sim_user_muted[0] == 0 && mute && !mic_wanted);
+    voice_leave();
+    voice_take_request(&request);
+
+    // A successful unmute with failed readback must not erase a newer manual mute.
+    voice_join(NULL, "review-uncertain-release");
+    assert(sim_user_muted[0] == 1);
+    sim_readback_fail_once = 1;
+    voice_leave();
+    assert(sim_user_muted[0] == 0 && !sim_get_fail_once);
+    sim_user_muted[0] = 1; // manual mute before any poll observes the unmuted state
+    calls = sim_user_switches[0];
+    mute_retry_tick();
+    assert(sim_user_muted[0] == 1 && sim_user_switches[0] == calls);
+    voice_take_request(&request);
+
+    // Poll reads unmuted A, then foreground changes to muted B before publication.
+    sim_user_muted[0] = 0;
+    sim_user_muted[1] = 1;
+    voice_join(NULL, "review-stale-poll");
+    assert(voice_set_flags(0, 0) == 0);
+    system_mute_update(1);
+    sim_foreground_after_get = 0x10000002;
+    vau_system_mute_poll();
+    assert(!sim_foreground_after_get && system_mute && !mic_wanted);
+    voice_leave();
+    voice_take_request(&request);
+
+    sim_fg_user = 0x10000001;
+    sim_user_muted[0] = 0;
+    sim_user_muted[1] = 1;
+    sim_user_switches[0] = sim_user_switches[1] = 0;
+    sim_user_fail_mask = 0;
+    voice_join(NULL, "r14-switch");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 1);
+    assert(sim_user_switches[0] == 1 && sim_user_switches[1] == 0);
+    sim_fg_user = 0x10000002; // console switched to user B mid-call
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 1);
+    assert(sim_user_switches[0] == 2 && sim_user_switches[1] == 0);
+
+    // R14-1: mid-call flag changes and failed-release retries also target user A, not user B.
+    sim_fg_user = 0x10000001;
+    voice_join(NULL, "r14-retry");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 1);
+    sim_fg_user = 0x10000002;
+    assert(voice_set_flags(0, -1) == 0 && sim_user_muted[0] == 0 && sim_user_muted[1] == 1);
+    voice_take_request(&request);
+    assert(voice_set_flags(1, -1) == 0 && sim_user_muted[0] == 1 && sim_user_muted[1] == 1);
+    voice_take_request(&request);
+    sim_user_fail_mask = 3;
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 1);
+    sim_user_fail_mask = 0;
+    mute_retry_tick();
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 1 && sim_user_switches[1] == 0);
+
+    // R14-1: muting after switching foreground to unmuted user B keeps Discord mute asserted.
+    sim_fg_user = 0x10000001;
+    sim_user_muted[0] = 0;
+    sim_user_muted[1] = 0;
+    sim_user_switches[0] = sim_user_switches[1] = 0;
+    voice_join(NULL, "r14-unmuted-b");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0 && system_mute && !mute && !mic_wanted);
+    sim_fg_user = 0x10000002;
+    system_mute_update(0); // poll sees foreground user B is unmuted
+    assert(!system_mute && !mute && mic_wanted);
+    voice_take_request(&request);
+    assert(voice_set_flags(1, -1) == 0);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0 && sim_user_switches[1] == 0);
+    assert(mute && !system_mute && !mic_wanted);
+    assert(voice_take_request(&request) && request.mute && !request.system_mute);
+    assert(voice_set_flags(0, -1) == 0);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0 && sim_user_switches[1] == 0);
+    assert(!mute && !system_mute && mic_wanted);
+    voice_take_request(&request);
+    assert(voice_set_flags(1, -1) == 0 && mute && !mic_wanted);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0 && sim_user_switches[1] == 0);
+    voice_take_request(&request);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0 && sim_user_switches[1] == 0);
+
+    // R14-1: channel switch after foreground switch releases user A instead of orphaning A.
+    sim_fg_user = 0x10000001;
+    voice_join(NULL, "r14-ch-x");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0 && system_mute && !mute && !mic_wanted);
+    sim_fg_user = 0x10000002;
+    voice_join(NULL, "r14-ch-y"); // switch without leaving
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 1 && system_mute && !mute && !mic_wanted);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+
+    // R14-1: channel switch retains user A's pending release across failed IPC until a tick succeeds.
+    sim_fg_user = 0x10000001;
+    voice_join(NULL, "r14-ch-x2");
+    voice_take_request(&request);
+    sim_fg_user = 0x10000002;
+    sim_user_fail_mask = 1; // A's unmute fails while B's mute succeeds
+    voice_join(NULL, "r14-ch-y2");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 1 && system_mute && !mute && !mic_wanted);
+    sim_user_fail_mask = 0;
+    mute_retry_tick();
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 1);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+
+    // R14-1: joining as B while A's release fails keeps retrying A across ticks and B's leave.
+    sim_fg_user = 0x10000001;
+    voice_join(NULL, "r14-fail-a");
+    voice_take_request(&request);
+    sim_user_fail_mask = 1;
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1);
+    sim_fg_user = 0x10000002;
+    voice_join(NULL, "r14-join-b");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 1 && system_mute && !mute && !mic_wanted);
+    mute_retry_tick();
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 1);
+    voice_leave(); // B releases even while A's IPC still fails
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0);
+    sim_user_fail_mask = 0;
+    mute_retry_tick(); // A finally releases
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+
+    // R14-1: pending release of A also succeeds on a tick during B's call once A's IPC recovers.
+    sim_fg_user = 0x10000001;
+    voice_join(NULL, "r14-fail-a2");
+    voice_take_request(&request);
+    sim_user_fail_mask = 1;
+    voice_leave();
+    voice_take_request(&request);
+    sim_fg_user = 0x10000002;
+    voice_join(NULL, "r14-join-b2");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 1);
+    sim_user_fail_mask = 0;
+    mute_retry_tick();
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 1);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+
+    // R6-1 (uncertain readback): suspended old release switches to unmuted, then status readback
+    // fails after a new call joined as the same user. Reconcile before dropping software mute so
+    // the next poll seeing the unmuted console never enables audio.
+    sim_fg_user = 0x10000001;
+    sim_user_muted[0] = sim_user_muted[1] = 0;
+    sim_user_fail_mask = 0;
+    sim_readback_fail_once = sim_get_fail_once = 0;
+    voice_join(NULL, "r6-rb-first");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && system_mute && !mute && !mic_wanted);
+    sim_user_fail_mask = 1;
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1);
+    sim_user_fail_mask = 0;
+    r6_gap_checked = 0;
+    r6_race_mode = 8;
+    system_mute_before_hook = r6_before_hook;
+    mute_retry_tick();
+    assert(r6_race_mode == 0 && r6_gap_checked == 1 && !sim_readback_fail_once && !sim_get_fail_once);
+    assert(sim_user_muted[0] == 1);
+    system_mute_update(sim_user_muted[0]); // next successful poll confirms console is muted again
+    assert(system_mute && !mute && !mic_wanted);
+    voice_take_request(&request);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0);
+
+    // R6-1 (uncertain readback + failed remute): if corrective remute also fails after a
+    // switch-succeeded/readback-failed release, Discord mute stays asserted even when the next
+    // poll observes the unmuted console.
+    voice_join(NULL, "r6-rb-first-fail");
+    voice_take_request(&request);
+    sim_user_fail_mask = 1;
+    voice_leave();
+    voice_take_request(&request);
+    sim_user_fail_mask = 0;
+    r6_gap_checked = 0;
+    r6_race_mode = 10;
+    system_mute_before_hook = r6_before_hook;
+    mute_retry_tick();
+    assert(r6_race_mode == 0 && r6_gap_checked == 1 && !sim_readback_fail_once && !sim_get_fail_once);
+    assert(sim_user_muted[0] == 0);
+    system_mute_update(sim_user_muted[0]); // next successful poll sees unmuted console
+    assert(!system_mute && mute && !mic_wanted);
+    assert_mic_blocked_in_gap();
+    sim_user_fail_mask = 0;
+    voice_take_request(&request);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0);
+
+    // R6-1 (uncertain readback on voice_set_flags(0) racing voice_set_flags(1)): same reconciliation.
+    voice_join(NULL, "r6-rb-flags");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && system_mute && !mute && !mic_wanted);
+    r6_gap_checked = 0;
+    r6_race_mode = 12;
+    system_mute_before_hook = r6_before_hook;
+    assert(voice_set_flags(0, -1) == 0);
+    assert(r6_race_mode == 0 && r6_gap_checked == 1 && !sim_readback_fail_once && !sim_get_fail_once);
+    assert(sim_user_muted[0] == 1);
+    system_mute_update(sim_user_muted[0]);
+    assert(system_mute && !mute && !mic_wanted);
+    voice_take_request(&request);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0);
+
+    // R14-1 (async end + immediate rejoin): Discord ends A's call (setting V_IDLE) and foreground
+    // B joins before voice_tick() runs. A must be queued and released instead of orphaned.
+    voice_set_self("r14-self");
+    sim_fg_user = 0x10000001;
+    sim_user_muted[0] = sim_user_muted[1] = 0;
+    sim_user_fail_mask = 0;
+    voice_join(NULL, "r14-async-a");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0);
+    cJSON *srv_move = cJSON_Parse("{\"token\":\"t\",\"endpoint\":null}");
+    cJSON *vs_end = cJSON_Parse("{\"user_id\":\"r14-self\",\"channel_id\":null}");
+    assert(srv_move && vs_end);
+    voice_on_server(srv_move); // leave V_JOINING (V_CONNECTING) so server-side end sets V_IDLE
+    voice_on_state(vs_end);    // Discord ends A's call without voice_leave() or voice_tick()
+    char *js = voice_state_json();
+    cJSON *st = cJSON_Parse(js);
+    free(js);
+    assert(st && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(st, "state")), "idle"));
+    cJSON_Delete(st);
+    sim_fg_user = 0x10000002;
+    voice_join(NULL, "r14-async-b"); // B joins before voice_tick()
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 1 && system_mute && !mute && !mic_wanted);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+
+    // Same async end + immediate rejoin when A's release IPC fails first and succeeds on a tick.
+    sim_fg_user = 0x10000001;
+    voice_join(NULL, "r14-async-a2");
+    voice_take_request(&request);
+    voice_on_server(srv_move);
+    sim_user_fail_mask = 1; // immediate async-end release of A must fail too
+    voice_on_state(vs_end);
+    sim_fg_user = 0x10000002;
+    voice_join(NULL, "r14-async-b2");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 1 && system_mute && !mute && !mic_wanted);
+    sim_user_fail_mask = 0;
+    mute_retry_tick();
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 1);
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+    cJSON_Delete(srv_move);
+    cJSON_Delete(vs_end);
+
+    // Regression: unrelated release retries for user A must never interrupt active speech for
+    // explicitly unmuted user B (no mute_update, no dropped PCM, no SPEAKING stop/restart).
+    int udp_fds[2];
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, udp_fds) == 0);
+    const uint8_t speech_key[32] = {0};
+    enc_opus = vau_encoder_new();
+    assert(enc_opus);
+    int prev_agc = prefs_get("mic_agc");
+    assert(prefs_set("mic_agc", 0) == 0);
+    capture_fd = udp_fds[0];
+    encoded_count = packet_count = 0;
+    vau_attach(udp_fds[0], speech_key, 77, "self", 0);
+
+    sim_fg_user = 0x10000001;
+    sim_user_muted[0] = sim_user_muted[1] = 0;
+    sim_user_fail_mask = 0;
+    voice_join(NULL, "r14-speech-a");
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1);
+    sim_user_fail_mask = 1; // A's release keeps failing
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 1);
+
+    sim_fg_user = 0x10000002;
+    voice_join(NULL, "r14-speech-b");
+    voice_take_request(&request);
+    assert(voice_set_flags(0, -1) == 0); // explicitly unmute B
+    voice_take_request(&request);
+    assert(!mute && !system_mute && mic_wanted && sim_user_muted[0] == 1 && sim_user_muted[1] == 0);
+
+    int16_t speech_frame[VAU_FRAME];
+    for (int i = 0; i < VAU_FRAME; i++)
+        speech_frame[i] = (int16_t)(i % 2 ? 2000 : -2000);
+    onset_frame(2000);
+    uint64_t speak_ticket = take_start();
+    vau_speaking_sent(speak_ticket);
+    assert(vad_on && audio_ok && !vau_speaking_pending() && packet_count == 1);
+    uint16_t base_seq = sent_rtp[0].seq;
+    uint32_t base_ts = sent_rtp[0].ts;
+
+    // Repeated failing retries of A during continuous speech on B.
+    for (int r = 1; r <= 3; r++) {
+        mic_push((const uint8_t *)speech_frame, sizeof speech_frame);
+        assert(mic_count == VAU_FRAME);
+        mute_retry_tick(); // retries A (still failing)
+        assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0);
+        assert(mic_wanted && vad_on && audio_ok && mic_count == VAU_FRAME && !vau_speaking_pending());
+        tx();
+        assert(packet_count == 1 + r && vad_on && audio_ok && !vau_speaking_pending());
+        assert(sent_rtp[r].seq == (uint16_t)(base_seq + r));
+        assert(sent_rtp[r].ts == base_ts + (uint32_t)r * VAU_FRAME);
+    }
+    // Recovery of A's release on a tick also must not disturb B's ongoing speech.
+    mic_push((const uint8_t *)speech_frame, sizeof speech_frame);
+    assert(mic_count == VAU_FRAME);
+    sim_user_fail_mask = 0;
+    mute_retry_tick();
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+    assert(mic_wanted && vad_on && audio_ok && mic_count == VAU_FRAME && !vau_speaking_pending());
+    tx();
+    assert(packet_count == 5 && sent_rtp[4].seq == (uint16_t)(base_seq + 4) &&
+           sent_rtp[4].ts == base_ts + 4u * VAU_FRAME);
+
+    voice_leave();
+    voice_take_request(&request);
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+    vau_detach();
+    opus_encoder_destroy(enc_opus);
+    enc_opus = NULL;
+    capture_fd = -1;
+    encoded_count = packet_count = 0;
+    assert(prefs_set("mic_agc", prev_agc) == 0);
+    close(udp_fds[0]);
+    close(udp_fds[1]);
+
+    // finish(V_ERROR) releases directly, without a gateway tick or controller worker.
+    sim_fg_user = 0x10000001;
+    voice_join(NULL, "finish-error");
+    assert(sim_user_muted[0] == 1);
+    voice_mute_test_finish();
+    assert(!voice_wanted() && sim_user_muted[0] == 0);
+
+    system_mute_fg_hook = NULL;
+    system_mute_get_user_hook = NULL;
+    system_mute_switch_user_hook = NULL;
+    system_mute_update(0);
+    voice_take_request(&request);
+
     system_mute_set_hook = NULL;
     voice_leave();
     voice_take_request(&request);
@@ -1336,6 +1977,139 @@ static void universal_mute(void)
     relay_drop();
     close(fds[1]);
     input_fd = output_fd = -1;
+}
+
+// Real controller/audio threads. Gates suspend poll IPC and the drain's final
+// unlock gap; all waits are bounded so a lost wakeup fails rather than hanging.
+static pthread_mutex_t mute_gate = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t mute_gate_changed = PTHREAD_COND_INITIALIZER;
+static int poll_block, poll_entered, gap_block, gap_entered, leave_done;
+
+static void mute_gate_wait(int *ready)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 3;
+    pthread_mutex_lock(&mute_gate);
+    while (!*ready)
+        assert(pthread_cond_timedwait(&mute_gate_changed, &mute_gate, &until) == 0);
+    pthread_mutex_unlock(&mute_gate);
+}
+
+static int gated_foreground(int32_t *user)
+{
+    pthread_mutex_lock(&mute_gate);
+    if (poll_block) {
+        poll_entered = 1;
+        pthread_cond_broadcast(&mute_gate_changed);
+        while (poll_block) pthread_cond_wait(&mute_gate_changed, &mute_gate);
+    }
+    pthread_mutex_unlock(&mute_gate);
+    return sim_fg(user);
+}
+
+static void gated_mute_end(void)
+{
+    pthread_mutex_lock(&mute_gate);
+    if (gap_block) {
+        gap_entered = 1;
+        pthread_cond_broadcast(&mute_gate_changed);
+        while (gap_block) pthread_cond_wait(&mute_gate_changed, &mute_gate);
+    }
+    pthread_mutex_unlock(&mute_gate);
+}
+
+static void *end_call_thread(void *quitting)
+{
+    if (quitting) voice_mute_shutdown();
+    else voice_leave();
+    pthread_mutex_lock(&mute_gate);
+    leave_done = 1;
+    pthread_cond_broadcast(&mute_gate_changed);
+    pthread_mutex_unlock(&mute_gate);
+    return NULL;
+}
+
+static void wait_console_mute(int wanted)
+{
+    for (int i = 0; i < 3000 && sim_user_muted[0] != wanted; ++i) usleep(1000);
+    assert(sim_user_muted[0] == wanted);
+}
+
+static void threaded_mute(void)
+{
+    mute_clock_live = 1;
+    sim_fg_user = 0x10000001;
+    sim_user_muted[0] = sim_user_muted[1] = sim_user_fail_mask = 0;
+    system_mute_fg_hook = sim_fg;
+    system_mute_get_user_hook = sim_get_user;
+    system_mute_switch_user_hook = sim_switch_user;
+    voice_join(NULL, "threaded-poll");
+    assert(sim_user_muted[0] == 1);
+    system_mute_fg_hook = gated_foreground;
+    system_mute_end_hook = gated_mute_end;
+    poll_block = 1;
+    voice_mute_start();
+    mute_gate_wait(&poll_entered);
+
+    // Poll IPC is stalled, yet engine_main still accepts/authenticates audio clients.
+    vau_init();
+    int app = connect_role(VAU_PORT, 1);
+    wait_flag(0, 1);
+    alive(app);
+    close(app);
+    wait_flag(0, 0);
+    pthread_t leaving;
+    assert(pthread_create(&leaving, NULL, end_call_thread, NULL) == 0);
+    for (int i = 0; i < 3000 && voice_wanted(); ++i) usleep(1000);
+    assert(!voice_wanted());
+    pthread_mutex_lock(&mute_gate);
+    assert(!leave_done); // synchronous leave waits for the polling holder
+    poll_block = 0;
+    pthread_cond_broadcast(&mute_gate_changed);
+    pthread_mutex_unlock(&mute_gate);
+    mute_gate_wait(&leave_done);
+    assert(pthread_join(leaving, NULL) == 0 && sim_user_muted[0] == 0);
+
+    // Force the final unlock gap, then queue a join which loses trylock.
+    pthread_mutex_lock(&mute_gate);
+    gap_block = 1;
+    pthread_mutex_unlock(&mute_gate);
+    mute_gate_wait(&gap_entered);
+    voice_join(NULL, "threaded-gap");
+    assert(sim_user_muted[0] == 0);
+    pthread_mutex_lock(&mute_gate);
+    gap_block = 0;
+    pthread_cond_broadcast(&mute_gate_changed);
+    pthread_mutex_unlock(&mute_gate);
+    wait_console_mute(1); // controller drains queued join without voice_tick
+
+    sim_user_fail_mask = 1;
+    voice_leave();
+    assert(sim_user_muted[0] == 1);
+    sim_user_fail_mask = 0;
+    wait_console_mute(0); // failed leave retries with no gateway/sign-in/ticks
+
+    voice_join(NULL, "threaded-shutdown");
+    wait_console_mute(1);
+    sim_user_fail_mask = 1;
+    int failures = sim_user_failures[0];
+    pthread_mutex_lock(&mute_gate);
+    leave_done = 0;
+    pthread_mutex_unlock(&mute_gate);
+    assert(pthread_create(&leaving, NULL, end_call_thread, (void *)1) == 0);
+    for (int i = 0; i < 3000 && sim_user_failures[0] == failures; ++i) usleep(1000);
+    assert(sim_user_failures[0] > failures);
+    pthread_mutex_lock(&mute_gate);
+    assert(!leave_done); // quit barrier cannot return after failed release
+    pthread_mutex_unlock(&mute_gate);
+    sim_user_fail_mask = 0;
+    mute_gate_wait(&leave_done);
+    assert(pthread_join(leaving, NULL) == 0 && sim_user_muted[0] == 0);
+    system_mute_fg_hook = NULL;
+    system_mute_get_user_hook = NULL;
+    system_mute_switch_user_hook = NULL;
+    system_mute_end_hook = NULL;
 }
 
 static void parked_controller_routes(void)
@@ -1428,7 +2202,7 @@ int main(void)
     controller_picks();
     relay_transports();
     relay_picks();
-    vau_init();
+    threaded_mute();
     int bad = connect_role(VAU_USB_PORT, 0);
     closed(bad);
     assert(!vau_usb_connected());

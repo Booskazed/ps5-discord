@@ -2,6 +2,7 @@
 // present (muted by default). The state machine behind /api/voice (docs/voice-api.md).
 #pragma once
 #include <cJSON.h>
+#include <stdint.h>
 
 // Opcode 4 (VOICE_STATE_UPDATE) for the gateway thread to send. Empty channel = leave.
 typedef struct {
@@ -18,6 +19,9 @@ void voice_init(const char *data_dir); // where our last gateway session id is k
 void voice_on_ready(cJSON *ready);      // READY: rejoin the wanted call or leave our own ghost
 void voice_join(const char *guild_id, const char *channel_id); // guild_id NULL for DM calls
 void voice_leave(void);
+void voice_mute_start(void); // once at initialization, independent of the gateway
+void voice_mute_shutdown(void); // stop new calls, release ownership, join retry worker
+void voice_console_unmuted(int32_t user); // controller lock held; cancel obsolete releases
 // 1 while a call is wanted (joining, in it, or rejoining after a drop).
 int voice_wanted(void);
 // Nonzero call identity, stable across reconnects; zero after leaving.

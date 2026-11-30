@@ -1351,12 +1351,12 @@ static void mute_update(void)
     }
 }
 
-// The poller and mute requests take sys_mu around read, switch and apply, so the engine and
-// voice.c always end on the console's value. Order: sys_mu, then mu or voice.c's lock.
+// Polling and the core controller share sys_mu across read, switch and apply.
+// Order: sys_mu, then mu or voice.c's lock; never hold mu while notifying voice.c.
 static pthread_mutex_t sys_mu = PTHREAD_MUTEX_INITIALIZER;
 
-// sys_mu held, mu not held (host checks call it directly).
-static void system_mute_update(int muted)
+// Voice lock held, mu not held: publish audio and UI state as one transaction.
+void vau_apply_system_mute(int muted)
 {
     pthread_mutex_lock(&mu);
     int changed = system_mute != muted;
@@ -1364,84 +1364,112 @@ static void system_mute_update(int muted)
     if (changed)
         mute_update();
     pthread_mutex_unlock(&mu);
-    // voice.c may take mu while holding its own lock; never notify under mu.
-    if (changed) {
+    if (changed)
         LOG("voice audio: controller mute %s", muted ? "on" : "off");
-        voice_set_system_mute(muted);
-    }
 }
+
+static void system_mute_update(int muted) { voice_set_system_mute(muted); }
 
 #ifndef __PROSPERO__
-// Deterministic host checks inject success/failure; no system mic exists on a host.
+// Deterministic host checks; the fallback models one console user.
 static int (*system_mute_set_hook)(int muted);
-static int system_mute_readback = -1; // -1: the set takes; 0/1: the state the "console" reports after it
+static void (*system_mute_end_hook)(void);
+static int system_mute_readback = -1;
+static void (*system_mute_before_hook)(int32_t user, int muted);
+static int (*system_mute_fg_hook)(int32_t *user);
+static int (*system_mute_get_user_hook)(int32_t user, int *muted);
+static int (*system_mute_switch_user_hook)(int32_t user, int muted);
 #endif
 
-// Sets the console mute and confirms it by reading it back. The switch is only called when the
-// state differs, so it is safe whether the console treats it as "set" or as "toggle"; a wrong
-// mode mapping fails the read-back and the caller falls back to the Discord-only mute.
-int vau_system_mute_set(int muted)
+// One controller lock covers every console read/switch/readback, including polling.
+// Normal requests use trylock; leave/shutdown wait. Intent stays under the voice lock.
+int vau_system_mute_begin(int wait)
 {
-    muted = !!muted;
-    pthread_mutex_lock(&sys_mu);
-    int now = -1;
-#ifdef __PROSPERO__
-    sceUserServiceInitialize(NULL); // Already initialized is fine.
-    int32_t user = -1;
-    uint8_t status[8] = {0};
-    int32_t rc = sceUserServiceGetForegroundUser(&user);
-    if (rc == 0 && (rc = sceShellCoreUtilGetUmmStatus(user, status)) == 0)
-        now = status[0] == 2;
-    if (rc == 0 && now != muted && (rc = sceShellCoreUtilSwitchMicMute(user, muted ? 0 : 1)) == 0 &&
-        (rc = sceShellCoreUtilGetUmmStatus(user, status)) == 0)
-        now = status[0] == 2;
-#else
-    int rc = 0;
-    now = system_mute;
-    if (now != muted && (rc = system_mute_set_hook ? system_mute_set_hook(muted) : -1) == 0)
-        now = system_mute_readback >= 0 ? system_mute_readback : muted;
+    return (wait ? pthread_mutex_lock(&sys_mu) : pthread_mutex_trylock(&sys_mu)) == 0;
+}
+void vau_system_mute_end(void)
+{
+#ifndef __PROSPERO__
+    if (system_mute_end_hook) system_mute_end_hook();
 #endif
-    if (rc == 0)
-        system_mute_update(now);
-    LOG("voice audio: set controller mute %d rc=0x%x now %d", muted, (unsigned)rc, now);
     pthread_mutex_unlock(&sys_mu);
-    return rc == 0 && now == muted ? 0 : -1;
 }
 
-static void system_mute_poll(void)
+int vau_system_mute_user(int32_t *user)
+{
+#ifdef __PROSPERO__
+    sceUserServiceInitialize(NULL);
+    return sceUserServiceGetForegroundUser(user);
+#else
+    *user = 0;
+    return system_mute_fg_hook ? system_mute_fg_hook(user) : 0;
+#endif
+}
+
+static int system_mute_get(int32_t user, int *muted)
+{
+#ifdef __PROSPERO__
+    uint8_t status[8] = {0};
+    int rc = sceShellCoreUtilGetUmmStatus(user, status);
+    if (!rc) *muted = status[0] == 2;
+    return rc;
+#else
+    if (system_mute_get_user_hook) return system_mute_get_user_hook(user, muted);
+    *muted = system_mute;
+    return 0;
+#endif
+}
+
+// Controller lock held, neither voice nor audio lock held. Read first, switch only
+// if different, then read back. Report attempted writes separately from confirmation.
+int vau_system_mute_set(int32_t user, int muted, int publish, int *attempted)
+{
+    int now = -1, rc = system_mute_get(user, &now);
+    int switched = 0;
+    *attempted = 0;
+#ifndef __PROSPERO__
+    if (system_mute_before_hook) system_mute_before_hook(user, muted);
+#endif
+    if (!rc && now != muted) {
+        *attempted = 1;
+#ifdef __PROSPERO__
+        rc = sceShellCoreUtilSwitchMicMute(user, muted ? 0 : 1);
+        switched = !rc;
+        if (!rc) rc = system_mute_get(user, &now);
+#else
+        rc = system_mute_switch_user_hook ? system_mute_switch_user_hook(user, muted) :
+             system_mute_set_hook ? system_mute_set_hook(muted) : -1;
+        switched = !rc;
+        if (!rc) {
+            if (system_mute_get_user_hook) rc = system_mute_get(user, &now);
+            else now = system_mute_readback >= 0 ? system_mute_readback : muted;
+        }
+#endif
+    }
+    int32_t foreground;
+    if (publish && !rc && !vau_system_mute_user(&foreground) && foreground == user)
+        system_mute_update(now); // another user's release must not affect active audio
+    LOG("voice audio: user %x mute %d rc=0x%x now %d", (unsigned)user, muted, (unsigned)rc, now);
+    return !rc && now == muted ? 0 : switched ? VAU_MUTE_UNCONFIRMED : -1;
+}
+
+void vau_system_mute_poll(void)
 {
     static int64_t next;
     int64_t now = now_ms();
     if (now < next)
         return;
     next = now + 250;
-    int muted = 0;
-#ifdef __PROSPERO__
-    static int initialized, logged;
-    if (!initialized) {
-        sceUserServiceInitialize(NULL); // Already initialized is fine.
-        initialized = 1;
+    if (!vau_system_mute_begin(0))
+        return;
+    int muted;
+    int32_t user, foreground;
+    if (!vau_system_mute_user(&user) && !system_mute_get(user, &muted)) {
+        if (!muted) voice_console_unmuted(user); // observed release cancels stale retries
+        if (!vau_system_mute_user(&foreground) && foreground == user)
+            system_mute_update(muted); // discard a stale foreground sample
     }
-#endif
-    pthread_mutex_lock(&sys_mu); // read and apply together: a mute request can't land in between
-#ifdef __PROSPERO__
-    int32_t user = -1;
-    uint8_t status[8] = {0};
-    int32_t rc = sceUserServiceGetForegroundUser(&user);
-    if (rc == 0)
-        rc = sceShellCoreUtilGetUmmStatus(user, status);
-    if (rc != 0) {
-        if (!logged) {
-            LOG("voice audio: UMM status failed rc=0x%x, keeping the last state", (unsigned)rc);
-            logged = 1;
-        }
-        pthread_mutex_unlock(&sys_mu);
-        return; // a failed read never unmutes
-    }
-    muted = status[0] == 2;
-#endif
-    system_mute_update(muted);
-    pthread_mutex_unlock(&sys_mu);
+    vau_system_mute_end();
 }
 
 static void tick(void)
@@ -1479,7 +1507,6 @@ static void *engine_main(void *arg)
             usleep((useconds_t)left * 1000);
         else if (left < -100) // far behind (suspended): start again from now
             next = now_ms();
-        system_mute_poll(); // IPC stays outside the audio mutex.
         const unsigned call = voice_call_id(); // Read voice intent outside mu (voice teardown takes mu).
         pthread_mutex_lock(&mu);
         tick();
