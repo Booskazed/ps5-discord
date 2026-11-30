@@ -273,10 +273,22 @@ std::uint32_t slot_store(void* object,bool label){
         slot.label=label;slot.asset=0;slot.path[0]=0;
         return slot.handle?std::uint32_t(&slot-widget_slots)+1:0;}
     return 0;}
+void free_handle(std::uint32_t& handle){
+    const std::uint32_t h=handle;
+    handle=0; // unpublish before freeing: single owner, no UAF or double-free
+    if(h)fn<void(*)(std::uint32_t)>(GcFree)(h);
+}
 void slots_release(){
     for(auto& slot:widget_slots){
-        if(slot.asset){fn<void(*)(std::uint32_t)>(GcFree)(slot.asset);slot.asset=0;}
-        if(slot.handle){fn<void(*)(std::uint32_t)>(GcFree)(slot.handle);slot.handle=0;}}
+        free_handle(slot.asset);
+        free_handle(slot.handle);
+        slot.label=false;slot.path[0]=0;}
+}
+void release_scene_handles(){
+    slots_release();
+    free_handle(scene_root_handle);
+    free_handle(scene_handle);
+    free_handle(root_scene_handle);
 }
 // Log-only: the value type a property takes on this firmware, field by field (offsets
 // include the 16-byte object header), and the class's property names. Colours and fonts
@@ -487,7 +499,7 @@ bool engine_set_image(void*,void* widget,const char* path){
         if(!pin||!ok){describe_exception("ImageAsset",exception);if(pin)fn<void(*)(std::uint32_t)>(GcFree)(pin);return false;}
         asset=fn<void*(*)(std::uint32_t)>(GcTarget)(pin);}
     if(!prop_set(class_image,box,"Image",asset)){if(pin)fn<void(*)(std::uint32_t)>(GcFree)(pin);return false;}
-    if(slot->asset)fn<void(*)(std::uint32_t)>(GcFree)(slot->asset);
+    free_handle(slot->asset);
     slot->asset=pin;std::snprintf(slot->path,sizeof slot->path,"%s",path);
     return true;}
 void* engine_add_image(void*,const oui::Rect* r,const char* path){
@@ -601,26 +613,31 @@ bool try_create(){
     void* root_scene=nullptr;
     if(!prop_get_object(class_application,app,"RootScene",&root_scene)){note("WIDGET RootScene missing");return false;}
     std::uint32_t root_pin=fn<std::uint32_t(*)(void*,int)>(GcNew)(root_scene,1);
+    if(!root_pin){note("WIDGET root scene pin failed");return false;}
     void* scene=fn<void*(*)(void*,void*)>(ObjectNew)(domain,class_scene);
-    if(!scene||!root_pin){note("WIDGET scene allocation failed");return false;}
+    if(!scene){note("WIDGET scene allocation failed");free_handle(root_pin);return false;}
     fn<void(*)(void*)>(ObjectInit)(scene);
     std::uint32_t scene_pin=fn<std::uint32_t(*)(void*,int)>(GcNew)(scene,1);
-    if(!scene_pin){note("WIDGET scene pin failed");return false;}
+    if(!scene_pin){note("WIDGET scene pin failed");free_handle(root_pin);return false;}
     int yes=1,no=0;
     if(!prop_set_int(class_scene,scene,"Focusable",no)||
        !prop_set_int(class_scene,scene,"ScreenFixedTransform",yes)||
        !prop_set_int(class_scene,scene,"ScreenRenderOverlay",yes)){
-        note("WIDGET scene flags failed");fn<void(*)(std::uint32_t)>(GcFree)(scene_pin);
-        fn<void(*)(std::uint32_t)>(GcFree)(root_pin);return false;}
+        note("WIDGET scene flags failed");free_handle(scene_pin);free_handle(root_pin);return false;}
     void* root=nullptr;
-    if(!prop_get_object(class_scene,scene,"RootWidget",&root)){note("WIDGET scene RootWidget missing");        fn<void(*)(std::uint32_t)>(GcFree)(scene_pin);fn<void(*)(std::uint32_t)>(GcFree)(root_pin);return false;}
+    if(!prop_get_object(class_scene,scene,"RootWidget",&root)){
+        note("WIDGET scene RootWidget missing");free_handle(scene_pin);free_handle(root_pin);return false;}
     std::uint32_t root_widget_pin=fn<std::uint32_t(*)(void*,int)>(GcNew)(root,1);
-    if(!root_widget_pin){note("WIDGET root widget pin failed");        fn<void(*)(std::uint32_t)>(GcFree)(scene_pin);fn<void(*)(std::uint32_t)>(GcFree)(root_pin);return false;}
+    if(!root_widget_pin){
+        note("WIDGET root widget pin failed");free_handle(scene_pin);free_handle(root_pin);return false;}
     float screen=0;if(!prop_get_float(class_widget,root,"Width",screen)||screen<=1)screen=1920;
     ui_screen_w=screen;ui_screen_h=1080;
-    // Handles publish before the app builds: engine_add_* resolves the scene
-    // root through scene_root_handle.
-    root_scene_handle=root_pin;scene_handle=scene_pin;scene_root_handle=root_widget_pin;
+    // Transfer pin ownership to the globals before app::build: engine_add_*
+    // resolves the scene root through scene_root_handle, and release_scene_handles
+    // is the sole owner from this point on.
+    root_scene_handle=root_pin;root_pin=0;
+    scene_handle=scene_pin;scene_pin=0;
+    scene_root_handle=root_widget_pin;root_widget_pin=0;
 
     // The application builds its UI through the oui API; the engine only
     // provides the scene and the Builder.
@@ -629,9 +646,7 @@ bool try_create(){
     {hook_diag::Scope callback(hook_diag::build);built=oui::app::build(builder);}
     if(!built){
         note("WIDGET app build refused");
-        slots_release(); // anything the half-built UI created is never published
-        fn<void(*)(std::uint32_t)>(GcFree)(root_widget_pin);fn<void(*)(std::uint32_t)>(GcFree)(scene_pin);
-        fn<void(*)(std::uint32_t)>(GcFree)(root_pin);
+        release_scene_handles(); // the half-built scene was never added to RootScene
         widgets_created.store(-1,std::memory_order_release);
         return false;}
     // Publish the scene. AddScene lives on the runtime class of the root scene
@@ -639,17 +654,13 @@ bool try_create(){
     void* root_class=fn<void*(*)(void*)>(ObjectClass)(root_scene);
     Method* add_scene=method_inherited(root_class,"AddScene",1);
     if(!add_scene){note("WIDGET AddScene method missing");
-        slots_release();
-        fn<void(*)(std::uint32_t)>(GcFree)(root_widget_pin);fn<void(*)(std::uint32_t)>(GcFree)(scene_pin);
-        fn<void(*)(std::uint32_t)>(GcFree)(root_pin);
+        release_scene_handles();
         widgets_created.store(-1,std::memory_order_release);
         return false;}
     void* scene_args[1];scene_args[0]=scene;void* exception=nullptr;bool ok_invoke=false;
     invoke_ex(add_scene,root_scene,scene_args,ok_invoke,&exception);
     if(!ok_invoke){describe_exception("AddScene",exception);note("WIDGET AddScene failed");
-        slots_release();
-        fn<void(*)(std::uint32_t)>(GcFree)(root_widget_pin);fn<void(*)(std::uint32_t)>(GcFree)(scene_pin);
-        fn<void(*)(std::uint32_t)>(GcFree)(root_pin);
+        release_scene_handles();
         widgets_created.store(-1,std::memory_order_release);
         return false;}
     removal_requested=false;
@@ -662,7 +673,12 @@ bool try_create(){
 // IsAppended across UI callbacks; per-widget RemoveFromParent cannot finish it.
 int remove_widgets(){
     void* scene=scene_handle?fn<void*(*)(std::uint32_t)>(GcTarget)(scene_handle):nullptr;
-    if(!scene){note("WIDGET removed (no scene)");return scene_handle?-1:1;}
+    if(!scene){
+        const bool had_scene=scene_handle!=0;
+        release_scene_handles();
+        free_handle(app_handle);
+        note("WIDGET removed (no scene)");
+        return had_scene?-1:1;}
     bool appended=false;
     if(!prop_get_bool(class_scene,scene,"IsAppended",&appended)){note("WIDGET IsAppended unreadable");return 0;}
     if(appended){
@@ -674,11 +690,8 @@ int remove_widgets(){
             if(!ok_invoke){describe_exception("RemoveFromSuperScene",exception);return -1;}
             removal_requested=true;note("WIDGET scene removal requested");}
         return 0;} // still appended: next UI callback re-checks
-    slots_release();
-    fn<void(*)(std::uint32_t)>(GcFree)(scene_root_handle);scene_root_handle=0;
-    fn<void(*)(std::uint32_t)>(GcFree)(scene_handle);scene_handle=0;
-    fn<void(*)(std::uint32_t)>(GcFree)(root_scene_handle);root_scene_handle=0;
-    if(app_handle){fn<void(*)(std::uint32_t)>(GcFree)(app_handle);app_handle=0;}
+    release_scene_handles();
+    free_handle(app_handle);
     note("WIDGET scene removed and handles freed");
     return 1;
 }

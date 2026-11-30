@@ -203,7 +203,7 @@ static void load_sample(void)
 
 // ---- the fake helper -------------------------------------------------------------------------------
 
-enum mode { H_NORMAL, H_BAD_TOKEN_FIRST, H_RECOVER, H_DIES, H_ERROR, H_GARBAGE, H_NONE, H_WRONG_PROFILE, H_DEAF, H_FRAGMENTED, H_COALESCED, H_FLOOD, H_SLOW_HELLO,
+enum mode { H_NORMAL, H_BAD_TOKEN_FIRST, H_RECOVER, H_PAUSE_120HZ, H_DIES, H_ERROR, H_GARBAGE, H_NONE, H_WRONG_PROFILE, H_DEAF, H_FRAGMENTED, H_COALESCED, H_FLOOD, H_SLOW_HELLO,
             H_SILENT, H_PARTIAL, H_NO_IDR, H_NO_PROGRESS, H_RECOVER_HANG,
             H_EOF_HELLO, H_EOF_PROFILE, H_EOF_HEADERS, H_SHORT_COMMANDS, H_COMMAND_STALL, H_STOP_ERROR, H_RECOVER_ERROR, H_BUSY_FIRST, H_LAUNCH_DELAY };
 static enum mode mode;
@@ -250,13 +250,17 @@ static int send_msg(int fd, uint8_t type, uint8_t flags, const void *body, uint3
     cap_pack_header(h, type, flags, len);
     return send_all(fd, h, sizeof h) || (len && send_all(fd, body, len)) ? -1 : 0;
 }
-static void send_state(int fd, int state, const char *text)
+static void send_state_flags(int fd, int state, uint8_t flags, const char *text)
 {
     uint8_t m[100];
     size_t t = text ? strlen(text) : 0;
     m[0] = (uint8_t)state;
     memcpy(m + 1, text ? text : "", t);
-    send_msg(fd, CAP_STATE, 0, m, (uint32_t)(1 + t));
+    send_msg(fd, CAP_STATE, flags, m, (uint32_t)(1 + t));
+}
+static void send_state(int fd, int state, const char *text)
+{
+    send_state_flags(fd, state, 0, text);
 }
 static void send_profile(int fd, uint32_t w, uint32_t h, uint32_t fps)
 {
@@ -386,6 +390,13 @@ static void *helper_body(void *arg)
         assert(!send_all(fd, messages, total)); free(messages);
     } else {
         send_state(fd, CAP_STARTING, "");
+        if (mode == H_PAUSE_120HZ) {
+            // Startup pause longer than first_media_ms (300 ms in this test) via CAP_PAUSED beats.
+            for (int b = 0; b < 6; b++) {
+                send_state_flags(fd, CAP_RECOVERING, CAP_PAUSED, "");
+                usleep(100000);
+            }
+        }
         send_profile(fd, wrong ? 1920 : hs.start[3], wrong ? 1080 : hs.start[4], wrong ? 60 : hs.start[5]);
         if (mode == H_EOF_PROFILE) { close(fd); return NULL; }
         send_msg(fd, CAP_HEADERS, 0, sample, (uint32_t)header_len);
@@ -451,9 +462,17 @@ static void *helper_body(void *arg)
             close(fd);
             return NULL;
         }
-        if (mode == H_RECOVER && next == 6 && lives == 1) { // game switch: a gap, then a fresh session
-            send_state(fd, CAP_RECOVERING, "");
-            usleep(150000);
+        if ((mode == H_RECOVER || mode == H_PAUSE_120HZ) && next == 6 && lives == 1) { // game switch: a gap, then a fresh session
+            if (mode == H_PAUSE_120HZ) {
+                // Mid-stream 120 Hz pause longer than recovery_ms (300 ms in this test).
+                for (int b = 0; b < 6; b++) {
+                    send_state_flags(fd, CAP_RECOVERING, CAP_PAUSED, "");
+                    usleep(100000);
+                }
+            } else {
+                send_state(fd, CAP_RECOVERING, "");
+                usleep(150000);
+            }
             send_profile(fd, hs.start[3], hs.start[4], hs.start[5]);
             send_msg(fd, CAP_HEADERS, 0, sample, (uint32_t)header_len);
             send_state(fd, CAP_LIVE, "");
@@ -803,6 +822,20 @@ int main(void)
     bc_stop();
     check_stopped_clean();
     assert(!strcmp(bc_state(), "off") && stops_of_stream == 0);
+    cases++;
+
+    // R15-2: intentional 120 Hz pause (CAP_RECOVERING + CAP_PAUSED heartbeats) survives both
+    // startup and mid-stream pauses exceeding first_media_ms and recovery_ms, then resumes.
+    reset(H_PAUSE_120HZ);
+    capture_set_media_timeouts(300, 300, 300);
+    assert(bc_start() == 0);
+    WAIT(!strcmp(bc_state(), "live"), 5000);
+    WAIT(hs.keyframes_after_live2 >= 1, 5000);
+    assert(!strcmp(bc_state(), "live"));
+    bc_stop();
+    check_stopped_clean();
+    assert(!strcmp(bc_state(), "off") && stops_of_stream == 0);
+    capture_set_media_timeouts(CAP_FIRST_MEDIA_MS, CAP_MEDIA_MS, CAP_RECOVERY_MS);
     cases++;
 
     // The helper dies mid-stream: an error, the Discord stream is taken down, the game is told;
