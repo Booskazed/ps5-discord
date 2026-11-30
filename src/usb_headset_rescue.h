@@ -24,8 +24,11 @@ struct UsbHeadsetRescue {
     }
     int detach(int slot, int fd, int *index)
     {
+        // Armed before the ioctl: a crash right after a successful detach must still hand the
+        // device back. A spurious re-enumerate of a device that wasn't detached is harmless.
+        const int previous = fds[slot].exchange(fd);
         int rc = ioctl(fd, USB_IFACE_DRIVER_DETACH, index);
-        if (!rc) fds[slot].store(fd);
+        if (rc && previous == -2) fds[slot].store(-2); // nothing of ours detached yet
         return rc;
     }
     int release(int slot)

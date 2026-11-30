@@ -370,7 +370,8 @@ static int restore(void)
     }
     if (n > 0)
         free_entries(list, n);
-    sync_dir(app_dir);
+    if (sync_dir(app_dir) != 0) // not durable: keep the journal and backup for a retry
+        r = -1;
     if (guard >= 0) close(guard);
     return n < 0 ? -1 : r;
 }

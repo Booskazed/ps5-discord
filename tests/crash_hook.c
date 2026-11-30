@@ -10,8 +10,8 @@
 #include <sys/wait.h>
 
 static int marker;
-void crash_usb_rescue(void) { (void)write(marker, "U", 1); }
-void crash_controller_rescue(void) { (void)write(marker, "C", 1); }
+void crash_usb_rescue(void) { if (write(marker, "U", 1) != 1) _exit(3); }
+void crash_controller_rescue(void) { if (write(marker, "C", 1) != 1) _exit(3); }
 
 int main(void)
 {
