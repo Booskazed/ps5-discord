@@ -65,6 +65,7 @@ enum cap_type {
     CAP_KEYFRAME = 18, // request an IDR (the encoder emits them only on request)
 };
 #define CAP_KEY 1u
+#define CAP_PAUSED 2u // CAP_STATE(CAP_RECOVERING): intentionally paused (e.g. 120 Hz mode)
 
 enum cap_state { CAP_STARTING = 1, CAP_LIVE = 2, CAP_RECOVERING = 3, CAP_ERROR = 4 };
 

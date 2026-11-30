@@ -468,6 +468,12 @@ const char *capture_run(const capture_params *p)
             case CAP_STATE:
                 if (h.len >= 1 && body[0] == CAP_LIVE) {
                     // Only a complete IDR, profile and headers prove media progress.
+                } else if (h.len >= 1 && body[0] == CAP_RECOVERING && (h.flags & CAP_PAUSED)) {
+                    if (live && !was_recovering) {
+                        was_recovering = 1;
+                        profile_seen = headers_seen = idr_seen = 0;
+                    }
+                    media_at = mono_ms();
                 } else if (h.len >= 1 && body[0] == CAP_RECOVERING && !was_recovering && live) {
                     was_recovering = 1;
                     profile_seen = headers_seen = idr_seen = 0;
