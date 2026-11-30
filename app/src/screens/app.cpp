@@ -683,7 +683,7 @@ class DiscordApp final : public app::Concept
             voice_.draw(context_.snapshot, frame.scene);
         else if (route_ == Route::settings)
             settings_.draw(context_.snapshot, context_.settings, frame.scene);
-        else
+        else if (account_ == context_.snapshot.account) // a pending reset keeps the old account's chat off screen
             chat_.draw(context_.snapshot, frame.scene);
         frame.scene.pop_opacity();
         if (reconnecting && route_ != Route::settings) // over the screen that was up, dimmed

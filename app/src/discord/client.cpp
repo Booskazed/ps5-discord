@@ -1372,6 +1372,19 @@ void Client::poll_state()
         been_ready_ = false;
         open_ = Request{};
         ++account_;
+        // Requests queued under the previous account must not run as the next one.
+        std::erase_if(queue_, [](const Request &r) {
+            using K = Request::Kind;
+            switch (r.kind)
+            {
+            case K::open_channel: case K::load_older: case K::send: case K::react: case K::open_dm:
+            case K::prefetch: case K::edit: case K::remove: case K::voice_join: case K::voice_call:
+            case K::voice_answer: case K::voice_decline: case K::voice_broadcast: case K::sign_out:
+                return true;
+            default:
+                return false; // console-side work (headset, prefs, updates, quit) stays
+            }
+        });
     }
     snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     if (s == "stopped") // Discord ended the session for good: say why, not a spinner

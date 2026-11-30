@@ -124,8 +124,23 @@ int main()
     assert(client.snapshot_.me.id == "same-user" && client.snapshot_.voice.active());
     assert(client.last_chat_ms_ == 456 && client.last_mentions_ms_ == 789);
 
+    // Requests queued by the old account; only console-side ones may survive the switch.
+    {
+        discord::Request send, pref, out;
+        send.kind = discord::Request::Kind::send;
+        send.channel_id = "old-chat";
+        pref.kind = discord::Request::Kind::set_pref;
+        out.kind = discord::Request::Kind::sign_out;
+        std::lock_guard<std::mutex> lock(client.mutex_);
+        client.queue_ = {send, pref, out};
+    }
     // UI and state polling missed both switches, ending READY as the same user.
     poll("ready", ",\"session\":3");
+    {
+        std::lock_guard<std::mutex> lock(client.mutex_);
+        assert(client.queue_.size() == 1 && client.queue_.front().kind == discord::Request::Kind::set_pref);
+        client.queue_.clear();
+    }
     discord::Snapshot snapshot;
     assert(client.take(snapshot));
     assert(snapshot.connection == discord::Connection::ready);
