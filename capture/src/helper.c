@@ -51,12 +51,14 @@ int sceKernelSetProcessName(const char *name); // the SDK's kernel header does n
 #ifndef LOG_PATH
 #define LOG_PATH CAP_DIR "/logs/capture.log"
 #endif
-// Mode 0x40 is the output mode Glint treats as 120 Hz. The PoC refused it (its baseline) and
-// only experiments allowed it; no capture was ever shown to work in it, so production refuses.
+// Mode 0 is transitional; 0x40 is the output mode Glint treats as 120 Hz. Pause in
+// CAP_RECOVERING until a usable mode stabilizes (ALLOW_MODE_40 permits 0x40 for testing).
 #ifndef ALLOW_MODE_40
 #define ALLOW_MODE_40 0
 #endif
 #define FRAME_CAP 0x100000u
+#define READ_META_OFF 0x300u
+#define READ_META_LEN 0x300u // up to base + 0x600 (arbitrator state string)
 #define FEATURE 12u
 #ifndef START_WAIT_MS
 #define START_WAIT_MS CAP_STARTUP_MS
@@ -64,6 +66,12 @@ int sceKernelSetProcessName(const char *name); // the SDK's kernel header does n
 #define SEND_STALL_MS 5000u
 #ifndef MODE_POLL_MS
 #define MODE_POLL_MS 1000u
+#endif
+#ifndef MODE_PAUSE_POLL_US
+#define MODE_PAUSE_POLL_US 250000u
+#endif
+#ifndef PAUSE_HEARTBEAT_MS
+#define PAUSE_HEARTBEAT_MS 5000u
 #endif
 #ifndef RECOVERY_MAX
 #define RECOVERY_MAX 4
@@ -73,7 +81,7 @@ int sceKernelSetProcessName(const char *name); // the SDK's kernel header does n
 #define NO_PICTURE_MS CAP_PICTURE_MS
 #endif
 #ifndef MODE_WAIT_MS
-#define MODE_WAIT_MS CAP_MODE_WAIT_MS // a transitional or changing output mode is waited out this long
+#define MODE_WAIT_MS CAP_MODE_WAIT_MS // budget for changing usable modes; mode 0/0x40 pauses have no deadline
 #endif
 
 enum function {
@@ -185,14 +193,19 @@ static int net_send_inplace(uint8_t *buf, uint8_t type, uint8_t flags, uint32_t 
     return net_fd < 0 || net_dead ? -1 : net_send_raw(buf, CAP_HEADER_BYTES + len);
 }
 
-static int net_state(enum cap_state s, const char *text)
+static int net_state_flags(enum cap_state s, uint8_t flags, const char *text)
 {
     uint8_t m[1 + 120];
     size_t t = text ? strlen(text) : 0;
     if (t > 120) t = 120;
     m[0] = (uint8_t)s;
     if (t) memcpy(m + 1, text, t);
-    return net_send(CAP_STATE, 0, m, (uint32_t)(1 + t));
+    return net_send(CAP_STATE, flags, m, (uint32_t)(1 + t));
+}
+
+static int net_state(enum cap_state s, const char *text)
+{
+    return net_state_flags(s, 0, text);
 }
 
 struct start_req { uint32_t selector, fps_flag, bitrate, width, height, fps; };
@@ -307,7 +320,7 @@ struct capture {
     sl_inject ctx;
     intptr_t fn[FUNCTION_COUNT];
     uint64_t video, remote_frame, startup_deadline;
-    int startup_done, video_unknown;
+    int startup_done, pausing, video_unknown;
     int initialized, callback, arbitrator_running, video_open, video_start_attempted, cleanup, failed, cleanup_failed;
     uint32_t output_mode, final_mode;
 };
@@ -317,7 +330,7 @@ struct session_result {
     uint64_t begin_ms, last_video_ms;
     unsigned frames;
     uint32_t api_error, initial_mode, final_mode, stable_mode;
-    int cleanup_ok, transport_failed, refused_mode;
+    int cleanup_ok, transport_failed, paused_display;
     char why[100];
 };
 static struct session_result segment;
@@ -331,13 +344,13 @@ static int64_t remote(struct capture *c, enum function id, const uint64_t args[6
     }
     if (c->ctx.quarantined && !(c->cleanup && c->ctx.aborted_restored)) { c->failed = 1; return SL_CALL_ERROR; }
     if (progress) progress->function = id + 1;
-    if (id != READ_VIDEO && (id != MODE || !c->startup_done)) log_line("calling %s", symbols[id]);
+    if (id != READ_VIDEO && (id != MODE || (!c->startup_done && !c->pausing))) log_line("calling %s", symbols[id]);
     // Preserve the pinned borrowed LWP's general and extended CPU state across media calls.
     int64_t rc = c->cleanup ? sl_inject_cleanup_call(&c->ctx, c->fn[id], args) :
                             inj_call_fast(&c->ctx, c->fn[id], args, 1);
     if (progress) progress->function = 0;
     beat();
-    if (id != READ_VIDEO && (id != MODE || !c->startup_done)) log_line("%s returned 0x%llx", symbols[id], (unsigned long long)rc);
+    if (id != READ_VIDEO && (id != MODE || (!c->startup_done && !c->pausing))) log_line("%s returned 0x%llx", symbols[id], (unsigned long long)rc);
     if (rc == SL_CALL_ERROR) {
         log_line("transport failure in %s; stage=%s quarantined=%d", symbols[id],
                  c->ctx.stage ? c->ctx.stage : "unknown", c->ctx.quarantined);
@@ -395,8 +408,11 @@ static int read_mode(struct capture *c, uint32_t *mode)
     return 0;
 }
 
+static int mode_paused(uint32_t mode) { return !mode || (mode == 0x40 && !ALLOW_MODE_40); }
+
 // Poll the existing output-mode query every 100 ms for at most budget_ms; three equal nonzero
-// readings are stable. The values are opaque and identify neither HDR nor refresh rate.
+// readings are stable. Seeing mode 0 or blocked 0x40 returns immediately so the caller
+// enters the indefinite pause path instead of timing out during a display switch.
 static int wait_stable_mode(struct capture *c, uint32_t *stable, unsigned budget_ms)
 {
     uint64_t deadline = now_ms() + budget_ms;
@@ -407,6 +423,7 @@ static int wait_stable_mode(struct capture *c, uint32_t *stable, unsigned budget
         uint32_t mode;
         if (read_mode(c, &mode)) return -1;
         log_line("output mode sample=0x%x", mode);
+        if (mode_paused(mode)) { *stable = mode; return 0; }
         equal = mode && mode == previous ? equal + 1 : mode ? 1 : 0;
         previous = mode;
         if (equal >= 3) { *stable = mode; return 0; }
@@ -415,6 +432,50 @@ static int wait_stable_mode(struct capture *c, uint32_t *stable, unsigned budget
         net_poll(NULL, &(int){1}, 0);
     }
     log_line("stable mode unavailable within the deadline");
+    return -1;
+}
+
+// Keep mode 0/0x40 in CAP_RECOVERING without opening the encoder or imposing a deadline.
+// Resume only after three consecutive equal usable mode samples; stop/EOF still cancels.
+static int wait_mode_resume(struct capture *c, uint32_t *mode)
+{
+    uint32_t previous = 0, last_logged = UINT32_MAX;
+    unsigned equal = 0;
+    uint64_t last_beat = 0;
+    c->pausing = 1;
+    log_line("HDMI output unavailable or blocked; pausing capture until a usable mode stabilizes");
+    while (!quit && !net_dead && !stop_requested && !c->ctx.quarantined) {
+        uint64_t now = now_ms();
+        c->startup_deadline = now + START_WAIT_MS;
+        if (!last_beat || now - last_beat >= PAUSE_HEARTBEAT_MS) {
+            if (net_state_flags(CAP_RECOVERING, CAP_PAUSED, "")) { c->pausing = 0; return -1; }
+            last_beat = now;
+        }
+        uint32_t sample = 0;
+        if (read_mode(c, &sample)) { c->pausing = 0; return -1; }
+        if (sample != last_logged) {
+            log_line("paused output mode sample=0x%x", sample);
+            last_logged = sample;
+        }
+        if (sample && !mode_paused(sample)) {
+            equal = sample == previous ? equal + 1 : 1;
+            previous = sample;
+            if (equal >= 3) {
+                *mode = sample;
+                c->pausing = 0;
+                c->startup_deadline = now_ms() + START_WAIT_MS;
+                log_line("HDMI output stable mode=0x%x; resuming capture", sample);
+                return 0;
+            }
+        } else {
+            equal = 0;
+            previous = 0;
+        }
+        usleep(MODE_PAUSE_POLL_US);
+        beat();
+        net_poll(NULL, &(int){1}, 0);
+    }
+    c->pausing = 0;
     return -1;
 }
 
@@ -462,15 +523,16 @@ static void cleanup(struct capture *c)
 
 static void why(const char *text) { if (!segment.why[0]) snprintf(segment.why, sizeof segment.why, "%s", text); }
 
-enum session_end { SESS_STOPPED, SESS_RECOVERABLE, SESS_FAILED };
+enum session_end { SESS_STOPPED, SESS_RECOVERABLE, SESS_PAUSED, SESS_FAILED };
 
 // Retry empty reads until the picture guard, then use bounded recovery; from Booskazed's fork (44d3c28).
 static int recoverable_read_error(uint32_t e) { return e == 0x81950009u || e == 0x81950002u; }
 
 // One capture session: attach, open the encoder, stream until the core stops it or something
-// fails, then tear everything down. `may_recover` lets the 0x81950009 path wait for a stable
-// output mode (RECOVERY.md); the caller decides whether to open another session.
-static enum session_end capture_session(const struct start_req *req, int may_recover)
+// fails, then tear everything down. `may_recover` bounds encoder retries in a stable mode
+// (RECOVERY.md); `paused` carries an active display pause across session re-entry so
+// transitional mode zero or changing modes cannot time out startup before resuming.
+static enum session_end capture_session(const struct start_req *req, int may_recover, int paused)
 {
     memset(&segment, 0, sizeof segment);
     struct capture c = {.startup_deadline = now_ms() + START_WAIT_MS};
@@ -501,16 +563,23 @@ static enum session_end capture_session(const struct start_req *req, int may_rec
     c.initialized = 1;
     uint32_t mode = 0;
     intptr_t base = c.ctx.scratch;
-    // A transitional mode zero (a game starting or ending) is waited out, not captured in.
-    if (wait_stable_mode(&c, &mode, MODE_WAIT_MS)) { why("The display is changing. Try again."); goto done; }
-    log_line("HDMI output mode=0x%x; display settings will not be changed", mode);
-    c.output_mode = segment.initial_mode = mode;
-    if (mode == 0x40 && !ALLOW_MODE_40) {
-        log_line("refusing the known 120 Hz output mode");
-        segment.refused_mode = 1;
-        why("Go Live can't capture while the console outputs 120 Hz.");
-        goto done;
+    if (paused) {
+        if (wait_mode_resume(&c, &mode)) {
+            why("The display mode could not be checked.");
+            goto done;
+        }
+    } else {
+        // Transitional mode zero and blocked 0x40 enter the same open-ended pause.
+        if (wait_stable_mode(&c, &mode, MODE_WAIT_MS)) { why("The display is changing. Try again."); goto done; }
+        log_line("HDMI output mode=0x%x; display settings will not be changed", mode);
+        if (mode_paused(mode)) {
+            if (wait_mode_resume(&c, &mode)) {
+                why("The display mode could not be checked.");
+                goto done;
+            }
+        }
     }
+    c.output_mode = segment.initial_mode = mode;
     if (!good(REMOTE(&c, SET_CALLBACK, FEATURE, c.fn[REMOTE_GETPID]))) goto done;
     c.callback = 1;
     static const char running[] = "RUNNING";
@@ -570,6 +639,9 @@ static enum session_end capture_session(const struct start_req *req, int may_rec
     int64_t allocated = REMOTE(&c, REMOTE_MALLOC, FRAME_CAP);
     if (allocated == SL_CALL_ERROR || allocated <= 0) goto done;
     c.remote_frame = (uint64_t)allocated;
+    // Journal and zero the READ_VIDEO metadata output range so sl_inject_end restores it.
+    static const uint8_t read_meta_zero[READ_META_LEN];
+    if (sl_inject_write_at(&c.ctx, base + READ_META_OFF, read_meta_zero, sizeof read_meta_zero)) goto done;
     frame = malloc(CAP_HEADER_BYTES + FRAME_CAP);
     if (!frame || !good(REMOTE(&c, KEYFRAME, c.video))) goto done;
     net_poll(NULL, &(int){1}, 0);
@@ -595,13 +667,14 @@ static enum session_end capture_session(const struct start_req *req, int may_rec
                 log_line("output mode query missed (%u of 3); picture reads continue", mode_misses);
             } else {
                 mode_misses = 0;
-                if (current == 0x40 && !ALLOW_MODE_40) {
-                    segment.refused_mode = 1;
-                    why("Go Live can't capture while the console outputs 120 Hz.");
+                if (mode_paused(current)) {
+                    log_line("output mode changed to 0x%x; pausing capture", current);
+                    segment.paused_display = 1;
+                    net_state_flags(CAP_RECOVERING, CAP_PAUSED, "");
                     goto done;
                 }
-                // Transitions may precede the validated ReadVideo error. Keep reading so the
-                // existing one-recovery path can run; only 0x40 is refused immediately.
+                // Other mode changes may precede the validated ReadVideo error. Keep reading
+                // so bounded encoder recovery can run in an otherwise usable mode.
                 if (current != observed_mode) {
                     log_line("output mode changed 0x%x -> 0x%x; waiting for picture progress", observed_mode, current);
                     observed_mode = current;
@@ -619,14 +692,15 @@ static enum session_end capture_session(const struct start_req *req, int may_rec
             if (!good(REMOTE(&c, KEYFRAME, c.video))) goto done;
         }
         if (now_ms() - last_picture >= NO_PICTURE_MS) {
-            if (read_nothing && may_recover && segment.frames && !c.ctx.quarantined) {
+            if (read_nothing && segment.frames && !c.ctx.quarantined) {
                 segment.api_error = 0x81950002u;
-                net_state(CAP_RECOVERING, "");
-                (void)wait_stable_mode(&c, &segment.stable_mode, MODE_WAIT_MS);
+                if (may_recover) net_state(CAP_RECOVERING, "");
+                if (!wait_stable_mode(&c, &segment.stable_mode, MODE_WAIT_MS) && mode_paused(segment.stable_mode))
+                    segment.paused_display = 1;
             }
             why("The picture stopped."); goto done;
         }
-        int64_t n = REMOTE(&c, READ_VIDEO, c.video, c.remote_frame, FRAME_CAP, base + 0x300, 0);
+        int64_t n = REMOTE(&c, READ_VIDEO, c.video, c.remote_frame, FRAME_CAP, base + READ_META_OFF, 0);
         read_nothing = n != SL_CALL_ERROR && (int32_t)n == (int32_t)0x81950002u;
         if (read_nothing) {
             usleep(1000);
@@ -637,9 +711,10 @@ static enum session_end capture_session(const struct start_req *req, int may_rec
             if (n != SL_CALL_ERROR && (int32_t)n < 0) segment.api_error = (uint32_t)n;
             // Only the observed API error is a recovery candidate. Oversize frames, unknown
             // errors and quarantined transport never are.
-            if (may_recover && segment.frames && recoverable_read_error(segment.api_error) && !c.ctx.quarantined) {
-                net_state(CAP_RECOVERING, "");
-                (void)wait_stable_mode(&c, &segment.stable_mode, MODE_WAIT_MS);
+            if (segment.frames && recoverable_read_error(segment.api_error) && !c.ctx.quarantined) {
+                if (may_recover) net_state(CAP_RECOVERING, "");
+                if (!wait_stable_mode(&c, &segment.stable_mode, MODE_WAIT_MS) && mode_paused(segment.stable_mode))
+                    segment.paused_display = 1;
             }
             why("The picture stopped.");
             goto done;
@@ -698,11 +773,11 @@ done:
     // the setup; only a failed cleanup makes it a failure.
     if (end == SESS_STOPPED || quit || net_dead || stop_requested)
         return segment.cleanup_ok ? SESS_STOPPED : SESS_FAILED;
+    if (segment.paused_display && segment.cleanup_ok && !segment.transport_failed)
+        return SESS_PAUSED;
     if (recoverable_read_error(segment.api_error) && may_recover && segment.cleanup_ok && !segment.transport_failed &&
-        segment.stable_mode && (segment.stable_mode != 0x40 || ALLOW_MODE_40) && segment.frames)
-        return SESS_RECOVERABLE;
-    if (segment.stable_mode == 0x40 && !ALLOW_MODE_40)
-        snprintf(segment.why, sizeof segment.why, "Go Live can't capture while the console outputs 120 Hz.");
+        segment.stable_mode && segment.frames)
+        return mode_paused(segment.stable_mode) ? SESS_PAUSED : SESS_RECOVERABLE;
     return SESS_FAILED;
 }
 
@@ -733,15 +808,21 @@ static int helper_run(void)
     // one recovery per Go Live the second change ended the stream. Each reopened session must
     // deliver frames before it may recover again (capture_session), and at most RECOVERY_MAX
     // reopens fall within any RECOVERY_WINDOW_MS, so a broken encoder still ends with an error.
-    int rc = 1;
+    int rc = 1, paused = 0;
     int64_t reopened[RECOVERY_MAX] = {0}; // when each recent recovery started, oldest replaced first
     unsigned next_slot = 0;
     for (;;) {
         int recent = 0;
         for (unsigned i = 0; i < RECOVERY_MAX; i++)
             recent += reopened[i] && now_ms() - reopened[i] < RECOVERY_WINDOW_MS;
-        enum session_end e = capture_session(&req, recent < RECOVERY_MAX);
+        enum session_end e = capture_session(&req, recent < RECOVERY_MAX, paused);
         if (e == SESS_STOPPED) { rc = 0; break; }
+        if (e == SESS_PAUSED && !net_dead && !quit && !stop_requested) {
+            paused = 1;
+            log_line("paused for display switch; waiting to resume");
+            continue;
+        }
+        paused = 0;
         if (e == SESS_RECOVERABLE && !net_dead && !quit && !stop_requested) {
             reopened[next_slot] = now_ms(); next_slot = (next_slot + 1) % RECOVERY_MAX;
             log_line("recovery %d of %d in a minute: fresh session (mode 0x%x)", recent + 1, RECOVERY_MAX,
