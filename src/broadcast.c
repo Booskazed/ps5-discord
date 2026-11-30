@@ -671,7 +671,7 @@ int bc_start(void)
         set_state("error", "Remote Play needs a DualSense connected by USB.");
         return -1;
     }
-    if (running && exiting) {
+    if (running && (exiting || user_changed)) { // a user-change teardown would drop this start
         pthread_mutex_unlock(&run_lock);
         set_state("error", "Go Live is stopping, try again.");
         return -1;

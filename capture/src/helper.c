@@ -852,7 +852,7 @@ static int helper_run(void)
 #ifndef RECOVERY_POLL_US
 #define RECOVERY_POLL_US 2000000u // 2 s between restore attempts: a held SceRemotePlay blocks user switches
 #endif
-#define RESTORE_MAX_ATTEMPTS 4u // then release it (about 10 s): the system relaunches SceRemotePlay
+#define RESTORE_MAX_ATTEMPTS 4u // then release it (6 s of waits + up to 2 s per stop: at most ~14 s): the system relaunches SceRemotePlay
 static int watchdog_state(uint64_t idle)
 {
     return idle >= WATCHDOG_HARD_MS ? 2 : idle >= WATCHDOG_SOFT_MS ? 1 : 0;
