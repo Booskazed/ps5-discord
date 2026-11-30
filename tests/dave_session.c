@@ -21,6 +21,7 @@ void log_printf(const char *fmt, ...)
 
 // The engine reports UMM to voice.c; this packet-only check does not link it.
 void voice_set_system_mute(int muted) { (void)muted; }
+void voice_console_unmuted(int32_t user) { (void)user; }
 
 // The engine's relay pick reaches into the overlay; not linked here.
 unsigned voice_call_id(void) { return 0; }

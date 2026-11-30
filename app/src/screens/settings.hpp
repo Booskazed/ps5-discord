@@ -81,6 +81,7 @@ class SettingsScreen
     bool take_update_dialog() { return std::exchange(update_dialog_, false); }
 
   private:
+    friend struct SettingsTestAccess;
     const Ink &ink_;
     std::string version_;
     int section_ = 0;

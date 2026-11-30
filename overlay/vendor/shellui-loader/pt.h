@@ -77,5 +77,8 @@ intptr_t pt_sceKernelGetProcParam(pid_t pid);
 intptr_t pt_getargv(pid_t pid);
 
 int pt_wait_stop(pid_t pid, int* status, unsigned timeout_ms);
+int pt_lwpid(pid_t pid, pid_t* out);
 int pt_getfpregs(pid_t pid, struct fpreg* r);
 int pt_setfpregs(pid_t pid, const struct fpreg* r);
+int pt_regs_dirty(void);
+void pt_clear_regs_dirty(void);

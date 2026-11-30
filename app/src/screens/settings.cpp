@@ -1488,6 +1488,7 @@ void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list, float a
              left + status_indent, card.y + 146.0f, 25.0f,
              failed ? kDnd : kDim);
     const int n = std::min(5, static_cast<int>(b.devices.size()));
+    const int at = n > 0 ? std::clamp(bt_at_, 0, n - 1) : 0;
     if (n == 0)
         ui::text(list, ink_.fonts.regular, "None yet.", left, card.y + 230.0f, 26.0f, kDim);
     for (int i = 0; i < n; ++i)
@@ -1505,16 +1506,16 @@ void SettingsScreen::draw_bt(const discord::Snapshot &s, DrawList &list, float a
                                           : connected ? "Connected" : d.paired ? "Paired" : "New",
                  r.x + r.w - (connecting ? 68.0f : 28.0f),
                  r.cy() + 9.0f, 24.0f, connected ? kOnline : kDim, gfx::Align::right);
-        if (i == bt_at_)
+        if (i == at)
             focus_outline(list, r, kCardRadius, 1.0f);
     }
-    const bool on_connected = !linking && bt_at_ < n && b.devices[bt_at_].addr == b.addr;
+    const bool on_connected = !linking && at < n && b.devices[at].addr == b.addr;
     std::vector<ui::Hint> hints;
     if (n > 0 && (on_connected || (!busy && b.name.empty())))
         hints.push_back({ui::Button::cross, on_connected ? "Disconnect" : "Connect"});
     if (!busy && b.name.empty())
         hints.push_back({ui::Button::square, "Search"});
-    if (n > 0 && !busy && !on_connected && b.devices[bt_at_].paired)
+    if (at < n && !busy && !on_connected && b.devices[at].paired)
         hints.push_back({ui::Button::triangle, "Forget"});
     hints.push_back({ui::Button::circle, "Close"});
     ui::HintLayout layout;

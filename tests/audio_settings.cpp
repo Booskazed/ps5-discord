@@ -7,6 +7,52 @@
 #include <cmath>
 #include <cstdio>
 
+namespace
+{
+std::vector<std::string> g_drawn_hints;
+int g_focus_outlines = 0;
+} // namespace
+
+namespace hui::gfx
+{
+void DrawList::rounded_rect(const Rect &, float, Color) {}
+void DrawList::shadow(const Rect &, float, float, Color) {}
+float DrawList::text(const Font &, std::uint32_t, std::string_view, float, float, float, Color, Align, float)
+{
+    return 0.0f;
+}
+} // namespace hui::gfx
+
+namespace hui::ui
+{
+float draw_hints(gfx::DrawList &, const Fonts &, const GlyphStyle &, const Hint *hints, int count, float, bool,
+                 const HintLayout &)
+{
+    g_drawn_hints.clear();
+    for (int i = 0; i < count; ++i)
+        g_drawn_hints.emplace_back(hints[i].label);
+    return 0.0f;
+}
+} // namespace hui::ui
+
+namespace screens
+{
+void focus_outline(DrawList &, const Rect &, float, float) { ++g_focus_outlines; }
+void spinner(DrawList &, float, float, float, float) {}
+std::string fit(const hui::ui::FontRef &, const std::string &text, float, float) { return text; }
+hui::ui::GlyphStyle hint_glyphs() { return {}; }
+
+struct SettingsTestAccess
+{
+    static void draw_bt(const SettingsScreen &screen, const discord::Snapshot &s, DrawList &list, float t)
+    {
+        screen.draw_bt(s, list, t);
+    }
+    static bool bt_open(const SettingsScreen &screen) { return screen.bt_open_; }
+    static int bt_at(const SettingsScreen &screen) { return screen.bt_at_; }
+};
+} // namespace screens
+
 int main()
 {
     // A request target is short-lived, never inferred from focus or a connected address.
@@ -219,6 +265,49 @@ int main()
         snapshot.prefs.golive_quality = 0;
         cross();
         assert(requests.empty() && has_cue(hui::audio::Cue::modal_close));
+
+        // R10-1: draw_bt after forgetting the last of two headsets before the next update().
+        {
+            hui::gfx::Font dummy_font;
+            fonts.regular.font = fonts.semibold.font = fonts.display.font = &dummy_font;
+            screen.open();
+            snapshot = {};
+            snapshot.bt.state = "idle";
+            snapshot.bt.on = snapshot.bt.enabled = true;
+            snapshot.bt.devices = {{"aa:bb:cc:dd:ee:01", "First", true}, {"aa:bb:cc:dd:ee:02", "Second", true}};
+            step(Direction::down);  // Voice
+            step(Direction::down);  // Headsets
+            step(Direction::right); // USB headset
+            step(Direction::down);  // Bluetooth
+            step(Direction::down);  // Bluetooth headset
+            cross();                // open headset dialog
+            assert(screens::SettingsTestAccess::bt_open(screen) && screens::SettingsTestAccess::bt_at(screen) == 0);
+            step(Direction::down);  // focus second headset (bt_at_ == 1)
+            assert(screens::SettingsTestAccess::bt_at(screen) == 1);
+
+            // Shrink device list to 1 before update() runs, then redraw: must not OOB-read devices[1].
+            snapshot.bt.devices.pop_back();
+            hui::gfx::DrawList list;
+            g_focus_outlines = 0;
+            screens::SettingsTestAccess::draw_bt(screen, snapshot, list, 0.0f);
+            assert(g_focus_outlines == 1);
+            assert(std::find(g_drawn_hints.begin(), g_drawn_hints.end(), "Forget") != g_drawn_hints.end());
+
+            // Unpaired remaining device: no Forget hint, still clamped safely.
+            snapshot.bt.devices[0].paired = false;
+            g_focus_outlines = 0;
+            screens::SettingsTestAccess::draw_bt(screen, snapshot, list, 0.0f);
+            assert(g_focus_outlines == 1);
+            assert(std::find(g_drawn_hints.begin(), g_drawn_hints.end(), "Forget") == g_drawn_hints.end());
+
+            // Empty device list before update(): no OOB, no focus outline, no Forget hint.
+            snapshot.bt.devices.clear();
+            g_focus_outlines = 0;
+            screens::SettingsTestAccess::draw_bt(screen, snapshot, list, 0.0f);
+            assert(g_focus_outlines == 0);
+            assert(std::find(g_drawn_hints.begin(), g_drawn_hints.end(), "Forget") == g_drawn_hints.end());
+            fonts.regular.font = fonts.semibold.font = fonts.display.font = nullptr;
+        }
     }
     // Screen-space placement accounts for the row viewport's scroll transform.
     // Long bitrate menus expose every option through a bounded visible window.

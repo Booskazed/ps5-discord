@@ -69,8 +69,67 @@ static char want_guild[IDS], want_channel[IDS]; // the call asked for (or curren
 static char guild[IDS], channel[IDS];         // the call Discord confirmed (VOICE_STATE_UPDATE)
 static char session_id[64], token[128], endpoint[256];
 static int mute = 1, deaf = 0, system_mute;
-static int joined_since_leave; // a join started (even one that failed): its end undoes our console mute
-static int release_due;        // a call ended: unmute the console, retried until it takes
+// Only one active owner; retired owners are release jobs, never audio state.
+// Guarded by lock. sys_mu (voice_audio.c) serializes the drain and every mute IPC.
+typedef struct mute_owner {
+    int32_t user;
+    int acquired; // target alone is not an obligation; a mute switch must have been attempted
+    unsigned generation;
+    int64_t retry_at;
+    unsigned backoff;
+    struct mute_owner *next;
+} mute_owner;
+static mute_owner *console_owner, *releases;
+static unsigned console_generation, mute_revision;
+static int console_dirty, console_want;
+static pthread_cond_t console_changed = PTHREAD_COND_INITIALIZER;
+static pthread_t console_thread;
+#define CONSOLE_STOP_MS 3000 // a release that keeps failing must not hold up quit
+static int console_started, console_stopping;
+static int64_t console_stop_ms; // quit waits at most CONSOLE_STOP_MS for owned releases
+static unsigned console_wake;
+static _Thread_local int console_draining;
+
+// lock held. Sequence plus condition prevents notifications being lost during IPC.
+static void console_notify_locked(void)
+{
+    ++console_wake;
+    pthread_cond_signal(&console_changed);
+}
+
+// sys_mu and lock held: cancel every obsolete obligation for this user before
+// a new mute, or after unmute was confirmed. No IPC for that user is in flight.
+static void console_cancel_locked(int32_t user)
+{
+    mute_owner **p = &releases;
+    while (*p) {
+        mute_owner *job = *p;
+        if (job->user == user) {
+            *p = job->next;
+            free(job);
+        } else p = &job->next;
+    }
+}
+
+void voice_console_unmuted(int32_t user)
+{
+    pthread_mutex_lock(&lock);
+    console_cancel_locked(user);
+    if (console_owner && console_owner->user == user) console_owner->acquired = 0;
+    pthread_mutex_unlock(&lock);
+}
+
+static void console_retire_locked(void)
+{
+    if (console_owner) {
+        console_owner->next = releases;
+        releases = console_owner;
+        console_owner = NULL;
+    }
+    console_dirty = 0;
+    ++mute_revision;
+    console_notify_locked();
+}
 static int ping_ms, secure;
 static char refused[160];
 static int64_t joined_ms, since_ms;
@@ -159,6 +218,8 @@ static void set_state_locked(enum vstate s)
     if (s == V_IDLE || s == V_ERROR)
         secure = ping_ms = 0; // the next call starts without the last one's
     state = s;
+    if (s == V_IDLE || s == V_ERROR)
+        console_retire_locked();
 }
 
 // Lock held: sends a leave (op 4 with null channel) for the gateway to make.
@@ -185,30 +246,192 @@ void voice_set_self(const char *user_id)
     pthread_mutex_unlock(&lock);
 }
 
-// The console mute a call set, released once the call has ended (outside lock: IPC). Kept due
-// until the console reads back unmuted, so a failed attempt is retried on the next tick.
-static void release_try(void)
+static int64_t release_now(void)
+{
+#ifndef __PROSPERO__
+    extern int64_t voice_mute_test_now(void) __attribute__((weak));
+    if (voice_mute_test_now) return voice_mute_test_now();
+#endif
+    return mono_ms();
+}
+
+// Lock held: publish software mute before any console IPC can enable capture.
+static void flags_locked(void)
+{
+    vau_set_flags(mute, deaf);
+    if (want_channel[0]) {
+        int leave_first = op4_due && op4.leave_first;
+        op4 = (voice_op4){.mute = mute, .deaf = deaf, .leave_first = leave_first};
+        copy(op4.guild, sizeof op4.guild, want_guild);
+        copy(op4.channel, sizeof op4.channel, want_channel);
+        op4_due = 1;
+    }
+}
+
+// One serialized drain; leave/shutdown wait for the holder. Reentrant test hooks
+// only queue intent, which this drain reconciles before clearing software mute.
+static void console_drain(int wait)
+{
+    if (console_draining || !vau_system_mute_begin(wait))
+        return;
+    console_draining = 1;
+    for (;;) {
+        pthread_mutex_lock(&lock);
+        mute_owner *job = console_dirty ? console_owner : releases;
+        int setting = console_dirty && console_owner;
+        if (!setting) {
+            // A new call for the same user inherits the mute; no old release may undo it.
+            mute_owner **p = &releases;
+            while (*p) {
+                if (!(*p)->acquired || (*p)->user < 0 || (console_owner && console_owner->user == (*p)->user)) {
+                    mute_owner *old = *p;
+                    *p = old->next;
+                    free(old);
+                } else if ((*p)->retry_at <= release_now())
+                    break;
+                else
+                    p = &(*p)->next;
+            }
+            job = *p;
+        }
+        if (!job) {
+            pthread_mutex_unlock(&lock);
+            break;
+        }
+        unsigned revision = mute_revision, generation = job->generation;
+        int wanted = setting ? console_want : 0;
+        int32_t user = job->user;
+        int publish = setting || !console_owner;
+        pthread_mutex_unlock(&lock);
+
+        if (setting) {
+            pthread_mutex_lock(&lock);
+            if (console_owner != job || mute_revision != revision) {
+                pthread_mutex_unlock(&lock);
+                continue;
+            }
+            if (user < 0) {
+                console_dirty = 0; // software mute stays; no user to release
+                pthread_mutex_unlock(&lock);
+                continue;
+            }
+            // An older app-owned mute transfers to the new call, even if no switch is needed.
+            for (mute_owner *old = releases; old; old = old->next)
+                if (old->user == user && old->acquired) job->acquired = 1;
+            console_cancel_locked(user); // new intent supersedes old releases, even backed-off ones
+            pthread_mutex_unlock(&lock);
+        }
+        int attempted;
+        int rc = vau_system_mute_set(user, wanted, publish, &attempted);
+        int32_t foreground = -1;
+        int same_user = !vau_system_mute_user(&foreground) && foreground == user;
+        pthread_mutex_lock(&lock);
+        if (setting) {
+            // The job may have retired during IPC; retain uncertain mute writes for release.
+            if (wanted && attempted) job->acquired = 1;
+            if (!wanted && (!rc || rc == VAU_MUTE_UNCONFIRMED)) job->acquired = 0;
+            if (console_owner == job && job->generation == generation && mute_revision == revision) {
+                console_dirty = 0;
+                // Console mute substitutes for software mute only with confirmed foreground readback.
+                mute = wanted && (rc != 0 || !same_user || !system_mute);
+                flags_locked();
+            }
+        } else {
+            if (!rc || rc == VAU_MUTE_UNCONFIRMED) {
+                // A successful unmute with failed readback may precede a new manual mute.
+                // Without provenance, another unmute could erase that newer intent.
+                console_cancel_locked(user); // a later manual mute cannot revive an older job
+            } else {
+                job->backoff = job->backoff ? job->backoff * 2 : 50;
+                if (job->backoff > 1000) job->backoff = 1000;
+                job->retry_at = release_now() + job->backoff;
+            }
+        }
+        pthread_mutex_unlock(&lock);
+    }
+    vau_system_mute_end();
+    console_draining = 0;
+}
+
+static void release_try(void) { console_drain(0); }
+
+// Independent of Discord connectivity/sign-in. Poll IPC never runs on engine_main.
+static void *console_main(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        pthread_mutex_lock(&lock);
+        if (console_stopping && ((!console_owner && !releases) || mono_ms() - console_stop_ms > CONSOLE_STOP_MS)) {
+            if (console_owner || releases)
+                LOG("voice: quitting with a console mic release still pending");
+            pthread_mutex_unlock(&lock);
+            return NULL;
+        }
+        unsigned seen = console_wake;
+        pthread_mutex_unlock(&lock);
+        release_try();
+        vau_system_mute_poll();
+        pthread_mutex_lock(&lock);
+        int64_t delay = 250, now = release_now();
+        for (mute_owner *job = releases; job; job = job->next)
+            if (job->retry_at - now < delay) delay = job->retry_at - now;
+        if (delay < 1) delay = 1;
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_nsec += delay * 1000000;
+        until.tv_sec += until.tv_nsec / 1000000000;
+        until.tv_nsec %= 1000000000;
+        if (seen == console_wake && !(console_stopping && !releases && !console_owner))
+            pthread_cond_timedwait(&console_changed, &lock, &until);
+        pthread_mutex_unlock(&lock);
+    }
+}
+
+void voice_mute_start(void)
+{
+    if (pthread_create(&console_thread, NULL, console_main, NULL) != 0) {
+        LOG("voice: console mute controller could not start");
+        exit(1); // no call may acquire a console mute without its release worker
+    }
+    console_started = 1;
+}
+
+void voice_mute_shutdown(void)
 {
     pthread_mutex_lock(&lock);
-    int due = release_due && (state == V_IDLE || state == V_ERROR);
+    console_stopping = 1;
+    console_stop_ms = mono_ms();
+    console_notify_locked();
     pthread_mutex_unlock(&lock);
-    if (!due || vau_system_mute_set(0) != 0)
-        return;
-    pthread_mutex_lock(&lock);
-    if (state == V_IDLE || state == V_ERROR)
-        release_due = 0;
-    pthread_mutex_unlock(&lock);
+    voice_leave();
+    if (console_started)
+        pthread_join(console_thread, NULL); // keep retrying owned releases before process exit
 }
 
 void voice_join(const char *guild_id, const char *channel_id)
 {
+    // Bind the console target with the request, before a queued drain can run.
+    // Foreground lookup does not require the mute transaction lock; no mute switch here.
+    int32_t user = -1;
+    if (vau_system_mute_user(&user)) user = -1;
     pthread_mutex_lock(&lock);
+    if (console_stopping) {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
     int here = (state == V_CONNECTING || state == V_SECURING || state == V_CONNECTED) &&
                strcmp(channel, channel_id) == 0;
     if (!here) { // already in it: nothing to send
         mute = 1; // every call starts muted
-        joined_since_leave = 1;
-        release_due = 0; // the new call sets its own mute
+        console_retire_locked();
+        ++console_generation;
+        console_owner = calloc(1, sizeof *console_owner);
+        if (console_owner) {
+            console_owner->user = user;
+            console_owner->generation = console_generation;
+            console_dirty = console_want = 1;
+        }
+        vau_set_flags(mute, deaf);
         copy(want_guild, sizeof want_guild, guild_id);
         if (strcmp(want_channel, channel_id) && ++call_serial == 0) ++call_serial;
         copy(want_channel, sizeof want_channel, channel_id);
@@ -223,20 +446,7 @@ void voice_join(const char *guild_id, const char *channel_id)
     pthread_mutex_unlock(&lock);
     if (here)
         return;
-    // The start mute goes on the console's mute (outside lock: IPC), so the controller light shows
-    // it; if that fails the Discord-only mute above stays.
-    int system_set = vau_system_mute_set(1) == 0;
-    pthread_mutex_lock(&lock);
-    if (system_set) {
-        mute = 0;
-        if (op4_due)
-            op4.mute = 0; // the join not sent yet: system_mute is added when it is taken
-    }
-    if (state == V_IDLE || state == V_ERROR)
-        release_due = 1; // left while the start mute was being set: undo it on the next tick
-    int now_mute = mute, now_deaf = deaf;
-    pthread_mutex_unlock(&lock);
-    vau_set_flags(now_mute, now_deaf);
+    release_try();
 }
 
 static char session_file[256]; // our last gateway session id, to spot our own ghost
@@ -244,6 +454,7 @@ static char session_file[256]; // our last gateway session id, to spot our own g
 void voice_init(const char *data_dir)
 {
     snprintf(session_file, sizeof session_file, "%s/voice_session", data_dir);
+    voice_mute_start();
     vau_init();
 }
 
@@ -307,9 +518,6 @@ void voice_refuse(const char *why)
 void voice_leave(void)
 {
     pthread_mutex_lock(&lock);
-    if (joined_since_leave)
-        release_due = 1;
-    joined_since_leave = 0;
     stop_locked();
     queue_leave_locked();
     want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
@@ -317,42 +525,42 @@ void voice_leave(void)
     err_text[0] = 0;
     set_state_locked(V_IDLE);
     pthread_mutex_unlock(&lock);
-    // Leaving (app, overlay or Quit) gives the console its mic back: no orange light left behind.
-    release_try();
+    // Wait through polling/other IPC; failures remain with the independent retry worker.
+    console_drain(1);
 }
 
 int voice_set_flags(int m, int d)
 {
-    // System IPC and its callback into voice.c must run outside lock.
     pthread_mutex_lock(&lock);
-    int calling = state != V_IDLE && state != V_ERROR;
-    pthread_mutex_unlock(&lock);
-    int system_set = calling && m >= 0 && vau_system_mute_set(m) == 0; // only a call's mute touches the console's
-    pthread_mutex_lock(&lock);
-    int now_mute, now_deaf;
     int in_call = state != V_IDLE && state != V_ERROR;
+    unsigned generation = console_generation;
     if (in_call) {
-        if (m >= 0)
-            mute = system_set ? 0 : m;
-        if (d >= 0)
-            deaf = d;
-        op4 = (voice_op4){.mute = mute, .deaf = deaf};
-        copy(op4.guild, sizeof op4.guild, want_guild);
-        copy(op4.channel, sizeof op4.channel, want_channel);
-        op4_due = 1;
+        if (m >= 0) {
+            mute = !!m; // close capture before a possibly slow or failed mute
+            console_want = !!m;
+            console_dirty = console_owner != NULL;
+            ++mute_revision;
+            console_notify_locked();
+        }
+        if (d >= 0) deaf = d;
+        flags_locked();
     }
-    now_mute = mute;
-    now_deaf = deaf;
     pthread_mutex_unlock(&lock);
-    vau_set_flags(now_mute, now_deaf);
+    release_try();
+    pthread_mutex_lock(&lock);
+    in_call = in_call && console_generation == generation && state != V_IDLE && state != V_ERROR;
+    pthread_mutex_unlock(&lock);
     return in_call ? 0 : -1;
 }
 
 void voice_set_system_mute(int muted)
 {
     pthread_mutex_lock(&lock);
-    if (system_mute != muted) {
-        system_mute = muted;
+    // Publish UI state before enabling capture; readers stay locked until both agree.
+    int changed = system_mute != muted;
+    system_mute = muted;
+    vau_apply_system_mute(muted);
+    if (changed) {
         if (want_channel[0] && state != V_IDLE && state != V_ERROR && !op4_due) {
             op4 = (voice_op4){.mute = mute, .deaf = deaf};
             copy(op4.guild, sizeof op4.guild, want_guild);
@@ -426,6 +634,7 @@ void voice_on_state(cJSON *d)
         maybe_start_locked();
     }
     pthread_mutex_unlock(&lock);
+    release_try();
 }
 
 void voice_on_server(cJSON *d)
@@ -478,12 +687,6 @@ void voice_tick(void)
 {
     pthread_mutex_lock(&lock);
     join_timeout_locked();
-    // A call that ended without our leave (Discord removed us, join timeout, error) still
-    // gives the console its mic back.
-    if (joined_since_leave && (state == V_IDLE || state == V_ERROR)) {
-        joined_since_leave = 0;
-        release_due = 1;
-    }
     pthread_mutex_unlock(&lock);
     release_try();
 }
@@ -1088,7 +1291,13 @@ static void finish(vthread *t, enum vstate s, const char *msg, int rejoin)
         }
     }
     pthread_mutex_unlock(&lock);
+    release_try();
 }
+
+#ifndef __PROSPERO__
+// Exercise the actual terminal path without opening a transport.
+void voice_mute_test_finish(void) { finish(NULL, V_ERROR, "test transport ended", 0); }
+#endif
 
 static _Atomic int retry_now; // voice_retry: the app's Retry now
 

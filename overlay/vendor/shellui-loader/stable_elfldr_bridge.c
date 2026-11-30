@@ -74,10 +74,22 @@ static int commonfps_trace_stop(pid_t pid) {
         return 0;
     if (kill(pid, SIGSTOP) != 0)
         return -1;
-    if (pt_wait_stop(pid, 0, 3000) < 0)
-        return -1;
-    g_trace_stopped = true;
-    return 0;
+    for (unsigned attempt = 0; attempt < 8; ++attempt) {
+        int status = 0;
+        if (pt_wait_stop(pid, &status, 3000) < 0)
+            return -1;
+        const int sig = WSTOPSIG(status);
+        if (sig == SIGSTOP) {
+            g_trace_stopped = true;
+            return 0;
+        }
+        if (attempt + 1 == 8)
+            return -1;
+        // Another signal arrived before our pending SIGSTOP; deliver it and wait again.
+        if (pt_continue(pid, sig == SIGCONT ? 0 : sig) != 0)
+            return -1;
+    }
+    return -1;
 }
 
 static intptr_t commonfps_resolve_external(pid_t pid, const char* name) {
@@ -359,7 +371,8 @@ intptr_t commonfps_stable_elfldr_load(pid_t pid, uint8_t* elf) {
     if (error) {
         if (g_trace_continued && !g_trace_stopped)
             (void)commonfps_trace_stop(pid);
-        (void)pt_munmap(pid, ctx.base_addr, ctx.base_size);
+        if (!g_trace_continued || g_trace_stopped)
+            (void)pt_munmap(pid, ctx.base_addr, ctx.base_size);
         return 0;
     }
 
