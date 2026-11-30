@@ -203,11 +203,12 @@ static void use_user(int32_t user)
 
 static void check_user(int32_t user)
 {
-    if (user == session_user || gateway_switching())
+    if ((user >= 0 && user == session_user) || gateway_switching())
         return;
     // Stop capture immediately, before waiting for the old account's gateway to end.
     // Unknown foreground can mean console sign-out; stop Go Live but keep the account
     // until a real foreground user is known.
+    bc_stop_user_changed();
     stream_golive(0, NULL);
     if (user < 0)
         return;

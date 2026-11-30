@@ -766,8 +766,10 @@ done:
     cleanup(&c);
     segment.final_mode = c.final_mode;
     segment.cleanup_ok = !c.cleanup_failed && (!c.ctx.quarantined || c.ctx.aborted_restored);
+    // The supervisor can still recover or release the target after this worker exits.
+    // Report the failed cleanup without predicting that the console needs a restart.
     if (!segment.cleanup_ok)
-        snprintf(segment.why, sizeof segment.why, "Capture cleanup failed. The console may need a restart.");
+        snprintf(segment.why, sizeof segment.why, "Capture cleanup failed.");
     segment.transport_failed = c.ctx.quarantined && !c.ctx.aborted_restored;
     // A stop (the core's, or its disappearance, or ours) is the normal end whatever stopped
     // the setup; only a failed cleanup makes it a failure.

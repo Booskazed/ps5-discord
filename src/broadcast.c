@@ -160,6 +160,7 @@ static _Atomic int want, running, holding;
 // threads must not both start a session on the one struct of the Remote Play backend.
 static pthread_mutex_t run_lock = PTHREAD_MUTEX_INITIALIZER;
 static int exiting; // the worker is past run(): a start now would find nothing to keep it
+static int user_changed; // guarded by run_lock; applies only to the current run
 static unsigned starts; // bc_start calls: one during run()'s teardown runs it again
 
 // ---- the wireless backend ----------------------------------------------------------------------
@@ -610,6 +611,10 @@ static void *worker(void *arg)
         else
             why = b == WIRELESS ? run_wireless() : run();
         pthread_mutex_lock(&run_lock);
+        // A user switch can invalidate the borrowed capture process during cleanup.
+        // Keep other failures visible; cleanup diagnostics remain in the helper log.
+        if (user_changed && (!why || !strcmp(why, "Capture cleanup failed.")))
+            why = "The console user changed.";
         // Stopped, then started again while run() was handing everything back: it saw the
         // stop, so it runs once more for the start (which was told yes).
         const int again = !why && want && starts != seen && voice_wanted();
@@ -678,6 +683,7 @@ int bc_start(void)
         return 0;
     }
     running = 1;
+    user_changed = 0;
     running_now = 1;
     backend = b;
     profile = prefs_get("golive_quality");
@@ -701,6 +707,16 @@ int bc_start(void)
 void bc_stop(void)
 {
     want = 0;
+    rp_stop();
+}
+
+void bc_stop_user_changed(void)
+{
+    pthread_mutex_lock(&run_lock);
+    if (running && !exiting)
+        user_changed = 1;
+    want = 0;
+    pthread_mutex_unlock(&run_lock);
     rp_stop();
 }
 

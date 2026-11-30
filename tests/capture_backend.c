@@ -205,7 +205,7 @@ static void load_sample(void)
 
 enum mode { H_NORMAL, H_BAD_TOKEN_FIRST, H_RECOVER, H_PAUSE_120HZ, H_DIES, H_ERROR, H_GARBAGE, H_NONE, H_WRONG_PROFILE, H_DEAF, H_FRAGMENTED, H_COALESCED, H_FLOOD, H_SLOW_HELLO,
             H_SILENT, H_PARTIAL, H_NO_IDR, H_NO_PROGRESS, H_RECOVER_HANG,
-            H_EOF_HELLO, H_EOF_PROFILE, H_EOF_HEADERS, H_SHORT_COMMANDS, H_COMMAND_STALL, H_STOP_ERROR, H_RECOVER_ERROR, H_BUSY_FIRST, H_LAUNCH_DELAY };
+            H_EOF_HELLO, H_EOF_PROFILE, H_EOF_HEADERS, H_SHORT_COMMANDS, H_COMMAND_STALL, H_STOP_ERROR, H_STOP_OTHER_ERROR, H_RECOVER_ERROR, H_BUSY_FIRST, H_LAUNCH_DELAY };
 static enum mode mode;
 static _Atomic int key_partly_sent, finish_key;
 static unsigned command_writes;
@@ -420,7 +420,8 @@ static void *helper_body(void *arg)
                 hs.stops++;
                 if (mode == H_DEAF)
                     continue; // never answers: the core must give up on it
-                if (mode == H_STOP_ERROR) send_state(fd, CAP_ERROR, "Capture cleanup failed. The console may need a restart.");
+                if (mode == H_STOP_ERROR) send_state(fd, CAP_ERROR, "Capture cleanup failed.");
+                if (mode == H_STOP_OTHER_ERROR) send_state(fd, CAP_ERROR, "The encoder could not reopen.");
                 usleep(200000); // cleanup takes a moment
                 close(fd);
                 return NULL;
@@ -776,6 +777,27 @@ int main(void)
     assert(!bc_start()); WAIT(!strcmp(bc_state(), "live"), 5000);
     bc_stop(); check_stopped_clean();
     assert(!strcmp(bc_state(), "error") && strstr(bc_error(), "cleanup failed")); cases++;
+
+    // Console user changes explain both clean stops and invalidated capture cleanup.
+    // Other errors still survive the stop, and the next run forgets the stop reason.
+    const enum mode user_stop_modes[] = {H_NORMAL, H_STOP_ERROR, H_STOP_OTHER_ERROR};
+    for (unsigned i = 0; i < sizeof user_stop_modes / sizeof *user_stop_modes; i++) {
+        reset(user_stop_modes[i]);
+        assert(!bc_start()); WAIT(!strcmp(bc_state(), "live"), 5000);
+        bc_stop_user_changed(); bc_stop(); // stream_golive(0) also issues a normal stop
+        check_stopped_clean(); WAIT(alerts == 1, 1000);
+        const char *expected = user_stop_modes[i] == H_STOP_OTHER_ERROR ?
+            "The encoder could not reopen." : "The console user changed.";
+        assert(!strcmp(bc_state(), "error") && !strcmp(bc_error(), expected));
+        char expected_alert[160];
+        snprintf(expected_alert, sizeof expected_alert, "Go Live stopped: %s", expected);
+        assert(!strcmp(alert_text, expected_alert));
+        cases++;
+    }
+    reset(H_STOP_ERROR);
+    assert(!bc_start()); WAIT(!strcmp(bc_state(), "live"), 5000);
+    bc_stop(); check_stopped_clean();
+    assert(!strcmp(bc_error(), "Capture cleanup failed.")); cases++;
 
     reset(H_RECOVER_ERROR);
     assert(!bc_start()); WAIT(!strcmp(bc_state(), "error"), 5000);

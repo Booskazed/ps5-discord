@@ -580,6 +580,7 @@ int main(void)
         assert(calls[TERMINATE] == (quarantined ? 0u : expected_att));
         assert(calls[CLEAR_CALLBACK] == (paused_reopen ? 2u : (unsigned)(scenario != CALLBACK_FAIL && !quarantined && scenario != MODE_120HZ_STOP)));
         if (!ends_ok) assert(s.states[CAP_ERROR] == 1 && s.error[0]); // the core is told why
+        if (scenario == CLOSE_FAIL) assert(!strcmp(s.error, "Capture cleanup failed."));
         if (scenario == CORE_CLOSES) assert(s.states[CAP_LIVE] == 1 && !s.states[CAP_ERROR] && s.videos >= 8 && vstop == 1 && vclose == 1 && freed == 1);
         if (scenario == STOP_SETUP || scenario == EOF_SETUP || scenario == STOP_HEADERS || scenario == SLOW_SETUP)
             assert(!s.states[CAP_LIVE] && !s.videos && vstop == 1 && vclose == 1 && !freed);

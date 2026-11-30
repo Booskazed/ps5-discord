@@ -3,6 +3,7 @@
 #define usb_headset_rescue crash_usb_rescue
 #define bc_rescue_controller crash_controller_rescue
 #define stream_golive lifecycle_stream_golive
+#define bc_stop_user_changed lifecycle_bc_stop_user_changed
 #define gateway_switch lifecycle_gateway_switch
 #define gateway_switching lifecycle_gateway_switching
 #define chat_token lifecycle_chat_token
@@ -12,6 +13,7 @@
 #undef usb_headset_rescue
 #undef bc_rescue_controller
 #undef stream_golive
+#undef bc_stop_user_changed
 #undef gateway_switch
 #undef gateway_switching
 #undef chat_token
@@ -24,6 +26,12 @@ void crash_usb_rescue(void) { if (write(marker, "U", 1) != 1) _exit(3); }
 void crash_controller_rescue(void) { if (write(marker, "C", 1) != 1) _exit(3); }
 
 static int lifecycle_step, switching, logout_status;
+static int user_stops;
+void lifecycle_bc_stop_user_changed(void)
+{
+    assert(lifecycle_step == 0);
+    user_stops++;
+}
 int lifecycle_stream_golive(int on, const char **why)
 {
     assert(!on && !why && lifecycle_step == 0);
@@ -55,19 +63,19 @@ static void user_lifecycle_cases(void)
 {
     session_user = 1;
     check_user(1);
-    assert(lifecycle_step == 0 && !switching); // unchanged user keeps Go Live
+    assert(lifecycle_step == 0 && !switching && user_stops == 0); // unchanged user keeps Go Live
     check_user(2);
-    assert(lifecycle_step == 2 && switching); // capture stops before gateway switch
+    assert(lifecycle_step == 2 && switching && user_stops == 1); // capture stops before gateway switch
     lifecycle_step = 0;
     check_user(2);
-    assert(lifecycle_step == 0); // switch already underway
+    assert(lifecycle_step == 0 && user_stops == 1); // switch already underway
     switching = 0;
     check_user(-1);
-    assert(lifecycle_step == 1 && !switching && session_user == 1); // console sign-out/unknown
+    assert(lifecycle_step == 1 && !switching && session_user == 1 && user_stops == 2); // console sign-out/unknown
     session_user = -1;
     lifecycle_step = 0;
     check_user(-1);
-    assert(lifecycle_step == 0 && !switching);
+    assert(lifecycle_step == 1 && !switching && user_stops == 3); // unknown session also stops capture
     const int statuses[] = {204, 401, 500};
     for (unsigned i = 0; i < sizeof statuses / sizeof *statuses; i++) {
         lifecycle_step = 0; logout_status = statuses[i];
