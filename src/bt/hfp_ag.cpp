@@ -71,6 +71,7 @@ void HfpAg::reset()
     m_theirCredits = 0;
     m_received = 0;
     m_line.clear();
+    m_lineOverflow = false;
     m_slc = false;
     m_hfFeatures = 0;
     m_initiator = false;
@@ -126,6 +127,10 @@ void HfpAg::sendMcc(std::uint8_t type, bool command, const std::uint8_t* data, i
 {
     std::uint8_t m[64];
 
+    if (length < 0 || length > static_cast<int>(sizeof m) - 2)
+    {
+        return;
+    }
     m[0] = static_cast<std::uint8_t>((type << 2) | (command ? 2 : 0) | 1);
     m[1] = static_cast<std::uint8_t>((length << 1) | 1);
     std::memcpy(m + 2, data, static_cast<std::size_t>(length));
@@ -185,6 +190,12 @@ void HfpAg::onFrame(const std::uint8_t* d, int n)
         header = 4;
     }
 
+    const int credit = control == kUih && dlci != 0 && pf && m_creditFlow ? 1 : 0;
+    if (header + length + credit + 1 > n)
+    {
+        return;
+    }
+
     switch (control)
     {
     case kSabm:
@@ -235,15 +246,24 @@ void HfpAg::onFrame(const std::uint8_t* d, int n)
                 const char c = static_cast<char>(p[i]);
                 if (c == '\r')
                 {
-                    if (!m_line.empty())
+                    if (!m_lineOverflow && !m_line.empty())
                     {
                         onAt(m_line);
                     }
                     m_line.clear();
+                    m_lineOverflow = false;
                 }
-                else if (c != '\n')
+                else if (c != '\n' && !m_lineOverflow)
                 {
-                    m_line += c;
+                    if (m_line.size() >= 1024)
+                    {
+                        m_line.clear();
+                        m_lineOverflow = true; // discard through the next command terminator
+                    }
+                    else
+                    {
+                        m_line += c;
+                    }
                 }
             }
         }
@@ -269,7 +289,38 @@ void HfpAg::onMcc(const std::uint8_t* p, int n)
     const bool command = (p[0] & 2) != 0;
     const std::uint8_t type = p[0] >> 2;
     const int length = p[1] >> 1;
+    if (!(p[0] & 1))
+    {
+        return;
+    }
+    if (command && type != kPn && type != kMsc && type != kRls && type != kTest && type != kRpn)
+    {
+        // NSC only needs the type, even when its payload length encoding is unsupported.
+        const std::uint8_t r[1] = {p[0]};
+        sendMcc(kNsc, false, r, 1);
+        return;
+    }
+    if (!(p[1] & 1) || length > n - 2)
+    {
+        return;
+    }
+    if (length > 62)
+    {
+        // A complete command too long to echo (TEST) gets "not supported"; responses stay silent.
+        if (command)
+        {
+            const std::uint8_t r[1] = {p[0]};
+            sendMcc(kNsc, false, r, 1);
+        }
+        return;
+    }
     const std::uint8_t* v = p + 2;
+    if ((type == kPn && length != 8) ||
+        ((type == kMsc || type == kRls) && length < 2) ||
+        (type == kRpn && length != 1 && length != 8))
+    {
+        return;
+    }
 
     logLine("rfcomm: mcc type %#x %s, %d bytes", type, command ? "command" : "response", length);
     if (!command)

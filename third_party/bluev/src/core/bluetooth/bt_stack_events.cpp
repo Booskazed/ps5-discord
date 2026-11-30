@@ -59,8 +59,12 @@ bool BtStack::isOurLink(const std::uint8_t* e) const
 
 // Inquiry results: up to e[0] records of 14 bytes; the RSSI variant carries the
 // signal strength in the last byte of each.
-void BtStack::onInquiryResults(const std::uint8_t* e, bool withRssi)
+void BtStack::onInquiryResults(const std::uint8_t* e, int len, bool withRssi)
 {
+    if (len < 1 || 1 + e[0] * 14 > len)
+    {
+        return;
+    }
     for (int i = 0; i < e[0]; i++)
     {
         onInquiryRecord(e + 1 + i * 14, withRssi ? static_cast<std::int8_t>(e[14 + i * 14]) : -128, nullptr, 0);
@@ -153,7 +157,34 @@ void BtStack::onVendorEvent(const std::uint8_t* evt, int n)
 
 void BtStack::handleEvent(const std::uint8_t* evt, int n)
 {
+    if (n < 2 || evt[1] > n - 2)
+    {
+        return;
+    }
+    const int len = evt[1];
+    n = len + 2;
     const std::uint8_t* e = evt + 2; // skip code+len
+    int minimum = 0;
+    switch (evt[0])
+    {
+    case 0x01: minimum = 1; break;
+    case 0x02: case 0x13: case 0x22: minimum = 1; break;
+    case 0x03: minimum = 11; break;
+    case 0x04: minimum = 10; break;
+    case 0x05: case 0x08: case 0x0f: minimum = 4; break;
+    case 0x0e: minimum = 3; break;
+    case 0x06: minimum = 3; break;
+    case 0x16: case 0x17: case 0x31: minimum = 6; break;
+    case 0x18: minimum = 23; break;
+    case 0x2c: minimum = 17; break;
+    case 0x2d: minimum = 9; break;
+    case 0x2f: minimum = 255; break;
+    case 0x33: minimum = 10; break;
+    }
+    if (len < minimum || (evt[0] == 0x13 && 1 + e[0] * 4 > len))
+    {
+        return;
+    }
 
     switch (evt[0])
     {
@@ -161,7 +192,7 @@ void BtStack::handleEvent(const std::uint8_t* evt, int n)
         m_inqDone = true;
         break;
     case 0x02:
-        onInquiryResults(e, false);
+        onInquiryResults(e, len, false);
         break;
     case 0x03:
         onConnectionComplete(e);
@@ -197,7 +228,7 @@ void BtStack::handleEvent(const std::uint8_t* evt, int n)
         onLinkKeyNotification(e);
         break;
     case 0x22: // inquiry result with RSSI
-        onInquiryResults(e, true);
+        onInquiryResults(e, len, true);
         break;
     case 0x2c: // synchronous connection complete (HFP probe)
         onSyncConnectionComplete(e);
@@ -364,8 +395,11 @@ void BtStack::onCommandComplete(const std::uint8_t* evt, int n)
     const std::uint8_t* e = evt + 2;
     const std::uint16_t op = getLe16(e + 1);
 
-    noteForeignReply(op, e[3]);
-    if (op == hci::kRoleDiscovery && e[3] == 0)
+    if (n >= 6)
+    {
+        noteForeignReply(op, e[3]);
+    }
+    if (op == hci::kRoleDiscovery && n >= 9 && e[3] == 0)
     {
         logLine("link role: handle %#05x, we are the %s", getLe16(e + 4) & 0xfff, e[6] == 0 ? "master" : "slave");
     }
@@ -480,6 +514,10 @@ void BtStack::onLinkKeyNotification(const std::uint8_t* e)
 
 void BtStack::handleAcl(const std::uint8_t* acl, int n)
 {
+    if (n < 4)
+    {
+        return;
+    }
     const std::uint16_t hf = getLe16(acl);
     const std::uint16_t dlen = getLe16(acl + 2);
     const std::uint8_t* pl = acl + 4;
@@ -498,7 +536,7 @@ void BtStack::handleAcl(const std::uint8_t* acl, int n)
     {
         m_otherAcl++;
     }
-    if ((!m_connDone || (hf & 0xfff) == m_handle) && dlen + 4 <= static_cast<std::uint32_t>(n))
+    if ((!m_connDone || (hf & 0xfff) == m_handle) && dlen + 4 <= n)
     {
         if (!m_reassembler.feed(hf, pl, dlen))
         {
