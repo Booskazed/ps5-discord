@@ -726,6 +726,8 @@ void overlay_note_channel(const char *channel_id)
 
 void overlay_account_reset(void)
 {
+    // Revoke the old token before new-generation jobs can start during controller handback.
+    chat_set_token("");
     pthread_mutex_lock(&chat_mu);
     account_gen++;
     memset(&chat_state, 0, sizeof chat_state);
@@ -1487,6 +1489,7 @@ void overlay_note_channel(const char *channel_id)
 
 void overlay_account_reset(void)
 {
+    chat_set_token("");
 }
 #endif
 

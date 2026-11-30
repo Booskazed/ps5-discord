@@ -35,6 +35,11 @@ void chat_token(char *out, size_t cap)
     snprintf(out, cap, "%s", fake_token);
 }
 
+void chat_set_token(const char *token)
+{
+    snprintf(fake_token, sizeof fake_token, "%s", token);
+}
+
 int chat_place_of(const char *channel_id, chat_place *out)
 {
     memset(out, 0, sizeof *out);
@@ -153,8 +158,19 @@ int main(void)
     assert(app_chan[0] == 0 && open_chan[0] == 0 && open_focus[0] == 0);
     assert(fail_chan[0] == 0 && fail_at == 0 && fetch_busy == 0);
 
+    // Controller handback can block before chat_reset(): the old identity and inbox remain,
+    // but neither mentions polling nor a new-generation call-channel job may use its token.
+    assert(fake_token[0] == 0 && strcmp(fake_me, "1001") == 0);
+    const int calls_before_handback = fake_http_calls;
+    assert(mentions_step(&checked) == 0);
+    run_fetch("600", "", account_gen);
+    assert(fake_http_calls == calls_before_handback);
+    assert(chat_state.nmsg == 0 && chat_state.nmen == 0 && chat_chan[0] == 0);
+    assert(mentions_done_gen != account_gen);
+
     // 3. Stale in-flight fetch jobs from User A (both success and error) must be discarded and
     //    must not clear User B's fetch_busy or populate User B's state.
+    chat_set_token("tokB-pending");
     fetch_busy = 1;
     fake_http_status = 200;
     fake_http_body = "[{\"id\":\"14\",\"channel_id\":\"600\",\"content\":\"stale user A leak\"}]";
@@ -172,6 +188,7 @@ int main(void)
     //    results and leave mentions un-fetched for the new generation.
     fake_http_status = 200;
     fake_http_body = "[{\"id\":\"15\",\"channel_id\":\"700\",\"content\":\"stale mention mid-switch\"}]";
+    chat_set_token("tok-interrupted");
     fake_reset_during_http = 1;
     assert(mentions_step(&checked) == 0);
     assert(chat_state.nmen == 0);
