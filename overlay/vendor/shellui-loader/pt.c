@@ -37,6 +37,37 @@ along with this program; see the file COPYING. If not, see
 #endif
 
 #include "pt.h"
+#include <errno.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+extern volatile sig_atomic_t overlay_abort_requested;
+
+static uint64_t
+pt_now_ms(void) {
+  struct timespec ts;
+  if(clock_gettime(CLOCK_MONOTONIC, &ts))
+    return UINT64_MAX;
+  return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+/* Poll without resuming between slices. Recovery uses non-cancellable
+ * pt_wait_stop instead, so an abort still permits a confirmed stop. */
+int
+pt_wait_call_stop(pid_t pid, int* status, unsigned timeout_ms) {
+  const uint64_t deadline = pt_now_ms() + timeout_ms;
+  for(;;) {
+    const uint64_t now = pt_now_ms();
+    if(overlay_abort_requested) { errno = ECANCELED; return -1; }
+    if(now >= deadline) { errno = ETIMEDOUT; return -1; }
+    unsigned remaining = (unsigned)(deadline - now);
+    if(remaining > PT_CALL_POLL_MS) remaining = PT_CALL_POLL_MS;
+    if(!pt_wait_stop(pid, status, remaining)) return 0;
+    if(errno != ETIMEDOUT && errno != EINTR) return -1;
+  }
+}
 
 /* Local hardening: sticky flag set whenever pt_call/pt_syscall fails to
  * restore the saved GPR state after modifying target registers. */
@@ -241,17 +272,24 @@ pt_await_exec(pid_t pid) {
 }
 
 int
-pt_step(int pid) {
+pt_step_timeout(int pid, unsigned timeout_ms) {
+  if(overlay_abort_requested) return -1;
   if(sys_ptrace(PT_STEP, pid, (caddr_t)1, 0)) {
     return -1;
   }
 
   int status=0;
-  if(pt_wait_stop(pid, &status, 3000) < 0 || WSTOPSIG(status)!=SIGTRAP) {
+  if(pt_wait_call_stop(pid, &status, timeout_ms) < 0 || WSTOPSIG(status)!=SIGTRAP) {
     return -1;
   }
 
   return 0;
+}
+
+
+int
+pt_step(int pid) {
+  return pt_step_timeout(pid, 3000);
 }
 
 
@@ -363,12 +401,54 @@ pt_getlong(pid_t pid, intptr_t addr) {
   return val;
 }
 
+#endif
+
+/* One budget for the whole call, not one budget per instruction. A failed
+ * step may still be running: never restore until a stop is confirmed. */
+static long
+pt_run_call(pid_t pid, struct reg* jmp_reg, const struct reg* bak_reg,
+            uint64_t deadline) {
+  unsigned steps = 0;
+  int failed = 0;
+  while(jmp_reg->r_rsp <= bak_reg->r_rsp) {
+    const uint64_t now = pt_now_ms();
+    if(overlay_abort_requested || now >= deadline || ++steps > 256) {
+      failed = 1;
+      break; // Last successful step left the target stopped.
+    }
+    unsigned remaining = (unsigned)(deadline - now);
+    if(pt_step_timeout(pid, remaining)) {
+      int status = 0;
+      if(kill(pid, SIGSTOP) || pt_wait_stop(pid, &status, 1000) ||
+         !WIFSTOPPED(status)) {
+        g_pt_regs_dirty = 1;
+        return -1;
+      }
+      failed = 1;
+      break;
+    }
+    if(pt_getregs(pid, jmp_reg)) {
+      failed = 1;
+      break;
+    }
+  }
+  if(overlay_abort_requested || pt_now_ms() >= deadline) failed = 1;
+  if(pt_setregs(pid, bak_reg)) {
+    g_pt_regs_dirty = 1;
+    return -1;
+  }
+  return failed ? -1 : jmp_reg->r_rax;
+}
+
 
 long
 pt_call(pid_t pid, intptr_t addr, ...) {
+  const uint64_t deadline = pt_now_ms() + PT_CALL_TIMEOUT_MS;
   struct reg jmp_reg;
   struct reg bak_reg;
   va_list ap;
+
+  if(overlay_abort_requested || g_pt_regs_dirty) return -1;
 
   if(pt_getregs(pid, &bak_reg)) {
     return -1;
@@ -390,34 +470,20 @@ pt_call(pid_t pid, intptr_t addr, ...) {
     return -1;
   }
 
-  // Bounded single-step sequence. No further calls after an error.
-  unsigned steps=0;
-  while(jmp_reg.r_rsp <= bak_reg.r_rsp) {
-    if(++steps>256 || pt_step(pid) || pt_getregs(pid,&jmp_reg)) {
-      if(pt_setregs(pid,&bak_reg)) {
-        g_pt_regs_dirty = 1;
-      }
-      return -1;
-    }
-  }
-
-  // restore registers
-  if(pt_setregs(pid, &bak_reg)) {
-    g_pt_regs_dirty = 1;
-    return -1;
-  }
-
-  return jmp_reg.r_rax;
+  return pt_run_call(pid, &jmp_reg, &bak_reg, deadline);
 }
-#endif
 
 
 long
 pt_syscall(pid_t pid, int sysno, ...) {
+  const uint64_t deadline = pt_now_ms() + PT_CALL_TIMEOUT_MS;
+  if(overlay_abort_requested || g_pt_regs_dirty) return -1;
   intptr_t addr = pt_resolve(pid, "HoLVWNanBBc");
   struct reg jmp_reg;
   struct reg bak_reg;
   va_list ap;
+
+  if(overlay_abort_requested || g_pt_regs_dirty) return -1;
 
   if(!addr) {
     return -1;
@@ -446,24 +512,7 @@ pt_syscall(pid_t pid, int sysno, ...) {
     return -1;
   }
 
-  // Bounded single-step sequence. No further calls after an error.
-  unsigned steps=0;
-  while(jmp_reg.r_rsp <= bak_reg.r_rsp) {
-    if(++steps>256 || pt_step(pid) || pt_getregs(pid,&jmp_reg)) {
-      if(pt_setregs(pid,&bak_reg)) {
-        g_pt_regs_dirty = 1;
-      }
-      return -1;
-    }
-  }
-
-  // restore registers
-  if(pt_setregs(pid, &bak_reg)) {
-    g_pt_regs_dirty = 1;
-    return -1;
-  }
-
-  return jmp_reg.r_rax;
+  return pt_run_call(pid, &jmp_reg, &bak_reg, deadline);
 }
 
 

@@ -7,6 +7,7 @@
 #include <sys/wait.h>
 extern "C" {
 #include "pt.h"
+extern volatile sig_atomic_t overlay_abort_requested;
 }
 namespace common_fps::ps5 {
 long call_until_breakpoint_on_private_stack(pid_t pid,std::uintptr_t address,
@@ -36,8 +37,8 @@ long call_until_breakpoint_on_private_stack(pid_t pid,std::uintptr_t address,
     int status=0;bool dirty=false,continued=false,stopped_ok=true,ok=false;
     if(!pt_setregs(lwp,&remote)) {
         dirty=true;
-        if(!pt_continue(pid,0)) {
-            continued=true;stopped_ok=pt_wait_stop(pid,&status,3000)==0;
+        if(!overlay_abort_requested&&!pt_continue(pid,0)) {
+            continued=true;stopped_ok=pt_wait_call_stop(pid,&status,PT_CALL_TIMEOUT_MS)==0;
             pid_t stop_lwp=0;
             if(stopped_ok&&!pt_lwpid(pid,&stop_lwp)&&stop_lwp==lwp&&
                 !pt_getregs(lwp,&stopped)&&WSTOPSIG(status)==SIGTRAP&&

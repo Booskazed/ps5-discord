@@ -23,6 +23,8 @@ along with this program; see the file COPYING. If not, see
 int pt_attach(pid_t pid);
 int pt_detach(pid_t pid, int sig);
 int pt_step(pid_t pid);
+int pt_step_timeout(pid_t pid, unsigned timeout_ms);
+long pt_call(pid_t pid, intptr_t addr, ...);
 int pt_continue(pid_t pid, int sig);
 
 int pt_follow_fork(pid_t pid);
@@ -76,7 +78,11 @@ void pt_perror(pid_t pid, const char *s);
 intptr_t pt_sceKernelGetProcParam(pid_t pid);
 intptr_t pt_getargv(pid_t pid);
 
+// Remote execution budget; cancellation polling leaves the watchdog cleanup window.
+#define PT_CALL_TIMEOUT_MS 20000U
+#define PT_CALL_POLL_MS 50U
 int pt_wait_stop(pid_t pid, int* status, unsigned timeout_ms);
+int pt_wait_call_stop(pid_t pid, int* status, unsigned timeout_ms);
 int pt_lwpid(pid_t pid, pid_t* out);
 int pt_getfpregs(pid_t pid, struct fpreg* r);
 int pt_setfpregs(pid_t pid, const struct fpreg* r);

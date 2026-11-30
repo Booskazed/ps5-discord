@@ -6,29 +6,44 @@
 // TF/DF/NT/RF/AC for the stager call.
 #include <cassert>
 #include <csignal>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <initializer_list>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
 static int fake_kill_calls = 0;
 static pid_t fake_kill_pid = 0;
 static int fake_kill_sig = 0;
+static int fake_kill_rc = 0;
 static int fake_kill(pid_t pid, int sig) {
     ++fake_kill_calls;
     fake_kill_pid = pid;
     fake_kill_sig = sig;
-    return 0;
+    return fake_kill_rc;
 }
 
 #define kill fake_kill
 #include "../vendor/shellui-loader/remote_call.cpp"
 #undef kill
 
+static uint64_t fake_time_ms;
+static int fake_clock_gettime(clockid_t, struct timespec* ts) {
+    ts->tv_sec = static_cast<time_t>(fake_time_ms / 1000);
+    ts->tv_nsec = static_cast<long>((fake_time_ms % 1000) * 1000000);
+    return 0;
+}
+extern "C" { volatile sig_atomic_t overlay_abort_requested = 0; }
+#define clock_gettime fake_clock_gettime
+#define kill fake_kill
 #define PT_HOST_TEST
 #include "../vendor/shellui-loader/pt.c"
 #undef PT_HOST_TEST
+#undef kill
+#undef clock_gettime
 
 namespace {
 
@@ -56,6 +71,12 @@ struct FakeTrace {
     std::int64_t mmap_result = kFakeStack;
     std::int64_t munmap_result = 0;
     bool fail_mmap_step = false;
+    bool slow_steps = false, abort_step = false;
+    unsigned step_delay_ms = 0;
+    bool polling_wait = false;
+    unsigned abort_wait_at_ms = 0;
+    int step_calls = 0;
+    unsigned last_step_timeout = 0;
     bool fail_mmap_restore = false;
     bool fail_munmap_step = false;
     bool fail_munmap_restore = false;
@@ -84,6 +105,8 @@ struct FakeTrace {
 
 void reset_fake() {
     g = FakeTrace{};
+    fake_time_ms = 0;
+    overlay_abort_requested = 0;
     g.pid_orig_regs.r_rip = 0x111111;
     g.pid_orig_regs.r_rsp = 0x7ffe0000;
     g.pid_orig_regs.r_rax = 55;
@@ -94,6 +117,7 @@ void reset_fake() {
     g.lwp1_regs.r_rflags = static_cast<std::int64_t>(0x202ULL | kDirtyFlags);
     g.lwp1_fp.fpr_env[0] = 0xdeadbeefULL;
     fake_kill_calls = 0;
+    fake_kill_rc = 0;
     fake_kill_pid = 0;
     fake_kill_sig = 0;
     pt_clear_regs_dirty();
@@ -108,12 +132,20 @@ intptr_t pt_resolve(pid_t pid, const char* nid) {
     return kSyscallGadget;
 }
 
-int pt_step(pid_t pid) {
+int pt_step_timeout(pid_t pid, unsigned timeout_ms) {
     assert(pid == kPid && g.pid_in_syscall);
+    ++g.step_calls;
+    g.last_step_timeout = timeout_ms;
+    if (g.abort_step) overlay_abort_requested = 1;
+    if (g.slow_steps || g.abort_step) {
+        fake_time_ms += timeout_ms < 2900 ? timeout_ms : 2900;
+        return 0; // Successful stop, unchanged RSP: cumulative latency.
+    }
     if (g.active_sysno == SYS_mmap && g.fail_mmap_step)
         return -1;
     if (g.active_sysno == SYS_munmap && g.fail_munmap_step)
         return -1;
+    fake_time_ms += g.step_delay_ms;
     g.pid_regs.r_rsp += 8;
     if (g.active_sysno == SYS_mmap)
         g.pid_regs.r_rax = g.mmap_result;
@@ -171,7 +203,7 @@ int pt_setregs(pid_t target, const struct reg* r) {
                 assert(r->r_rdi == kFakeStack && r->r_rsi == 128 * 1024);
                 ++g.munmap_calls;
             } else {
-                assert(!"unexpected syscall");
+                assert(r->r_rip == kEntry); // pt_call regression
             }
             g.pid_regs = *r;
             return 0;
@@ -214,9 +246,18 @@ int pt_continue(pid_t pid, int sig) {
     return 0;
 }
 
-int pt_wait_stop(pid_t pid, int* status, unsigned) {
+int pt_wait_stop(pid_t pid, int* status, unsigned timeout_ms) {
     assert(pid == kPid);
     ++g.wait_calls;
+    if (g.polling_wait) {
+        assert(timeout_ms <= PT_CALL_POLL_MS);
+        fake_time_ms += timeout_ms;
+        if (g.abort_wait_at_ms && fake_time_ms >= g.abort_wait_at_ms)
+            overlay_abort_requested = 1;
+        errno = ETIMEDOUT;
+        return -1;
+    }
+    errno = EIO; // Deliberate failures are not polling timeouts.
     if (g.wait_calls == 1) {
         if (g.wait_rc_1 != 0)
             return -1;
@@ -234,6 +275,64 @@ int pt_wait_stop(pid_t pid, int* status, unsigned) {
 } // extern "C"
 
 int main() {
+    // Both entry points share one deadline; waits shrink to remaining budget.
+    for (bool syscall_call : {false, true}) {
+        reset_fake();
+        g.slow_steps = true;
+        const long rc = syscall_call ? pt_mmap(kPid, 0, 128*1024, 0, 0, -1, 0) :
+            pt_call(kPid, kEntry, uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
+        assert(rc == -1 && fake_time_ms == PT_CALL_TIMEOUT_MS && g.step_calls == 7);
+        assert(g.last_step_timeout == 2600 && !pt_regs_dirty());
+        assert(std::memcmp(&g.pid_regs, &g.pid_orig_regs, sizeof(reg)) == 0);
+    }
+    for (bool syscall_call : {false, true}) {
+        reset_fake();
+        g.abort_step = true;
+        const auto invoke = [&]() {
+            return syscall_call ? pt_mmap(kPid, 0, 128*1024, 0, 0, -1, 0) :
+                pt_call(kPid, kEntry, uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
+        };
+        assert(invoke() == -1 && g.step_calls == 1 && !pt_regs_dirty());
+        assert(std::memcmp(&g.pid_regs, &g.pid_orig_regs, sizeof(reg)) == 0);
+        assert(invoke() == -1 && g.step_calls == 1);
+    }
+
+    // Slow healthy syscall may take longer than the old 3 s step / 5 s call cap.
+    reset_fake();
+    g.step_delay_ms = 12000;
+    assert(pt_mmap(kPid, 0, 128*1024, 0, 0, -1, 0) == kFakeStack);
+    assert(fake_time_ms == 12000 && !pt_regs_dirty());
+
+    // Real cancellable wait helper: deadline does not reset per polling slice.
+    reset_fake();
+    g.polling_wait = true;
+    assert(pt_wait_call_stop(kPid, nullptr, PT_CALL_TIMEOUT_MS) == -1);
+    assert(fake_time_ms == PT_CALL_TIMEOUT_MS && errno == ETIMEDOUT);
+    reset_fake();
+    g.polling_wait = true;
+    g.abort_wait_at_ms = 100;
+    assert(pt_wait_call_stop(kPid, nullptr, PT_CALL_TIMEOUT_MS) == -1);
+    assert(fake_time_ms == 100 && g.wait_calls == 2 && errno == ECANCELED);
+
+    // Failed step: failed stop confirmation forbids saved-register writes.
+    reset_fake();
+    g.fail_mmap_step = true;
+    g.wait_rc_1 = -1;
+    assert(pt_mmap(kPid, 0, 128*1024, 0, 0, -1, 0) == -1);
+    assert(pt_regs_dirty() && g.pid_in_syscall && fake_kill_calls == 1);
+
+    // Confirmed recovery stop restores registers; failed kill must not restore.
+    reset_fake();
+    g.fail_mmap_step = true;
+    assert(pt_mmap(kPid, 0, 128*1024, 0, 0, -1, 0) == -1);
+    assert(fake_kill_calls == 1 && g.wait_calls == 1 && !pt_regs_dirty());
+    assert(std::memcmp(&g.pid_regs, &g.pid_orig_regs, sizeof(reg)) == 0);
+    reset_fake();
+    g.fail_mmap_step = true;
+    fake_kill_rc = -1;
+    assert(pt_mmap(kPid, 0, 128*1024, 0, 0, -1, 0) == -1);
+    assert(pt_regs_dirty() && g.pid_in_syscall && fake_kill_calls == 1 && g.wait_calls == 0);
+
     using common_fps::ps5::call_until_breakpoint_on_private_stack;
 
     // 1. Happy path: RFLAGS masked for stager, exact LWP used, original LWP + syscall GPRs restored.
