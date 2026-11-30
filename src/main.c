@@ -171,6 +171,7 @@ void core_end_calls(void)
 void core_quit(int forget_token)
 {
     core_end_calls();
+    voice_mute_shutdown(); // do not exit with a queued or in-flight console release
     usb_headset_shutdown();
     hs_shutdown();
     ga_tv_unmute(1);
@@ -209,6 +210,7 @@ static void *watch_user(void *arg)
         int32_t user = rp_foreground();
         if (user >= 0 && user != session_user && !gateway_switching()) {
             LOG("console user %08x came on screen: switching accounts", (unsigned)user);
+            voice_leave(); // release the previous console user before switching accounts
             gateway_switch(1);
         }
     }
@@ -429,6 +431,8 @@ int main(void)
             code = gateway_run(token);
         }
         if (code == GATEWAY_SWITCH) { // the user on screen changed: their account next
+            // Clear the previous user's overlay before controller handback can block.
+            overlay_account_reset();
             end_calls();
             // What end_calls queued for the old account's gateway is gone with it; on the next
             // account's it would end that account's stream or call.
@@ -436,6 +440,7 @@ int main(void)
             voice_op4 old;
             voice_take_request(&old);
             chat_reset();
+            overlay_account_reset();
             status_state("starting");
             continue;
         }
@@ -450,6 +455,8 @@ int main(void)
         }
         LOG("token rejected, logging in again");
         app_alert("Dcord", "Signed out. Open the app to sign in again.", NULL, 1);
+        chat_reset();
+        overlay_account_reset();
         forget_token_files();
     }
 }

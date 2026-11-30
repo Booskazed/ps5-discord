@@ -30,6 +30,8 @@ struct StableInjectionResult {
     bool bootstrap_started = false;
     bool thread_start_requested = false;
     bool pthread_create_ok = false;
+    bool registers_restored = true;
+    bool target_left_stopped = false;
     bool detached = false;
     bool trace_continue_seen = false;
     bool trace_stop_seen = false;

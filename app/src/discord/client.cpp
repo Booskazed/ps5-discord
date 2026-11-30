@@ -158,16 +158,44 @@ struct Reply
     bool refused = false;
 };
 
+std::mutex g_failed_mutex;
+std::string g_failed_last;
+
+const char *errno_text(int err, char *buf, std::size_t cap)
+{
+    buf[0] = '\0';
+    auto pick = [&](auto rc) -> const char * {
+        if constexpr (std::is_same_v<decltype(rc), char *>)
+            return rc ? rc : buf;
+        else
+            return rc == 0 ? buf : "";
+    };
+    const char *msg = pick(strerror_r(err, buf, cap));
+    if (!msg || !msg[0])
+        std::snprintf(buf, cap, "errno %d", err);
+    return msg && msg[0] ? msg : buf;
+}
+
 // Logs a failed exchange once per distinct cause, so a dead core does not flood klog.
+// Called from the client, events and image HTTP worker threads.
 Reply failed(Reply reply, const char *stage, int fd = -1)
 {
-    static std::string last; // only the client thread calls this
-    const std::string cause = std::string(stage) + " " + std::strerror(errno);
-    if (cause != last)
-        hui::sys::log("[CLIENT] core %s", cause.c_str());
-    last = cause;
+    const int err = errno;
     if (fd >= 0)
         close(fd);
+    char errbuf[128];
+    const std::string cause = std::string(stage) + " " + errno_text(err, errbuf, sizeof errbuf);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(g_failed_mutex);
+        if (cause != g_failed_last)
+        {
+            g_failed_last = cause;
+            changed = true;
+        }
+    }
+    if (changed)
+        hui::sys::log("[CLIENT] core %s", cause.c_str());
     return reply;
 }
 

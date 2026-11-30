@@ -134,8 +134,12 @@ $(HOST_BUILD)/relay-test: src/core/hook_diagnostics.hpp tests/relay.cpp src/core
 $(HOST_BUILD)/log-rotation-test: tests/log_rotation.cpp src/core/log_rotation.hpp
 	@mkdir -p $(@D)
 	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror $(HOST_LEGACY_ASAN) -fno-omit-frame-pointer tests/log_rotation.cpp -o $@
-test: $(HOST_BUILD)/log-rotation-test $(HOST_BUILD)/relay-test $(HOST_BUILD)/safety-test $(HOST_BUILD)/worker-test $(HOST_BUILD)/discord-app-test $(HOST_BUILD)/lab-raster-test $(HOST_BUILD)/lab-app-test
+$(HOST_BUILD)/remote-call-test: tests/remote_call.cpp $(VENDOR)/remote_call.cpp $(VENDOR)/remote_call.hpp $(VENDOR)/pt.c $(VENDOR)/pt.h tests/fake/machine/reg.h
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) $(HOST_LDFLAGS) -std=c++20 -g -O1 -Wall -Wextra -Werror $(HOST_LEGACY_ASAN) -fno-omit-frame-pointer -I$(VENDOR) -Itests/fake tests/remote_call.cpp -o $@
+test: $(HOST_BUILD)/log-rotation-test $(HOST_BUILD)/remote-call-test $(HOST_BUILD)/relay-test $(HOST_BUILD)/safety-test $(HOST_BUILD)/worker-test $(HOST_BUILD)/discord-app-test $(HOST_BUILD)/lab-raster-test $(HOST_BUILD)/lab-app-test
 	./$(HOST_BUILD)/log-rotation-test
+	./$(HOST_BUILD)/remote-call-test
 	./$(HOST_BUILD)/relay-test
 	./$(HOST_BUILD)/safety-test
 	./$(HOST_BUILD)/worker-test

@@ -203,8 +203,7 @@ $(HOST_BUILD)/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
-test: $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/uac-review-test $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/client-session-test $(HOST_BUILD)/gif-frames-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test \
-		$(HOST_BUILD)/ime-reset-test $(HOST_BUILD)/pcm-clients-test $(HOST_BUILD)/pcm-engine-test $(HOST_BUILD)/controller-prefs-test \
+test: $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/uac-review-test $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/client-session-test $(HOST_BUILD)/gif-frames-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/overlay-account-test \
 		$(HOST_BUILD)/usb-owner-test $(HOST_BUILD)/headset-volume-test $(HOST_BUILD)/mic-agc-test $(HOST_BUILD)/bt-profile-test $(HOST_BUILD)/resample-test $(HOST_BUILD)/usb-headset-test $(HOST_BUILD)/call-mix-test $(HOST_BUILD)/uac-desc-test \
 		$(HOST_BUILD)/ds5-usb-test $(HOST_BUILD)/web-test $(HOST_BUILD)/gateway-test $(HOST_BUILD)/update-test $(HOST_DAVE_TEST) \
 		$(HOST_BUILD)/golive-opus-test $(HOST_BUILD)/game-audio-test $(HOST_BUILD)/game-audio-tsan-test $(HOST_BUILD)/capture-test $(HOST_BUILD)/capture-io-test capture-test controller-audio-test
@@ -217,6 +216,7 @@ test: $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/r
 	./$(HOST_BUILD)/sdp-server-test
 	./$(HOST_BUILD)/data-logs-test
 	./$(HOST_BUILD)/selftest
+	./$(HOST_BUILD)/overlay-account-test
 	./$(HOST_BUILD)/pcm-clients-test
 	./$(HOST_BUILD)/headset-volume-test
 	./$(HOST_BUILD)/mic-agc-test
@@ -345,6 +345,12 @@ $(HOST_BUILD)/uac-desc-test: tools/usb-audio-probe/uac_desc_test.c tools/usb-aud
 $(HOST_BUILD)/controller-prefs-test: tests/controller_prefs.c src/controller_voice.h src/prefs.c src/prefs.h $(CJSON)/cJSON.c
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -I$(CJSON) -o $@ tests/controller_prefs.c src/prefs.c $(CJSON)/cJSON.c -lpthread $(HOST_LDFLAGS)
+
+OVERLAY_ACCOUNT_TEST_FLAGS = $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -Isrc -I$(CJSON) $(OPUS_INCLUDES) $(HOST_DAVE_INC)
+$(HOST_BUILD)/overlay-account-test: tests/overlay_account.c src/overlay.c src/overlay.h $(CJSON)/cJSON.c
+	@mkdir -p $(@D)
+	$(HOST_CC) $(OVERLAY_ACCOUNT_TEST_FLAGS) -MM -MP -MT $@ tests/overlay_account.c $(CJSON)/cJSON.c > $@.d.tmp && mv $@.d.tmp $@.d
+	$(HOST_CC) $(OVERLAY_ACCOUNT_TEST_FLAGS) -o $@ tests/overlay_account.c $(CJSON)/cJSON.c -lpthread $(HOST_LDFLAGS)
 
 # Wireless Go Live: Opus framing, shared game audio, and helper lifecycle.
 $(HOST_BUILD)/golive-opus-test: tests/golive_opus.c src/golive_opus.c src/golive_opus.h $(patsubst %.c,$(HOST_BUILD)/%.o,$(OPUS_SRC))
@@ -494,7 +500,10 @@ clean:
 	$(MAKE) -C capture clean
 
 # Header dependencies written by -MMD.
--include $(PS5_OBJ:.o=.d) $(HOST_OBJ:.o=.d)
+HOST_TEST_OBJ = $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/tests/web.o $(HOST_BUILD)/tests/gateway.o \
+	$(HOST_BUILD)/tests/update.o $(HOST_BUILD)/tests/capture_backend.o $(HOST_BUILD)/tests/pcm_engine.o $(HOST_BUILD)/tests/crash_hook.o \
+	$(HOST_BUILD)/$(ZLIB)/deflate.o $(HOST_BUILD)/$(ZLIB)/trees.o
+-include $(PS5_OBJ:.o=.d) $(HOST_OBJ:.o=.d) $(HOST_TEST_OBJ:.o=.d) $(HOST_BUILD)/overlay-account-test.d
 
 # Analyze first-party translation units with console flags so __PROSPERO__ paths
 # are visible. Third-party headers are inputs; third-party sources are excluded.

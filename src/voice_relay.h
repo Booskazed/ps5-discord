@@ -23,11 +23,12 @@ static inline int voice_relay_feed(voice_relay_parser *p, const uint8_t *bytes, 
         p->used += (unsigned)take; bytes += take; n -= take;
         if (p->used == 4) {
             p->length = p->header[2] | (unsigned)p->header[3] << 8;
-            if (p->length > VOICE_RELAY_MAX) return 0;
+            if (p->length > VOICE_RELAY_MAX) { p->used = p->length = 0; return 0; } // never resume past the buffer
         }
         if (p->used == 4 + p->length) {
-            if (!frame(context, p->header[0], p->header[1], p->payload, p->length)) return 0;
-            p->used = p->length = 0;
+            const int ok = frame(context, p->header[0], p->header[1], p->payload, p->length);
+            p->used = p->length = 0; // a rejected frame must not stall the next call
+            if (!ok) return 0;
         }
     }
     return 1;

@@ -135,6 +135,7 @@ StableInjectionResult inject_shellui_stable(
 
     if (pt_attach(shellui_pid) == 0) {
         result.attached = true;
+        pt_clear_regs_dirty();
 
         do {
             const std::uintptr_t pthread_create =
@@ -245,7 +246,8 @@ StableInjectionResult inject_shellui_stable(
             result.target_stack_preserved = true;
             const long bootstrap_rc = call_until_breakpoint_on_private_stack(
                 shellui_pid,static_cast<std::uintptr_t>(remote_stager),
-                static_cast<std::uint64_t>(remote_functions),0,0,0,0,0,trap);
+                static_cast<std::uint64_t>(remote_functions),0,0,0,0,0,trap,
+                &result.registers_restored);
             if(bootstrap_rc==-1) break;
 
             RemoteBootstrapFunctions readback{};
@@ -264,8 +266,23 @@ StableInjectionResult inject_shellui_stable(
             }
         } while (false);
 
-        result.detached = pt_detach(shellui_pid, 0) == 0;
-        (void)kill(shellui_pid, SIGCONT);
+        if (pt_regs_dirty())
+            result.registers_restored = false;
+        const bool safe_to_resume =
+            result.registers_restored &&
+            (!result.trace_continue_seen || result.trace_stop_seen);
+        if (safe_to_resume) {
+            result.detached = pt_detach(shellui_pid, 0) == 0;
+            (void)kill(shellui_pid, SIGCONT);
+        } else {
+            // Keep SceShellUI stopped rather than resuming unrestored stager registers.
+            if (result.trace_continue_seen && !result.trace_stop_seen) {
+                (void)kill(shellui_pid, SIGSTOP);
+                (void)pt_wait_stop(shellui_pid, 0, 1000);
+            }
+            result.target_left_stopped = pt_detach(shellui_pid, SIGSTOP) == 0;
+            result.detached = false;
+        }
     }
 
     if (kernel_set_ucred_authid(self, original_auth) == 0) {

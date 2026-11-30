@@ -14,6 +14,7 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
+#ifndef PT_HOST_TEST
 #include <errno.h>
 #include <signal.h>
 #include <time.h>
@@ -29,8 +30,29 @@ along with this program; see the file COPYING. If not, see
 #include <sys/mman.h>
 
 #include <ps5/kernel.h>
+#else
+#include <stdarg.h>
+#include <string.h>
+#include <sys/syscall.h>
+#endif
 
 #include "pt.h"
+
+/* Local hardening: sticky flag set whenever pt_call/pt_syscall fails to
+ * restore the saved GPR state after modifying target registers. */
+static int g_pt_regs_dirty = 0;
+
+int
+pt_regs_dirty(void) {
+  return g_pt_regs_dirty;
+}
+
+void
+pt_clear_regs_dirty(void) {
+  g_pt_regs_dirty = 0;
+}
+
+#ifndef PT_HOST_TEST
 
 
 static int
@@ -107,11 +129,25 @@ int pt_wait_stop(pid_t pid, int* out, unsigned timeout_ms) {
     usleep(5000);
   }
 }
+int pt_lwpid(pid_t pid, pid_t* out) {
+  struct ptrace_lwpinfo lwpinfo;
+  memset(&lwpinfo, 0, sizeof(lwpinfo));
+  if(sys_ptrace(PT_LWPINFO, pid, (caddr_t)&lwpinfo, sizeof(lwpinfo)) == -1) {
+    return -1;
+  }
+  if(lwpinfo.pl_lwpid <= 0) {
+    errno = ESRCH;
+    return -1;
+  }
+  if(out) *out = (pid_t)lwpinfo.pl_lwpid;
+  return 0;
+}
 int pt_getfpregs(pid_t pid, struct fpreg* r) { return sys_ptrace(PT_GETFPREGS,pid,(caddr_t)r,0); }
 int pt_setfpregs(pid_t pid, const struct fpreg* r) { return sys_ptrace(PT_SETFPREGS,pid,(caddr_t)r,0); }
 
 int
 pt_attach(pid_t pid) {
+  g_pt_regs_dirty = 0;
   if(sys_ptrace(PT_ATTACH, pid, 0, 0) == -1) {
     return -1;
   }
@@ -358,18 +394,22 @@ pt_call(pid_t pid, intptr_t addr, ...) {
   unsigned steps=0;
   while(jmp_reg.r_rsp <= bak_reg.r_rsp) {
     if(++steps>256 || pt_step(pid) || pt_getregs(pid,&jmp_reg)) {
-      (void)pt_setregs(pid,&bak_reg);
+      if(pt_setregs(pid,&bak_reg)) {
+        g_pt_regs_dirty = 1;
+      }
       return -1;
     }
   }
 
   // restore registers
   if(pt_setregs(pid, &bak_reg)) {
+    g_pt_regs_dirty = 1;
     return -1;
   }
 
   return jmp_reg.r_rax;
 }
+#endif
 
 
 long
@@ -410,13 +450,16 @@ pt_syscall(pid_t pid, int sysno, ...) {
   unsigned steps=0;
   while(jmp_reg.r_rsp <= bak_reg.r_rsp) {
     if(++steps>256 || pt_step(pid) || pt_getregs(pid,&jmp_reg)) {
-      (void)pt_setregs(pid,&bak_reg);
+      if(pt_setregs(pid,&bak_reg)) {
+        g_pt_regs_dirty = 1;
+      }
       return -1;
     }
   }
 
   // restore registers
   if(pt_setregs(pid, &bak_reg)) {
+    g_pt_regs_dirty = 1;
     return -1;
   }
 
@@ -427,26 +470,33 @@ pt_syscall(pid_t pid, int sysno, ...) {
 intptr_t
 pt_mmap(pid_t pid, intptr_t addr, size_t len, int prot, int flags,
 	int fd, off_t off) {
-  return pt_syscall(pid, SYS_mmap, addr, len, prot, flags, fd, off);
+  return pt_syscall(pid, SYS_mmap, (uint64_t)addr, (uint64_t)len,
+                    (uint64_t)prot, (uint64_t)flags,
+                    (uint64_t)(int64_t)fd, (uint64_t)off);
 }
 
 
 int
 pt_msync(pid_t pid, intptr_t addr, size_t len, int flags) {
-  return pt_syscall(pid, SYS_msync, addr, len, flags);
+  return (int)pt_syscall(pid, SYS_msync, (uint64_t)addr, (uint64_t)len,
+                         (uint64_t)flags, (uint64_t)0, (uint64_t)0, (uint64_t)0);
 }
 
 
 int
 pt_munmap(pid_t pid, intptr_t addr, size_t len) {
-  return pt_syscall(pid, SYS_munmap, addr, len);
+  return (int)pt_syscall(pid, SYS_munmap, (uint64_t)addr, (uint64_t)len,
+                         (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
 }
 
 
 int
 pt_mprotect(pid_t pid, intptr_t addr, size_t len, int prot) {
-  return pt_syscall(pid, SYS_mprotect, addr, len, prot);
+  return (int)pt_syscall(pid, SYS_mprotect, (uint64_t)addr, (uint64_t)len,
+                         (uint64_t)prot, (uint64_t)0, (uint64_t)0, (uint64_t)0);
 }
+
+#ifndef PT_HOST_TEST
 
 
 int
@@ -533,3 +583,4 @@ pt_getargv(pid_t pid) {
 
   return pt_call(pid, faddr);
 }
+#endif

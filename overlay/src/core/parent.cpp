@@ -150,10 +150,11 @@ static int run(){
     Attempt a;a.pid=r.pid;a.epoch=r.epoch;a.token=r.token;
     if(!probe&&!write_file(parent_dir,"attempt.bin",a))return 1;
     auto result=common_fps::ps5::inject_shellui_stable(r.pid,overlay_worker_blob,overlay_worker_blob_size);
-    note("LOADER target=%d epoch=%llu mapped=%u thread=%u detached=%u auth_restored=%u unresolved=%u first=%s",r.pid,
-        (unsigned long long)r.epoch,result.elf_loaded,result.pthread_create_ok,result.detached,result.auth_restored,result.imports_unresolved,
+    note("LOADER target=%d epoch=%llu mapped=%u thread=%u detached=%u restored=%u stopped=%u auth_restored=%u unresolved=%u first=%s",r.pid,
+        (unsigned long long)r.epoch,result.elf_loaded,result.pthread_create_ok,result.detached,
+        result.registers_restored,result.target_left_stopped,result.auth_restored,result.imports_unresolved,
         result.first_unresolved?result.first_unresolved:"");
-    if(!result.elf_loaded||!result.pthread_create_ok||!result.detached||!result.auth_restored||result.imports_unresolved)return 1;
+    if(!result.elf_loaded||!result.pthread_create_ok||!result.detached||!result.registers_restored||!result.auth_restored||result.imports_unresolved)return 1;
     int previous=999;
 #if OVERLAY_MODE==5
     // Service: no fixed end. A heartbeat every second keeps the worker; on SIGTERM (or a
