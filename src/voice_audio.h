@@ -91,15 +91,19 @@ int vau_udp_dead(void);
 void vau_dave_state(DAVESessionHandle session, int version, int ready);
 // Self mute and deafen. Muted: nothing is sent. Deafened: nothing is received or played.
 void vau_set_flags(int mute, int deaf);
-// Serialized console-mute controller primitives. begin optionally waits; user/set
-// require its lock, and neither the audio nor voice mutex. set confirms readback.
+// Serialized console-mute controller primitives. begin optionally waits;
+// set requires its lock, and neither the audio nor voice mutex. user snapshots
+// foreground identity without the transaction lock. set confirms readback.
 // publish=0 releases a retired user without touching the current call's audio.
 int vau_system_mute_begin(int wait);
 void vau_system_mute_end(void);
 void vau_system_mute_poll(void); // controller thread only
 void vau_apply_system_mute(int muted); // voice lock held; no IPC
 int vau_system_mute_user(int32_t *user);
-int vau_system_mute_set(int32_t user, int muted, int publish);
+// attempted reports a switch (including one that returned an error and may have applied).
+// UNCONFIRMED means the switch returned success, but readback did not confirm it.
+#define VAU_MUTE_UNCONFIRMED (-2)
+int vau_system_mute_set(int32_t user, int muted, int publish, int *attempted);
 // Gateway SPEAKING (op 5) from another user: ssrc -> user id. Our own ssrc is ignored.
 void vau_map_ssrc(uint32_t ssrc, const char *user_id);
 // Client disconnect (op 13): forget the speaker and free its decoder.

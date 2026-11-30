@@ -1421,20 +1421,25 @@ static int system_mute_get(int32_t user, int *muted)
 }
 
 // Controller lock held, neither voice nor audio lock held. Read first, switch only
-// if different, then read back. An uncertain switch still belongs to its caller.
-int vau_system_mute_set(int32_t user, int muted, int publish)
+// if different, then read back. Report attempted writes separately from confirmation.
+int vau_system_mute_set(int32_t user, int muted, int publish, int *attempted)
 {
     int now = -1, rc = system_mute_get(user, &now);
+    int switched = 0;
+    *attempted = 0;
 #ifndef __PROSPERO__
     if (system_mute_before_hook) system_mute_before_hook(user, muted);
 #endif
     if (!rc && now != muted) {
+        *attempted = 1;
 #ifdef __PROSPERO__
         rc = sceShellCoreUtilSwitchMicMute(user, muted ? 0 : 1);
+        switched = !rc;
         if (!rc) rc = system_mute_get(user, &now);
 #else
         rc = system_mute_switch_user_hook ? system_mute_switch_user_hook(user, muted) :
              system_mute_set_hook ? system_mute_set_hook(muted) : -1;
+        switched = !rc;
         if (!rc) {
             if (system_mute_get_user_hook) rc = system_mute_get(user, &now);
             else now = system_mute_readback >= 0 ? system_mute_readback : muted;
@@ -1445,7 +1450,7 @@ int vau_system_mute_set(int32_t user, int muted, int publish)
     if (publish && !rc && !vau_system_mute_user(&foreground) && foreground == user)
         system_mute_update(now); // another user's release must not affect active audio
     LOG("voice audio: user %x mute %d rc=0x%x now %d", (unsigned)user, muted, (unsigned)rc, now);
-    return !rc && now == muted ? 0 : -1;
+    return !rc && now == muted ? 0 : switched ? VAU_MUTE_UNCONFIRMED : -1;
 }
 
 void vau_system_mute_poll(void)
@@ -1458,10 +1463,11 @@ void vau_system_mute_poll(void)
     if (!vau_system_mute_begin(0))
         return;
     int muted;
-    int32_t user;
+    int32_t user, foreground;
     if (!vau_system_mute_user(&user) && !system_mute_get(user, &muted)) {
         if (!muted) voice_console_unmuted(user); // observed release cancels stale retries
-        system_mute_update(muted); // a failed read never unmutes
+        if (!vau_system_mute_user(&foreground) && foreground == user)
+            system_mute_update(muted); // discard a stale foreground sample
     }
     vau_system_mute_end();
 }

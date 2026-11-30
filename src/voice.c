@@ -73,6 +73,7 @@ static int mute = 1, deaf = 0, system_mute;
 // Guarded by lock. sys_mu (voice_audio.c) serializes the drain and every mute IPC.
 typedef struct mute_owner {
     int32_t user;
+    int acquired; // target alone is not an obligation; a mute switch must have been attempted
     unsigned generation;
     int64_t retry_at;
     unsigned backoff;
@@ -114,6 +115,7 @@ void voice_console_unmuted(int32_t user)
 {
     pthread_mutex_lock(&lock);
     console_cancel_locked(user);
+    if (console_owner && console_owner->user == user) console_owner->acquired = 0;
     pthread_mutex_unlock(&lock);
 }
 
@@ -281,7 +283,7 @@ static void console_drain(int wait)
             // A new call for the same user inherits the mute; no old release may undo it.
             mute_owner **p = &releases;
             while (*p) {
-                if ((*p)->user < 0 || (console_owner && console_owner->user == (*p)->user)) {
+                if (!(*p)->acquired || (*p)->user < 0 || (console_owner && console_owner->user == (*p)->user)) {
                     mute_owner *old = *p;
                     *p = old->next;
                     free(old);
@@ -303,26 +305,31 @@ static void console_drain(int wait)
         pthread_mutex_unlock(&lock);
 
         if (setting) {
-            int rc = user < 0 ? vau_system_mute_user(&user) : 0;
             pthread_mutex_lock(&lock);
             if (console_owner != job || mute_revision != revision) {
                 pthread_mutex_unlock(&lock);
                 continue;
             }
-            if (rc || user < 0) {
+            if (user < 0) {
                 console_dirty = 0; // software mute stays; no user to release
                 pthread_mutex_unlock(&lock);
                 continue;
             }
-            job->user = user;
+            // An older app-owned mute transfers to the new call, even if no switch is needed.
+            for (mute_owner *old = releases; old; old = old->next)
+                if (old->user == user && old->acquired) job->acquired = 1;
             console_cancel_locked(user); // new intent supersedes old releases, even backed-off ones
             pthread_mutex_unlock(&lock);
         }
-        int rc = vau_system_mute_set(user, wanted, publish);
+        int attempted;
+        int rc = vau_system_mute_set(user, wanted, publish, &attempted);
         int32_t foreground = -1;
         int same_user = !vau_system_mute_user(&foreground) && foreground == user;
         pthread_mutex_lock(&lock);
         if (setting) {
+            // The job may have retired during IPC; retain uncertain mute writes for release.
+            if (wanted && attempted) job->acquired = 1;
+            if (!wanted && (!rc || rc == VAU_MUTE_UNCONFIRMED)) job->acquired = 0;
             if (console_owner == job && job->generation == generation && mute_revision == revision) {
                 console_dirty = 0;
                 // Console mute substitutes for software mute only with confirmed foreground readback.
@@ -330,7 +337,9 @@ static void console_drain(int wait)
                 flags_locked();
             }
         } else {
-            if (!rc) {
+            if (!rc || rc == VAU_MUTE_UNCONFIRMED) {
+                // A successful unmute with failed readback may precede a new manual mute.
+                // Without provenance, another unmute could erase that newer intent.
                 console_cancel_locked(user); // a later manual mute cannot revive an older job
             } else {
                 job->backoff = job->backoff ? job->backoff * 2 : 50;
@@ -401,6 +410,10 @@ void voice_mute_shutdown(void)
 
 void voice_join(const char *guild_id, const char *channel_id)
 {
+    // Bind the console target with the request, before a queued drain can run.
+    // Foreground lookup does not require the mute transaction lock; no mute switch here.
+    int32_t user = -1;
+    if (vau_system_mute_user(&user)) user = -1;
     pthread_mutex_lock(&lock);
     if (console_stopping) {
         pthread_mutex_unlock(&lock);
@@ -414,7 +427,7 @@ void voice_join(const char *guild_id, const char *channel_id)
         ++console_generation;
         console_owner = calloc(1, sizeof *console_owner);
         if (console_owner) {
-            console_owner->user = -1;
+            console_owner->user = user;
             console_owner->generation = console_generation;
             console_dirty = console_want = 1;
         }

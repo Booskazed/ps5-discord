@@ -1209,8 +1209,9 @@ static int engine_system_mute_set(int muted)
 static int r6_race_mode, r6_gap_checked;
 static _Atomic int32_t sim_fg_user;
 static _Atomic int sim_user_muted[2], sim_user_switches[2], sim_user_fail_mask;
-static _Atomic int sim_user_attempts[2];
+static _Atomic int sim_user_failures[2];
 static int sim_readback_fail_once, sim_get_fail_once;
+static int32_t sim_foreground_after_get;
 
 static void assert_mic_blocked_in_gap(void)
 {
@@ -1318,14 +1319,20 @@ static int sim_get_user(int32_t user, int *muted)
         return -1;
     }
     *muted = sim_user_muted[idx];
+    if (sim_foreground_after_get) {
+        sim_fg_user = sim_foreground_after_get;
+        sim_foreground_after_get = 0;
+    }
     return 0;
 }
 static int sim_switch_user(int32_t user, int muted)
 {
     int idx = sim_user_index(user);
     if (idx < 0) return -1;
-    ++sim_user_attempts[idx];
-    if (sim_user_fail_mask & (1 << idx)) return -1;
+    if (sim_user_fail_mask & (1 << idx)) {
+        ++sim_user_failures[idx]; // failure is decided before the test enables recovery
+        return -1;
+    }
     sim_user_muted[idx] = !!muted;
     sim_user_switches[idx]++;
     if (sim_readback_fail_once) {
@@ -1572,6 +1579,64 @@ static void universal_mute(void)
     system_mute_fg_hook = sim_fg;
     system_mute_get_user_hook = sim_get_user;
     system_mute_switch_user_hook = sim_switch_user;
+    // A manual mute predating the call creates a target, but no release obligation.
+    sim_fg_user = 0x10000001;
+    sim_user_muted[0] = 1;
+    sim_user_muted[1] = 0;
+    sim_user_fail_mask = 0;
+    calls = sim_user_switches[0];
+    voice_join(NULL, "review-manual-mute");
+    voice_leave();
+    assert(sim_user_muted[0] == 1 && sim_user_switches[0] == calls);
+    voice_take_request(&request);
+
+    // Bind A at acceptance while the drain is blocked; B must never become its target.
+    sim_user_muted[0] = 0;
+    assert(vau_system_mute_begin(1));
+    voice_join(NULL, "review-bound-user");
+    sim_fg_user = 0x10000002;
+    vau_system_mute_end();
+    voice_tick();
+    assert(sim_user_muted[0] == 1 && sim_user_muted[1] == 0 && mute && !mic_wanted);
+    voice_leave();
+    assert(sim_user_muted[0] == 0 && sim_user_muted[1] == 0);
+    voice_take_request(&request);
+
+    // Missing identity at acceptance must not be resolved later by the drain.
+    sim_fg_user = -1;
+    assert(vau_system_mute_begin(1));
+    voice_join(NULL, "review-no-user");
+    sim_fg_user = 0x10000001;
+    vau_system_mute_end();
+    voice_tick();
+    assert(sim_user_muted[0] == 0 && mute && !mic_wanted);
+    voice_leave();
+    voice_take_request(&request);
+
+    // A successful unmute with failed readback must not erase a newer manual mute.
+    voice_join(NULL, "review-uncertain-release");
+    assert(sim_user_muted[0] == 1);
+    sim_readback_fail_once = 1;
+    voice_leave();
+    assert(sim_user_muted[0] == 0 && !sim_get_fail_once);
+    sim_user_muted[0] = 1; // manual mute before any poll observes the unmuted state
+    calls = sim_user_switches[0];
+    mute_retry_tick();
+    assert(sim_user_muted[0] == 1 && sim_user_switches[0] == calls);
+    voice_take_request(&request);
+
+    // Poll reads unmuted A, then foreground changes to muted B before publication.
+    sim_user_muted[0] = 0;
+    sim_user_muted[1] = 1;
+    voice_join(NULL, "review-stale-poll");
+    assert(voice_set_flags(0, 0) == 0);
+    system_mute_update(1);
+    sim_foreground_after_get = 0x10000002;
+    vau_system_mute_poll();
+    assert(!sim_foreground_after_get && system_mute && !mic_wanted);
+    voice_leave();
+    voice_take_request(&request);
+
     sim_fg_user = 0x10000001;
     sim_user_muted[0] = 0;
     sim_user_muted[1] = 1;
@@ -2028,13 +2093,13 @@ static void threaded_mute(void)
     voice_join(NULL, "threaded-shutdown");
     wait_console_mute(1);
     sim_user_fail_mask = 1;
-    int attempts = sim_user_attempts[0];
+    int failures = sim_user_failures[0];
     pthread_mutex_lock(&mute_gate);
     leave_done = 0;
     pthread_mutex_unlock(&mute_gate);
     assert(pthread_create(&leaving, NULL, end_call_thread, (void *)1) == 0);
-    for (int i = 0; i < 3000 && sim_user_attempts[0] == attempts; ++i) usleep(1000);
-    assert(sim_user_attempts[0] > attempts);
+    for (int i = 0; i < 3000 && sim_user_failures[0] == failures; ++i) usleep(1000);
+    assert(sim_user_failures[0] > failures);
     pthread_mutex_lock(&mute_gate);
     assert(!leave_done); // quit barrier cannot return after failed release
     pthread_mutex_unlock(&mute_gate);
