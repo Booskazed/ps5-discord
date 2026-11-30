@@ -320,6 +320,33 @@ class DiscordApp final : public app::Concept
     void update(const hui::InputFrame &input, float dt, app::Feedback &feedback) override
     {
         time_ += dt;
+        if (account_ != context_.snapshot.account)
+        {
+            account_ = context_.snapshot.account;
+            route_ = voice_from_ = settings_from_ = Route::home;
+            joining_.clear();
+            join_error_.clear();
+            leaving_ = join_seen_ = false;
+            voice_wait_ = 0.0f;
+            waiting_dm_.clear();
+            dismissed_ring_.clear();
+            cued_ring_.clear();
+            banners_.clear();
+            quitting_ = overlay_prompt_ = false;
+            fade_.snap(0.0f);
+        }
+        // VoiceRoom is entered only for an active call (or after joining), never
+        // as an idle preview. Also covers calls ended while Settings was open.
+        if (!context_.snapshot.voice.active())
+        {
+            if (route_ == Route::voice)
+            {
+                route_ = voice_from_;
+                fade_.snap(0.0f);
+            }
+            if (settings_from_ == Route::voice)
+                settings_from_ = voice_from_;
+        }
         // Registration repair takes precedence over Home, login, calls and other dialogs.
         // No Back dismissal; reuse the normal core-then-app quit request exactly once.
         if (context_.snapshot.reinstall_needed)
@@ -705,6 +732,7 @@ class DiscordApp final : public app::Concept
     VoiceRoom voice_;
     SettingsScreen settings_;
     UpdateDialog update_;
+    unsigned account_ = 0;
     Route route_ = Route::home;
     Route settings_from_ = Route::home; // the screen Circle returns to from settings
     Route voice_from_ = Route::home; // the screen Circle returns to from the voice room

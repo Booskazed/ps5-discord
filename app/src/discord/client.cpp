@@ -1013,6 +1013,7 @@ bool Client::take(Snapshot &out)
 
 void Client::publish()
 {
+    snapshot_.account = account_;
     snapshot_.now_ms = now_ms();
     ++version_;
 }
@@ -1317,31 +1318,21 @@ void Client::poll_state()
         return;
     }
     const std::string s = text(state, "state");
-    if (s == "stopped") // Discord ended the session for good: say why, not a spinner
-    {
-        snapshot_.connection = Connection::starting;
-        snapshot_.status_message = text(state, "note").empty() ? "Discord closed the session. Quit and start the app again."
-                                                                : text(state, "note");
-        ready_ = false;
-        publish();
-        return;
-    }
     const Connection before = snapshot_.connection;
-    if (signing_out_ && s != "login" && s != "scanned" && s != "browser")
+    // Unlike transient login states, this survives a suspended UI or a whole
+    // account round-trip back to the same Discord user between state polls.
+    const bool has_session = state.contains("session") && state["session"].is_number_unsigned();
+    const std::uint64_t session = has_session ? state["session"].get<std::uint64_t>() : 0;
+    const bool session_changed = has_session && (!core_session_known_ || session != core_session_);
+    if (has_session)
     {
-        // The old core still ending its calls; the new one not at the QR yet.
-        snapshot_.connection = Connection::starting;
-        snapshot_.waiting_title = "Signing out…";
-        snapshot_.status_message = "Back to the QR code in a moment.";
-        publish();
-        return;
+        core_session_ = session;
+        core_session_known_ = true;
     }
-    signing_out_ = false;
-    snapshot_.waiting_title.clear();
     // Signed in before, signing in now: another console user's turn, or signed out. The
     // last account's servers, chats and DMs go.
     const bool signing_in = s == "login" || s == "scanned" || s == "browser";
-    if ((before == Connection::ready && (signing_in || s == "starting")) ||
+    if (session_changed || (before == Connection::ready && (signing_in || s == "starting")) ||
         (before == Connection::reconnecting && signing_in))
     {
         snapshot_ = Snapshot{};
@@ -1353,6 +1344,27 @@ void Client::poll_state()
         open_ = Request{};
         ++account_;
     }
+    snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
+    if (s == "stopped") // Discord ended the session for good: say why, not a spinner
+    {
+        snapshot_.connection = Connection::starting;
+        snapshot_.status_message = text(state, "note").empty() ? "Discord closed the session. Quit and start the app again."
+                                                                : text(state, "note");
+        ready_ = false;
+        publish();
+        return;
+    }
+    if (signing_out_ && s != "login" && s != "scanned" && s != "browser")
+    {
+        // The old core still ending its calls; the new one not at the QR yet.
+        snapshot_.connection = Connection::starting;
+        snapshot_.waiting_title = "Signing out…";
+        snapshot_.status_message = "Back to the QR code in a moment.";
+        publish();
+        return;
+    }
+    signing_out_ = false;
+    snapshot_.waiting_title.clear();
     if (s == "ready")
         snapshot_.connection = Connection::ready;
     else if (s == "login" || s == "scanned" || s == "browser")
