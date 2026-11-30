@@ -799,6 +799,16 @@ int main(void)
     bc_stop(); check_stopped_clean();
     assert(!strcmp(bc_error(), "Capture cleanup failed.")); cases++;
 
+    // The PS5 tore capture down before the user poll saw the switch: the later user change
+    // names the cause; a call joined or left then clears the old error.
+    bc_stop_user_changed();
+    assert(!strcmp(bc_state(), "error") && !strcmp(bc_error(), "The console user changed."));
+    bc_forget_error();
+    assert(!strcmp(bc_state(), "off") && !strcmp(bc_error(), ""));
+    bc_forget_error(); // idempotent when nothing is wrong
+    assert(!strcmp(bc_state(), "off"));
+    cases++;
+
     reset(H_RECOVER_ERROR);
     assert(!bc_start()); WAIT(!strcmp(bc_state(), "error"), 5000);
     assert(!strcmp(bc_error(), "The encoder could not reopen.")); check_stopped_clean(); cases++;

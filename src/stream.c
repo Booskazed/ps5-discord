@@ -141,6 +141,18 @@ const char *stream_error(void)
     return error;
 }
 
+// A call was joined or left: an earlier Go Live error (stream or capture) no longer applies.
+void stream_forget_error(void)
+{
+    pthread_mutex_lock(&lock);
+    if (strcmp(state, "error") == 0) {
+        copy(state, sizeof state, "off");
+        error[0] = 0;
+    }
+    pthread_mutex_unlock(&lock);
+    bc_forget_error();
+}
+
 int stream_viewers(void)
 {
     return viewers;

@@ -18,6 +18,7 @@ typedef struct {
 void bc_set_sink(const bc_sink *sink); // NULL: frames are only counted
 int bc_start(void); // needs a call (Remote Play also needs USB + pairing); 0 accepted, -1 with bc_error()
 void bc_stop(void);
+void bc_forget_error(void); // a call was joined or left: clear an old error
 void bc_stop_user_changed(void); // stop capture and retain the console-user change reason
 // 1 from taking the USB DualSense until it is re-enumerated for the system again.
 int bc_holds_controller(void);

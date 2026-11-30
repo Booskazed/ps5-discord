@@ -19,4 +19,5 @@ void stream_forget_gateway(void);  // another account next: the last one's ops m
 void stream_on_dispatch(const char *type, cJSON *d);
 const char *stream_state(void); // "off", "starting", "live", "error"
 const char *stream_error(void);
+void stream_forget_error(void); // a call was joined or left: clear an old Go Live error
 int stream_viewers(void);

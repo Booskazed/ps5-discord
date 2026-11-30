@@ -68,6 +68,17 @@ const char *bc_error(void)
     return error;
 }
 
+// A call was joined or left: an earlier Go Live error no longer applies.
+void bc_forget_error(void)
+{
+    pthread_mutex_lock(&lock);
+    if (strcmp(state, "error") == 0) {
+        snprintf(state, sizeof state, "off");
+        error[0] = 0;
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 void bc_set_sink(const bc_sink *s)
 {
     sink = s;
@@ -717,6 +728,11 @@ void bc_stop_user_changed(void)
         user_changed = 1;
     want = 0;
     pthread_mutex_unlock(&run_lock);
+    // The PS5 can tear capture down before the 2 s user poll sees the switch: name the cause.
+    pthread_mutex_lock(&lock);
+    if (strcmp(state, "error") == 0 && strcmp(error, "Capture cleanup failed.") == 0)
+        snprintf(error, sizeof error, "The console user changed.");
+    pthread_mutex_unlock(&lock);
     rp_stop();
 }
 

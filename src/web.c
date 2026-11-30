@@ -428,6 +428,7 @@ static void api_voice_join(int c, const char *body)
         channel = NULL;
     }
     if (channel) {
+        stream_forget_error();
         voice_join(guild, channel);
         reply_ok(c);
     }
@@ -463,6 +464,7 @@ static void api_voice_call(int c, const char *body)
     const char *channel = body_channel(c, in);
     if (channel) {
         const int ring = !chat_call_active(channel); // a call already there (they rang us): join it
+        stream_forget_error();
         voice_join(NULL, channel);
         pthread_t t;
         char *arg = ring ? strdup(channel) : NULL;
@@ -504,6 +506,7 @@ static void api_voice_decline(int c, const char *body)
 static void api_voice_leave(int c)
 {
     voice_leave();
+    stream_forget_error();
     reply_ok(c);
 }
 
