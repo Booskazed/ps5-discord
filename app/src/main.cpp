@@ -6,6 +6,8 @@
 // read input, update, play the sounds it asked for, draw, present. Lifecycle
 // markers and frame pacing are logged for hardware runs.
 
+#include "../../src/update_guard.h"
+#include <cerrno>
 #include "app/shell.hpp"
 #include "app/tour.hpp"
 #include "audio/cues.hpp"
@@ -227,6 +229,13 @@ bool save_picture(const std::string &path, int width, int height)
 int main()
 {
     using namespace hui;
+#ifdef __PROSPERO__
+    // Held until process exit, before any packaged asset or core is read.
+    // Best effort: if the sandbox can't lock /app0, start anyway (a restore just isn't held off).
+    static int update_guard = update_guard_open("/app0", LOCK_SH);
+    if (update_guard < 0)
+        sys::log("[HUI] could not lock app files for startup (errno %d); continuing", errno);
+#endif
     sys::log("[HUI] entry");
     sys::log("[HUI] storage dir=%d", save::ensure_directory(kDataRoot) ? 1 : 0);
     screens::EmojiPicker::set_store(std::string(kDataRoot) + "/emoji-recent.txt");

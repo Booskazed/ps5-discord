@@ -7,6 +7,7 @@
 #include "headset_volume.h"
 #include <dev/usb/usb.h>
 #include <dev/usb/usb_ioctl.h>
+#include "usb_headset_rescue.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -42,6 +43,7 @@ static_assert(USB_AUDIO_PACKETS <= USB_FS_MAX_FRAMES &&
 std::mutex g_mutex;
 std::condition_variable g_finished;
 std::vector<usb_headset_device> g_status;
+UsbHeadsetRescue g_rescue;
 std::atomic<bool> g_stop{false};
 bool g_started = false, g_done = false;
 // Reserved through handback, including renamed nodes. Guarded by g_mutex.
@@ -277,6 +279,7 @@ class Stream {
     usb_audio_speed speed = USB_AUDIO_UNKNOWN;
     unsigned recoveries = 0;
     bool leased = false, call_scoped = false;
+    int rescue_slot = -1;
     Device identity{}; // Updated by handback rediscovery, including a changed ugen name.
     bool handback_seen = false, feed_out = false, feed_in = false, failed = false;
     uint64_t closed_at = 0;
@@ -555,15 +558,21 @@ class Stream {
         if (initialized && cleanup && !gone) { usb_fs_uninit u{}; io(USB_FS_UNINIT, &u, "USB_FS_UNINIT"); }
         for (unsigned i = 0; i < formats.interface_count && cleanup && !gone; i++)
             if (touched[i]) alt(i, formats.zero_alt[i]);
+        int handback_fd = g_rescue.release(rescue_slot);
+        rescue_slot = -1;
         uint64_t began = now_ms();
-        if (usb_audio_needs_handback(leased, gone) && fd >= 0) {
+        if (usb_audio_needs_handback(leased, gone) && fd >= 0 && handback_fd == fd) {
             int zero = 0;
             int rc = ioctl(fd, USB_DEVICEENUMERATE, &zero), error = rc ? errno : 0;
             if (usb_audio_device_gone(error)) gone = true;
             LOG("USB audio %s: re-enumerate rc %d errno %d (%llu ms)", device.name, rc, error,
                 (unsigned long long)(now_ms() - began));
         }
-        if (fd >= 0) { ::close(fd); fd = -1; }
+        if (fd >= 0) {
+            // A crash handler that claimed the fd owns it through process exit.
+            if (!leased || handback_fd == fd) ::close(fd);
+            fd = -1;
+        }
         if (game_id >= 0) { ga_release(game_id); game_id = -1; }
         if (usb_audio_needs_handback(leased, gone)) {
             bool verified = false;
@@ -765,8 +774,12 @@ class Stream {
                 failed_ioctl("takeover ACTIVE", error);
                 return false;
             }
+            if (rescue_slot < 0) {
+                rescue_slot = g_rescue.reserve();
+                if (rescue_slot < 0) return false;
+            }
             index = indices[n];
-            rc = ioctl(fd, USB_IFACE_DRIVER_DETACH, &index);
+            rc = g_rescue.detach(rescue_slot, fd, &index);
             error = rc ? errno : 0;
             if (!rc) { detached[indices[n]] = true; leased = true; }
             LOG("USB audio %s: detached iface %u %s errno %d", device.name, indices[n], rc ? "failed" : "ok", error);
@@ -1437,6 +1450,11 @@ void *worker(void *)
 }
 
 } // namespace
+
+extern "C" void usb_headset_rescue(void)
+{
+    g_rescue.rescue();
+}
 
 extern "C" void usb_headset_init(void)
 {

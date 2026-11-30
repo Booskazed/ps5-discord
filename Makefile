@@ -144,6 +144,9 @@ release:
 	$(MAKE) clean
 	$(MAKE) RELEASE=1 CORE_LAN=0 all
 	$(MAKE) test
+	$(MAKE) -C overlay clean
+	$(MAKE) -C overlay PS5_PAYLOAD_SDK=$(abspath $(SDK)) all
+	$(MAKE) -C overlay test
 	cd app && RELEASE=1 $(MAKE)
 	rm -rf dist && mkdir -p dist
 	cp build/dcord.elf dist/dcord-core-v$(VERSION).elf
@@ -200,11 +203,20 @@ $(HOST_BUILD)/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
+<<<<<<< HEAD
 test: $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/overlay-account-test $(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/gif-frames-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test \
+=======
+test: $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/uac-review-test $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/gif-frames-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test \
+>>>>>>> origin/develop
 		$(HOST_BUILD)/pcm-clients-test $(HOST_BUILD)/pcm-engine-test $(HOST_BUILD)/controller-prefs-test \
 		$(HOST_BUILD)/usb-owner-test $(HOST_BUILD)/headset-volume-test $(HOST_BUILD)/mic-agc-test $(HOST_BUILD)/bt-profile-test $(HOST_BUILD)/resample-test $(HOST_BUILD)/usb-headset-test $(HOST_BUILD)/call-mix-test $(HOST_BUILD)/uac-desc-test \
 		$(HOST_BUILD)/ds5-usb-test $(HOST_BUILD)/web-test $(HOST_BUILD)/gateway-test $(HOST_BUILD)/update-test $(HOST_DAVE_TEST) \
 		$(HOST_BUILD)/golive-opus-test $(HOST_BUILD)/game-audio-test $(HOST_BUILD)/game-audio-tsan-test $(HOST_BUILD)/capture-test $(HOST_BUILD)/capture-io-test capture-test controller-audio-test
+	./$(HOST_BUILD)/crash-hook-test
+	./$(HOST_BUILD)/release-test
+	./$(HOST_BUILD)/usb-headset-rescue-test
+	./$(HOST_BUILD)/uac-review-test
+	./$(HOST_BUILD)/bt-bounds-test
 	./$(HOST_BUILD)/png-decode-test
 	./$(HOST_BUILD)/sdp-server-test
 	./$(HOST_BUILD)/data-logs-test
@@ -279,6 +291,23 @@ $(HOST_BUILD)/bt-profile-test: tests/bt_profile.c src/bt/profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_SAN_FLAGS) -std=c11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -o $@ $< $(HOST_LDFLAGS)
 
+# Bluetooth parser regressions use real SBC sizing and inert stack ports.
+BT_BOUNDS_SUPPORT := $(addprefix $(BLUEV)/src/core/bluetooth/,address.cpp names.cpp device_filter.cpp l2cap_reassembler.cpp sdp_server.cpp)
+BT_BOUNDS_SBC := $(addprefix $(HOST_BUILD)/tests/bt_sbc/,sbc.o sbc_primitives.o)
+BT_BOUNDS_INPUTS := $(BLUEV)/src/core/bluetooth/bt_stack_controller.cpp src/bt/hfp_ag.cpp src/bt/hfp_ag.hpp $(BLUEV)/src/core/bluetooth/bt_stack_events.cpp \
+	$(BLUEV)/src/core/bluetooth/bt_stack_sco.cpp $(BLUEV)/src/core/bluetooth/bt_stack.hpp \
+	$(BLUEV)/src/core/audio/a2dp_streamer.cpp $(BLUEV)/src/core/audio/a2dp_params.cpp
+$(HOST_BUILD)/bt-bounds-test: tests/bt_bounds.cpp $(BT_BOUNDS_INPUTS) $(BT_BOUNDS_SUPPORT) $(BT_BOUNDS_SBC)
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) \
+		-ffunction-sections -fdata-sections $(HEADSET_INC) -I$(CJSON) -Wl,--gc-sections \
+		-o $@ $< $(BT_BOUNDS_SUPPORT) $(BT_BOUNDS_SBC) $(HOST_LDFLAGS)
+
+$(HOST_BUILD)/tests/bt_sbc/%.o: $(BLUEV)/third_party/sbc/sbc/%.c $(BLUEV)/src/compat/config.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -g $(HOST_LEGACY_ASAN) -DBLUEV_HOST_BUILD \
+		-include $(BLUEV)/src/compat/config.h -c $< -o $@
+
 $(HOST_BUILD)/aacp-control-test: tests/aacp_control.cpp src/bt/aacp_control.hpp
 	@mkdir -p $(@D)
 	$(CXX) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -o $@ $< $(HOST_LDFLAGS)
@@ -294,6 +323,23 @@ $(HOST_BUILD)/usb-headset-test: tests/usb_headset.c src/usb_headset_audio.h src/
 $(HOST_BUILD)/call-mix-test: tests/call_mix.cpp src/call_mix.h src/audio_limiter.h src/voice_audio_format.h src/prefs.h
 	@mkdir -p $(@D)
 	$(CXX) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -Isrc -I$(CJSON) -o $@ $< -lm $(HOST_LDFLAGS)
+
+$(HOST_BUILD)/crash-hook-test: $(HOST_BUILD)/tests/crash_hook.o $(filter-out $(HOST_BUILD)/src/main.o,$(HOST_OBJ))
+	@mkdir -p $(@D)
+	$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm $(HOST_LDFLAGS)
+$(HOST_BUILD)/tests/crash_hook.o: src/main.c | build/build_config.h
+
+$(HOST_BUILD)/usb-headset-rescue-test: tests/usb_headset_rescue.cpp src/usb_headset_rescue.h src/usb_headset.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -o $@ $< $(HOST_LDFLAGS)
+
+$(HOST_BUILD)/uac-review-test: tests/uac_review.c src/uac_desc.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -o $@ $< $(HOST_LDFLAGS)
+
+$(HOST_BUILD)/release-test: tests/release.c Makefile app/tools/build.sh tools/sign-release.sh
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -o $@ $< $(HOST_LDFLAGS)
 
 $(HOST_BUILD)/uac-desc-test: tools/usb-audio-probe/uac_desc_test.c tools/usb-audio-probe/uac_desc.h src/uac_desc.h src/usb_headset_audio.h
 	@mkdir -p $(@D)
@@ -401,7 +447,7 @@ $(HOST_BUILD)/update-test: $(HOST_BUILD)/tests/update.o $(HOST_BUILD)/$(ZLIB)/de
 	@mkdir -p $(@D)
 	@echo "  LD    $@"
 	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm $(HOST_LDFLAGS)
-$(HOST_BUILD)/tests/update.o: src/update.c src/update_verify.c | build/build_config.h
+$(HOST_BUILD)/tests/update.o: src/update.c src/update_guard.h src/update_verify.c app/src/main.cpp | build/build_config.h
 # The bridge's checks (tools/ds5-usb-bridge: make test there adds sanitizers).
 $(HOST_BUILD)/ds5-usb-test: $(DS5)/test_usb.c $(DS5)/pcm_stream.c $(wildcard $(DS5)/*.h)
 	@mkdir -p $(@D)

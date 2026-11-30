@@ -281,10 +281,18 @@ done
 [[ ! -d $root/assets ]] || cp -a "$root/assets" "$app/assets"
 # spot5: the mDNS helper payload the app hands to elfldr while pairing.
 [[ ! -f $build/mdns-helper.elf ]] || cp "$build/mdns-helper.elf" "$app/assets/"
-# The in-game overlay service (overlay/: make all there); the core starts it when Settings say so.
-[[ ! -f $root/../overlay/build/dcord-overlay-service.elf ]] || cp "$root/../overlay/build/dcord-overlay-service.elf" "$app/assets/dcord-overlay.elf"
-[[ ! -f $root/../overlay/build/dcord-overlay-restart.elf ]] || cp "$root/../overlay/build/dcord-overlay-restart.elf" "$app/assets/dcord-overlay-restart.elf"
-[[ ! -f $root/../overlay/build/dcord-overlay.build ]] || cp "$root/../overlay/build/dcord-overlay.build" "$app/assets/dcord-overlay.build"
+# The in-game overlay service: rebuild current sources on direct app builds too.
+make -C "$root/../overlay" all PS5_PAYLOAD_SDK="$root/../.deps/ps5-payload-sdk"
+for overlay_file in dcord-overlay-service.elf dcord-overlay-restart.elf dcord-overlay.build; do
+    [[ -s $root/../overlay/build/$overlay_file ]] || {
+        echo "overlay artifact missing: $overlay_file; run make in overlay/ first" >&2
+        exit 1
+    }
+done
+mkdir -p "$app/assets"
+cp "$root/../overlay/build/dcord-overlay-service.elf" "$app/assets/dcord-overlay.elf"
+cp "$root/../overlay/build/dcord-overlay-restart.elf" "$app/assets/dcord-overlay-restart.elf"
+cp "$root/../overlay/build/dcord-overlay.build" "$app/assets/dcord-overlay.build"
 # Build the helper from current sources on every packaging path, including direct app builds.
 # GPL-3.0-only: ship separately with its license, never linked into the core.
 make -C "$root/.." capture
@@ -296,11 +304,12 @@ mkdir -p "$app/assets"
 cp "$root/../capture/build/dcord-capture.elf" "$app/assets/dcord-capture.elf"
 cp "$root/../capture/LICENSE" "$app/assets/dcord-capture-LICENSE.txt"
 # The core payload, which the app starts when it is not running (build it first: make at the repo root).
-if [[ -f $root/../build/dcord.elf ]]; then
+if [[ -s $root/../build/dcord.elf ]]; then
     cp "$root/../build/dcord.elf" "$app/assets/dcord.elf"
     # Released updaters require this entry; older apps can also start this core.
     cp "$root/../build/dcord.elf" "$app/assets/ps5-discord.elf"
 else
+    [[ -z ${RELEASE:-} ]] || { echo "release: core missing or empty" >&2; exit 1; }
     echo "warning: ../build/dcord.elf missing; the app will not start the core" >&2
 fi
 
@@ -313,10 +322,11 @@ fi
 cp "$root/../tools/vpad-probe/controller-audio.elf" "$app/assets/controller-audio.elf"
 # A USB Bluetooth adapter's firmware for the headset (the core reads /app0/firmware), with
 # its licence (tools/deps.sh at the repo root fetches both).
-if [[ -f $root/../.deps/firmware/rtl8761bu_fw.bin ]]; then
+if [[ -s $root/../.deps/firmware/rtl8761bu_fw.bin && -s $root/../.deps/firmware/LICENCE.rtlwifi_firmware.txt ]]; then
     mkdir -p "$app/firmware"
     cp "$root/../.deps/firmware/rtl8761bu_fw.bin" "$root/../.deps/firmware/LICENCE.rtlwifi_firmware.txt" "$app/firmware/"
 else
+    [[ -z ${RELEASE:-} ]] || { echo "release: firmware or license missing or empty" >&2; exit 1; }
     echo "warning: ../.deps/firmware missing (run make deps at the repo root); Realtek adapters will not start" >&2
 fi
 # Directory listing returns nothing under /app0 on the console, so each

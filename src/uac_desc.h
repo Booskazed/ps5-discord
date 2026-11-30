@@ -8,6 +8,7 @@
 
 #define UAC_NONE 255u
 #define UAC_CLOCK_DEPTH 8u
+#define UAC_CLOCK_VISITS 256u
 
 struct uac_format {
     uint8_t present, interface_number, interface_index, alt_setting, alt_index;
@@ -105,18 +106,45 @@ static inline struct uac_feature uac_playback_feature(const uint8_t *data, size_
 
 // Choose the first resolvable selector input. Runtime explicitly selects/verifies
 // these pins. Cycles and excessive paths are rejected, never silently truncated.
-static inline int uac_clock(const uint8_t *data, size_t size, uint8_t control,
-                            uint8_t id, struct uac_format *f, unsigned depth)
+struct uac_clock_walk {
+    const uint8_t *entity[256];
+    uint8_t depth[256];
+    unsigned visits;
+};
+
+static inline void uac_clock_init(const uint8_t *data, size_t size, uint8_t control,
+                                   struct uac_clock_walk *walk)
 {
-    if (!id || depth >= UAC_CLOCK_DEPTH)
+    memset(walk, 0, sizeof *walk);
+    memset(walk->depth, UAC_CLOCK_DEPTH, sizeof walk->depth);
+    int active = 0;
+    // Index once instead of rescanning the full configuration for every graph edge.
+    for (size_t off = data[0]; off < size; off += data[off]) {
+        const uint8_t *d = data + off;
+        if (d[1] == 4)
+            active = d[2] == control && d[3] == 0 && d[5] == 1 && d[6] == 1;
+        else if (active && d[1] == 0x24 && d[0] >= 4 && d[2] != 1 && !walk->entity[d[3]])
+            walk->entity[d[3]] = d;
+    }
+}
+
+static inline int uac_clock_walk(const uint8_t *data, size_t size, uint8_t control,
+                                 uint8_t id, struct uac_format *f, unsigned depth,
+                                 struct uac_clock_walk *walk)
+{
+    if (!id || depth >= UAC_CLOCK_DEPTH || depth >= walk->depth[id] ||
+        walk->visits >= UAC_CLOCK_VISITS)
         return 0;
+    // A shorter route may succeed where a previous route hit the depth limit.
+    walk->depth[id] = (uint8_t)depth;
+    walk->visits++;
     for (unsigned n = 0; n < f->selectors; n++)
         if (f->selector_id[n] == id)
             return 0;
     for (unsigned n = 0; n < f->multipliers; n++)
         if (f->multiplier_id[n] == id)
             return 0;
-    const uint8_t *d = uac_entity(data, size, control, id);
+    const uint8_t *d = walk->entity[id];
     if (!d)
         return 0;
     if (d[2] == 0x0a && d[0] >= 8) {
@@ -132,16 +160,24 @@ static inline int uac_clock(const uint8_t *data, size_t size, uint8_t control,
             trial.selector_pin[n] = (uint8_t)pin;
             if (!trial.clock_selector)
                 trial.clock_selector = id;
-            if (uac_clock(data, size, control, d[4 + pin], &trial, depth + 1)) {
+            if (uac_clock_walk(data, size, control, d[4 + pin], &trial, depth + 1, walk)) {
                 *f = trial;
                 return 1;
             }
         }
     } else if (d[2] == 0x0c && d[0] >= 7) {
         f->multiplier_id[f->multipliers++] = id;
-        return uac_clock(data, size, control, d[4], f, depth + 1);
+        return uac_clock_walk(data, size, control, d[4], f, depth + 1, walk);
     }
     return 0;
+}
+
+static inline int uac_clock(const uint8_t *data, size_t size, uint8_t control,
+                            uint8_t id, struct uac_format *f, unsigned depth)
+{
+    struct uac_clock_walk walk;
+    uac_clock_init(data, size, control, &walk);
+    return uac_clock_walk(data, size, control, id, f, depth, &walk);
 }
 
 static inline int uac_owner(const uint8_t *data, size_t size,
@@ -159,7 +195,7 @@ static inline int uac_owner(const uint8_t *data, size_t size,
     for (unsigned i = 0; i < dev->interface_count; i++) {
         if (dev->interface_kind[i] != 1)
             continue;
-        int active = 0, matches = 0;
+        int active = 0, matches = 0, headers = 0;
         uint16_t version = 0;
         uint8_t number = dev->interface_number[i];
         for (size_t off = data[0]; off < size; off += data[off]) {
@@ -167,6 +203,10 @@ static inline int uac_owner(const uint8_t *data, size_t size,
             if (d[1] == 4)
                 active = d[2] == number && d[3] == 0;
             else if (active && d[1] == 0x24 && d[0] >= 5 && d[2] == 1) {
+                if (headers++) {
+                    matches = 0;
+                    break; // One collection header per AudioControl interface.
+                }
                 version = uac_le16(d + 3);
                 if (version >= 0x100 && version < 0x200 && d[0] >= 8 && d[0] >= 8u + d[7])
                     for (unsigned n = 0; n < d[7]; n++)
@@ -192,7 +232,8 @@ static inline int uac_owner(const uint8_t *data, size_t size,
         return 0;
     if (f->version == 0x200) {
         const uint8_t *t = uac_entity(data, size, f->control_interface, f->terminal);
-        return t && uac_clock(data, size, f->control_interface,
+        return t && ((t[2] == 2 && t[0] >= 17) || (t[2] == 3 && t[0] >= 12)) &&
+               uac_clock(data, size, f->control_interface,
                               t[t[2] == 2 ? 7 : 8], f, 0);
     }
     return 1;

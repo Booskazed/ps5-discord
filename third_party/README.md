@@ -63,6 +63,18 @@ Left out: `service/`, `app/`, the web page, the home screen entry, the settings 
 `process_identity` (it rewrote the process's authid to find a second copy) and BlueV's
 `Radio`. Changed:
 
+- `core/bluetooth/bt_stack_events.cpp`, `bt_stack.hpp`: validate HCI event headers,
+  declared lengths, per-event minimum sizes and inquiry/completion record counts;
+  pass inquiry payload length to its parser and bound Role Discovery reply reads.
+  Accept Command Complete events without return parameters; guard ACL headers
+  before reading them and compare packet lengths without signedness mismatches
+  (R5-3). Cap `maxFrame()` by the local send buffer and handle tiny ACL sizes (R5-4).
+- `core/bluetooth/bt_stack_controller.cpp`: require a complete Read Buffer Size
+  reply before reading ACL sizes/credits; otherwise use safe defaults (R5-3).
+- `core/audio/a2dp_streamer.cpp`: cap media MTU and SBC frame count by the actual
+  packet buffer as well as peer/controller limits; reject zero frame sizes (R5-4).
+- `core/audio/a2dp_params.cpp`: intersect peer bitpool ranges with SBC's valid
+  range (2..250 for 8 subbands, 2..128 for 4); reject empty ranges (R5-4).
 - `core/bluetooth/bt_stack_sco.cpp` (new), `bt_stack.hpp`, `bt_stack_events.cpp`: the
   voice link (Setup Synchronous Connection, Synchronous Connection Complete) for
   hands-free.
