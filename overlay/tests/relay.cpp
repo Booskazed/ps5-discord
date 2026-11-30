@@ -119,6 +119,11 @@ static void framing(){
     assert(frames==3);
     const std::uint8_t oversized[]={'P',0,1,16};
     assert(!voice_relay_feed(&parser,oversized,sizeof oversized,frame,nullptr));
+    // A caller that keeps feeding after the error must not write past the payload buffer.
+    assert(parser.used==0&&parser.length==0);
+    std::vector<std::uint8_t> more(VOICE_RELAY_MAX+16,0);
+    voice_relay_feed(&parser,more.data(),more.size(),frame,nullptr);
+    assert(parser.used<=4+VOICE_RELAY_MAX);
 }
 static std::vector<std::uint8_t> ramp(unsigned n){
     std::vector<std::uint8_t> bytes(n*4);
