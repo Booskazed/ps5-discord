@@ -58,6 +58,7 @@ class HfpAg
     int m_theirCredits = 0;
     int m_received = 0; // their frames since we last granted credits
     std::string m_line;
+    bool m_lineOverflow = false;
     bool m_slc = false;
     bool m_initiator = false; // we sent the first SABM
     bool m_ua[64] = {};       // UA seen per DLCI
