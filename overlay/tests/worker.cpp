@@ -67,6 +67,7 @@ static void* klass(void*,const char*,const char* name){
     return nullptr;}
 static unsigned id_of(void* m){return static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(m));}
 static void* find_method(void* c,const char* name,int count){
+    if(scenario==14&&!std::strcmp(name,"AddScene"))return nullptr;
     for(auto&d:table)if(d.cls==id_of(c)&&!std::strcmp(d.name,name)&&d.params==count)return ptr(d.id);
     return nullptr;}
 static void* method_sig(void* m){return m;}
@@ -99,6 +100,13 @@ static void* compile(void* m){
 static void* text(void*,const char* s){
     auto& slot=string_ptr[s];if(!slot)slot=ptr(0x30000+string_ptr.size());
     string_of[slot]=s;return slot;}
+static void prune_scene_tree(){
+    fake_appended=0;
+    std::vector<void*> stack{ptr(c_scene_widget)}; // scene detach/disappearance prunes its subtree
+    while(!stack.empty()){void* node=stack.back();stack.pop_back();
+        auto it=children.find(node);if(it==children.end())continue;
+        for(void* c:it->second)stack.push_back(c);children.erase(it);}
+}
 static void* runtime(void* m,void* obj,void** args,void** exception){
     assert(prior_calls>0);++invokes;*exception=nullptr;
     unsigned id=id_of(m);
@@ -123,13 +131,10 @@ static void* runtime(void* m,void* obj,void** args,void** exception){
             for(std::size_t i=0;i<v.size();)if(v[i]==obj)v.erase(v.begin()+i);else ++i;}
         object_name.erase(obj);return nullptr;}
     if(id==m_font_ctor||id==m_color_ctor){++ctor_calls;assert(obj);return nullptr;}
-    if(id==m_add_scene){assert(obj&&args&&args[0]);++add_scene_calls;fake_appended=1;return nullptr;}
-    if(id==m_remove_scene){assert(obj);fake_appended=0;
-        std::vector<void*> stack{ptr(c_scene_widget)}; // scene detach prunes its subtree
-        while(!stack.empty()){void* node=stack.back();stack.pop_back();
-            auto it=children.find(node);if(it==children.end())continue;
-            for(void* c:it->second)stack.push_back(c);children.erase(it);}
-        return nullptr;}
+    if(id==m_add_scene){assert(obj&&args&&args[0]);
+        if(scenario==15){*exception=ptr(99);return nullptr;}
+        ++add_scene_calls;fake_appended=1;return nullptr;}
+    if(id==m_remove_scene){assert(obj);prune_scene_tree();return nullptr;}
     if(accessor_kind.count(m)&&accessor_kind[m]=='g'){
         ++getter_calls;const std::string which=accessor_name.count(m)?accessor_name[m]:"";pending_prop.clear();
         if(which=="Width")return &fake_root_width;
@@ -139,10 +144,21 @@ static void* runtime(void* m,void* obj,void** args,void** exception){
         return nullptr;}
     if(accessor_kind.count(m)&&accessor_kind[m]=='s'){record_set(obj);return nullptr;}
     assert(!"unexpected runtime invoke");return nullptr;}
-static std::uint32_t gc_new(void* obj,int pinned){assert(obj);(void)pinned;handles[++next_handle]=obj;return next_handle;}
-static void* gc_target(std::uint32_t h){assert(handles.count(h));return handles[h];}
+static std::uint32_t gc_new(void* obj,int pinned){
+    assert(obj);(void)pinned;
+    if(scenario==17&&object_class.count(obj)&&object_class[obj]==c_scene)return 0;
+    if(scenario==19&&obj==ptr(c_root_scene_obj))return 0;
+    if(scenario==22&&obj==ptr(c_scene_widget))return 0;
+    handles[++next_handle]=obj;return next_handle;}
+static void* gc_target(std::uint32_t h){
+    assert(handles.count(h));
+    if(scenario==18&&h==scene_handle)return nullptr;
+    return handles[h];}
 static void gc_free(std::uint32_t h){
     assert(handles.count(h));
+    // A published handle must be cleared before Mono can reclaim its pin.
+    assert(h!=app_handle&&h!=root_scene_handle&&h!=scene_handle&&h!=scene_root_handle);
+    for(const auto& slot:widget_slots)assert(h!=slot.handle&&h!=slot.asset);
     // Pins detach-before-free once the scene is published; before that the
     // real runtime collects the whole unreachable subtree with the scene.
     if(add_scene_calls)for(auto&pair:children)for(void* c:pair.second)assert(c!=handles[h]);
@@ -150,11 +166,14 @@ static void gc_free(std::uint32_t h){
 static void* object_new(void*,void* klass){
     if(!klass)return nullptr;
     if(scenario==10&&id_of(klass)==c_label)return nullptr;
+    if(scenario==16&&id_of(klass)==c_scene)return nullptr;
     void* o=ptr(0x50000+(++next_object));
     object_class[o]=id_of(klass);return o;}
 static void object_init(void* obj){assert(obj);++object_inits;}
 static void* class_property(void*,const char* name){
     if(scenario==11&&!std::strcmp(name,"Text"))return nullptr;
+    if(scenario==20&&!std::strcmp(name,"ScreenRenderOverlay"))return nullptr;
+    if(scenario==21&&!std::strcmp(name,"RootWidget"))return nullptr;
     pending_prop=name;
     void* prop=ptr(0x21000+(++prop_counter));
     void* get=ptr(0x20000+2*prop_counter),*set=ptr(0x20001+2*prop_counter);
@@ -330,21 +349,65 @@ int main(){
         assert(prior_calls==202&&create_attempts==1);
         assert(hook_diag::counters[hook_diag::add_panel].in>0&&hook_diag::counters[hook_diag::add_label].in>0);
         for(auto& c:hook_diag::counters)assert(c.in==c.out&&c.stage==0);}
-    // Widget refusal: Label class missing, three bounded attempts, nothing attached.
+    // Widget refusal: Label class missing, three bounded attempts, nothing attached,
+    // globals unpublished before free, and teardown releases the remaining app pin.
     {scenario=10;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
         bind_widget_runtime();original=&prior;enabled=true;
         for(unsigned i=0;i<200;i++)update_hook(ptr(88));
-        assert(create_attempts==3&&widgets_created==-1&&handles.size()==1);} // app pin only
-    // Widget refusal: Text property unavailable, no attach, no handles.
+        assert(create_attempts==3&&widgets_created==-1&&handles.size()==1); // app pin only
+        assert(!scene_handle&&!root_scene_handle&&!scene_root_handle);
+        teardown.store(true);update_hook(ptr(88));
+        assert(widget_removed==1&&handles.empty()&&!app_handle);}
+    // Widget refusal: Text property unavailable, no attach, no handles after teardown.
     {scenario=11;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
         bind_widget_runtime();original=&prior;enabled=true;
         for(unsigned i=0;i<200;i++)update_hook(ptr(88));
-        assert(create_attempts==3&&widgets_created==-1&&handles.size()==1);} // app pin only
-    // Widget attach failure: three clean refusals, nothing attached, no handles.
+        assert(create_attempts==3&&widgets_created==-1&&handles.size()==1);
+        assert(!scene_handle&&!root_scene_handle&&!scene_root_handle);
+        teardown.store(true);update_hook(ptr(88));
+        assert(widget_removed==1&&handles.empty()&&!app_handle);}
+    // Widget attach failure: three clean refusals, nothing attached, no handles after teardown.
     {scenario=12;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
         bind_widget_runtime();original=&prior;enabled=true;
         for(unsigned i=0;i<200;i++)update_hook(ptr(88));
-        assert(create_attempts==3&&widgets_created==-1&&tree_detached()&&handles.size()==1);} // app pin only
+        assert(create_attempts==3&&widgets_created==-1&&tree_detached()&&handles.size()==1);
+        assert(!scene_handle&&!root_scene_handle&&!scene_root_handle);
+        teardown.store(true);update_hook(ptr(88));
+        assert(widget_removed==1&&handles.empty()&&!app_handle);}
+    // R9-1: AddScene missing (14) and AddScene exception (15) must unpublish and free all
+    // scene/widget pins so teardown never uses or double-frees stale handles.
+    for(int fail_scenario:{14,15}){
+        scenario=fail_scenario;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
+        bind_widget_runtime();original=&prior;enabled=true;
+        for(unsigned i=0;i<200;i++)update_hook(ptr(88));
+        assert(create_attempts==3&&widgets_created==-1&&handles.size()==1);
+        assert(!scene_handle&&!root_scene_handle&&!scene_root_handle);
+        teardown.store(true);update_hook(ptr(88));
+        assert(widget_removed==1&&handles.empty()&&!app_handle);}
+    // R9-1: Fail each pre-publication step: scene allocation (16), scene pin (17),
+    // root scene pin (19), scene flags (20), RootWidget (21), root widget pin (22).
+    for(int fail_scenario:{16,17,19,20,21,22}){
+        scenario=fail_scenario;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
+        bind_widget_runtime();original=&prior;enabled=true;
+        for(unsigned i=0;i<200;i++)update_hook(ptr(88));
+        assert(create_attempts==3&&widgets_created==0&&handles.size()==1);
+        assert(!scene_handle&&!root_scene_handle&&!scene_root_handle);
+        teardown.store(true);update_hook(ptr(88));
+        assert(widget_removed==1&&handles.empty()&&!app_handle);}
+    // R9-1: when the published scene vanishes (subtree gone, GcTarget(scene_handle) null),
+    // remove_widgets frees all remaining pins, returns -1, and subsequent ticks do not retry.
+    {scenario=0;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
+        bind_widget_runtime();original=&prior;enabled=true;
+        for(unsigned i=0;i<40;i++)update_hook(ptr(88));
+        assert(widgets_created==1&&scene_handle!=0&&handles.size()==6);
+        // observe_scene() already allocated and freed a temporary probe pin.
+        const unsigned freed_before=freed_handles;
+        const unsigned live_before=static_cast<unsigned>(handles.size());
+        prune_scene_tree();scenario=18;teardown.store(true);update_hook(ptr(88));
+        assert(widget_removed==-1&&!scene_handle&&!root_scene_handle&&!scene_root_handle&&!app_handle);
+        assert(handles.empty()&&freed_handles==freed_before+live_before&&!cleanup_retry_used);
+        update_hook(ptr(88));
+        assert(widget_removed==-1&&handles.empty()&&freed_handles==freed_before+live_before&&!cleanup_retry_used);}
     // Stop before create: no widget is ever built, removal still completes.
     {scenario=0;reset_runtime();bind();request.mode=Mode::Widget;domain=ptr(1);
         bind_widget_runtime();original=&prior;enabled=true;teardown=true;
