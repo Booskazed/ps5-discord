@@ -167,7 +167,7 @@ bool BtStack::bringUpAdapterFirmware()
 // it does not say
 void BtStack::readBufferSize()
 {
-    if (hciSync(hci::kReadBufferSize))
+    if (hciSync(hci::kReadBufferSize) && m_ccLen >= 11)
     {
         m_credits = getLe16(m_cc + 9);
         m_aclMtu = getLe16(m_cc + 6);

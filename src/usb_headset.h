@@ -7,11 +7,13 @@
 extern "C" {
 #endif
 
-// Always/Manual lease kernel-held audio during calls. One worker, at most two streams.
+// Always/Manual lease kernel-held audio during calls. One supervisor; idle leases can outlive directional picks.
 void usb_headset_init(void);
 // Requests stop and waits at most 14 s (includes handback verification).
 // Does not perform device ioctls on the caller.
 void usb_headset_shutdown(void);
+// Crash-only handback, using lock-free fd slots and the controller rescue ioctl.
+void usb_headset_rescue(void);
 
 typedef struct {
     uint16_t vid, pid, uac_version;
