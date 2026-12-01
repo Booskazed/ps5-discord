@@ -488,6 +488,22 @@ static void api_voice_set(int c, const char *body)
         refuse(c, "409 Conflict", "Not in a call.");
 }
 
+// The people menu: {"user": id, "volume": 0..200, "mute": bool} (either or both) sets what this
+// console hears of that person (voice_audio.h vau_set_person), kept across runs.
+static void api_voice_person(int c, const char *body)
+{
+    cJSON *in = cJSON_Parse(body ? body : "");
+    const char *user = cJSON_GetStringValue(cJSON_GetObjectItem(in, "user"));
+    cJSON *v = cJSON_GetObjectItem(in, "volume"), *m = cJSON_GetObjectItem(in, "mute");
+    const int volume = cJSON_IsNumber(v) ? (int)v->valuedouble : -1;
+    if (!user || (v && (!cJSON_IsNumber(v) || volume < 0 || volume > 200)) || (m && !cJSON_IsBool(m)) ||
+        vau_set_person(user, volume, m ? cJSON_IsTrue(m) : -1) != 0)
+        refuse(c, "400 Bad Request", "user must be an id, volume 0 to 200, mute true or false.");
+    else
+        reply_ok(c);
+    cJSON_Delete(in);
+}
+
 // Where the call's audio is while the app is on screen: {"tv": true} the app (TV and the
 // console's own mic), false the USB controller. With the app covered it is always the
 // controller, when one is plugged in (controller_voice.h).
@@ -850,6 +866,8 @@ static void handle(int c, int local)
             api_voice_set(c, body);
         else if (strcmp(path, "/api/voice/output") == 0)
             api_voice_output(c, body);
+        else if (strcmp(path, "/api/voice/person") == 0)
+            api_voice_person(c, body);
         else if (strcmp(path, "/api/voice/broadcast") == 0)
             api_voice_broadcast(c, body);
         else

@@ -27,6 +27,7 @@
 #include "notify.h"
 #include "png_circle.h"
 #include "voice.h"
+#include "voice_audio.h" // the people menu: vau_set_person
 
 // The overlay engine's data folder (overlay/src/core/protocol.hpp parent_dir).
 #define OVERLAY_DIR "/data/discord-overlay-poc"
@@ -127,6 +128,8 @@ int overlay_line(char *out, int cap, char state, char me, int glance, const char
             n = put(one, (int)sizeof one, n, p->name, 32);
             n = sep(one, (int)sizeof one, n, '~');
             n = sep(one, (int)sizeof one, n, p->flag);
+            if (p->lmute || (p->volume > 0 && p->volume != 100)) // the people menu's choices
+                n += snprintf(one + n, sizeof one - (size_t)n, "~%d~%d", p->volume > 0 ? p->volume : 100, p->lmute ? 1 : 0);
             if (at + !first + n >= cap)
                 return at; // full: the rest do not fit
             if (!first)
@@ -529,6 +532,10 @@ static void compose(char *line, int cap, time_t *live_since)
         p->flag = speaking(cJSON_GetObjectItem(v, "speaking"), people[i].id) ? 't'
                   : people[i].deaf ? 'd' : people[i].muted ? 'm' : '-';
         talking |= p->flag == 't';
+        cJSON *menu = cJSON_GetObjectItem(cJSON_GetObjectItem(v, "people"), people[i].id); // the people menu
+        const int volume = menu ? (int)cJSON_GetNumberValue(cJSON_GetObjectItem(menu, "volume")) : 100;
+        p->volume = volume > 0 ? volume : 100;
+        p->lmute = menu && (cJSON_IsTrue(cJSON_GetObjectItem(menu, "mute")) || volume == 0);
     }
     snprintf(cur_call, sizeof cur_call, "%s", state != '-' && channel && strlen(channel) < sizeof cur_call ? channel : "");
     cJSON_Delete(v);
@@ -963,7 +970,12 @@ static void run_command(const char *what)
         r = stream_golive(strcmp(stream_state(), "off") == 0 || strcmp(stream_state(), "error") == 0, &why);
     else if (strcmp(what, "leave") == 0)
         voice_leave();
-    else if (strncmp(what, "join ", 5) == 0) { // the Rooms tab: "join <server> <room>", digits only
+    else if (strncmp(what, "person ", 7) == 0) { // the people menu: "person <id> <volume 0..200> <muted 0|1>"
+        char id[32];
+        int volume = -1, muted = -1;
+        if (sscanf(what + 7, "%31s %d %d", id, &volume, &muted) != 3 || vau_set_person(id, volume, muted) != 0)
+            r = -1, why = "not valid";
+    } else if (strncmp(what, "join ", 5) == 0) { // the Rooms tab: "join <server> <room>", digits only
         char g[32], ch[32];
         if (sscanf(what + 5, "%31s %31s", g, ch) == 2 && strlen(g) < 24 && strlen(ch) < 24 &&
             strspn(g, "0123456789") == strlen(g) && strspn(ch, "0123456789") == strlen(ch))

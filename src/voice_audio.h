@@ -99,6 +99,15 @@ int vau_speaking_pending(void);
 // Users heard in the last 300 ms, and us while we send. Returns how many were written.
 int vau_speaking(char ids[][VAU_ID], int max);
 
+// What this console hears of one person (the call's people menu, in the app and the overlay):
+// volume 0..200 (100 = as received), muted = not played at all; -1 leaves a field as it is. Kept
+// in path (one "id volume muted" line per person) from vau_people_load on. 0 when set, -1 for a
+// bad id or value.
+void vau_people_load(const char *path);
+int vau_set_person(const char *user_id, int volume, int muted);
+// The people with a volume or a mute set (at most max): ids, volumes, mutes. Returns how many.
+int vau_people(char ids[][VAU_ID], int *volumes, int *muted, int max);
+
 // External routes retain availability until their owner releases it. Remote Play
 // takes precedence over BT; the USB PCM client takes precedence over both.
 typedef enum { VAU_EXT_NONE = 0, VAU_EXT_BT = 1, VAU_EXT_REMOTE_PLAY = 2 } vau_ext_owner;

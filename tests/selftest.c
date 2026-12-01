@@ -875,9 +875,15 @@ static void test_overlay_line(void)
         snprintf(many[i].avatar, sizeof many[i].avatar, "1234567890123456789_0123456789abcdef0123456789abcdef");
         snprintf(many[i].name, sizeof many[i].name, "Ünïcödé %02d", i);
         many[i].flag = '-';
+        many[i].volume = many[i].lmute = 0;
     }
     const int n = overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "A room", "1:00:00", "1080p", "", &none, many, 40);
     assert(n <= 2047 && (int)strlen(line) == n && line[n - 2] == '~' && line[n - 1] == '-');
+    // The people menu's choices follow a person only when set: louder here, or muted for us.
+    p[0].volume = 150;
+    p[2].lmute = 1;
+    overlay_line(line, sizeof line, 'c', 'o', 1, "", 0, "R", "", "", "", &none, p, 3);
+    assert(strstr(line, "|3~3_cd~Mira~t~100~1,1~1_ab~Ana~m~150~0,2~~Ki m o ~-") != NULL);
 }
 
 // send.bin: the overlay's typed message, and the JSON body it is posted with.

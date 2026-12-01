@@ -199,6 +199,9 @@ void voice_init(const char *data_dir)
 {
     snprintf(session_file, sizeof session_file, "%s/voice_session", data_dir);
     vau_init();
+    char people_file[256]; // the people menu's volumes and mutes, kept across runs
+    snprintf(people_file, sizeof people_file, "%s/people.txt", data_dir);
+    vau_people_load(people_file);
 }
 
 // The guild where READY shows us in voice under session prev (our previous run), or NULL.
@@ -428,6 +431,16 @@ char *voice_state_json(void)
     for (int i = 0; i < ns; i++)
         cJSON_AddItemToArray(speaking, cJSON_CreateString(ids[i]));
     pthread_mutex_unlock(&lock);
+    // The people menu: who plays louder, quieter or not at all here ({"id": {"volume", "mute"}}).
+    char pids[64][VAU_ID]; // 2 KB
+    int volumes[64], muted[64];
+    const int np = vau_people(pids, volumes, muted, 64);
+    cJSON *people = cJSON_AddObjectToObject(o, "people");
+    for (int i = 0; i < np; i++) {
+        cJSON *p = cJSON_AddObjectToObject(people, pids[i]);
+        cJSON_AddNumberToObject(p, "volume", volumes[i]);
+        cJSON_AddBoolToObject(p, "mute", muted[i]);
+    }
     char *s = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     return s;

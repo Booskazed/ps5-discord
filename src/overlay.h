@@ -22,6 +22,9 @@ int overlay_reload(void);
 typedef struct {
     char id[24], avatar[64], name[64];
     char flag; // 't' talking, 'm' muted, 'd' deafened, '-'
+    // The people menu: how loud they play here (1..200; 0 = not set, as received) and whether they
+    // are muted for us. The line adds "~volume~muted" to a person only when either is set.
+    int volume, lmute;
 } overlay_person;
 // The line (overlay/src/app/discord_app.inc reads it), at most 2047 bytes; talking people
 // first. live: the Go Live time ("" when off); quality: Go Live's ("720p · 30 fps").

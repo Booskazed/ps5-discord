@@ -383,6 +383,114 @@ static void refresh_keys(void)
         }
 }
 
+// ---- the people menu: a volume and a mute per person, for this console only ----
+#define PEOPLE_MAX 64
+static struct {
+    char id[VAU_ID];
+    int volume, muted;
+} people[PEOPLE_MAX];
+static int people_n;
+static char people_path[256];
+static pthread_mutex_t people_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static int is_snowflake(const char *s)
+{
+    const size_t n = s ? strlen(s) : 0;
+    return n > 0 && n < VAU_ID && strspn(s, "0123456789") == n;
+}
+
+// people_mu held.
+static void people_save(void)
+{
+    if (!people_path[0])
+        return;
+    char tmp[272];
+    snprintf(tmp, sizeof tmp, "%s.tmp", people_path);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return;
+    for (int i = 0; i < people_n; i++)
+        fprintf(f, "%s %d %d\n", people[i].id, people[i].volume, people[i].muted);
+    if (fclose(f) == 0)
+        rename(tmp, people_path);
+}
+
+void vau_people_load(const char *path)
+{
+    pthread_mutex_lock(&people_mu);
+    snprintf(people_path, sizeof people_path, "%s", path ? path : "");
+    people_n = 0;
+    FILE *f = people_path[0] ? fopen(people_path, "r") : NULL;
+    char id[64];
+    int volume, muted;
+    while (f && people_n < PEOPLE_MAX && fscanf(f, "%63s %d %d", id, &volume, &muted) == 3)
+        if (is_snowflake(id) && volume >= 0 && volume <= 200) {
+            snprintf(people[people_n].id, VAU_ID, "%s", id);
+            people[people_n].volume = volume;
+            people[people_n].muted = muted != 0;
+            people_n++;
+        }
+    if (f)
+        fclose(f);
+    pthread_mutex_unlock(&people_mu);
+}
+
+int vau_set_person(const char *user_id, int volume, int muted)
+{
+    if (!is_snowflake(user_id) || volume > 200 || volume < -1 || muted < -1 || muted > 1)
+        return -1;
+    pthread_mutex_lock(&people_mu);
+    int i = 0;
+    while (i < people_n && strcmp(people[i].id, user_id) != 0)
+        i++;
+    if (i == people_n) {
+        if (people_n == PEOPLE_MAX) { // full: the oldest goes
+            memmove(people, people + 1, sizeof people[0] * (PEOPLE_MAX - 1));
+            i = --people_n;
+        }
+        snprintf(people[i].id, VAU_ID, "%s", user_id);
+        people[i].volume = 100;
+        people[i].muted = 0;
+        people_n++;
+    }
+    if (volume >= 0)
+        people[i].volume = volume;
+    if (muted >= 0)
+        people[i].muted = muted;
+    if (people[i].volume == 100 && !people[i].muted) { // back to normal: nothing to keep
+        memmove(people + i, people + i + 1, sizeof people[0] * (size_t)(people_n - i - 1));
+        people_n--;
+    }
+    people_save();
+    pthread_mutex_unlock(&people_mu);
+    return 0;
+}
+
+int vau_people(char ids[][VAU_ID], int *volumes, int *muted, int max)
+{
+    pthread_mutex_lock(&people_mu);
+    int n = 0;
+    for (; n < people_n && n < max; n++) {
+        snprintf(ids[n], VAU_ID, "%s", people[n].id);
+        volumes[n] = people[n].volume;
+        muted[n] = people[n].muted;
+    }
+    pthread_mutex_unlock(&people_mu);
+    return n;
+}
+
+// How loud a person plays: 0 muted, 100 as received (up to 200).
+static int person_gain(const char *user_id)
+{
+    int gain = 100;
+    pthread_mutex_lock(&people_mu);
+    for (int i = 0; i < people_n; i++)
+        if (strcmp(people[i].id, user_id) == 0)
+            gain = people[i].muted ? 0 : people[i].volume;
+    pthread_mutex_unlock(&people_mu);
+    return gain;
+}
+
 static peer *peer_by_ssrc(uint32_t ssrc)
 {
     for (int i = 0; i < MAX_PEERS; i++)
@@ -967,6 +1075,15 @@ static void play(void)
     int any = 0;
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && vau_fifo_pop(&peers[i].fifo, f)) {
+            // The people menu: muted for us, or louder or quieter than received.
+            const int gain = peers[i].user[0] ? person_gain(peers[i].user) : 100;
+            if (gain == 0)
+                continue;
+            if (gain != 100)
+                for (int k = 0; k < 2 * VAU_FRAME; k++) {
+                    const int v = f[k] * gain / 100;
+                    f[k] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+                }
             vau_mix_add(acc, f);
             any = 1;
         }

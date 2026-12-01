@@ -302,10 +302,32 @@ static void alive(int fd)
     assert(recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 }
 
+// The people menu: a volume and a mute per person, kept in a file across runs; back to normal
+// drops the entry; bad ids and values are refused.
+static void people_menu(const char *directory)
+{
+    char path[256];
+    snprintf(path, sizeof path, "%s/people.txt", directory);
+    vau_people_load(path);
+    char ids[8][VAU_ID];
+    int volumes[8], muted[8];
+    assert(vau_people(ids, volumes, muted, 8) == 0);
+    assert(vau_set_person("111", 150, -1) == 0 && vau_set_person("222", -1, 1) == 0);
+    assert(vau_set_person("12x", 50, 0) == -1 && vau_set_person("111", 201, 0) == -1 && vau_set_person("", 50, 0) == -1);
+    assert(vau_people(ids, volumes, muted, 8) == 2 && !strcmp(ids[0], "111") && volumes[0] == 150 && !muted[0]);
+    assert(!strcmp(ids[1], "222") && volumes[1] == 100 && muted[1]);
+    vau_people_load(path); // a new run reads them back
+    assert(vau_people(ids, volumes, muted, 8) == 2 && volumes[0] == 150 && muted[1]);
+    assert(vau_set_person("111", 100, -1) == 0); // as received again: forgotten
+    assert(vau_people(ids, volumes, muted, 8) == 1 && !strcmp(ids[0], "222"));
+    assert(vau_set_person("222", -1, 0) == 0 && vau_people(ids, volumes, muted, 8) == 0);
+}
+
 int main(void)
 {
     char directory[] = "/tmp/ps5-discord-pcm-test-XXXXXX";
     assert(mkdtemp(directory));
+    people_menu(directory);
     const unsigned char raw[32] = {0};
     assert(core_key_make(directory, raw) == 0);
     external_routes();
