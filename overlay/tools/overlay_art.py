@@ -559,6 +559,7 @@ def main():
     # The focused tile's outline with its light around it: discord_app.inc draws it 16 px
     # larger on every side (kFocusGlow).
     focus_outline("tile_focus", 134, 152, 27, 4, glow=16, strength=1.4)
+    focus_outline("row_focus", 519, 132, 16, 3)  # a person's row on the call page (the people menu)
     # The rule over the hints: violet to pink, fading at both ends.
     img = Image.new("RGBA", (519, 2), (0, 0, 0, 0))
     for x in range(519):

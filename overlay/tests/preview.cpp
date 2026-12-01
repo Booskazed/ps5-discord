@@ -158,6 +158,10 @@ int main(int argc,char** argv){
     feed("");on_gesture(oui::Gesture::Chord,b);dump(dir,"call-empty");on_gesture(oui::Gesture::Chord,b);
     feed("11~11_ab~Mira~t");on_gesture(oui::Gesture::Chord,b);dump(dir,"call-one");on_gesture(oui::Gesture::Chord,b);
     feed(four);on_gesture(oui::Gesture::Chord,b);dump(dir,"call-four");
+    // The people menu: Up onto the last row, louder, then muted for us; Down back to the tiles.
+    on_pad(0x2,0,0,b);on_pad(0x2,0,0,b);on_pad(0x4,0,0,b);on_pad(0x4,0,0,b);dump(dir,"call-person-volume");
+    on_pad(0x80,0,0,b);dump(dir,"call-person-muted");
+    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);
     on_pad(0x100,0,0,b);dump(dir,"settings-golive");
     on_pad(0x80,0,0,b);dump(dir,"settings-golive-open");
     on_pad(0x8,0,0,b);dump(dir,"settings-golive-nitro");on_pad(0x40,0,0,b);

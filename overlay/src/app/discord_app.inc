@@ -138,7 +138,8 @@ Kind kind_of(int s){
     return set.unit[0]=='s'?Kind::stepper:Kind::slider;
 }
 
-struct Person { char id[24]; char avatar[64]; char name[64]; char flag; };
+// volume and lmute: the people menu (how loud they play here, muted for us), from "~volume~muted".
+struct Person { char id[24]; char avatar[64]; char name[64]; char flag; int volume=100; bool lmute=false; };
 // The chat feed (chat.bin).
 constexpr int kMsgMax=20,kMenMax=10;
 struct Msg { char id[24],avatar[64],name[40],time[12],text[140]; bool mine; };
@@ -204,6 +205,17 @@ void* timer_probe=nullptr; int probe_wait=0; float timer_w=0;
 void* dock=nullptr; void* dock_mid=nullptr; void* dock_end=nullptr; void* title=nullptr; void* clock=nullptr; void* timer=nullptr;
 void* row_bg[kRows]={}; void* row_avatar[kRows]={}; void* row_ring[kRows]={}; void* row_name[kRows]={};
 void* row_icon[kRows]={};
+// The people menu on the call page: Up from the tiles focuses a person's row (row_sel); left and
+// right set their volume, Cross mutes them for us. What was just sent shows until the core says so.
+void* row_vol[kRows]={}; void* row_focus=nullptr;
+int row_sel=-1; // -1: the tiles have the focus
+struct PendPerson{char id[24]="";int volume=100;bool lmute=false;std::uint64_t until=0;} pend_person;
+// What a person's row shows: the core's values, or what was just sent for them (1.5 s).
+void person_menu(const Person& who,int& volume,bool& lmute){
+    volume=who.volume;lmute=who.lmute;
+    if(pend_person.id[0]&&frame_now<pend_person.until&&!std::strcmp(pend_person.id,who.id)){
+        volume=pend_person.volume;lmute=pend_person.lmute;}
+}
 void* tile[kTiles]={}; void* tile_icon[kTiles]={}; void* tile_label[kTiles]={}; void* tile_sub=nullptr;
 void* tile_focus=nullptr; void* rule=nullptr;
 // The focused tile's outline glides on a spring that overshoots a little (the app's ring). Its
@@ -334,6 +346,9 @@ bool parse(const char* line,State& s){
         field(&q,who.avatar,sizeof who.avatar,'~');
         field(&q,who.name,sizeof who.name,'~');
         who.flag=*q?*q:'-';
+        who.volume=100;who.lmute=false;
+        if(q[0]&&q[1]=='~'){int v=100,m=0; // the people menu's choices, when set
+            if(std::sscanf(q+2,"%d~%d",&v,&m)==2&&v>=0&&v<=200){who.volume=v;who.lmute=m!=0;}}
     }
     return true;
 }
@@ -1040,20 +1055,33 @@ void render_now(Builder& b){
             timer_w=0;for(const char* c=st.timer;*c;c++)timer_w+=*c==':'?7:14; // until measured: 25 px digits
             place_timer(b);}}
     show(b,timer_probe,call_page&&in_call);
+    const int rows_n=in_call?(st.count<kRows?st.count:kRows):0;
+    if(row_sel>=rows_n)row_sel=rows_n-1; // people left
     for(int i=0;i<kRows;i++){
         const bool used=in_call&&i<st.count;
+        int volume=100;bool lmute=false;
         if(used){
             const Person& who=st.people[i];
+            person_menu(who,volume,lmute);
+            const bool talks=who.flag=='t'&&!lmute; // muted for us: no talking light
             set_avatar(b,row_avatar[i],who);
             b.set_text(row_name[i],who.name);
             art(b,row_icon[i],who.flag=='m'?"mic_off":who.flag=='d'?"headphones_off":"bars");
-            art(b,row_bg[i],who.flag=='t'?"row_talk":"row"); // talking: green glass, as in the app
-            b.set_tint(row_icon[i],who.flag=='t'?kTalk:kDim);}
+            art(b,row_bg[i],talks?"row_talk":"row"); // talking: green glass, as in the app
+            b.set_tint(row_icon[i],talks?kTalk:kDim);
+            b.set_tint(row_avatar[i],Color{1,1,1,lmute?0.5f:1.f});
+            char v[32]="";
+            if(lmute)std::snprintf(v,sizeof v,"Muted for you");
+            else if(volume!=100||i==row_sel)std::snprintf(v,sizeof v,"%d%%",volume);
+            b.set_text(row_vol[i],v);}
         const bool on=call_page&&used;
+        const bool talks=on&&st.people[i].flag=='t'&&!lmute;
         show(b,row_bg[i],on);show(b,row_avatar[i],on);show(b,row_name[i],on);
-        show(b,row_icon[i],on);show(b,row_ring[i],on&&st.people[i].flag=='t');
-        row_talks[i]=OVERLAY_MOTION&&on&&st.people[i].flag=='t';show(b,row_ripple[i],row_talks[i]);
+        show(b,row_icon[i],on);show(b,row_ring[i],talks);show(b,row_vol[i],on);
+        row_talks[i]=OVERLAY_MOTION&&talks;show(b,row_ripple[i],row_talks[i]);
     }
+    if(row_sel>=0)b.set_rect(row_focus,{kRowX,kRowY+kRowStep*row_sel,kRowW,kRowH});
+    show(b,row_focus,call_page&&row_sel>=0&&row_sel<rows_n);
     const bool muted=st.me=='m'||st.me=='d';
     art(b,tile_icon[0],muted?"mic_off":"mic");
     art(b,tile_icon[1],st.me=='d'?"headphones_off":"headphones");
@@ -1075,7 +1103,7 @@ void render_now(Builder& b){
     else place(b,0,kDockY+130);
     const bool tiles_on=call_page&&in_call;
     for(int i=0;i<kTiles;i++){show(b,tile[i],tiles_on);show(b,tile_icon[i],tiles_on);show(b,tile_label[i],tiles_on);}
-    show(b,tile_sub,tiles_on);show(b,tile_focus,tiles_on);
+    show(b,tile_sub,tiles_on);show(b,tile_focus,tiles_on&&row_sel<0);
     show(b,panel_glow,open);show(b,dock_shadow,open);show(b,dock,open);show(b,dock_mid,open);show(b,dock_end,open);
     for(void* w:blob)show(b,w,open);show(b,title,open&&(settings||page==0));show(b,clock,call_page&&in_call&&st.timer[0]);show(b,timer,call_page&&in_call);
     show(b,rule,open);
@@ -1084,7 +1112,7 @@ void render_now(Builder& b){
 
     // Hints: Cross, Circle and Options (Chat and Mentions: the action, L1/R1, Close); their words follow the page.
     const bool lists=!settings&&page>0;
-    b.set_text(hint_text[0],page==3?"Join":page==2?"Open":page==1?"Type":"Select");
+    b.set_text(hint_text[0],page==3?"Join":page==2?"Open":page==1?"Type":row_sel>=0&&row_sel<st.count&&st.people[row_sel].lmute?"Unmute for me":row_sel>=0?"Mute for me":"Select");
     art(b,hint_icon[0],page==1?"glyph_triangle":"glyph_cross");
     b.set_text(hint_text[1],settings&&!expanded?"Back":"Close");
     b.set_text(hint_text[2],lists?"Tabs":"Settings");
@@ -1141,7 +1169,7 @@ void motion_tick(std::uint64_t frame,Builder& b){
         render(b);}
     if(open&&tiles_top_now>0)
         for(int i=0;i<kTiles;i++){
-            const float to=i==focus?1.05f:1.f;
+            const float to=i==focus&&row_sel<0?1.05f:1.f;
             if(tile_zoom[i]==to&&tile_zoom_v[i]==0)continue;
             spring(tile_zoom[i],tile_zoom_v[i],to,15.f,0.5f);
             place_tile(panel(b),i,tiles_top_now);
@@ -1205,6 +1233,7 @@ void reset(){
     for(int i=0;i<kRows;i++){row_bg[i]=row_avatar[i]=row_ring[i]=row_name[i]=row_icon[i]=row_ripple[i]=nullptr;row_talks[i]=false;}
     for(int i=0;i<kTalkRows;i++){talk_ripple[i]=nullptr;card_talks[i]=false;}
     for(int i=0;i<kTiles;i++){tile_zoom[i]=1;tile_zoom_v[i]=0;}
+    row_focus=nullptr;for(void*& w:row_vol)w=nullptr;row_sel=-1;pend_person=PendPerson{};
     dock_shadow=panel_glow=tab_bubble=nullptr;slide=slide_v=0;tiles_top_now=-1;panel_h=0;
     for(void*& w:blob)w=nullptr;
     lens_l=-1;lens_vl=lens_vr=lens_up=lens_vup=lens_up_to=lens_vsq=0;lens_sq=1;lens_landing=false;
@@ -1237,7 +1266,9 @@ bool build(Builder& b){
         row_ring[i]=image(b,{kRowX+16,y+13,kAvatar,kAvatar},"ring");
         row_name[i]=label(b,{kRowX+150,y+40,280,52},27,3,kWhite);
         row_icon[i]=image(b,{kRowX+kRowW-66,y+48,36,36},"bars");
+        row_vol[i]=label(b,{kRowX+150,y+82,300,36},20,3,kAccent); // under the name: "120%", "Muted for you"
     }
+    row_focus=image(b,{kRowX,kRowY,kRowW,kRowH},"row_focus");
     const char* icons[kTiles]={"mic","headphones","golive","leave"};
     const char* tiles[kTiles]={"tile","tile","tile","tile_leave"}; // render() switches them with the state
     const Rect at{0,0,1,1}; // place() puts them under the rows
@@ -1481,7 +1512,7 @@ void settings_pad(std::uint32_t down,Builder& b){
 void on_gesture(Gesture,Builder& b){
     if(!open&&st.state=='x')return; // the core is gone: nothing to show or do
     open=!open;
-    focus=0;stick=0;settings=false;expanded=false;kb=false;page=0; // the draft stays
+    focus=0;stick=0;settings=false;expanded=false;kb=false;page=0;row_sel=-1; // the draft stays
     if(OVERLAY_MOTION&&open){slide=72;slide_v=0;} // it eases in from the right
     else{slide=slide_v=0;}
     b.set_capture(open);
@@ -1562,10 +1593,34 @@ void on_pad(std::uint32_t down,float lx,float ly,Builder& b){
     if(page==2){men_pad(down,b);return;}
     if(page==3){rooms_pad(down,b);return;}
     const int dir=lx<-kStickMove?-1:lx>kStickMove?1:0;
-    const int step=(dir&&dir!=stick?dir:0)+((down&(kRight|kDown))?1:0)-((down&(kLeft|kUp))?1:0);
+    const int side=(dir&&dir!=stick?dir:0)+((down&kRight)?1:0)-((down&kLeft)?1:0);
     if(dir||(lx>-kStickRest&&lx<kStickRest))stick=dir;
-    if(step){focus=((focus+step)%kTiles+kTiles)%kTiles;render(b);}
-    if((down&kCross)&&(st.state=='c'||st.state=='j'))b.send(kCommands[focus]);
+    const bool in_call=st.state=='c'||st.state=='j';
+    const int rows_n=in_call?(st.count<kRows?st.count:kRows):0;
+    // The people: Up from the tiles focuses the last row, Up and Down move between rows, Down from
+    // the last goes back to the tiles.
+    if(down&kUp){
+        if(row_sel<0&&rows_n>0)row_sel=rows_n-1;
+        else if(row_sel>0)row_sel--;
+        render(b);return;}
+    if(down&kDown){
+        if(row_sel>=0){row_sel=row_sel+1<rows_n?row_sel+1:-1;render(b);}
+        return;}
+    if(row_sel>=0&&row_sel<rows_n){ // a person: left and right set their volume, Cross mutes them for us
+        const Person& who=st.people[row_sel];
+        int volume;bool lmute;person_menu(who,volume,lmute);
+        int to=volume+10*side;to=to<10?10:to>200?200:to;
+        const bool flip=(down&kCross)!=0;
+        if(to!=volume||flip){
+            char command[64];
+            if(std::snprintf(command,sizeof command,"person %s %d %d",who.id,to,(flip?!lmute:lmute)?1:0)<48){
+                b.send(command);
+                std::snprintf(pend_person.id,sizeof pend_person.id,"%s",who.id);
+                pend_person.volume=to;pend_person.lmute=flip?!lmute:lmute;pend_person.until=frame_now+90;}
+            render(b);}
+        return;}
+    if(side){focus=((focus+side)%kTiles+kTiles)%kTiles;render(b);}
+    if((down&kCross)&&in_call)b.send(kCommands[focus]);
 }
 
 // The core is gone (state x): close an open panel so the game gets its pad back.

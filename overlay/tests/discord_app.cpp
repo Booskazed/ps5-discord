@@ -112,6 +112,16 @@ int main(){
     on_pad(0,0.9f,0,b);on_pad(0,0.9f,0,b);on_pad(0x80,0.9f,0,b);assert(!std::strcmp(sent,"golive")); // held: one step
     on_pad(0,0,0,b);on_pad(0x1,0,0,b);on_pad(0x1,0,0,b);on_pad(0x1,0,0,b);on_pad(0x80,0,0,b);
     assert(!std::strcmp(sent,"leave")); // left from Mute wraps to Leave
+    // The people menu: Up from the tiles focuses the last row (Sam); right sets the volume, Cross mutes
+    // them for us; the row says so at once; Down past the last row goes back to the tiles.
+    on_pad(0x2,0,0,b);assert(row_sel==3&&w(row_focus)->visible&&!w(tile_focus)->visible&&!std::strcmp(w(row_vol[3])->text,"100%"));
+    on_pad(0x4,0,0,b);assert(!std::strcmp(sent,"person 15 110 0")&&!std::strcmp(w(row_vol[3])->text,"110%"));
+    on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"person 15 110 1")&&!std::strcmp(w(row_vol[3])->text,"Muted for you"));
+    on_pad(0x2,0,0,b);assert(row_sel==2&&!std::strcmp(w(row_vol[2])->text,"100%"));
+    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);assert(row_sel==-1&&w(tile_focus)->visible&&!w(row_focus)->visible);
+    // The core's answer: Sam's choices come back on the line.
+    on_text("3|c|o|1||0|Raid Night|42:10|720p \xc2\xb7 30 fps|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|11~11_ab~Mira~t,13~13_cd~Ana~m,14~14_ef~Theo~d,15~~Sam~-~130~0,16~~Nova~-",b);
+    assert(st.people[3].volume==130&&!st.people[3].lmute);
     on_pad(0x40,0,0,b); // Circle closes
     assert(!capturing&&!w(dock)->visible&&!w(tile[0])->visible&&w(card)->visible);
     // One person: the panel ends under them.
@@ -439,7 +449,7 @@ int main(){
     padx(0x800);assert(page==2); // quick new presses always switch (no gate)
     padx(0x800);assert(page==3);
     padx(0x800);assert(page==0);
-    padx(0x8|kPadRepeat);assert(page==0&&focus==1);padx(0x2);assert(focus==0); // repeats still move the focus
+    padx(0x4|kPadRepeat);assert(page==0&&focus==1);padx(0x1);assert(focus==0); // repeats still move the focus
     // Not while the settings are open: L1/R1 are the settings' tabs there.
     step(40);padx(0x100);assert(settings&&!strip_on());
     padx(0x800);assert(page==0&&tab==1);padx(0x40);assert(!settings&&page==0&&strip_on()&&tab==1);
