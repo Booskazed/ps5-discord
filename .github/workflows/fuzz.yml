@@ -28,8 +28,12 @@ jobs:
       - name: Cache the pinned host sources
         uses: actions/cache@v6
         with:
-          path: .deps
-          key: fuzz-deps-${{ hashFiles('fuzz/fetch-deps.sh') }}
+          # Only the downloads; fetch-deps.sh re-verifies them and unpacks fresh trees.
+          path: |
+            .deps/*.tar.bz2
+            .deps/*.tar.gz
+            .deps/src/nlohmann/json.hpp
+          key: fuzz-deps-v2-${{ hashFiles('fuzz/fetch-deps.sh') }}
       - name: Fetch pinned host sources
         run: bash fuzz/fetch-deps.sh
       - name: Build harness
