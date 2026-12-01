@@ -146,6 +146,9 @@ class DrawList
     void shadow(const Rect &r, float radius, float softness, Color color);
     // Coloured light spilling `spread` pixels out of a rounded rectangle.
     void glow(const Rect &r, float radius, float spread, Color color);
+    // The same light, kept out of `hole` (a rounded rectangle, usually r or near it): a glow
+    // around something that never shows over it, like a CSS box-shadow.
+    void glow_outside(const Rect &r, float radius, float spread, Color color, const Rect &hole, float hole_radius);
     void circle(float cx, float cy, float radius, Color fill);
     void ring(float cx, float cy, float radius, float thickness, Color color);
     // Ring sector centred on (cx, cy): radius is the outer edge. With

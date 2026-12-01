@@ -150,6 +150,7 @@ constexpr app::TourStep kTour[] = {
     {0.6f, 0, Direction::none, "home-quit"},
     {0.4f, action_bit(Action::back)},
     {0.5f, 0, Direction::right},
+    {0.08f, 0, Direction::none, "home-moving"}, // the ring mid-glide: its light stays outside it
     {0.6f, 0, Direction::right, "home-rooms-scroll"},
     {0.5f, 0, Direction::down},
     {0.6f, 0, Direction::none, "home-recent"},

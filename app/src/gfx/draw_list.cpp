@@ -154,6 +154,20 @@ void DrawList::glow(const Rect &r, float radius, float spread, Color color)
     shadow(r, radius, spread, color);
 }
 
+void DrawList::glow_outside(const Rect &r, float radius, float spread, Color color, const Rect &hole,
+                            float hole_radius)
+{
+    Instance &i = append(0);
+    const Rect t = apply(r);
+    const Rect h = apply(hole);
+    set4(i.rect, t.x, t.y, t.w, t.h);
+    set_color(i.color_top, color);
+    set_color(i.color_bottom, color);
+    set4(i.border_color, h.cx() - t.cx(), h.cy() - t.cy(), h.w * 0.5f, h.h * 0.5f);
+    set4(i.params, radius * transform_.scale, std::max(0.0f, hole_radius * transform_.scale) + 1.0f,
+         std::max(0.5f, spread * transform_.scale), static_cast<float>(Shape::shadow));
+}
+
 void DrawList::arc(float cx, float cy, float radius, float thickness, float start, float sweep,
                    Color color, bool round_caps)
 {

@@ -160,13 +160,14 @@ void focus_glow(DrawList &list, const Rect &r, float radius, float strength)
 {
     if (strength <= 0.01f)
         return;
-    // Two offset lights in the first and last colours, and the middle one all round.
+    // Two offset lights in the first and last colours, and the middle one all round, all
+    // kept outside the ring: nothing inside it ever lights up, even while it travels.
     const Rect wide = r.inset(-2.0f);
-    list.shadow({wide.x - 16.0f, wide.y - 6.0f, wide.w, wide.h}, radius + 2.0f, 40.0f,
-                g_look.ring[0].with_alpha(0.42f * strength));
-    list.shadow({wide.x + 16.0f, wide.y + 6.0f, wide.w, wide.h}, radius + 2.0f, 40.0f,
-                g_look.ring[2].with_alpha(0.42f * strength));
-    list.shadow(r, radius, 26.0f, g_look.ring[1].with_alpha(0.38f * strength));
+    list.glow_outside({wide.x - 16.0f, wide.y - 6.0f, wide.w, wide.h}, radius + 2.0f, 40.0f,
+                      g_look.ring[0].with_alpha(0.42f * strength), r, radius);
+    list.glow_outside({wide.x + 16.0f, wide.y + 6.0f, wide.w, wide.h}, radius + 2.0f, 40.0f,
+                      g_look.ring[2].with_alpha(0.42f * strength), r, radius);
+    list.glow_outside(r, radius, 26.0f, g_look.ring[1].with_alpha(0.38f * strength), r, radius);
 }
 
 void glass_panel(DrawList &list, const Rect &r, float radius, Color tint)

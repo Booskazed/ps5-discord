@@ -169,6 +169,14 @@ void main()
         float radius = min(v_params.x, min(v_half.x, v_half.y));
         float d = round_box(v_local, v_half, radius);
         color = vec4(fill.rgb, fill.a * (1.0 - smoothstep(-v_params.z, v_params.z, d)));
+        if (v_params.y > 0.0)
+        {
+            // ps5-discord: a glow kept out of a hole (border = hole centre offset, half size;
+            // params.y = hole radius + 1), so it only shows around what it surrounds.
+            float hr = min(v_params.y - 1.0, min(v_border.z, v_border.w));
+            float h = round_box(v_local - v_border.xy, v_border.zw, hr);
+            color.a *= clamp(0.5 + h / px, 0.0, 1.0);
+        }
     }
     else if (shape == 3)
     {
