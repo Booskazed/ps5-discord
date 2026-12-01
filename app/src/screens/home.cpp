@@ -886,8 +886,8 @@ void Home::draw_tabs(const discord::Snapshot &s, DrawList &list) const
     if (lifted > 0.01f)
     {
         list.push_opacity(lifted);
-        list.bordered_rect({lens.x - 2.0f, lens.y + 6.0f, lens.w + 4.0f, lens.h + 4.0f}, lr + 2.0f, Color::rgb(0, 0.0f),
-                           7.0f, Color::rgb(0, 0.12f));
+        // Its shadow falls below it, never inside it (an outline inside would ghost the shape).
+        list.glow_outside({lens.x, lens.y + 14.0f, lens.w, lens.h}, lr, 17.0f, Color::rgb(0, 0.4f), lens, lr);
         // The sheen and the shade cover the whole bubble (a shorter band would round its
         // corners less and show as a squarer ghost along the top).
         list.rounded_rect(lens, lr, kWhite.with_alpha(0.04f));
