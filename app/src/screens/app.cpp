@@ -157,6 +157,9 @@ constexpr app::TourStep kTour[] = {
     {0.5f, 0, Direction::up},
     {0.4f, 0, Direction::up},
     {0.6f, 0, Direction::none, "home-friends"},
+    {0.4f, 0, Direction::right}, // on the tab bar: the lens lifts over a tab that is not open
+    {0.6f, 0, Direction::none, "home-tab-lifted"},
+    {0.4f, 0, Direction::left},
     {0.4f, action_bit(Action::page_next)},
     {0.8f, 0, Direction::none, "tab-friends"},
     {0.4f, 0, Direction::down},
