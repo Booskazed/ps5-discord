@@ -65,8 +65,10 @@ constexpr const char* kAvatars="/user/data/discord-overlay-poc/av/";
 const Color kWhite{1,1,1,1};
 const Color kText{0.93f,0.94f,0.96f,1};
 const Color kDim{0.62f,0.65f,0.70f,1};
-const Color kCoral{1.0f,0.478f,0.349f,1};
-const Color kLeaveInk{1.0f,0.42f,0.37f,1};
+// The redesign (the app's Home and call): green while someone talks, the focus outline's
+// violet for what is picked, frosted white for the open tab.
+const Color kTalk{0.239f,0.863f,0.518f,1};
+const Color kAccent{0.706f,0.612f,1.0f,1};
 
 // GamePadButtons bits, read on 13.00 (worker.log "PAD down=", 2026-11-02/03).
 constexpr std::uint32_t kLeft=0x1,kUp=0x2,kRight=0x4,kDown=0x8,kCircle=0x40,kCross=0x80,kOptionsButton=0x100,
@@ -199,6 +201,10 @@ void* row_bg[kRows]={}; void* row_avatar[kRows]={}; void* row_ring[kRows]={}; vo
 void* row_icon[kRows]={};
 void* tile[kTiles]={}; void* tile_icon[kTiles]={}; void* tile_label[kTiles]={}; void* tile_sub=nullptr;
 void* tile_focus=nullptr; void* rule=nullptr;
+// The focused tile's outline glides on a spring that overshoots a little (the app's ring). Its
+// art carries its light in a margin kFocusGlow wide on every side (overlay_art.py tile_focus).
+constexpr float kFocusGlow=16;
+float focus_x=-1,focus_v=0,focus_to=0,focus_y=0;
 void* hint_icon[4]={}; void* hint_text[4]={};
 // The tabs, and Chat/Mentions: the four rows are shared (never both at once).
 void* tabs_bg=nullptr; void* tab_on=nullptr; void* page_word[kPages]={}; void* tab_badge=nullptr; void* tab_count=nullptr;
@@ -361,7 +367,9 @@ void place(Builder& b,float tiles_top,float content_end){
             b.set_rect(tile_icon[i],{x+38,tiles_top+(i==2?22:28),46,46});
             b.set_rect(tile_label[i],{x,tiles_top+(i==2?76:86),kTileW,30});}
         b.set_rect(tile_sub,{kRowX+kTileStep*2,tiles_top+104,kTileW,24});
-        b.set_rect(tile_focus,{kRowX+kTileStep*focus-6,tiles_top-6,134,152});}
+        focus_to=kRowX+kTileStep*focus-6-kFocusGlow;focus_y=tiles_top-6-kFocusGlow;
+        if(focus_x<0){focus_x=focus_to;focus_v=0;} // the first time: in place (on_tick glides after)
+        b.set_rect(tile_focus,{focus_x,focus_y,134+2*kFocusGlow,152+2*kFocusGlow});}
     b.set_rect(rule,{kRowX,ry,kRowW,2});
     // A label's text sits high in its box: 5 px lower lines it up with the 37 px glyphs.
     const Rect call_g[4]={{1347,hy+1,37,37},{1472,hy+1,37,37},{1600,hy+5,78,28},{0,0,1,1}};
@@ -437,13 +445,13 @@ float settings_end(){
 
 void render_settings(Builder& b){
     const Tab& t=kTabs[tab];
-    // The tabs: pills tinted coral for the open one, L1 and R1 at the ends.
+    // The tabs: a frosted pill for the open one, L1 and R1 at the ends.
     float x=kRowX;
     b.set_rect(chip_l1,{x,kTabY+7,38,26});x+=38+7;
     for(int i=0;i<kTabCount;i++){
         b.set_rect(tab_pill[i],{x,kTabY,kTabs[i].w,40});
         b.set_rect(tab_word[i],{x,kTabY+8,kTabs[i].w,32}); // PUI sets text high in its box
-        b.set_tint(tab_pill[i],i==tab?kCoral:Color{0.235f,0.247f,0.275f,1});
+        b.set_tint(tab_pill[i],i==tab?Color{1,1,1,0.22f}:Color{1,1,1,0.07f});
         x+=kTabs[i].w+7;}
     b.set_rect(chip_r1,{x,kTabY+7,38,26});
     for(int i=0;i<kTabCount;i++){show(b,tab_pill[i],settings);show(b,tab_word[i],settings);}
@@ -934,7 +942,7 @@ void render(Builder& b){
             set_avatar(b,row_avatar[i],who);
             b.set_text(row_name[i],who.name);
             art(b,row_icon[i],who.flag=='m'?"mic_off":who.flag=='d'?"headphones_off":"bars");
-            b.set_tint(row_icon[i],who.flag=='t'?kCoral:kDim);}
+            b.set_tint(row_icon[i],who.flag=='t'?kTalk:kDim);}
         const bool on=call_page&&used;
         show(b,row_bg[i],on);show(b,row_avatar[i],on);show(b,row_name[i],on);
         show(b,row_icon[i],on);show(b,row_ring[i],on&&st.people[i].flag=='t');
@@ -999,6 +1007,7 @@ void reset(){
     kb=false;kb_text[0]=0;kb_len=kb_chars=kb_caret=0;kb_shift=kb_page=0;kb_row=1;kb_col=0;kb_x=0.5f;kb_sx=kb_sy=0;
     kb_field=kb_input=kb_pages=kb_hl=kb_measure=kb_bar=nullptr;kb_blink=kb_hold=0;kb_shown[0]=0;kb_style=-1;
     dock=dock_mid=dock_end=title=clock=timer=timer_probe=tile_sub=tile_focus=rule=nullptr;std::snprintf(timer_shown,sizeof timer_shown,"\x01");probe_wait=0;timer_w=0;
+    focus_x=-1;focus_v=0;
     pill::preset(2);
     card=live_background=live_icon=live_time=live_eye=live_count=live_mic=nullptr;
     for(void*& w:live_time_probes)w=nullptr;
@@ -1037,8 +1046,7 @@ bool build(Builder& b){
     for(int i=0;i<kTiles;i++){
         tile[i]=image(b,at,tiles[i]);
         tile_icon[i]=image(b,at,icons[i]);
-        if(i==3&&tile_icon[i])b.set_tint(tile_icon[i],kLeaveInk);
-        tile_label[i]=label(b,at,19,3,i==3?kLeaveInk:kWhite,1);
+        tile_label[i]=label(b,at,19,3,kWhite,1); // Leave is white on its red tile
     }
     tile_sub=label(b,at,14,0,kWhite,1);
     tile_focus=image(b,at,"tile_focus");
@@ -1098,7 +1106,7 @@ bool build(Builder& b){
         talk_ring[i]=image(b,{kCardX+24,c-28,56,56},"ring_small");
         talk_name[i]=label(b,{kCardX+91,c-18,160,36},21,3,kWhite);
         talk_bars[i]=image(b,{kCardX+256,c-15,30,30},"bars");
-        if(talk_bars[i])b.set_tint(talk_bars[i],kCoral);
+        if(talk_bars[i])b.set_tint(talk_bars[i],kTalk);
     }
 
     // The tabs, Chat and Mentions (placed in render_pages).
@@ -1131,7 +1139,7 @@ bool build(Builder& b){
     kb_pages=image(b,{kKbX,kKbY,kKbW,kKbH},"kb_lower");
     kb_hl=image(b,at,"kb_hl_1");
     kb_measure=label(b,{kKbTextX,kKbFieldY+14,kKbW-56,46},kKbTextSize,3,Color{1,1,1,0});
-    kb_bar=image(b,at,"kb_caret");if(kb_bar)b.set_tint(kb_bar,kCoral);
+    kb_bar=image(b,at,"kb_caret");if(kb_bar)b.set_tint(kb_bar,kAccent);
 
     // Text is the overlay's job; pictures may be missing on a firmware without ImageBox.
     if(!title||!timer||!tile_sub||!live_time||!live_count)return false;
@@ -1398,6 +1406,13 @@ void on_chat(const char* feed,Builder& b){
 
 void on_tick(std::uint64_t frame,Builder& b){
     frame_now=frame;
+    if(open&&tile_focus&&focus_x>=0&&(focus_x!=focus_to||focus_v!=0)){ // the focus outline glides
+        for(int i=0;i<4;i++){ // a 60 fps frame in four steps: omega 22, damping 0.78
+            const float a=-22.f*22.f*(focus_x-focus_to)-2.f*0.78f*22.f*focus_v;
+            focus_v+=a/240.f;focus_x+=focus_v/240.f;}
+        const float d=focus_x-focus_to;
+        if((d<0?-d:d)<0.3f&&(focus_v<0?-focus_v:focus_v)<5.f){focus_x=focus_to;focus_v=0;}
+        b.set_rect(tile_focus,{focus_x,focus_y,134+2*kFocusGlow,152+2*kFocusGlow});}
     if(open&&slide_t<kSlide){ // the tab highlight slides to its tab
         const float t=float(++slide_t)/kSlide,e=1-(1-t)*(1-t);
         pill_x=pill_from+(pill_target()-pill_from)*e;

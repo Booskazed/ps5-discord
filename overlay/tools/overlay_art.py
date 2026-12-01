@@ -8,23 +8,31 @@ Shapes are drawn in their final colours; icons are white, and the overlay tints 
 
 The sizes here and in overlay/src/app/discord_app.inc go together.
 """
+import math
 import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "app/assets/overlay"
 FONT = os.path.join(os.path.dirname(__file__), "../../app/third_party/fonts/NunitoSans-Bold.ttf")
 S = 4  # supersampling
 
-DOCK = (28, 30, 35, 255)
-CARD = (38, 40, 46, 255)
-TILE = (44, 46, 52, 255)
+# The redesign (the app's Home and call screen): dark glass with a hairline rim lit from the
+# top, an iridescent focus outline with soft light around it, green while someone talks,
+# red to leave, coral only for live and unread.
+DOCK = (24, 25, 32, 232)
+CARD = (255, 255, 255, 16)
+TILE = (255, 255, 255, 30)
 CORAL = (255, 122, 89, 255)
-LEAVE = (74, 38, 36, 255)
-GLANCE = (32, 34, 39, 235)
+LEAVE = (239, 74, 80, 255)
+GLANCE = (24, 25, 32, 226)
 LINE = (255, 255, 255, 30)
 WHITE = (255, 255, 255, 255)
+TALK = (61, 220, 132, 255)
+ACCENT = (180, 156, 255, 255)
+ACCENT_2 = (125, 155, 255, 255)
+RING = ((180, 156, 255), (255, 143, 207), (125, 155, 255))  # the focus outline's three colours
 
 
 def canvas(w, h):
@@ -41,6 +49,101 @@ def rounded(name, w, h, r, fill, outline=None, width=0):
     inset = width * S // 2 if outline else 0
     d.rounded_rectangle((inset, inset, w * S - 1 - inset, h * S - 1 - inset), r * S, fill=fill,
                         outline=outline, width=width * S)
+    save(img, name, w, h)
+
+
+def mask(w, h, r, inset=0):
+    """A rounded rectangle's coverage at the supersampled size."""
+    m = Image.new("L", (w * S, h * S), 0)
+    ImageDraw.Draw(m).rounded_rectangle((inset, inset, w * S - 1 - inset, h * S - 1 - inset), max(0, r * S - inset),
+                                        fill=255)
+    return m
+
+
+def vertical(w, h, top, bottom):
+    """A top-to-bottom gradient, RGBA, at the supersampled size."""
+    strip = Image.new("RGBA", (1, 256))
+    for y in range(256):
+        t = y / 255
+        strip.putpixel((0, y), tuple(int(round(a + (b - a) * t)) for a, b in zip(top, bottom)))
+    return strip.resize((w * S, h * S), Image.BILINEAR)
+
+
+def rim(w, h, r, width, top_alpha, bottom_alpha, colour=(255, 255, 255)):
+    """A hairline along the inside of the edge, brightest at the top."""
+    outer = mask(w, h, r)
+    inner = mask(w, h, r, int(width * S))
+    ring_m = ImageChops.subtract(outer, inner)
+    fade = vertical(w, h, colour + (top_alpha,), colour + (bottom_alpha,))
+    layer = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    layer.paste(fade, (0, 0), ring_m)
+    return layer
+
+
+def glass(name, w, h, r, top, bottom, rim_top=60, rim_bottom=14, sheen=0):
+    """A glass panel: a gradient body, an optional white sheen fading down, and the rim."""
+    img = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    img.paste(vertical(w, h, top, bottom), (0, 0), mask(w, h, r))
+    if sheen:
+        layer = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+        layer.paste(vertical(w, h, (255, 255, 255, sheen), (255, 255, 255, 0)), (0, 0), mask(w, h, r))
+        img.alpha_composite(layer)
+    img.alpha_composite(rim(w, h, r, 1.5, rim_top, rim_bottom))
+    save(img, name, w, h)
+    return img
+
+
+def conic(w, h, start=-0.6):
+    """The focus outline's colours going round the centre of a w x h box (final size)."""
+    img = Image.new("RGB", (w, h))
+    cx, cy = w / 2, h / 2
+    px = img.load()
+    for y in range(h):
+        for x in range(w):
+            p = (math.atan2(x - cx, -(y - cy)) - start) / (2 * math.pi)
+            p -= math.floor(p)
+            s = p * 3
+            i = min(2, int(s))
+            a, b, t = RING[i], RING[(i + 1) % 3], s - i
+            px[x, y] = tuple(int(round(a[k] + (b[k] - a[k]) * t)) for k in range(3))
+    return img.resize((w * S, h * S), Image.BILINEAR)
+
+
+def focus_outline(name, w, h, r, width, glow=0):
+    """The iridescent focus outline (w x h, inside edge `width` thick), with `glow` px of soft
+    coloured light around it in the image's margin; nothing inside the outline lights up."""
+    W, H = w + 2 * glow, h + 2 * glow
+    colours = conic(W, H)
+    outline = Image.new("L", (W * S, H * S), 0)
+    d = ImageDraw.Draw(outline)
+    g = glow * S
+    d.rounded_rectangle((g, g, g + w * S - 1, g + h * S - 1), r * S, outline=255, width=int(width * S))
+    img = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
+    if glow:
+        light = outline.filter(ImageFilter.GaussianBlur(glow * S * 0.45)).point(lambda v: min(255, int(v * 1.6)))
+        hole = Image.new("L", (W * S, H * S), 0)
+        ImageDraw.Draw(hole).rounded_rectangle((g, g, g + w * S - 1, g + h * S - 1), r * S, fill=255)
+        light = ImageChops.subtract(light, hole)
+        img.paste(colours.convert("RGBA"), (0, 0), light.point(lambda v: int(v * 0.55)))
+    if glow >= 6:  # a faint band of the first colour just outside the outline
+        band = Image.new("L", (W * S, H * S), 0)
+        ImageDraw.Draw(band).rounded_rectangle((g - 6 * S, g - 6 * S, g + w * S - 1 + 6 * S, g + h * S - 1 + 6 * S),
+                                               (r + 6) * S, outline=40, width=6 * S)
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        layer.paste(Image.new("RGBA", img.size, RING[0] + (255,)), (0, 0), band)
+        img.alpha_composite(layer)
+    img.paste(colours.convert("RGBA"), (0, 0), outline)
+    save(img, name, W, H)
+
+
+def gradient_h(name, w, h, r, left, right):
+    """A pill or bar filled left to right."""
+    strip = Image.new("RGBA", (256, 1))
+    for x in range(256):
+        t = x / 255
+        strip.putpixel((x, 0), tuple(int(round(a + (b - a) * t)) for a, b in zip(left, right)))
+    img = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    img.paste(strip.resize((w * S, h * S), Image.BILINEAR), (0, 0), mask(w, h, r))
     save(img, name, w, h)
 
 
@@ -134,7 +237,14 @@ def glyph(name, size, colour, shape):
 
 def toggle(name, on):
     img, d = canvas(60, 34)
-    d.rounded_rectangle((0, 0, 60 * S - 1, 34 * S - 1), 17 * S, fill=CORAL if on else (70, 74, 82, 255))
+    if on:  # the focus outline's first and last colours
+        strip = Image.new("RGBA", (256, 1))
+        for x in range(256):
+            t = x / 255
+            strip.putpixel((x, 0), tuple(int(round(a + (b - a) * t)) for a, b in zip(ACCENT, ACCENT_2)))
+        img.paste(strip.resize((60 * S, 34 * S), Image.BILINEAR), (0, 0), mask(60, 34, 17))
+    else:
+        d.rounded_rectangle((0, 0, 60 * S - 1, 34 * S - 1), 17 * S, fill=(255, 255, 255, 46))
     x = 43 if on else 17
     d.ellipse(((x - 13) * S, 4 * S, (x + 13) * S, 30 * S), fill=WHITE)
     save(img, name, 60, 34)
@@ -193,7 +303,8 @@ KB_FUNCS = [(0, 1.5, "shift"), (1.5, 1.5, "page"), (3, 3, "space"), (6, 1.5, "ba
 def keyboard(name, rows, shift, page):
     """shift: 0 off, 1 one-shot, 2 caps lock. page: the page key's word."""
     img, d = canvas(KB_W, KB_H)
-    d.rounded_rectangle((0, 0, KB_W * S - 1, KB_H * S - 1), 24 * S, fill=(28, 30, 35, 250))
+    d.rounded_rectangle((0, 0, KB_W * S - 1, KB_H * S - 1), 24 * S, fill=(24, 25, 32, 246))
+    img.alpha_composite(rim(KB_W, KB_H, 24, 1.5, 60, 14))
     big = ImageFont.truetype(FONT, 33 * S)
     mid = ImageFont.truetype(FONT, 27 * S)
     tiny = ImageFont.truetype(FONT, 14 * S)
@@ -263,12 +374,13 @@ def keyboard_art():
     keyboard("kb_upper", LOWER, 1, "@#:")
     keyboard("kb_caps", LOWER, 2, "@#:")
     keyboard("kb_symbols", SYMBOLS, 0, "ABC")
-    for name, cols in (("kb_hl_1", 1), ("kb_hl_15", 1.5), ("kb_hl_3", 3)):  # the highlighted key: coral, the label shows through
+    for name, cols in (("kb_hl_1", 1), ("kb_hl_15", 1.5), ("kb_hl_3", 3)):  # the highlighted key: the label shows through
         w = int(KB_COL * cols - 8)
         img, d = canvas(w, KB_KEY)
-        d.rounded_rectangle((0, 0, w * S - 1, KB_KEY * S - 1), 13 * S, fill=(255, 122, 89, 125), outline=CORAL, width=4 * S)
+        d.rounded_rectangle((0, 0, w * S - 1, KB_KEY * S - 1), 13 * S, fill=(180, 156, 255, 105), outline=ACCENT,
+                            width=4 * S)
         save(img, name, w, KB_KEY)
-    rounded("kb_field", KB_W, 72, 18, (24, 26, 31, 250), (70, 74, 82, 255), 2)
+    glass("kb_field", KB_W, 72, 18, (24, 25, 32, 246), (20, 21, 28, 246), 60, 18)
 
 
 def kb_glyph(d, k):
@@ -288,48 +400,60 @@ def x_glyph(d, k, cx, cy, r, colour):
 
 def chat_art():
     """The Chat and Mentions tabs (discord_app.inc kStripY and friends)."""
-    rounded("tabs_bg", 519, 64, 20, (22, 24, 29, 255))
-    img, d = canvas(167, 56)
-    d.rounded_rectangle((0, 0, 167 * S - 1, 56 * S - 1), 16 * S, fill=CARD)
-    d.rounded_rectangle((52 * S, 51 * S, 115 * S, 54 * S), 1.5 * S, fill=CORAL)  # the open tab's underline
-    save(img, "tab_on", 167, 56)
+    # The tab strip in liquid glass: a clear bar, and a frosted lens over the open tab.
+    glass("tabs_bg", 519, 64, 20, (255, 255, 255, 14), (255, 255, 255, 8), 50, 14)
+    glass("tab_on", 167, 56, 16, (255, 255, 255, 46), (255, 255, 255, 22), 100, 30)
     ring_dot("badge_dot", 30, CORAL)
     img, d = canvas(64, 64)
-    d.rounded_rectangle((0, 0, 64 * S - 1, 64 * S - 1), 16 * S, fill=(52, 55, 63, 255))
-    d.text((32 * S, 33 * S), "#", font=ImageFont.truetype(FONT, 38 * S), fill=(178, 183, 194, 255), anchor="mm")
+    d.rounded_rectangle((0, 0, 64 * S - 1, 64 * S - 1), 16 * S, fill=(255, 255, 255, 26))
+    d.text((32 * S, 33 * S), "#", font=ImageFont.truetype(FONT, 38 * S), fill=(207, 211, 219, 255), anchor="mm")
     save(img, "hash_icon", 64, 64)
-    OUTLINE = (255, 255, 255, 14)
-    rounded("msg_row", 519, 126, 16, CARD, OUTLINE, 1)
-    rounded("msg_row_me", 519, 126, 16, (58, 40, 40, 255), (255, 122, 89, 70), 1)  # a message that mentions you
-    rounded("men_row", 519, 172, 16, CARD, OUTLINE, 1)
-    rounded("men_focus", 519, 172, 16, None, CORAL, 3)
+    glass("msg_row", 519, 126, 16, CARD, (255, 255, 255, 10), 34, 10)
+    glass("msg_row_me", 519, 126, 16, (255, 122, 89, 44), (255, 122, 89, 24), 90, 24)  # a message that mentions you
+    glass("men_row", 519, 172, 16, CARD, (255, 255, 255, 10), 34, 10)
+    focus_outline("men_focus", 519, 172, 16, 3)
     img, d = canvas(150, 48)
-    d.rounded_rectangle((0, 0, 150 * S - 1, 48 * S - 1), 24 * S, fill=CORAL)
+    d.rounded_rectangle((0, 0, 150 * S - 1, 48 * S - 1), 24 * S, fill=(255, 255, 255, 52))
     d.ellipse((12 * S, 12 * S, 36 * S, 36 * S), outline=WHITE, width=2 * S)
     x_glyph(d, S, 24 * S, 24 * S, 4.5 * S, WHITE)
     d.text((46 * S, 25 * S), "Open chat", font=ImageFont.truetype(FONT, 20 * S), fill=WHITE, anchor="lm")
     save(img, "btn_open", 150, 48)
     text_pill("chip_you", 62, 30, CORAL, "@you", 17)
-    rounded("chat_field", 519, 72, 18, (24, 26, 31, 250), (70, 74, 82, 255), 2)
+    glass("chat_field", 519, 72, 18, (255, 255, 255, 18), (255, 255, 255, 10), 56, 16)
     icon("kb_glyph", kb_glyph, 40)
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     # A: the call panel.
-    # The panel in three slices: discord_app.inc stretches the middle to fit what it holds.
-    img, d = canvas(568, 80)
-    d.rounded_rectangle((0, 0, 568 * S - 1, 80 * S - 1), 28 * S, fill=DOCK)
-    whole = img.resize((568, 80), Image.LANCZOS)
-    whole.crop((0, 0, 568, 40)).save(os.path.join(OUT, "dock_top.png"), optimize=True)
-    whole.crop((0, 40, 568, 80)).save(os.path.join(OUT, "dock_bottom.png"), optimize=True)
-    rounded("dock_mid", 568, 8, 0, DOCK)
+    # The panel in three slices: discord_app.inc stretches the middle to fit what it holds. Dark
+    # glass whose rim is bright along the top and fades within the top slice, so the stretched
+    # middle and the bottom continue it evenly.
+    W, H = 568, 200
+    body = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
+    body.paste(Image.new("RGBA", body.size, DOCK), (0, 0), mask(W, H, 28))
+    sheen = Image.new("RGBA", body.size, (0, 0, 0, 0))
+    sheen.paste(vertical(W, H, (255, 255, 255, 12), (255, 255, 255, 0)), (0, 0), mask(W, H, 28))
+    body.alpha_composite(sheen)
+    edge = ImageChops.subtract(mask(W, H, 28), mask(W, H, 28, int(1.5 * S)))
+    ramp = Image.new("L", (1, H * S))
+    for y in range(H * S):
+        ramp.putpixel((0, y), int(70 - 56 * min(1.0, y / (40.0 * S))))
+    edge = ImageChops.multiply(edge, ramp.resize((W * S, H * S)))
+    body.alpha_composite(Image.composite(Image.new("RGBA", body.size, WHITE), Image.new("RGBA", body.size, (0, 0, 0, 0)),
+                                         edge))
+    whole = body.resize((W, H), Image.LANCZOS)
+    whole.crop((0, 0, W, 40)).save(os.path.join(OUT, "dock_top.png"), optimize=True)
+    whole.crop((0, H - 40, W, H)).save(os.path.join(OUT, "dock_bottom.png"), optimize=True)
+    whole.crop((0, H // 2, W, H // 2 + 8)).save(os.path.join(OUT, "dock_mid.png"), optimize=True)
     ring_dot("avatar_none", 106, (60, 64, 72, 255))
-    rounded("row", 519, 132, 16, CARD)
-    rounded("tile", 122, 140, 16, TILE)
-    rounded("tile_live", 122, 140, 16, CORAL)
-    rounded("tile_leave", 122, 140, 16, LEAVE)
-    rounded("tile_focus", 134, 152, 21, None, WHITE, 3)
+    glass("row", 519, 132, 16, CARD, (255, 255, 255, 10), 34, 10)
+    glass("tile", 122, 140, 22, TILE, (255, 255, 255, 22), 70, 18, sheen=18)
+    glass("tile_live", 122, 140, 22, CORAL, (235, 100, 70, 255), 110, 30)
+    glass("tile_leave", 122, 140, 22, LEAVE, (215, 58, 64, 255), 110, 30)
+    # The focused tile's outline with its light around it: discord_app.inc draws it 16 px
+    # larger on every side (kFocusGlow).
+    focus_outline("tile_focus", 134, 152, 27, 4, glow=16)
     rounded("line", 519, 2, 0, LINE)
     rounded("kb_caret", 4, 40, 2, WHITE)  # the keyboard's caret (tinted coral)
     # The mini settings (tabs, rows, inline dropdown): discord_app.inc kTabW and friends.
@@ -338,20 +462,20 @@ def main():
     text_pill("chip_l1", 38, 26, None, "L1", 12, outline=True)
     text_pill("chip_r1", 38, 26, None, "R1", 12, outline=True)
     text_pill("chip_l1r1", 82, 28, None, "L1 / R1", 12, outline=True)
-    rounded("setting_row", 519, 62, 14, CARD)
-    rounded("setting_focus", 519, 62, 14, None, CORAL, 2)
+    glass("setting_row", 519, 62, 14, CARD, (255, 255, 255, 10), 30, 10)
+    focus_outline("setting_focus", 519, 62, 14, 3)
     toggle("toggle_on", True)
     toggle("toggle_off", False)
     chevron("chevron_down", False)
     chevron("chevron_up", True)
-    rounded("slider_track", 170, 8, 4, (70, 74, 82, 255))
-    rounded("slider_fill", 170, 8, 4, CORAL)
+    rounded("slider_track", 170, 8, 4, (255, 255, 255, 46))
+    gradient_h("slider_fill", 170, 8, 4, ACCENT, ACCENT_2)
     ring_dot("slider_knob", 26)
     for k in range(2, 7):
-        rounded("dropdown_%d" % k, 499, 12 + 48 * k, 14, (24, 26, 31, 255))
-    rounded("option_on", 483, 44, 10, CORAL)
+        glass("dropdown_%d" % k, 499, 12 + 48 * k, 14, (30, 31, 40, 250), (24, 25, 32, 250), 50, 14)
+    glass("option_on", 483, 44, 10, (180, 156, 255, 74), (125, 155, 255, 60), 110, 34)
     icon("check", check, 32)
-    ring("ring", 106, 4, CORAL)
+    ring("ring", 106, 4, TALK)  # someone talking: green, as in the app
     glyph("glyph_cross", 37, (122, 160, 255, 255), "cross")
     glyph("glyph_circle", 37, (255, 92, 110, 255), "circle")
     glyph("glyph_triangle", 37, (110, 210, 160, 255), "triangle")
@@ -361,8 +485,8 @@ def main():
     text_pill("chip_options", 78, 28, None, "OPTIONS", 12, outline=True)
     # C: talking-only card, 16 px above/below the 56 px rows, 4 px row gaps.
     for n in range(1, 4):
-        rounded("glance_%d" % n, 315, 28 + 60 * n, 18, GLANCE)
-    ring("ring_small", 56, 3, CORAL)
+        glass("glance_%d" % n, 315, 28 + 60 * n, 18, GLANCE, (20, 21, 28, 232), 60, 14)
+    ring("ring_small", 56, 3, TALK)
     icon("eye", eye)
     # Retired talking-card chrome; no current UI references these pieces.
     for name in ("glance_0", "glance_line", "you", "pill_live"):

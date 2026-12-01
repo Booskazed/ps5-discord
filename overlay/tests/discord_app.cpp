@@ -102,9 +102,12 @@ int main(){
     assert(w(row_ring[0])->visible&&!w(row_ring[1])->visible);
     assert(ends(w(row_icon[1])->path,"mic_off.png")&&ends(w(row_icon[2])->path,"headphones_off.png"));
     assert(shows("Mute")&&shows("Deafen")&&shows("Go Live")&&shows("720p \xc2\xb7 30 fps")&&shows("Leave"));
-    assert(w(tile_focus)->r.x==1347-6&&w(tile[0])->r.y==184+143*4+10&&w(dock_end)->r.y==1036-40&&w(dock_mid)->r.h==1036-34-80);
+    // The focus outline's art has a 16 px margin for its light; it glides to a new tile in on_tick.
+    assert(w(tile_focus)->r.x==1347-6-16&&w(tile[0])->r.y==184+143*4+10&&w(dock_end)->r.y==1036-40&&w(dock_mid)->r.h==1036-34-80);
     on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"mute"));
-    on_pad(0x4,0,0,b);on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"deafen")&&w(tile_focus)->r.x==1347+132-6);
+    on_pad(0x4,0,0,b);on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"deafen")&&w(tile_focus)->r.x==1347-6-16);
+    for(std::uint64_t f=1;f<=90;f++)on_tick(f,b);
+    assert(w(tile_focus)->r.x==1347+132-6-16);
     on_pad(0,0.9f,0,b);on_pad(0,0.9f,0,b);on_pad(0x80,0.9f,0,b);assert(!std::strcmp(sent,"golive")); // held: one step
     on_pad(0,0,0,b);on_pad(0x1,0,0,b);on_pad(0x1,0,0,b);on_pad(0x1,0,0,b);on_pad(0x80,0,0,b);
     assert(!std::strcmp(sent,"leave")); // left from Mute wraps to Leave
