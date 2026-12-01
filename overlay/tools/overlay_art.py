@@ -22,11 +22,14 @@ S = 4  # supersampling
 # top, an iridescent focus outline with soft light around it, green while someone talks,
 # red to leave, coral only for live and unread.
 DOCK = (24, 25, 32, 232)
-CARD = (255, 255, 255, 16)
+# No grey: the panel is night violet, lighter on the left (the app's aurora light comes over it).
+NIGHT_L = (34, 24, 70, 238)
+NIGHT_R = (16, 17, 46, 238)
+CARD = (255, 255, 255, 20)
 TILE = (255, 255, 255, 30)
 CORAL = (255, 122, 89, 255)
 LEAVE = (239, 74, 80, 255)
-GLANCE = (24, 25, 32, 226)
+GLANCE = (34, 24, 70, 230)
 LINE = (255, 255, 255, 30)
 WHITE = (255, 255, 255, 255)
 TALK = (61, 220, 132, 255)
@@ -109,7 +112,7 @@ def conic(w, h, start=-0.6):
     return img.resize((w * S, h * S), Image.BILINEAR)
 
 
-def focus_outline(name, w, h, r, width, glow=0):
+def focus_outline(name, w, h, r, width, glow=0, strength=0.85):
     """The iridescent focus outline (w x h, inside edge `width` thick), with `glow` px of soft
     coloured light around it in the image's margin; nothing inside the outline lights up."""
     W, H = w + 2 * glow, h + 2 * glow
@@ -124,7 +127,7 @@ def focus_outline(name, w, h, r, width, glow=0):
         hole = Image.new("L", (W * S, H * S), 0)
         ImageDraw.Draw(hole).rounded_rectangle((g, g, g + w * S - 1, g + h * S - 1), r * S, fill=255)
         light = ImageChops.subtract(light, hole)
-        img.paste(colours.convert("RGBA"), (0, 0), light.point(lambda v: int(v * 0.55)))
+        img.paste(colours.convert("RGBA"), (0, 0), light.point(lambda v: int(min(255, v * strength))))
     if glow >= 6:  # a faint band of the first colour just outside the outline
         band = Image.new("L", (W * S, H * S), 0)
         ImageDraw.Draw(band).rounded_rectangle((g - 6 * S, g - 6 * S, g + w * S - 1 + 6 * S, g + h * S - 1 + 6 * S),
@@ -134,6 +137,39 @@ def focus_outline(name, w, h, r, width, glow=0):
         img.alpha_composite(layer)
     img.paste(colours.convert("RGBA"), (0, 0), outline)
     save(img, name, W, H)
+
+
+def hgrad(w, h, left, right):
+    """A left-to-right gradient, RGBA, at the supersampled size (it stretches vertically unchanged)."""
+    strip = Image.new("RGBA", (256, 1))
+    for x in range(256):
+        t = x / 255
+        strip.putpixel((x, 0), tuple(int(round(a + (b - a) * t)) for a, b in zip(left, right)))
+    return strip.resize((w * S, h * S), Image.BILINEAR)
+
+
+def angled_rim(w, h, r, width, stops, angle=160):
+    """A hairline whose brightness runs along a CSS-style linear-gradient angle (the app's glass bar:
+    bright at the top left, faint in the middle, a little light again at the bottom right).
+    stops: (position 0..1, alpha 0..255) pairs."""
+    a = math.radians(angle)
+    dx, dy = math.sin(a), -math.cos(a)
+    span = abs(w * dx) + abs(h * dy)
+    alpha = Image.new("L", (w, h))
+    px = alpha.load()
+    for y in range(h):
+        for x in range(w):
+            t = min(1.0, max(0.0, ((x - w / 2) * dx + (y - h / 2) * dy) / span + 0.5))
+            k = 0
+            while k < len(stops) - 2 and t > stops[k + 1][0]:
+                k += 1
+            (p0, a0), (p1, a1) = stops[k], stops[k + 1]
+            px[x, y] = int(a0 + (a1 - a0) * (t - p0) / max(1e-6, p1 - p0))
+    ring_m = ImageChops.subtract(mask(w, h, r), mask(w, h, r, int(width * S)))
+    ring_m = ImageChops.multiply(ring_m, alpha.resize((w * S, h * S), Image.BILINEAR))
+    layer = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    layer.paste(Image.new("RGBA", (w * S, h * S), WHITE), (0, 0), ring_m)
+    return layer
 
 
 def gradient_h(name, w, h, r, left, right):
@@ -303,8 +339,8 @@ KB_FUNCS = [(0, 1.5, "shift"), (1.5, 1.5, "page"), (3, 3, "space"), (6, 1.5, "ba
 def keyboard(name, rows, shift, page):
     """shift: 0 off, 1 one-shot, 2 caps lock. page: the page key's word."""
     img, d = canvas(KB_W, KB_H)
-    d.rounded_rectangle((0, 0, KB_W * S - 1, KB_H * S - 1), 24 * S, fill=(24, 25, 32, 246))
-    img.alpha_composite(rim(KB_W, KB_H, 24, 1.5, 60, 14))
+    img.paste(hgrad(KB_W, KB_H, (34, 24, 70, 246), (16, 17, 46, 246)), (0, 0), mask(KB_W, KB_H, 24))
+    img.alpha_composite(rim(KB_W, KB_H, 24, 1.5, 100, 20))
     big = ImageFont.truetype(FONT, 33 * S)
     mid = ImageFont.truetype(FONT, 27 * S)
     tiny = ImageFont.truetype(FONT, 14 * S)
@@ -380,7 +416,7 @@ def keyboard_art():
         d.rounded_rectangle((0, 0, w * S - 1, KB_KEY * S - 1), 13 * S, fill=(180, 156, 255, 105), outline=ACCENT,
                             width=4 * S)
         save(img, name, w, KB_KEY)
-    glass("kb_field", KB_W, 72, 18, (24, 25, 32, 246), (20, 21, 28, 246), 60, 18)
+    glass("kb_field", KB_W, 72, 18, (40, 30, 82, 246), (26, 22, 60, 246), 90, 22)
 
 
 def kb_glyph(d, k):
@@ -400,9 +436,33 @@ def x_glyph(d, k, cx, cy, r, colour):
 
 def chat_art():
     """The Chat and Mentions tabs (discord_app.inc kStripY and friends)."""
-    # The tab strip in liquid glass: a clear bar, and a frosted lens over the open tab.
-    glass("tabs_bg", 519, 64, 20, (255, 255, 255, 14), (255, 255, 255, 8), 50, 14)
-    glass("tab_on", 124, 56, 16, (255, 255, 255, 46), (255, 255, 255, 22), 100, 30)  # four tabs: kTabOnW
+    # The tab strip in liquid glass (the app's tab bar): a dark glass slab with a hairline rim lit from
+    # the top left; a frosted lens over the open tab; and the clear bubble the lens lifts into while
+    # it travels (discord_app.inc crossfades them).
+    img = Image.new("RGBA", (519 * S, 64 * S), (0, 0, 0, 0))
+    img.paste(vertical(519, 64, (8, 6, 22, 150), (8, 6, 22, 120)), (0, 0), mask(519, 64, 32))
+    sheen = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    sheen.paste(vertical(519, 64, (255, 255, 255, 22), (255, 255, 255, 6)), (0, 0), mask(519, 64, 32))
+    img.alpha_composite(sheen)
+    img.alpha_composite(angled_rim(519, 64, 32, 1.5, ((0, 140), (0.35, 22), (0.62, 10), (1, 70))))
+    save(img, "tabs_bg", 519, 64)
+    img = Image.new("RGBA", (124 * S, 56 * S), (0, 0, 0, 0))
+    img.paste(vertical(124, 56, (255, 255, 255, 48), (255, 255, 255, 18)), (0, 0), mask(124, 56, 28))
+    img.alpha_composite(rim(124, 56, 28, 1.5, 110, 40))
+    save(img, "tab_on", 124, 56)  # four tabs: kTabOnW
+    BW, BH, BR = 150, 82, 41
+    img = Image.new("RGBA", (BW * S, BH * S), (0, 0, 0, 0))
+    body = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    body.paste(vertical(BW, BH, (255, 255, 255, 18), (0, 0, 0, 30)), (0, 0), mask(BW, BH, BR))
+    img.alpha_composite(body)
+    for inset, alpha in ((int(BH * 0.16 * S), 12), (int(BH * 0.07 * S), 16)):  # the edges catch the light
+        band = ImageChops.subtract(mask(BW, BH, BR), mask(BW, BH, BR, inset))
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        layer.paste(Image.new("RGBA", img.size, (255, 255, 255, alpha)), (0, 0), band)
+        img.alpha_composite(layer)
+    img.alpha_composite(rim(BW, BH, BR, 1.5, 130, 40))
+    img.alpha_composite(angled_rim(BW, BH, BR, 1.5, ((0, 220), (0.2, 30), (0.5, 140), (0.72, 20), (1, 220)), angle=120))
+    save(img, "tab_bubble", BW, BH)
     # The Rooms tab's row picture: a voice room, green bars on a green-tinted glass square.
     img = Image.new("RGBA", (56 * S, 56 * S), (0, 0, 0, 0))
     img.paste(vertical(56, 56, (61, 220, 132, 64), (61, 220, 132, 34)), (0, 0), mask(56, 56, 16))
@@ -441,18 +501,18 @@ def main():
     # middle and the bottom continue it evenly.
     W, H = 568, 200
     body = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
-    body.paste(Image.new("RGBA", body.size, DOCK), (0, 0), mask(W, H, 28))
+    body.paste(hgrad(W, H, NIGHT_L, NIGHT_R), (0, 0), mask(W, H, 28))
     # A faint sheen that is gone by the end of the top slice (the stretched middle has none).
     shade = Image.new("L", (1, H * S))
     for y in range(H * S):
-        shade.putpixel((0, y), int(12 * max(0.0, 1.0 - y / (40.0 * S))))
+        shade.putpixel((0, y), int(18 * max(0.0, 1.0 - y / (40.0 * S))))
     sheen_m = ImageChops.multiply(mask(W, H, 28), shade.resize((W * S, H * S)))
     body.alpha_composite(Image.composite(Image.new("RGBA", body.size, WHITE), Image.new("RGBA", body.size, (0, 0, 0, 0)),
                                          sheen_m))
     edge = ImageChops.subtract(mask(W, H, 28), mask(W, H, 28, int(1.5 * S)))
     ramp = Image.new("L", (1, H * S))
     for y in range(H * S):
-        ramp.putpixel((0, y), int(70 - 56 * min(1.0, y / (40.0 * S))))
+        ramp.putpixel((0, y), int(110 - 84 * min(1.0, y / (40.0 * S))))
     edge = ImageChops.multiply(edge, ramp.resize((W * S, H * S)))
     body.alpha_composite(Image.composite(Image.new("RGBA", body.size, WHITE), Image.new("RGBA", body.size, (0, 0, 0, 0)),
                                          edge))
@@ -469,15 +529,45 @@ def main():
     shadow = Image.new("RGBA", (SW, SH), (0, 0, 0, 0))
     shadow.putalpha(shade_l)
     shadow.save(os.path.join(OUT, "dock_shadow.png"), optimize=True)
+    # Glow: the app's ring light around the whole panel, violet, pink and blue going round, kept
+    # outside it. discord_app.inc stretches it over the panel and 56 px around (kPanelGlow).
+    G, GW, GH = 56, 568 + 112, 1100 + 112
+    colours = conic(GW // 4, GH // 4, start=-2.2).resize((GW, GH), Image.BILINEAR)
+    edge_l = Image.new("L", (GW, GH), 0)
+    ImageDraw.Draw(edge_l).rounded_rectangle((G, G, GW - G, GH - G), 28, outline=255, width=10)
+    edge_l = edge_l.filter(ImageFilter.GaussianBlur(24)).point(lambda v: min(255, int(v * 1.5)))
+    hole = Image.new("L", (GW, GH), 0)
+    ImageDraw.Draw(hole).rounded_rectangle((G, G, GW - G, GH - G), 28, fill=255)
+    edge_l = ImageChops.subtract(edge_l, hole)
+    glow = Image.new("RGBA", (GW, GH), (0, 0, 0, 0))
+    glow.paste(colours.convert("RGBA"), (0, 0), edge_l.point(lambda v: int(v * 0.5)))
+    glow.save(os.path.join(OUT, "panel_glow.png"), optimize=True)
+    # The aurora's lights inside the panel: a soft white disc that discord_app.inc tints and drifts.
+    blob = Image.new("L", (360, 360), 0)
+    ImageDraw.Draw(blob).ellipse((70, 70, 290, 290), fill=255)
+    blob = blob.filter(ImageFilter.GaussianBlur(52))
+    aurora = Image.new("RGBA", (360, 360), WHITE)
+    aurora.putalpha(blob)
+    aurora.save(os.path.join(OUT, "aurora_blob.png"), optimize=True)
     ring_dot("avatar_none", 106, (60, 64, 72, 255))
-    glass("row", 519, 132, 16, CARD, (255, 255, 255, 10), 34, 10)
+    glass("row", 519, 132, 16, CARD, (255, 255, 255, 12), 44, 12)
+    # A row of someone talking: green glass with a green rim (the app's talking tile).
+    glass("row_talk", 519, 132, 16, (61, 220, 132, 46), (61, 220, 132, 24), 150, 60)
     glass("tile", 122, 140, 22, TILE, (255, 255, 255, 22), 70, 18, sheen=18)
     glass("tile_live", 122, 140, 22, CORAL, (235, 100, 70, 255), 110, 30)
     glass("tile_leave", 122, 140, 22, LEAVE, (215, 58, 64, 255), 110, 30)
     # The focused tile's outline with its light around it: discord_app.inc draws it 16 px
     # larger on every side (kFocusGlow).
-    focus_outline("tile_focus", 134, 152, 27, 4, glow=16)
-    rounded("line", 519, 2, 0, LINE)
+    focus_outline("tile_focus", 134, 152, 27, 4, glow=16, strength=1.4)
+    # The rule over the hints: violet to pink, fading at both ends.
+    img = Image.new("RGBA", (519, 2), (0, 0, 0, 0))
+    for x in range(519):
+        t = x / 518
+        fade = math.sin(t * math.pi)
+        c = tuple(int(a + (b - a) * t) for a, b in zip(ACCENT[:3], (255, 143, 207)))
+        for y in range(2):
+            img.putpixel((x, y), c + (int(150 * fade),))
+    img.save(os.path.join(OUT, "line.png"), optimize=True)
     rounded("kb_caret", 4, 40, 2, WHITE)  # the keyboard's caret (tinted coral)
     # The mini settings (tabs, rows, inline dropdown): discord_app.inc kTabW and friends.
     for w in (92, 76, 66, 76, 96):
@@ -495,7 +585,7 @@ def main():
     gradient_h("slider_fill", 170, 8, 4, ACCENT, ACCENT_2)
     ring_dot("slider_knob", 26)
     for k in range(2, 7):
-        glass("dropdown_%d" % k, 499, 12 + 48 * k, 14, (30, 31, 40, 250), (24, 25, 32, 250), 50, 14)
+        glass("dropdown_%d" % k, 499, 12 + 48 * k, 14, (40, 30, 82, 250), (22, 20, 54, 250), 80, 20)
     glass("option_on", 483, 44, 10, (180, 156, 255, 74), (125, 155, 255, 60), 110, 34)
     icon("check", check, 32)
     ring("ring", 106, 4, TALK)  # someone talking: green, as in the app
@@ -508,7 +598,7 @@ def main():
     text_pill("chip_options", 78, 28, None, "OPTIONS", 12, outline=True)
     # C: talking-only card, 16 px above/below the 56 px rows, 4 px row gaps.
     for n in range(1, 4):
-        glass("glance_%d" % n, 315, 28 + 60 * n, 18, GLANCE, (20, 21, 28, 232), 60, 14)
+        glass("glance_%d" % n, 315, 28 + 60 * n, 18, GLANCE, (16, 17, 46, 232), 110, 26, sheen=18)
     ring("ring_small", 56, 3, TALK)
     icon("eye", eye)
     # Retired talking-card chrome; no current UI references these pieces.

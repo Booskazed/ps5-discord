@@ -216,6 +216,16 @@ float focus_x=-1,focus_v=0,focus_to=0,focus_y=0;
 #define OVERLAY_MOTION 1
 #endif
 void* dock_shadow=nullptr;                                   // a soft shadow under the panel
+void* panel_glow=nullptr;          // the ring's light around the whole panel (violet, pink, blue)
+constexpr float kPanelGlow=56;     // its art's margin around the panel
+constexpr int kBlobs=3;
+void* blob[kBlobs]={};             // the aurora's lights inside the panel, drifting
+float panel_h=0;                   // the panel's height now (place())
+// The tab lens in liquid glass (the app's tab bar): its edges on separate springs so it stretches
+// as it travels, lifted into a clear bubble on the way, landing with a squish.
+void* tab_bubble=nullptr;
+float lens_l=-1,lens_r=0,lens_vl=0,lens_vr=0,lens_to_l=0,lens_to_r=0,lens_wl=18,lens_wr=18;
+float lens_up=0,lens_vup=0,lens_up_to=0,lens_sq=1,lens_vsq=0;bool lens_landing=false;
 void* row_ripple[kRows]={}; void* talk_ripple[kTalkRows]={}; // a ring leaving the face of each one talking
 bool row_talks[kRows]={},card_talks[kTalkRows]={}; Rect talk_ring_at[kTalkRows]={};
 float slide=0,slide_v=0;                    // the panel's x offset while it eases in from the right (px)
@@ -394,9 +404,26 @@ void place_tile(Builder& b,int i,float tiles_top){
     if(i==2)b.set_rect(tile_sub,at(kRowX+kTileStep*2,tiles_top+104,kTileW,24));
 }
 
+// The aurora's three lights, each drifting to its own end and back (24, 30 and 27 s) inside the panel.
+void place_blobs(Builder& b,std::uint64_t frame){
+    struct Light{float fx,fy,size,dx,dy;int period;};
+    const Light lights[kBlobs]={{0.27f,0.18f,360,80,140,1440},{0.74f,0.55f,330,-90,70,1800},{0.48f,0.80f,380,-60,-110,1620}};
+    for(int i=0;i<kBlobs;i++){
+        if(!blob[i])continue;
+        const Light& l=lights[i];
+        const int n=int(frame%std::uint64_t(2*l.period));
+        float p=float(n<l.period?n:2*l.period-n)/float(l.period);
+        p=p*p*(3-2*p);
+        const float cx=kDockX+kDockW*l.fx+l.dx*p,cy=kDockY+panel_h*l.fy+l.dy*p;
+        b.set_rect(blob[i],{cx-l.size/2,cy-l.size/2,l.size,l.size});}
+}
+
 void place(Builder& b,float tiles_top,float content_end){
     const float ry=content_end+32,hy=ry+28,bottom=hy+70;
     if(dock_shadow)b.set_rect(dock_shadow,{kDockX-36,kDockY-30,kDockW+72,bottom-kDockY+72}); // its art: the panel 36 px in
+    if(panel_glow)b.set_rect(panel_glow,{kDockX-kPanelGlow,kDockY-kPanelGlow,kDockW+2*kPanelGlow,bottom-kDockY+2*kPanelGlow});
+    panel_h=bottom-kDockY;
+    place_blobs(b,OVERLAY_MOTION?frame_now:0);
     b.set_rect(dock,{kDockX,kDockY,kDockW,40});
     b.set_rect(dock_mid,{kDockX,kDockY+40,kDockW,bottom-kDockY-80});
     b.set_rect(dock_end,{kDockX,bottom-40,kDockW,40});
@@ -703,14 +730,35 @@ void set_key_avatar(Builder& b,void* w,const char* key){
 }
 
 float pill_target(){return kRowX+3+kSegW*page;}
+
+// The liquid lens: aim it at a tab (a new one lifts it, it lands when it gets there), and draw it.
+void lens_aim(float l,float r){
+    if(lens_l<0){lens_l=lens_to_l=l;lens_r=lens_to_r=r;lens_vl=lens_vr=lens_vup=lens_vsq=0;lens_up=lens_up_to=0;
+        lens_sq=1;lens_landing=false;return;}
+    if(l!=lens_to_l){ // the leading edge leads
+        const bool right=l>lens_l;lens_wl=right?12.f:22.f;lens_wr=right?22.f:12.f;
+        lens_up_to=1;lens_landing=true;}
+    lens_to_l=l;lens_to_r=r;
+}
+void place_lens(Builder& b){
+    const float up=lens_up<0?0:lens_up,w0=lens_r-lens_l<40?40:lens_r-lens_l;
+    const float w=w0+up*20,h=56+up*24,sy=lens_sq,sx=1+(1-sy)*0.6f;
+    const float cx=lens_l-up*10+w/2,cy=kStripY+4-up*12+h/2;
+    const Rect r{cx-w*sx/2,cy-h*sy/2,w*sx,h*sy};
+    const float rest=1-up*1.6f,lift=up*1.4f;
+    b.set_rect(tab_on,r);b.set_tint(tab_on,Color{1,1,1,rest<0?0:rest>1?1:rest});
+    if(tab_bubble){b.set_rect(tab_bubble,r);b.set_tint(tab_bubble,Color{1,1,1,lift>1?1:lift});}
+}
+
 void render_tabs(Builder& b,bool on){
-    show(b,tabs_bg,on);show(b,tab_on,on);
+    show(b,tabs_bg,on);show(b,tab_on,on);show(b,tab_bubble,on&&OVERLAY_MOTION);
     for(void* w:page_word)show(b,w,on);
     const bool badge=on&&chat.unseen>0&&page!=2;
     show(b,tab_badge,badge);show(b,tab_count,badge);
     if(!on)return;
     b.set_rect(tabs_bg,{kRowX,kStripY,kRowW,kStripH});
-    if(slide_t>=kSlide){pill_x=pill_target();b.set_rect(tab_on,{pill_x,kStripY+4,kTabOnW,56});} // else on_tick slides it
+    if(OVERLAY_MOTION){lens_aim(pill_target(),pill_target()+kTabOnW);place_lens(b);} // motion_tick moves it
+    else if(slide_t>=kSlide){pill_x=pill_target();b.set_rect(tab_on,{pill_x,kStripY+4,kTabOnW,56});} // else on_tick slides it
     for(int i=0;i<kPages;i++)
         b.set_rect(page_word[i],{kRowX+kSegW*i-(i==2&&badge?22:0),kStripY+14,kSegW,36});
     if(strip_page!=page){
@@ -999,6 +1047,7 @@ void render_now(Builder& b){
             set_avatar(b,row_avatar[i],who);
             b.set_text(row_name[i],who.name);
             art(b,row_icon[i],who.flag=='m'?"mic_off":who.flag=='d'?"headphones_off":"bars");
+            art(b,row_bg[i],who.flag=='t'?"row_talk":"row"); // talking: green glass, as in the app
             b.set_tint(row_icon[i],who.flag=='t'?kTalk:kDim);}
         const bool on=call_page&&used;
         show(b,row_bg[i],on);show(b,row_avatar[i],on);show(b,row_name[i],on);
@@ -1027,7 +1076,8 @@ void render_now(Builder& b){
     const bool tiles_on=call_page&&in_call;
     for(int i=0;i<kTiles;i++){show(b,tile[i],tiles_on);show(b,tile_icon[i],tiles_on);show(b,tile_label[i],tiles_on);}
     show(b,tile_sub,tiles_on);show(b,tile_focus,tiles_on);
-    show(b,dock_shadow,open);show(b,dock,open);show(b,dock_mid,open);show(b,dock_end,open);show(b,title,open&&(settings||page==0));show(b,clock,call_page&&in_call&&st.timer[0]);show(b,timer,call_page&&in_call);
+    show(b,panel_glow,open);show(b,dock_shadow,open);show(b,dock,open);show(b,dock_mid,open);show(b,dock_end,open);
+    for(void* w:blob)show(b,w,open);show(b,title,open&&(settings||page==0));show(b,clock,call_page&&in_call&&st.timer[0]);show(b,timer,call_page&&in_call);
     show(b,rule,open);
 
     render_settings(b);
@@ -1096,6 +1146,20 @@ void motion_tick(std::uint64_t frame,Builder& b){
             spring(tile_zoom[i],tile_zoom_v[i],to,15.f,0.5f);
             place_tile(panel(b),i,tiles_top_now);
             if(i==focus&&tile_focus)panel(b).set_rect(tile_focus,focus_rect());}
+    if(open){
+        place_blobs(panel(b),frame); // the aurora drifts
+        const float sp=(lens_vl+lens_vr)*0.5f<0?-(lens_vl+lens_vr)*0.5f:(lens_vl+lens_vr)*0.5f;
+        if(lens_l>=0&&(lens_l!=lens_to_l||lens_r!=lens_to_r||lens_vl!=0||lens_vr!=0||lens_up!=lens_up_to||lens_vup!=0||
+                       lens_sq!=1||lens_vsq!=0)){ // the liquid lens travels, lifted, and lands
+            spring(lens_l,lens_vl,lens_to_l,lens_wl,0.72f);
+            spring(lens_r,lens_vr,lens_to_r,lens_wr,0.72f);
+            spring(lens_sq,lens_vsq,1-(sp/9000>0.1f?0.1f:sp/9000),20.f,0.45f);
+            spring(lens_up,lens_vup,lens_up_to,16.f,0.62f);
+            const float dl=lens_l-lens_to_l,dr=lens_r-lens_to_r;
+            if(lens_landing&&(dl<0?-dl:dl)<3&&(dr<0?-dr:dr)<3&&(lens_vl<0?-lens_vl:lens_vl)+(lens_vr<0?-lens_vr:lens_vr)<120){
+                lens_landing=false;lens_up_to=0;lens_vsq-=1.6f;}
+            if(!settings)place_lens(panel(b));}
+    }
     // A ring leaving the face every 1.5 s, growing by a third and fading (the app's call tiles).
     const float p=float(frame%90)/90.f,e=1-(1-p)*(1-p),grow=1+0.34f*e,alpha=0.85f*(1-p);
     for(int i=0;i<kRows;i++){
@@ -1141,7 +1205,9 @@ void reset(){
     for(int i=0;i<kRows;i++){row_bg[i]=row_avatar[i]=row_ring[i]=row_name[i]=row_icon[i]=row_ripple[i]=nullptr;row_talks[i]=false;}
     for(int i=0;i<kTalkRows;i++){talk_ripple[i]=nullptr;card_talks[i]=false;}
     for(int i=0;i<kTiles;i++){tile_zoom[i]=1;tile_zoom_v[i]=0;}
-    dock_shadow=nullptr;slide=slide_v=0;tiles_top_now=-1;
+    dock_shadow=panel_glow=tab_bubble=nullptr;slide=slide_v=0;tiles_top_now=-1;panel_h=0;
+    for(void*& w:blob)w=nullptr;
+    lens_l=-1;lens_vl=lens_vr=lens_up=lens_vup=lens_up_to=lens_vsq=0;lens_sq=1;lens_landing=false;
     for(int i=0;i<kTiles;i++)tile[i]=tile_icon[i]=tile_label[i]=nullptr;
     for(int i=0;i<4;i++)hint_icon[i]=hint_text[i]=nullptr;
     for(int i=0;i<kTalkRows;i++)talk_avatar[i]=talk_ring[i]=talk_name[i]=talk_bars[i]=nullptr;
@@ -1149,11 +1215,14 @@ void reset(){
 
 bool build(Builder& b){
     pill::preset(2);
-    // A: the panel, back to front (its soft shadow first).
+    // A: the panel, back to front (its light and its soft shadow first, the aurora over its glass).
+    panel_glow=image(b,{kDockX-kPanelGlow,kDockY-kPanelGlow,kDockW+2*kPanelGlow,kDockH+2*kPanelGlow},"panel_glow");
     dock_shadow=image(b,{kDockX-36,kDockY-30,kDockW+72,kDockH+72},"dock_shadow");
     dock=image(b,{kDockX,kDockY,kDockW,40},"dock_top");
     dock_mid=image(b,{kDockX,kDockY+40,kDockW,kDockH-80},"dock_mid");
     dock_end=image(b,{kDockX,kDockY+kDockH-40,kDockW,40},"dock_bottom");
+    {const Color tints[kBlobs]={{0.48f,0.30f,1.0f,0.50f},{1.0f,0.31f,0.64f,0.32f},{0.17f,0.30f,1.0f,0.42f}};
+     for(int i=0;i<kBlobs;i++){blob[i]=image(b,{kDockX,kDockY,360,360},"aurora_blob");if(blob[i])b.set_tint(blob[i],tints[i]);}}
     title=label(b,{kDockX+37,kTitleY,kDockW-74-170,kTitleH},32,1,kWhite); // the call page's: under the tabs, with the timer at its right
     clock=image(b,{kRowX+kRowW-130-34,kTitleY,26,26},"clock");
     if(clock)b.set_tint(clock,kDim);
@@ -1243,6 +1312,7 @@ bool build(Builder& b){
     tabs_bg=image(b,{kRowX,kStripY,kRowW,kStripH},"tabs_bg");
     tab_on=image(b,at,"tab_on");
     for(int i=0;i<kPages;i++)page_word[i]=label(b,at,24,3,kDim,1,kPageNames[i]);
+    tab_bubble=image(b,at,"tab_bubble"); // over the words: the lens lifted into a clear bubble
     tab_badge=image(b,at,"badge_dot");
     tab_count=label(b,at,18,1,kWhite,1);
     head_icon=image(b,at,"hash_icon");
@@ -1566,7 +1636,7 @@ void on_tick(std::uint64_t frame,Builder& b){
         if((d<0?-d:d)<0.3f&&(focus_v<0?-focus_v:focus_v)<5.f){focus_x=focus_to;focus_v=0;}
         panel(b).set_rect(tile_focus,focus_rect());}
     motion_tick(frame,b);
-    if(open&&slide_t<kSlide){ // the tab highlight slides to its tab
+    if(!OVERLAY_MOTION&&open&&slide_t<kSlide){ // the tab highlight slides to its tab (the liquid lens: motion_tick)
         const float t=float(++slide_t)/kSlide,e=1-(1-t)*(1-t);
         pill_x=pill_from+(pill_target()-pill_from)*e;
         panel(b).set_rect(tab_on,{pill_x,kStripY+4,kTabOnW,56});}
