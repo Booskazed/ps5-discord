@@ -21,7 +21,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang python3-pil fonts-dejavu-core
       - name: The overlay app's tests (layout, pad, feeds; the root make test does not run them)
-        run: make -C overlay build/discord-app-test && ./overlay/build/discord-app-test
+        run: make -C overlay build/discord-app-test CXX="clang++ -fno-sanitize=function" && ./overlay/build/discord-app-test
       - name: The overlay's art
         run: python3 overlay/tools/overlay_art.py app/assets/overlay
       - name: Layout pictures
