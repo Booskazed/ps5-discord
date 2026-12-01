@@ -1,0 +1,56 @@
+# Renders the app's screens on a PC (Mesa, no console) with the sample account and keeps the
+# pictures as an artifact: a quick visual check of UI work before a console build.
+# It runs the app's own tour (app/src/screens/app.cpp kTour) through app/tools/host-snapshots.sh.
+name: ui-snapshots
+
+on:
+  push:
+    branches: [feat/ui-redesign]
+    paths: ['app/src/**', 'app/host/**', 'app/assets/**', '.github/workflows/ui-snapshots.yml']
+  workflow_dispatch:
+
+jobs:
+  snapshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang ninja-build libegl-dev libgl-dev \
+            mesa-common-dev libegl1 libegl-mesa0 libgl1-mesa-dri ffmpeg
+      - name: Sources the app compiles in (HarfBuzz, libwebp, nlohmann/json)
+        working-directory: app
+        run: |
+          set -euo pipefail
+          mkdir -p .deps/src/nlohmann
+          fetch() { curl -fsSL -o "$3" "$1"; echo "$2  $3" | sha256sum --check --quiet; }
+          fetch https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0.tar.gz \
+            61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5 .deps/src/libwebp-1.4.0.tar.gz
+          fetch https://github.com/harfbuzz/harfbuzz/releases/download/11.2.1/harfbuzz-11.2.1.tar.xz \
+            093714c8548a285094685f0bdc999e202d666b59eeb3df2ff921ab68b8336a49 .deps/src/harfbuzz-11.2.1.tar.xz
+          fetch https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp \
+            9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6 .deps/src/nlohmann/json.hpp
+          tar -xzf .deps/src/libwebp-1.4.0.tar.gz -C .deps/src
+          tar -xJf .deps/src/harfbuzz-11.2.1.tar.xz -C .deps/src
+      - name: Tour pictures
+        working-directory: app
+        run: bash tools/host-snapshots.sh "$PWD/build/snaps" all
+      - name: Keep the pictures of the redesigned screens
+        if: always()
+        working-directory: app/build
+        run: |
+          mkdir -p keep
+          for f in snaps/*.png; do
+            case "$(basename "$f")" in
+              *home*|*tab-*|*voice*|*call*) cp "$f" keep/ ;;
+            esac
+          done
+          ls keep | wc -l
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-snapshots-run${{ github.run_number }}
+          path: app/build/keep/
+          retention-days: 14
