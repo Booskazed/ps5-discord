@@ -85,7 +85,10 @@ void stroke_rounded(DrawList &list, const Rect &r, float radius, float t,
     radius = std::clamp(radius, 0.0f, std::min(r.w, r.h) * 0.5f);
     const float x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
     constexpr float kPiece = 28.0f; // short enough that the colours look continuous
-    constexpr float kSeam = 0.75f;  // pieces overlap so their soft edges do not show
+    // Opaque pieces overlap so their soft edges do not show as a seam; see-through ones
+    // must not, or every overlap shows as a brighter dot along the rim.
+    auto seam = [](Color a, Color b) { return std::min(a.a, b.a) > 0.9f ? 0.75f : 0.0f; };
+    constexpr float kSeam = 0.75f;
     const int pieces_x = std::max(1, static_cast<int>(std::ceil((x1 - x0 - 2.0f * radius) / kPiece)));
     const int pieces_y = std::max(1, static_cast<int>(std::ceil((y1 - y0 - 2.0f * radius) / kPiece)));
     for (const float y : {y0, y1 - t})
@@ -98,8 +101,9 @@ void stroke_rounded(DrawList &list, const Rect &r, float radius, float t,
             const float a = a0 + len * static_cast<float>(i) / pieces_x;
             const float b = a0 + len * static_cast<float>(i + 1) / pieces_x;
             const float cy = y + t * 0.5f;
-            list.gradient_rect_h({a - (i > 0 ? kSeam : 0.0f), y, b - a + (i > 0 ? kSeam : 0.0f), t}, 0.0f,
-                                 color_at(a, cy), color_at(b, cy));
+            const Color ca = color_at(a, cy), cb = color_at(b, cy);
+            const float s = i > 0 ? seam(ca, cb) : 0.0f;
+            list.gradient_rect_h({a - s, y, b - a + s, t}, 0.0f, ca, cb);
         }
     }
     for (const float x : {x0, x1 - t})
@@ -112,8 +116,9 @@ void stroke_rounded(DrawList &list, const Rect &r, float radius, float t,
             const float a = a0 + len * static_cast<float>(i) / pieces_y;
             const float b = a0 + len * static_cast<float>(i + 1) / pieces_y;
             const float cx = x + t * 0.5f;
-            list.gradient_rect({x, a - (i > 0 ? kSeam : 0.0f), t, b - a + (i > 0 ? kSeam : 0.0f)}, 0.0f,
-                               color_at(cx, a), color_at(cx, b));
+            const Color ca = color_at(cx, a), cb = color_at(cx, b);
+            const float s = i > 0 ? seam(ca, cb) : 0.0f;
+            list.gradient_rect({x, a - s, t, b - a + s}, 0.0f, ca, cb);
         }
     }
     if (radius <= 0.5f)
@@ -139,7 +144,8 @@ void stroke_rounded(DrawList &list, const Rect &r, float radius, float t,
             const float a = c.start + sweep * static_cast<float>(i);
             const float mid = a + sweep * 0.5f;
             const Color col = color_at(c.cx + std::sin(mid) * mid_r, c.cy - std::cos(mid) * mid_r);
-            list.arc(c.cx, c.cy, radius, t, a - overlap, sweep + 2.0f * overlap, col, false);
+            const float o = col.a > 0.9f ? overlap : 0.0f;
+            list.arc(c.cx, c.cy, radius, t, a - o, sweep + 2.0f * o, col, false);
         }
 }
 
