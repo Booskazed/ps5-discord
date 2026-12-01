@@ -1,0 +1,39 @@
+# Redraws the in-game overlay's art (overlay/tools/overlay_art.py) and renders its layouts as
+# pictures (make -C overlay preview: tests/preview.cpp + tools/preview.py), for a look at the
+# overlay before a console run. Keeps both: the art (to commit into app/assets/overlay) and
+# the previews.
+name: overlay-previews
+
+on:
+  push:
+    branches: [feat/ui-redesign]
+    paths: ['overlay/**', 'app/assets/overlay/**', '.github/workflows/overlay-previews.yml']
+  workflow_dispatch:
+
+jobs:
+  previews:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang python3-pil fonts-dejavu-core
+      - name: The overlay's art
+        run: python3 overlay/tools/overlay_art.py app/assets/overlay
+      - name: Layout pictures
+        run: make -C overlay preview CXX=clang++ CC=clang
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: overlay-previews-run${{ github.run_number }}
+          path: |
+            overlay/build/preview-out/*.png
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: overlay-art-run${{ github.run_number }}
+          path: app/assets/overlay/
+          retention-days: 14
