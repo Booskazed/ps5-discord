@@ -25,6 +25,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y clang-18 libclang-rt-18-dev
+      - name: Cache the pinned host sources
+        uses: actions/cache@v6
+        with:
+          path: .deps
+          key: fuzz-deps-${{ hashFiles('fuzz/fetch-deps.sh') }}
       - name: Fetch pinned host sources
         run: bash fuzz/fetch-deps.sh
       - name: Build harness
