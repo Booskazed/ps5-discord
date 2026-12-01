@@ -69,7 +69,7 @@ struct TileBox
 TileBox tile_box(std::size_t cells)
 {
     return cells <= 5 ? TileBox{320.0f, 420.0f, 88.0f, 30.0f, 22.0f, 34.0f, 32.0f}
-                      : TileBox{236.0f, 222.0f, 54.0f, 25.0f, 19.0f, 28.0f, 24.0f};
+                      : TileBox{236.0f, 204.0f, 50.0f, 24.0f, 19.0f, 28.0f, 22.0f};
 }
 Rect tile_rect(std::size_t i, std::size_t cells)
 {
@@ -79,12 +79,13 @@ Rect tile_rect(std::size_t i, std::size_t cells)
         const float total = static_cast<float>(cells) * b.w + static_cast<float>(cells - 1) * b.gap;
         return {960.0f - total * 0.5f + static_cast<float>(i) * (b.w + b.gap), kStageCy - b.h * 0.5f, b.w, b.h};
     }
+    // Two rows sit a little lower, clear of the header.
     const std::size_t per = (cells + 1) / 2;
     const std::size_t row = i / per, col = i % per;
     const std::size_t in_row = row == 0 ? per : cells - per;
     const float total = static_cast<float>(in_row) * b.w + static_cast<float>(in_row - 1) * b.gap;
     return {960.0f - total * 0.5f + static_cast<float>(col) * (b.w + b.gap),
-            kStageCy - (2.0f * b.h + b.gap) * 0.5f + static_cast<float>(row) * (b.h + b.gap), b.w, b.h};
+            kStageCy + 14.0f - (2.0f * b.h + b.gap) * 0.5f + static_cast<float>(row) * (b.h + b.gap), b.w, b.h};
 }
 
 float centred(float cy, float size)
@@ -704,6 +705,11 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         }
         list.push_opacity(!usable && c != kLeave ? 0.4f : 1.0f);
         list.push_transform(z, cx, kBtnCy, 0.0f, 0.0f);
+        // The dock's own glass under the button, so the ring's light stays outside it.
+        const Rect disc{cx - kBtnR, kBtnCy - kBtnR, kBtnR * 2.0f, kBtnR * 2.0f};
+        if (look().glass != 0)
+            list.glass(look().glass, disc, kBtnR, kWhite);
+        list.rounded_rect(disc, kBtnR, kGlassCard);
         list.circle(cx, kBtnCy, kBtnR, fill);
         switch (c)
         {
