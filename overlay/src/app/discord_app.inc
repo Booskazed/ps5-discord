@@ -950,6 +950,10 @@ void render(Builder& b){
     const bool muted=st.me=='m'||st.me=='d';
     art(b,tile_icon[0],muted?"mic_off":"mic");
     art(b,tile_icon[1],st.me=='d'?"headphones_off":"headphones");
+    // As on the app's call dock: Mute and Deafen turn red while on, Go Live coral while live.
+    art(b,tile[0],muted?"tile_leave":"tile");
+    art(b,tile[1],st.me=='d'?"tile_leave":"tile");
+    art(b,tile[2],st.live[0]?"tile_live":"tile");
     b.set_text(tile_label[0],muted?"Unmute":"Mute");
     b.set_text(tile_label[1],st.me=='d'?"Undeafen":"Deafen");
     b.set_text(tile_label[2],st.live[0]?"Stop":"Go Live");
@@ -1041,7 +1045,7 @@ bool build(Builder& b){
         row_icon[i]=image(b,{kRowX+kRowW-66,y+48,36,36},"bars");
     }
     const char* icons[kTiles]={"mic","headphones","golive","leave"};
-    const char* tiles[kTiles]={"tile","tile","tile_live","tile_leave"};
+    const char* tiles[kTiles]={"tile","tile","tile","tile_leave"}; // render() switches them with the state
     const Rect at{0,0,1,1}; // place() puts them under the rows
     for(int i=0;i<kTiles;i++){
         tile[i]=image(b,at,tiles[i]);
