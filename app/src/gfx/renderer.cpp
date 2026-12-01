@@ -133,14 +133,15 @@ void Renderer::capture_glass(std::size_t layers, float virtual_width, float virt
     for (std::size_t i = 0; i < layers; ++i)
         play(layers_[i], kGlassWidth, kGlassHeight, virtual_width, virtual_height);
 
-    // Two rounds of horizontal then vertical blur, the second one wider.
+    // Three rounds of horizontal then vertical blur, each wider (ps5-discord: the third
+    // makes the frosted world behind the screens as soft as the redesign's comps).
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
     glUseProgram(blur_program_);
     glUniform1i(0, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(blur_vao_);
-    for (float step : {1.0f, 2.2f})
+    for (float step : {1.0f, 2.2f, 4.6f})
     {
         glass_b_.bind();
         glBindTexture(GL_TEXTURE_2D, glass_a_.texture());

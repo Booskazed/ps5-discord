@@ -1032,7 +1032,6 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
 
 void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, DrawList &list) const
 {
-    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, kGround);
     ui::text(list, ink_.fonts.display, "Settings", kMargin, kTitleBaseline, kTitleSize, kText);
 
     ui::Canvas canvas{list, ink_.fonts};

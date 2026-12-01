@@ -54,17 +54,154 @@ std::string initial(const std::string &name)
     return name.empty() ? std::string("?") : std::string(1, static_cast<char>(std::toupper(name[0])));
 }
 
+Look g_look;
+
+// The ring's gradient at (dx, dy) from its centre: the three colours in turn, all the way
+// round, starting at the look's angle.
+Color conic(float dx, float dy)
+{
+    float p = (std::atan2(dx, -dy) - g_look.ring_angle) / 6.2831853f;
+    p -= std::floor(p);
+    const float s = p * 3.0f;
+    const int i = std::min(2, static_cast<int>(s));
+    return gfx::mix(g_look.ring[i], g_look.ring[(i + 1) % 3], s - static_cast<float>(i));
+}
+
 } // namespace
+
+void set_look(const Look &look)
+{
+    g_look = look;
+}
+
+const Look &look()
+{
+    return g_look;
+}
+
+void stroke_rounded(DrawList &list, const Rect &r, float radius, float t,
+                    const std::function<Color(float x, float y)> &color_at)
+{
+    radius = std::clamp(radius, 0.0f, std::min(r.w, r.h) * 0.5f);
+    const float x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
+    constexpr float kPiece = 28.0f; // short enough that the colours look continuous
+    constexpr float kSeam = 0.75f;  // pieces overlap so their soft edges do not show
+    const int pieces_x = std::max(1, static_cast<int>(std::ceil((x1 - x0 - 2.0f * radius) / kPiece)));
+    const int pieces_y = std::max(1, static_cast<int>(std::ceil((y1 - y0 - 2.0f * radius) / kPiece)));
+    for (const float y : {y0, y1 - t})
+    {
+        const float a0 = x0 + radius, len = x1 - x0 - 2.0f * radius;
+        if (len <= 0.5f)
+            break;
+        for (int i = 0; i < pieces_x; ++i)
+        {
+            const float a = a0 + len * static_cast<float>(i) / pieces_x;
+            const float b = a0 + len * static_cast<float>(i + 1) / pieces_x;
+            const float cy = y + t * 0.5f;
+            list.gradient_rect_h({a - (i > 0 ? kSeam : 0.0f), y, b - a + (i > 0 ? kSeam : 0.0f), t}, 0.0f,
+                                 color_at(a, cy), color_at(b, cy));
+        }
+    }
+    for (const float x : {x0, x1 - t})
+    {
+        const float a0 = y0 + radius, len = y1 - y0 - 2.0f * radius;
+        if (len <= 0.5f)
+            break;
+        for (int i = 0; i < pieces_y; ++i)
+        {
+            const float a = a0 + len * static_cast<float>(i) / pieces_y;
+            const float b = a0 + len * static_cast<float>(i + 1) / pieces_y;
+            const float cx = x + t * 0.5f;
+            list.gradient_rect({x, a - (i > 0 ? kSeam : 0.0f), t, b - a + (i > 0 ? kSeam : 0.0f)}, 0.0f,
+                               color_at(cx, a), color_at(cx, b));
+        }
+    }
+    if (radius <= 0.5f)
+        return;
+    // Corners: arc pieces, angles clockwise from 12 o'clock.
+    constexpr float kQuarter = 1.5707963f;
+    const int m = std::max(2, static_cast<int>(std::ceil(radius * kQuarter / (kPiece * 0.6f))));
+    const float overlap = kSeam / radius;
+    const struct
+    {
+        float cx, cy, start;
+    } corners[] = {
+        {x1 - radius, y0 + radius, 0.0f},
+        {x1 - radius, y1 - radius, kQuarter},
+        {x0 + radius, y1 - radius, 2.0f * kQuarter},
+        {x0 + radius, y0 + radius, 3.0f * kQuarter},
+    };
+    const float mid_r = radius - t * 0.5f;
+    for (const auto &c : corners)
+        for (int i = 0; i < m; ++i)
+        {
+            const float sweep = kQuarter / static_cast<float>(m);
+            const float a = c.start + sweep * static_cast<float>(i);
+            const float mid = a + sweep * 0.5f;
+            const Color col = color_at(c.cx + std::sin(mid) * mid_r, c.cy - std::cos(mid) * mid_r);
+            list.arc(c.cx, c.cy, radius, t, a - overlap, sweep + 2.0f * overlap, col, false);
+        }
+}
 
 void focus_outline(DrawList &list, const Rect &r, float radius, float strength)
 {
     if (strength <= 0.01f)
         return;
-    // Outline only: the focused card keeps its own colours. A wider, faint
-    // ring outside it gives the soft edge a glow would, without tinting the card.
-    const Rect halo{r.x - 5.0f, r.y - 5.0f, r.w + 10.0f, r.h + 10.0f};
-    list.bordered_rect(halo, radius + 5.0f, Color::rgb(0, 0.0f), 6.0f, kCoral.with_alpha(0.22f * strength));
-    list.bordered_rect(r, radius, Color::rgb(0, 0.0f), kFocusWidth, kCoral.with_alpha(strength));
+    // A band of the first colour just outside the ring (6 px, 16 %), then the ring itself,
+    // its three colours going round.
+    list.bordered_rect(r.inset(-6.0f), radius + 6.0f, Color::rgb(0, 0.0f), 6.0f,
+                       g_look.ring[0].with_alpha(0.16f * strength));
+    const float cx = r.cx(), cy = r.cy();
+    stroke_rounded(list, r, radius, kFocusWidth,
+                   [&](float x, float y) { return conic(x - cx, y - cy).with_alpha(strength); });
+}
+
+void focus_glow(DrawList &list, const Rect &r, float radius, float strength)
+{
+    if (strength <= 0.01f)
+        return;
+    // Two offset lights in the first and last colours, and the middle one all round.
+    const Rect wide = r.inset(-2.0f);
+    list.shadow({wide.x - 16.0f, wide.y - 6.0f, wide.w, wide.h}, radius + 2.0f, 40.0f,
+                g_look.ring[0].with_alpha(0.42f * strength));
+    list.shadow({wide.x + 16.0f, wide.y + 6.0f, wide.w, wide.h}, radius + 2.0f, 40.0f,
+                g_look.ring[2].with_alpha(0.42f * strength));
+    list.shadow(r, radius, 26.0f, g_look.ring[1].with_alpha(0.38f * strength));
+}
+
+void glass_panel(DrawList &list, const Rect &r, float radius, Color tint)
+{
+    if (g_look.glass != 0)
+        list.glass(g_look.glass, r, radius, Color::rgb(0xffffff));
+    list.rounded_rect(r, radius, tint);
+    // A hairline rim, a little brighter along the top.
+    const float top = r.y, span = std::max(1.0f, std::min(r.h, 2.0f * radius + 4.0f));
+    stroke_rounded(list, r, radius, 1.5f, [&](float, float y) {
+        const float t = std::clamp((y - top) / span, 0.0f, 1.0f);
+        return Color::rgb(0xffffff, 0.16f - 0.10f * t);
+    });
+}
+
+void world_veil(DrawList &list, const Rect &r, float alpha)
+{
+    if (g_look.glass != 0)
+        list.glass(g_look.glass, r, 0.0f, Color::rgb(0xffffff));
+    else
+        alpha = 1.0f;
+    list.rounded_rect(r, 0.0f, kGround.with_alpha(alpha));
+}
+
+void talk_bars(DrawList &list, float x, float bottom, float h, float bar_w, float gap, Color color, int bars)
+{
+    const float still[] = {0.6f, 1.0f, 0.75f, 0.5f};
+    for (int i = 0; i < bars; ++i)
+    {
+        float f = still[i % 4];
+        if (g_look.motion) // 30 % -> 100 % -> 30 % each second, each bar a fifth later
+            f = 0.3f + 0.7f * (0.5f - 0.5f * std::cos(6.2831853f * (g_look.time - 0.2f * static_cast<float>(i))));
+        const float bh = std::max(bar_w, h * f);
+        list.rounded_rect({x + (bar_w + gap) * static_cast<float>(i), bottom - bh, bar_w, bh}, bar_w * 0.5f, color);
+    }
 }
 
 void art_circle(DrawList &list, const Ink &ink, discord::ArtIndex art, const std::string &letter, float cx,
@@ -183,7 +320,7 @@ float count_badge_width(const Ink &ink, int count, float height)
 
 void empty_note(DrawList &list, const Ink &ink, const Rect &r, const std::string &title, const std::string &body)
 {
-    list.rounded_rect(r, kCardRadius, kRaised);
+    glass_panel(list, r, kCardRadius, kGlassCard);
     const float top = r.cy() - 14.0f;
     hui::ui::text(list, ink.fonts.semibold, title, r.x + 48.0f, top, 34.0f, kText);
     hui::ui::text(list, ink.fonts.regular, body, r.x + 48.0f, top + 46.0f, kBodySize, kDim);

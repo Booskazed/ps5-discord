@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,8 +29,45 @@ struct Ink
     const hui::app::ArtSet &art;
 };
 
-// The coral outline around the focused element; strength 0..1 fades it.
+// What the redesign's shared pieces read each frame, set by the app before the screens
+// draw (screens/ambient.hpp picks the colours from the room on screen).
+struct Look
+{
+    // The focus ring: three pastels going round the outline, colors[0] at ring_angle
+    // (radians, clockwise from 12 o'clock); the angle turns slowly.
+    Color ring[3] = {Color::rgb(0xb49cff), Color::rgb(0xff8fcf), Color::rgb(0x7d9bff)};
+    float ring_angle = 0.0f;
+    std::uint32_t glass = 0; // the frame's glass texture: the world behind, blurred
+    float time = 0.0f;       // seconds, for small loops (talking bars, pulses)
+    bool motion = true;      // false with reduced motion: loops hold still
+};
+void set_look(const Look &look);
+const Look &look();
+
+// The focus ring: an iridescent outline in the look's colours inside r (4 px), with a
+// faint band of the first colour just outside it; strength 0..1 fades it. Home and the
+// call pass the element grown by 9 px; older screens pass the element itself.
 void focus_outline(DrawList &list, const Rect &r, float radius, float strength);
+// The ring's soft coloured light, drawn before the focused element so it only shows
+// around it. Same r and radius as focus_outline.
+void focus_glow(DrawList &list, const Rect &r, float radius, float strength);
+
+// Strokes the inside edge of a rounded rectangle, thickness wide, in short pieces whose
+// colour color_at(x, y) gives (the ring's turning gradient, glass rims lit from one side).
+void stroke_rounded(DrawList &list, const Rect &r, float radius, float thickness,
+                    const std::function<Color(float x, float y)> &color_at);
+
+// A frosted panel: the blurred world behind it, a tint over that, and a hairline rim
+// that is brightest at the top (cards, chips, the call dock).
+void glass_panel(DrawList &list, const Rect &r, float radius, Color tint);
+
+// The blurred world under a dark veil (alpha), opaque over whatever was drawn before: the
+// ground of screens that are not redesigned yet, and their headers over scrolled lists.
+void world_veil(DrawList &list, const Rect &r, float alpha);
+
+// Three bars bouncing out of step (someone talking, a voice room): x is the left edge,
+// h the tallest bar.
+void talk_bars(DrawList &list, float x, float bottom, float h, float bar_w, float gap, Color color, int bars = 3);
 
 // A round avatar: the user's art (placeholder scene) with their initial, a
 // green ring while they are in voice, and a status badge at the lower right

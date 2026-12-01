@@ -346,7 +346,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     const discord::Voice &v = s.voice;
     const std::string channel = v.active() ? v.channel_id : channel_;
     const bool dm = v.active() ? v.dm() : call_in(s, channel) != nullptr;
-    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, kGround);
+    // The ground is the app's: the call's room, blurred, under a light veil.
 
     // Title and what the room is doing.
     ui::text(list, ink_.fonts.display, fit(ink_.fonts.display, room_title(s, channel), 60.0f, 1200.0f), kMargin,

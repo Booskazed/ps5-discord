@@ -1538,8 +1538,7 @@ void Chat::draw_image(const discord::Snapshot &s, DrawList &list) const
 
 void Chat::draw(const discord::Snapshot &s, DrawList &list) const
 {
-    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, kGround);
-    const float top = kTop;
+    const float top = kTop; // the ground is the app's: the world under a veil
     list.push_clip({0, top, 1920, kListBottom - top + 4.0f});
     const std::vector<Row> rows = layout(s);
     Rect focused_rect{};
@@ -1578,8 +1577,8 @@ void Chat::draw(const discord::Snapshot &s, DrawList &list) const
                  520.0f, 30.0f, kDim, gfx::Align::center);
     list.pop_clip();
     // Header after the list so scrolled history slides under it, fading out.
-    list.rounded_rect({0, 0, 1920, top}, 0.0f, kGround);
-    list.gradient_rect({0, top, 1920, 56.0f}, 0.0f, kGround, kGround.with_alpha(0.0f));
+    world_veil(list, {0, 0, 1920, top}, kVeil);
+    list.gradient_rect({0, top, 1920, 56.0f}, 0.0f, kGround.with_alpha(kVeil), kGround.with_alpha(0.0f));
     draw_header(s, list);
     draw_composer(s, list);
     if (!dm())

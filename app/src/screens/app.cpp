@@ -6,11 +6,14 @@
 // comparison with the design framework's comps.
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
 
 #include "app/concept.hpp"
+#include "screens/ambient.hpp"
 #include "screens/draw.hpp"
 #include "screens/chat.hpp"
 #include "screens/home.hpp"
@@ -287,6 +290,7 @@ class DiscordApp final : public app::Concept
     void update(const hui::InputFrame &input, float dt, app::Feedback &feedback) override
     {
         time_ += dt;
+        update_world(dt);
         browser_cooldown_ = std::max(0.0f, browser_cooldown_ - dt);
         std::vector<discord::Request> requests;
         const discord::Call *ring = discord::ringing_call(context_.snapshot);
@@ -584,50 +588,69 @@ class DiscordApp final : public app::Concept
     void draw(app::Frame &frame) const override
     {
         frame.backdrop.mode = hui::gfx::BackdropMode::none;
+        // The world behind every screen (screens/ambient.hpp): the scene and its light go
+        // in frame.scene, the glass capture blurs them, and the screens draw over the
+        // blurred copy in frame.overlay, where glass panels can sample it.
+        Look look;
+        for (int i = 0; i < 3; ++i)
+            look.ring[i] = ambient_.ring()[i];
+        look.ring_angle = ring_angle_;
+        look.glass = frame.glass_texture;
+        look.time = time_;
+        look.motion = !context_.settings.reduced_motion;
+        set_look(look);
+        ambient_.draw_scene(frame.scene, ink_);
+        frame.glass = true;
+        DrawList &ui = frame.overlay;
+        ambient_.draw_backdrop(ui);
+
         // A short fade in on every screen change.
-        frame.scene.rounded_rect({0, 0, 1920, 1080}, 0.0f, style::kGround);
-        frame.scene.push_opacity(std::clamp(fade_.value, 0.0f, 1.0f));
         const bool reconnecting = context_.snapshot.connection == discord::Connection::reconnecting;
+        const bool ready = context_.snapshot.connection == discord::Connection::ready || reconnecting;
+        // Screens that are not redesigned yet keep their readability: a veil over the world.
+        if (ready && route_ != Route::home)
+            world_veil(ui, {0.0f, 0.0f, 1920.0f, 1080.0f}, route_ == Route::voice ? style::kVeilCall : style::kVeil);
+        ui.push_opacity(std::clamp(fade_.value, 0.0f, 1.0f));
         if (context_.snapshot.connection == discord::Connection::signing_in)
-            draw_sign_in(frame.scene, ink_, context_.snapshot, time_);
-        else if (context_.snapshot.connection != discord::Connection::ready && !reconnecting)
-            draw_waiting(frame.scene, ink_, context_.snapshot, time_);
+            draw_sign_in(ui, ink_, context_.snapshot, time_);
+        else if (!ready)
+            draw_waiting(ui, ink_, context_.snapshot, time_);
         else if (route_ == Route::home)
-            home_.draw(context_.snapshot, frame.scene);
+            home_.draw(context_.snapshot, ui);
         else if (route_ == Route::server)
-            server_.draw(context_.snapshot, frame.scene);
+            server_.draw(context_.snapshot, ui);
         else if (route_ == Route::voice)
-            voice_.draw(context_.snapshot, frame.scene);
+            voice_.draw(context_.snapshot, ui);
         else if (route_ == Route::settings)
-            settings_.draw(context_.snapshot, context_.settings, frame.scene);
+            settings_.draw(context_.snapshot, context_.settings, ui);
         else
-            chat_.draw(context_.snapshot, frame.scene);
-        frame.scene.pop_opacity();
+            chat_.draw(context_.snapshot, ui);
+        ui.pop_opacity();
         if (reconnecting && route_ != Route::settings) // over the screen that was up, dimmed
-            draw_reconnecting(frame.scene, ink_, context_.snapshot, time_, reconnect_focus_);
+            draw_reconnecting(ui, ink_, context_.snapshot, time_, reconnect_focus_);
         if (const discord::Call *ring = discord::ringing_call(context_.snapshot);
             ring && ring->channel_id != dismissed_ring_)
-            draw_incoming(frame.scene, ink_, context_.snapshot, *ring);
+            draw_incoming(ui, ink_, context_.snapshot, *ring);
         if (quitting_)
-            confirm_card(frame.scene, ink_, "Quit Discord?", kQuitText, "Quit");
+            confirm_card(ui, ink_, "Quit Discord?", kQuitText, "Quit");
         if (context_.snapshot.connection == discord::Connection::ready && (leaving_ || !joining_.empty()))
         {
             const std::string room = room_title(context_.snapshot, joining_);
             if (leaving_)
-                busy_card(frame.scene, ink_, "Leaving the call", "", nullptr, time_);
+                busy_card(ui, ink_, "Leaving the call", "", nullptr, time_);
             else if (!join_error_.empty())
-                busy_card(frame.scene, ink_, "Couldn't join " + room, join_error_, "Close", time_);
+                busy_card(ui, ink_, "Couldn't join " + room, join_error_, "Close", time_);
             else
-                busy_card(frame.scene, ink_, "Joining " + room, "", "Cancel", time_);
+                busy_card(ui, ink_, "Joining " + room, "", "Cancel", time_);
         }
         for (int i = static_cast<int>(banners_.size()) - 1; i >= 0; --i)
-            draw_banner(frame.scene, banners_[i]);
+            draw_banner(ui, banners_[i]);
         if (overlay_prompt_)
-            confirm_card(frame.scene, ink_, "Load the in-game overlay?",
+            confirm_card(ui, ink_, "Load the in-game overlay?",
                          "The PS5 home screen restarts to load it. Your call stays connected and open games keep "
                          "running; reopen this app from the home screen.",
                          "Load", "Not now");
-        update_.draw(context_.snapshot, frame.scene);
+        update_.draw(context_.snapshot, ui);
     }
 
     std::span<const app::TourStep> tour() const override
@@ -644,8 +667,47 @@ class DiscordApp final : public app::Concept
         voice,
         settings,
     };
+
+    // The world behind follows the room on screen: the call's on the call screen, the
+    // focused room's (or the focused friend's) on Home; other screens keep the last one.
+    void update_world(float dt)
+    {
+        const discord::Snapshot &s = context_.snapshot;
+        discord::ArtIndex art = -1;
+        if (route_ == Route::voice && s.voice.active())
+            art = call_art(s);
+        else if (route_ == Route::home)
+            art = home_.ambient_art(s);
+        if (art < 0 && !world_set_)
+            art = s.live_rooms.empty() ? 1 : s.live_rooms.front().art;
+        if (art >= 0)
+        {
+            ambient_.show(art);
+            world_set_ = true;
+        }
+        ambient_.set_call(route_ == Route::voice);
+        const bool motion = !context_.settings.reduced_motion;
+        ambient_.update(dt, motion);
+        if (motion)
+            ring_angle_ = std::fmod(ring_angle_ + dt * 0.6981317f, 6.2831853f); // 40 degrees a second
+    }
+    static discord::ArtIndex call_art(const discord::Snapshot &s)
+    {
+        for (const discord::Room &r : s.live_rooms)
+            if (r.id == s.voice.channel_id)
+                return r.art;
+        for (const discord::Guild &g : s.guilds)
+            for (const discord::Room &r : g.rooms)
+                if (r.id == s.voice.channel_id)
+                    return r.art;
+        return static_cast<discord::ArtIndex>(std::hash<std::string>{}(s.voice.channel_id) % 8u); // a DM call
+    }
+
     app::Context &context_;
     Ink ink_;
+    Ambient ambient_;
+    float ring_angle_ = 0.0f;
+    bool world_set_ = false;
     Home home_;
     Server server_;
     Chat chat_;

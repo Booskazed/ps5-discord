@@ -19,7 +19,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang ninja-build libegl-dev libgl-dev \
-            mesa-common-dev libegl1 libegl-mesa0 libgl1-mesa-dri ffmpeg
+            mesa-common-dev libegl1 libegl-mesa0 libgl1-mesa-dri
       - name: Sources the app compiles in (HarfBuzz, libwebp, nlohmann/json)
         working-directory: app
         run: |

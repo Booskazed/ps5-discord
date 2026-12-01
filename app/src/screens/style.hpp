@@ -28,6 +28,12 @@ inline const Color kIdle = Color::rgb(0xf5b544);
 inline const Color kDnd = Color::rgb(0xed4245);
 inline const Color kMentionTint = Color::rgb(0x3a2724); // a mention card's ground
 
+// The redesign's world (screens/ambient.hpp) shows through every screen; the ones not
+// redesigned yet sit on it under a veil of the ground colour.
+inline const Color kGlassCard = Color::rgb(0x1c1e26, 0.42f); // a glass card's tint
+inline constexpr float kVeil = 0.84f;
+inline constexpr float kVeilCall = 0.6f;
+
 // Layout.
 inline constexpr float kMargin = 72.0f;      // left and right screen edges
 inline constexpr float kTitleBaseline = 84.0f;
