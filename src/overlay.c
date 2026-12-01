@@ -259,6 +259,32 @@ int overlay_chat_feed(char *out, int cap, const overlay_chat *c, time_t now)
     return n;
 }
 
+int overlay_rooms_feed(char *out, int cap, int at, const overlay_room *rooms, int n)
+{
+    if (cap > OVERLAY_FEED_MAX)
+        cap = OVERLAY_FEED_MAX;
+    if (at < 0 || at >= cap)
+        return at;
+    out[at] = 0; // the feed ends here until a record fits
+    char one[512];
+    for (int i = 0; i < n && i < OVERLAY_ROOMS; i++) {
+        const overlay_room *r = rooms + i;
+        int k = snprintf(one, sizeof one, "R\t");
+        k = put_text(one, sizeof one, k, r->guild, 23);
+        k = tab_put(one, sizeof one, k, r->chan, 23);
+        k = tab_put(one, sizeof one, k, r->server, 48);
+        k = tab_put(one, sizeof one, k, r->name, 48);
+        k += snprintf(one + k, sizeof one - (size_t)k, "\t%d\t%d\t", r->count < 0 ? 0 : r->count, r->here ? 1 : 0);
+        k = put_text(one, sizeof one, k, r->people, 90);
+        if (at + k + 1 >= cap)
+            break;
+        memcpy(out + at, one, (size_t)k);
+        out[at += k] = '\n';
+        out[++at] = 0;
+    }
+    return at;
+}
+
 void overlay_age(char *out, size_t cap, long s)
 {
     if (s < 60)
@@ -884,7 +910,23 @@ static void chat_tick(void)
     memcpy(extra_want, extra, sizeof(chat_person) * (size_t)more);
     extra_count = more;
     pthread_mutex_unlock(&avatar_mu);
-    overlay_chat_feed(feed, sizeof feed, &snap, now);
+    const int at = overlay_chat_feed(feed, sizeof feed, &snap, now);
+    // The Rooms tab: the server voice rooms with people in them, ours marked.
+    if (at > 0) {
+        chat_room live[OVERLAY_ROOMS];
+        overlay_room rooms[OVERLAY_ROOMS];
+        const int nr = chat_live_rooms(live, OVERLAY_ROOMS);
+        for (int i = 0; i < nr; i++) {
+            snprintf(rooms[i].guild, sizeof rooms[i].guild, "%s", live[i].guild);
+            snprintf(rooms[i].chan, sizeof rooms[i].chan, "%s", live[i].channel);
+            snprintf(rooms[i].server, sizeof rooms[i].server, "%s", live[i].server);
+            snprintf(rooms[i].name, sizeof rooms[i].name, "%s", live[i].name);
+            snprintf(rooms[i].people, sizeof rooms[i].people, "%s", live[i].people);
+            rooms[i].count = live[i].count;
+            rooms[i].here = cur_call[0] && strcmp(cur_call, live[i].channel) == 0;
+        }
+        overlay_rooms_feed(feed, sizeof feed, at, rooms, nr);
+    }
     if (!quitting && strcmp(feed, last) != 0 && overlay_write_file(OVERLAY_DIR "/chat.bin", feed) == 0)
         memcpy(last, feed, strlen(feed) + 1);
 }
@@ -921,6 +963,14 @@ static void run_command(const char *what)
         r = stream_golive(strcmp(stream_state(), "off") == 0 || strcmp(stream_state(), "error") == 0, &why);
     else if (strcmp(what, "leave") == 0)
         voice_leave();
+    else if (strncmp(what, "join ", 5) == 0) { // the Rooms tab: "join <server> <room>", digits only
+        char g[32], ch[32];
+        if (sscanf(what + 5, "%31s %31s", g, ch) == 2 && strlen(g) < 24 && strlen(ch) < 24 &&
+            strspn(g, "0123456789") == strlen(g) && strspn(ch, "0123456789") == strlen(ch))
+            voice_join(g, ch);
+        else
+            r = -1, why = "not valid";
+    }
     else if (strcmp(what, "seen") == 0)
         mentions_seen(); // the Mentions tab was opened
     else if (strcmp(what, "chat back") == 0)

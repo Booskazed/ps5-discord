@@ -32,6 +32,13 @@ typedef struct {
     int muted, deaf; // self or server
 } chat_person;
 int chat_call_people(const char *channel_id, char *name, size_t name_cap, chat_person *out, int max);
+// The server voice rooms with people in them, busiest first, for the in-game overlay's Rooms tab:
+// the server and room (ids and names), how many are in it and the first few names ("Mira, Ana").
+typedef struct {
+    char guild[24], channel[24], server[64], name[64], people[96];
+    int count;
+} chat_room;
+int chat_live_rooms(chat_room *out, int max);
 // Where a message worth an alert goes (not quiet, not muted), and a ring: who and where,
 // what, the sender's avatar URL, urgent for a ring. main.c: app_alert (notify.h).
 void chat_set_alert(void (*sink)(const char *context, const char *text, const char *icon, int urgent));

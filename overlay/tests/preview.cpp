@@ -210,13 +210,21 @@ int main(int argc,char** argv){
     on_pad(0x2,0,0,b);on_pad(0x2,0,0,b);dump(dir,"chat-scrolled");
     chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t0\t\n","");
     chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t3\t\n",mentions);
-    on_tick(200,b);on_pad(0x400,0,0,b);on_tick(300,b);on_pad(0x400,0,0,b);dump(dir,"mentions");
+    on_tick(200,b);on_pad(0x800,0,0,b);on_tick(300,b);dump(dir,"mentions"); // Chat -> Mentions
     on_pad(0x8,0,0,b);dump(dir,"mentions-second");
     on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);dump(dir,"mentions-scrolled");
     chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t0\t\n","");dump(dir,"mentions-empty");
     chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t0\t\n",mentions);
     on_pad(0x80,0,0,b);dump(dir,"chat-loading");
     pend_until=0;chat_feed("H\tc\t556\t#gta-online\tRockstar Games\t\t0\t2\t1\n",convo);dump(dir,"chat-other"); // from a mention: Square goes back
+    // The Rooms tab: the live voice rooms, ours marked; Cross joins the selected one.
+    const char* rooms="R\t11\t21\tNight Shift\tRaid Night\t4\t1\tMira, Ana, Theo\n"
+        "R\t12\t22\tCo-op Club\tChill\t3\t0\tSam, Nova, Kenji\n"
+        "R\t13\t23\tSpeedrun Lab\tRace Room\t2\t0\tTheo, Rin\n";
+    chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t0\t\n",rooms);
+    set_page(3,b);for(int i=0;i<10;i++)on_tick(400+std::uint64_t(i),b);dump(dir,"rooms");
+    on_pad(0x8,0,0,b);dump(dir,"rooms-second");
+    chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t0\t\n","");dump(dir,"rooms-empty");
 #endif
     std::printf("preview: %d widgets\n",used);
     return 0;

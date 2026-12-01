@@ -415,18 +415,20 @@ int main(){
     {const float ry=w(rule)->r.y,mh=w(dock_mid)->r.h; // the panel is already the new page's size
      for(int i=0;i<kSlide;i++)on_tick(++frame,b);assert(w(rule)->r.y==ry&&w(dock_mid)->r.h==mh&&w(head_title)->visible);
      on_pad(0x400,0,0,b);for(int i=0;i<kSlide;i++)on_tick(++frame,b);on_pad(0x800,0,0,b);assert(!w(head_title)->visible);}
-    on_tick(++frame,b);assert(!w(head_title)->visible&&w(tab_on)->r.x>1347+3&&w(tab_on)->r.x<1347+3+173);
+    on_tick(++frame,b);assert(!w(head_title)->visible&&w(tab_on)->r.x>1347+3&&w(tab_on)->r.x<1347+3+129.75f);
     on_tick(++frame,b);assert(w(head_title)->visible);
-    for(int i=0;i<6;i++)on_tick(++frame,b);assert(w(tab_on)->r.x==1347+3+173);
+    for(int i=0;i<6;i++)on_tick(++frame,b);assert(w(tab_on)->r.x==1347+3+129.75f);
     on_pad(0x400,0,0,b);on_pad(0x800,0,0,b);assert(page==1&&!w(head_title)->visible); // fast: the last one shows
-    for(int i=0;i<kSlide;i++)on_tick(++frame,b);assert(w(head_title)->visible&&w(tab_on)->r.x==1347+3+173);
+    for(int i=0;i<kSlide;i++)on_tick(++frame,b);assert(w(head_title)->visible&&w(tab_on)->r.x==1347+3+129.75f);
     on_pad(0x400,0,0,b);for(int i=0;i<kSlide;i++)on_tick(++frame,b);assert(page==0&&w(tile[0])->visible);
     assert(!w(head_title)->visible&&!w(mrow[0].bg)->visible&&w(tile[0])->visible&&shows("Raid Night"));
     // L1/R1 switch (wrapping); a held button's repeats do not.
-    padx(0x800);assert(page==1&&w(tab_on)->r.x==1347+3+173&&w(head_title)->visible&&!w(tile[0])->visible&&!w(row_bg[0])->visible);
-    step(40);padx(0x800);assert(page==2&&w(tab_on)->r.x==1347+3+346);
+    padx(0x800);assert(page==1&&w(tab_on)->r.x==1347+3+129.75f&&w(head_title)->visible&&!w(tile[0])->visible&&!w(row_bg[0])->visible);
+    step(40);padx(0x800);assert(page==2&&w(tab_on)->r.x==1347+3+259.5f);
+    step(40);padx(0x800);assert(page==3&&w(tab_on)->r.x==1347+3+389.25f); // Rooms
     step(40);padx(0x800);assert(page==0&&w(tile[0])->visible);
-    step(40);padx(0x400);assert(page==2); // L1 from Call wraps to Mentions
+    step(40);padx(0x400);assert(page==3); // L1 from Call wraps to Rooms
+    step(40);padx(0x400);assert(page==2);
     step(40);padx(0x400);assert(page==1);
     step(40);padx(0x400);step(0);assert(page==0);
     // Held R1: the press switches once; the engine's repeats (kPadRepeat) do not.
@@ -434,6 +436,7 @@ int main(){
     for(int i=0;i<8;i++){step(4);padx(0x800|kPadRepeat);}
     assert(page==1);
     padx(0x800);assert(page==2); // quick new presses always switch (no gate)
+    padx(0x800);assert(page==3);
     padx(0x800);assert(page==0);
     padx(0x8|kPadRepeat);assert(page==0&&focus==1);padx(0x2);assert(focus==0); // repeats still move the focus
     // Not while the settings are open: L1/R1 are the settings' tabs there.
@@ -560,7 +563,7 @@ int main(){
     chat_feed("H\td\t777\tTheo\tDirect message\t14_ef\t0\t902\n",("M\t900\t\tTheo\t5:00 PM\t0\tfirst\nM\t901\t\tYou\t5:01 PM\t0\tmine\nM\t902\t\tTheo\t5:02 PM\t1\tcan you stream it later?\nM\t903\t\tTheo\t5:03 PM\t0\tafter\n"+men2).c_str());
     assert(scroll==0);
     // Back to Mentions and open a channel one whose messages are many: the mentioned one is third of four.
-    step(40);padx(0x400);assert(page==0);step(40);padx(0x400);assert(page==2);
+    step(40);padx(0x400);assert(page==0);step(40);padx(0x400);assert(page==3);step(40);padx(0x400);assert(page==2);
     assert(men_sel==2);
     {std::string many="";for(int i=1;i<=20;i++){char one[96];std::snprintf(one,sizeof one,"M\t%d\t\tP%d\t5:%02d PM\t0\tmessage %d\n",100+i,i,i,i);many+=one;}
      sent[0]=0;padx(0x2);assert(men_sel==1);padx(0x80);assert(!std::strcmp(sent,"chat 555 901")&&pend_chan[0]);
@@ -570,12 +573,12 @@ int main(){
      padx(0x2);assert(scroll==10);
      chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t0\t110\n",(many+men2).c_str());assert(scroll==10);} // the same focus does not pull it back
     // Open chat with the Chat tab not answering: after a few seconds it shows what the core has.
-    step(40);padx(0x400);step(40);padx(0x400);assert(page==2);padx(0x80);assert(pend_chan[0]&&page==1);
+    step(40);padx(0x400);step(40);padx(0x400);step(40);padx(0x400);assert(page==2);padx(0x80);assert(pend_chan[0]&&page==1);
     chat_feed("H\tc\t556\t#other\tSomewhere\t\t0\t\n",men2.c_str()); // the core still has another chat
     assert(!std::strcmp(w(empty_text)->text,"Loading\xe2\x80\xa6")&&!std::strcmp(w(head_title)->text,"#raid-night"));
     step(60*4+1);assert(!pend_chan[0]&&!std::strcmp(w(empty_text)->text,"No messages yet")&&!std::strcmp(w(head_title)->text,"#other"));
     // An oversized command is not sent (cmd.bin holds 47 bytes).
-    padx(0x400);step(40);padx(0x400);
+    padx(0x400);step(40);padx(0x400);step(40);padx(0x400);
     chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t0\t\n","N\t12345678901234567890123\t12345678901234567890123\tX\t\tA\t1m\tt\n");
     sent[0]=0;padx(0x80);assert(!sent[0]&&page==2);
     // No mentions.
@@ -587,6 +590,22 @@ int main(){
     chat_feed("H\tc\t555\t#raid-night\tNight Shift\t\t12\t\n","");
     assert(!w(tab_badge)->visible); // read as it comes in, on the tab
     step(40);padx(0x400);assert(page==1);chat.unseen=12;render(b);assert(w(tab_badge)->visible&&!std::strcmp(w(tab_count)->text,"9+"));
+
+    // Rooms: the live voice rooms, busiest first; Cross joins one and the Call tab shows, ours goes back.
+    {auto settle=[&]{for(int i=0;i<kSlide;i++)on_tick(++frame,b);};
+     chat_feed(kHead,"R\t11\t21\tNight Shift\tRaid Night\t4\t1\tMira, Ana, Theo\nR\t12\t22\tCo-op Club\tChill\t2\t0\tSam, Nova\n");
+     assert(chat.nrooms==2&&chat.rooms[0].here&&!chat.rooms[1].here&&chat.rooms[1].count==2);
+     set_page(3,b);settle();
+     assert(w(mrow[0].bg)->visible&&!std::strcmp(w(mrow[0].name)->text,"Raid Night")&&!std::strcmp(w(mrow[0].time)->text,"You're here"));
+     assert(!std::strcmp(w(mrow[1].time)->text,"2 in voice")&&!std::strcmp(w(mrow[1].text)->text,"Sam, Nova")&&w(men_focus)->visible);
+     sent[0]=0;padx(0x80);assert(!sent[0]&&page==0); // our own room: back to the call
+     set_page(3,b);settle();padx(0x8);assert(room_sel==1&&w(men_focus)->r.y==124+182);
+     sent[0]=0;padx(0x80);assert(!std::strcmp(sent,"join 12 22")&&page==0);
+     chat_feed(kHead,"R\t\t22\tX\tNo server\t1\t0\tA\n"); // a record without its ids is skipped
+     assert(chat.nrooms==0);
+     set_page(3,b);settle();
+     assert(w(empty_text)->visible&&!std::strcmp(w(empty_text)->text,"No one is in voice")&&!w(mrow[0].bg)->visible&&!w(men_focus)->visible);
+     set_page(1,b);settle();}
 
     // A feed that is not one, or is damaged, changes nothing and breaks nothing.
     step(40);padx(0x800);step(40);padx(0x400);
@@ -623,7 +642,7 @@ int main(){
     // Not beating for ten seconds: inert too, from the Mentions tab.
     on_text(kCall,b);
     chat_feed(kHead,kMentions);
-    on_gesture(oui::Gesture::Chord,b);assert(page==0);step(40);padx(0x400);assert(page==2&&w(men_focus)->visible);
+    on_gesture(oui::Gesture::Chord,b);assert(page==0);step(40);padx(0x400);step(40);padx(0x400);assert(page==2&&w(men_focus)->visible);
     on_tick(frame+1000,b);
     assert(!capturing&&!w(dock)->visible&&!strip_on()&&!w(men_focus)->visible&&!w(mrow[0].bg)->visible);
     on_text(kCall,b);

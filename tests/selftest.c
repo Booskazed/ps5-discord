@@ -1219,6 +1219,16 @@ static void test_overlay_feed(void)
     memset(&c, 0, sizeof c);
     n = overlay_chat_feed(feed, sizeof feed, &c, 1000); // nothing: just the header
     assert(!strcmp(feed, "H\t-\t\t\t\t\t0\t\t0\n"));
+    // The Rooms tab's records follow the chat's: whole records, control characters as spaces.
+    overlay_room rooms[2] = {{"11", "21", "Night\tShift", "Raid Night", "Mira, Ana", 4, 1},
+                             {"12", "22", "Co-op Club", "Chill", "Sam", 2, 0}};
+    n = overlay_rooms_feed(feed, sizeof feed, n, rooms, 2);
+    assert(n == (int)strlen(feed) && lines_of(feed, 'R') == 2);
+    assert(strstr(feed, "\nR\t11\t21\tNight Shift\tRaid Night\t4\t1\tMira, Ana\n"));
+    assert(strstr(feed, "\nR\t12\t22\tCo-op Club\tChill\t2\t0\tSam\n"));
+    const int head = (int)strlen("H\t-\t\t\t\t\t0\t\t0\n");
+    n = overlay_rooms_feed(feed, head + 40, head, rooms, 2); // room for neither: the header alone
+    assert(n == head && lines_of(feed, 'R') == 0);
 
     // chat.bin goes in atomically: a temp file and a rename, and nothing is left over.
     const char *path = "build/host/chat-test.bin";

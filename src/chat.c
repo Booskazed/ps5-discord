@@ -1018,6 +1018,56 @@ int chat_call_people(const char *channel_id, char *name, size_t name_cap, chat_p
     return n;
 }
 
+int chat_live_rooms(chat_room *out, int max)
+{
+    int n = 0;
+    pthread_mutex_lock(&lock);
+    if (!tree || max <= 0) {
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
+    cJSON *voice = cJSON_GetObjectItem(tree, "voice"), *g, *c;
+    cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds"))
+        cJSON_ArrayForEach(c, cJSON_GetObjectItem(g, "rooms"))
+        {
+            const char *gid = str(g, "id"), *id = str(c, "id");
+            cJSON *states = id ? cJSON_GetObjectItem(voice, id) : NULL;
+            const int count = cJSON_GetArraySize(states);
+            if (!gid || !id || count <= 0 || strlen(gid) >= sizeof out->guild || strlen(id) >= sizeof out->channel)
+                continue;
+            chat_room r;
+            memset(&r, 0, sizeof r);
+            snprintf(r.guild, sizeof r.guild, "%s", gid);
+            snprintf(r.channel, sizeof r.channel, "%s", id);
+            snprintf(r.server, sizeof r.server, "%s", str(g, "name") ? str(g, "name") : "");
+            snprintf(r.name, sizeof r.name, "%s", str(c, "name") ? str(c, "name") : "Voice");
+            r.count = count;
+            cJSON *s;
+            int named = 0;
+            cJSON_ArrayForEach(s, states)
+            {
+                if (named == 3)
+                    break;
+                const size_t at = strlen(r.people);
+                snprintf(r.people + at, sizeof r.people - at, "%s%s", named ? ", " : "", display_name(str(s, "user_id")));
+                named++;
+            }
+            // Busiest first: insert in place, the quietest falls off when full.
+            int at = n;
+            while (at > 0 && out[at - 1].count < count)
+                at--;
+            if (at >= max)
+                continue;
+            for (int k = (n < max ? n : max - 1); k > at; k--)
+                out[k] = out[k - 1];
+            out[at] = r;
+            if (n < max)
+                n++;
+        }
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
 static int listed(cJSON *array, const char *id)
 {
     cJSON *v;

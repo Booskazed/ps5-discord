@@ -402,7 +402,17 @@ def chat_art():
     """The Chat and Mentions tabs (discord_app.inc kStripY and friends)."""
     # The tab strip in liquid glass: a clear bar, and a frosted lens over the open tab.
     glass("tabs_bg", 519, 64, 20, (255, 255, 255, 14), (255, 255, 255, 8), 50, 14)
-    glass("tab_on", 167, 56, 16, (255, 255, 255, 46), (255, 255, 255, 22), 100, 30)
+    glass("tab_on", 124, 56, 16, (255, 255, 255, 46), (255, 255, 255, 22), 100, 30)  # four tabs: kTabOnW
+    # The Rooms tab's row picture: a voice room, green bars on a green-tinted glass square.
+    img = Image.new("RGBA", (56 * S, 56 * S), (0, 0, 0, 0))
+    img.paste(vertical(56, 56, (61, 220, 132, 64), (61, 220, 132, 34)), (0, 0), mask(56, 56, 16))
+    img.alpha_composite(rim(56, 56, 16, 1.5, 120, 30, (61, 220, 132)))
+    d = ImageDraw.Draw(img)
+    k = 56 * S / 64.0
+    for i, h in enumerate((14, 26, 36, 26, 14)):
+        x = 15 + i * 7.6
+        d.rounded_rectangle((x * k, (32 - h / 2) * k, (x + 4.4) * k, (32 + h / 2) * k), 2.2 * k, fill=TALK)
+    save(img, "room_icon", 56, 56)
     ring_dot("badge_dot", 30, CORAL)
     img, d = canvas(64, 64)
     d.rounded_rectangle((0, 0, 64 * S - 1, 64 * S - 1), 16 * S, fill=(255, 255, 255, 26))

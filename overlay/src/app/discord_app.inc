@@ -143,11 +143,15 @@ struct Person { char id[24]; char avatar[64]; char name[64]; char flag; };
 constexpr int kMsgMax=20,kMenMax=10;
 struct Msg { char id[24],avatar[64],name[40],time[12],text[140]; bool mine; };
 struct Men { char id[24],chan[24],place[80],avatar[64],name[40],age[8],text[140]; };
+// The Rooms tab: server voice rooms with people in them (R records), busiest first.
+constexpr int kRoomMax=8;
+struct Room { char guild[24],chan[24],server[52],name[52],people[96]; int count; bool here; };
 struct Chat {
     char kind='-',chan[24]="",title[72]="",sub[72]="",icon[64]="",focus[24]="";
     int unseen=0;
     Msg msgs[kMsgMax]; int n=0;
     Men men[kMenMax]; int nmen=0;
+    Room rooms[kRoomMax]; int nrooms=0;
 };
 struct State {
     char state='-', me='o';
@@ -182,9 +186,10 @@ bool expanded=false; // the focused row's choices are open
 int option=0;     // the focused choice
 int stick=0;      // the stick's last direction: -1 left, 1 right, 0 at rest
 int page=0;       // the tab: 0 Call, 1 Chat, 2 Mentions
-constexpr int kPages=3,kMsgRows=4;
+constexpr int kPages=4,kMsgRows=4; // Call, Chat, Mentions, Rooms
 int scroll=0;     // Chat: how many messages newer than the last row shown
 int men_sel=0,men_top=0; char men_id[24]=""; // Mentions: the selected one (kept by id) and the first row shown
+int room_sel=0,room_top=0; char room_id[24]=""; // Rooms: the same, kept by the room's id
 char last_focus[24]="";
 char pend_chan[24]="",pend_title[72]="",pend_sub[72]=""; // Open chat asked for: the Chat tab waits for it
 std::uint64_t pend_until=0;
@@ -312,7 +317,7 @@ bool parse(const char* line,State& s){
 bool parse_chat(const char* feed,Chat& c){
     if(!feed||std::strncmp(feed,"H\t",2))return false;
     static Chat next; // 10 KB: off the stack
-    next.n=next.nmen=0;next.kind='-';next.chan[0]=next.title[0]=next.sub[0]=next.icon[0]=next.focus[0]=0;next.unseen=0;
+    next.n=next.nmen=next.nrooms=0;next.kind='-';next.chan[0]=next.title[0]=next.sub[0]=next.icon[0]=next.focus[0]=0;next.unseen=0;
     bool header=false;
     const char* p=feed;
     while(*p){
@@ -345,6 +350,14 @@ bool parse_chat(const char* feed,Chat& c){
             field(&q,m.place,sizeof m.place,'\t');field(&q,m.avatar,sizeof m.avatar,'\t');
             field(&q,m.name,sizeof m.name,'\t');field(&q,m.age,sizeof m.age,'\t');
             field(&q,m.text,sizeof m.text,'\t');
+        }else if(one[0]=='R'&&next.nrooms<kRoomMax){ // R guild chan server name count here people
+            Room& r=next.rooms[next.nrooms];
+            field(&q,r.guild,sizeof r.guild,'\t');field(&q,r.chan,sizeof r.chan,'\t');
+            field(&q,r.server,sizeof r.server,'\t');field(&q,r.name,sizeof r.name,'\t');
+            field(&q,f,sizeof f,'\t');if(std::sscanf(f,"%d",&r.count)!=1||r.count<0)r.count=0;
+            field(&q,f,sizeof f,'\t');r.here=f[0]=='1';
+            field(&q,r.people,sizeof r.people,'\t');
+            if(r.guild[0]&&r.chan[0])next.nrooms++;
         }
     }
     c=next;
@@ -639,11 +652,11 @@ void render_kb(Builder& b){
 
 // The tabs, Chat and Mentions. The panel's top: the tab strip; under it Chat's header and four
 // messages and the input row, or Mentions' four rows (the same row widgets).
-constexpr float kStripY=46,kSegW=173,kStripH=64;
+constexpr float kStripY=46,kSegW=129.75f,kStripH=64,kTabOnW=kSegW-6; // four tabs over the 519 px strip
 constexpr float kTitleY=118,kTitleH=44; // the call page's title line, under the tab strip (the timer shares it)
 constexpr float kHeadY=124,kChatY=208,kChatH=126,kChatStep=136,kInputY=kChatY+kChatStep*kMsgRows+2,kInputH=72;
 constexpr float kMenY=124,kMenH=172,kMenStep=182;
-const char* const kPageNames[kPages]={"Call","Chat","Mentions"};
+const char* const kPageNames[kPages]={"Call","Chat","Mentions","Rooms"};
 
 // "Night Shift \xc2\xb7 #raid-night" splits into the server and the channel; a DM has no
 // separator.
@@ -674,14 +687,14 @@ void render_tabs(Builder& b,bool on){
     show(b,tab_badge,badge);show(b,tab_count,badge);
     if(!on)return;
     b.set_rect(tabs_bg,{kRowX,kStripY,kRowW,kStripH});
-    if(slide_t>=kSlide){pill_x=pill_target();b.set_rect(tab_on,{pill_x,kStripY+4,167,56});} // else on_tick slides it
+    if(slide_t>=kSlide){pill_x=pill_target();b.set_rect(tab_on,{pill_x,kStripY+4,kTabOnW,56});} // else on_tick slides it
     for(int i=0;i<kPages;i++)
         b.set_rect(page_word[i],{kRowX+kSegW*i-(i==2&&badge?22:0),kStripY+14,kSegW,36});
     if(strip_page!=page){
         strip_page=page;
         for(int i=0;i<kPages;i++)b.set_text_style(page_word[i],24,3,i==page?kWhite:kDim,1);}
     if(badge){
-        const Rect r{kRowX+474,kStripY+17,30,30};
+        const Rect r{kRowX+kSegW*3-45,kStripY+17,30,30}; // at the end of Mentions' segment
         char n[8];std::snprintf(n,sizeof n,chat.unseen>9?"9+":"%d",chat.unseen);
         b.set_rect(tab_badge,r);b.set_rect(tab_count,r);b.set_text(tab_count,n);}
 }
@@ -702,8 +715,8 @@ void layout_rows(Builder& b,int layout){
         }else{
             const float y=kMenY+kMenStep*i;
             b.set_rect(r.bg,{kRowX,y,kRowW,kMenH});
-            b.set_rect(r.loc,{kRowX+24,y+14,kRowW-24-110-20,30});
-            b.set_rect(r.time,{kRowX+kRowW-20-90,y+14,90,30});
+            b.set_rect(r.loc,{kRowX+24,y+14,kRowW-24-150-20,30});
+            b.set_rect(r.time,{kRowX+kRowW-20-130,y+14,130,30}); // a mention's age, a room's "3 in voice"
             b.set_rect(r.avatar,{kRowX+24,y+58,56,56});
             b.set_rect(r.name,{kRowX+96,y+58,250,56});
             b.set_rect(r.text,{kRowX+24,y+122,kRowW-48,38});
@@ -714,9 +727,10 @@ void layout_rows(Builder& b,int layout){
 float render_pages(Builder& b){
     const bool shown=open&&!settings;
     render_tabs(b,shown);
-    const bool chat_on=shown&&page==1,men_on=shown&&page==2,wait=chat_on&&loading();
+    const bool chat_on=shown&&page==1,men_on=shown&&page==2,rooms_on=shown&&page==3,wait=chat_on&&loading();
     const bool rows_chat=chat_on&&!wait&&chat.kind!='-'&&chat.n>0;
     const bool rows_men=men_on&&chat.nmen>0;
+    const bool rows_rooms=rooms_on&&chat.nrooms>0;
     float end=0;
     // Chat's header and input row.
     show(b,head_icon,chat_on);show(b,head_title,chat_on);show(b,head_sub,chat_on);
@@ -747,7 +761,7 @@ float render_pages(Builder& b){
     }
     // The shared rows.
     int shown_rows=0;
-    if(rows_chat||rows_men)layout_rows(b,rows_chat?1:2);
+    if(rows_chat||rows_men||rows_rooms)layout_rows(b,rows_chat?1:2);
     if(rows_chat){
         const int first=chat.n-kMsgRows-scroll>0?chat.n-kMsgRows-scroll:0;
         shown_rows=chat.n-first<kMsgRows?chat.n-first:kMsgRows;
@@ -773,22 +787,40 @@ float render_pages(Builder& b){
         const int at=men_sel-men_top;
         b.set_rect(men_focus,{kRowX,kMenY+kMenStep*at,kRowW,kMenH});
         end=kMenY+kMenStep*(shown_rows-1)+kMenH;
+    }else if(rows_rooms){ // Rooms: the same rows; Cross joins the selected room
+        if(room_sel>=chat.nrooms)room_sel=chat.nrooms-1;
+        if(room_sel<room_top)room_top=room_sel;
+        if(room_sel>=room_top+kMsgRows)room_top=room_sel-kMsgRows+1;
+        shown_rows=chat.nrooms-room_top<kMsgRows?chat.nrooms-room_top:kMsgRows;
+        for(int i=0;i<shown_rows;i++){
+            const Room& m=chat.rooms[room_top+i];MsgRow& r=mrow[i];
+            art(b,r.bg,"men_row");
+            art(b,r.avatar,"room_icon");
+            char n[32];
+            if(m.here)std::snprintf(n,sizeof n,"You're here");
+            else std::snprintf(n,sizeof n,"%d in voice",m.count);
+            b.set_text(r.loc,m.server);b.set_text(r.time,n);b.set_text(r.name,m.name);b.set_text(r.text,m.people);
+        }
+        const int at=room_sel-room_top;
+        b.set_rect(men_focus,{kRowX,kMenY+kMenStep*at,kRowW,kMenH});
+        end=kMenY+kMenStep*(shown_rows-1)+kMenH;
     }
     for(int i=0;i<kMsgRows;i++){
         MsgRow& r=mrow[i];
-        const bool on=i<shown_rows&&(rows_chat||rows_men);
+        const bool on=i<shown_rows&&(rows_chat||rows_men||rows_rooms);
         show(b,r.bg,on);show(b,r.avatar,on);show(b,r.name,on);show(b,r.time,on);show(b,r.text,on);
-        show(b,r.chip,on&&rows_chat&&row_mine[i]);show(b,r.loc,on&&rows_men);
+        show(b,r.chip,on&&rows_chat&&row_mine[i]);show(b,r.loc,on&&(rows_men||rows_rooms));
     }
-    show(b,men_focus,rows_men);
+    show(b,men_focus,rows_men||rows_rooms);
     // The empty states.
-    const char* none=wait?"Loading\xe2\x80\xa6":(chat_on&&chat.kind!='-'&&!chat.n)?"No messages yet":(men_on&&!chat.nmen)?"No mentions":nullptr;
+    const char* none=wait?"Loading\xe2\x80\xa6":(chat_on&&chat.kind!='-'&&!chat.n)?"No messages yet":(men_on&&!chat.nmen)?"No mentions":
+                     (rooms_on&&!chat.nrooms)?"No one is in voice":nullptr;
     show(b,empty_text,none!=nullptr);
     if(none){
         b.set_text(empty_text,none);
         const float y=chat_on?kChatY+kChatStep*1:kMenY+20;
         b.set_rect(empty_text,{kRowX,y,kRowW,44});}
-    if(men_on&&!chat.nmen)end=kMenY+110;
+    if((men_on&&!chat.nmen)||(rooms_on&&!chat.nrooms))end=kMenY+110;
     if(reveal){ // the new page is laid out (and the panel sized for it); it shows next frame
         void* const heads[]={head_icon,head_title,head_sub,in_field,in_text,in_kb,men_focus,empty_text};
         for(void* w:heads)show(b,w,false);
@@ -976,13 +1008,13 @@ void render(Builder& b){
 
     // Hints: Cross, Circle and Options (Chat and Mentions: the action, L1/R1, Close); their words follow the page.
     const bool lists=!settings&&page>0;
-    b.set_text(hint_text[0],page==2?"Open":page==1?"Type":"Select");
+    b.set_text(hint_text[0],page==3?"Join":page==2?"Open":page==1?"Type":"Select");
     art(b,hint_icon[0],page==1?"glyph_triangle":"glyph_cross");
     b.set_text(hint_text[1],settings&&!expanded?"Back":"Close");
     b.set_text(hint_text[2],lists?"Tabs":"Settings");
     art(b,hint_icon[2],lists?"chip_l1r1":"chip_options");
     b.set_text(hint_text[3],in_call?"Call chat":"Back");
-    const bool act=settings||page==0||(page==1?chat_ready():chat.nmen>0);
+    const bool act=settings||page==0||(page==1?chat_ready():page==2?chat.nmen>0:chat.nrooms>0);
     const bool hints[4]={act,true,!settings,!settings&&page==1&&chat.focus[0]&&!kb}; // another chat than the default
     for(int i=0;i<4;i++){
         const bool on=open&&hints[i];
@@ -993,8 +1025,8 @@ void render(Builder& b){
 }  // namespace
 
 void reset(){
-    st=State{};chat.n=chat.nmen=chat.unseen=0;chat.kind='-';chat.chan[0]=chat.title[0]=chat.sub[0]=chat.icon[0]=chat.focus[0]=0;
-    page=scroll=men_sel=men_top=0;men_id[0]=last_focus[0]=pend_chan[0]=0;pend_until=0;reveal=0;pill_x=-1;slide_t=99;
+    st=State{};chat.n=chat.nmen=chat.nrooms=chat.unseen=0;chat.kind='-';chat.chan[0]=chat.title[0]=chat.sub[0]=chat.icon[0]=chat.focus[0]=0;
+    page=scroll=men_sel=men_top=room_sel=room_top=0;men_id[0]=room_id[0]=last_focus[0]=pend_chan[0]=0;pend_until=0;reveal=0;pill_x=-1;slide_t=99;
     tabs_bg=tab_on=tab_badge=tab_count=head_icon=head_title=head_sub=men_focus=in_field=in_text=in_kb=empty_text=nullptr;
     for(void*& w:page_word)w=nullptr;
     for(MsgRow& r:mrow)r=MsgRow{};
@@ -1333,6 +1365,22 @@ void men_pad(std::uint32_t down,Builder& b){
         set_page(1,b);}
 }
 
+// Rooms: up/down select; Cross joins that room (the core joins it; the Call tab shows the call),
+// or, for the room we are in, goes back to the call.
+void rooms_pad(std::uint32_t down,Builder& b){
+    const int move=((down&kDown)?1:0)-((down&kUp)?1:0);
+    if(move&&chat.nrooms){
+        const int to=room_sel+move<0?0:room_sel+move>=chat.nrooms?chat.nrooms-1:room_sel+move;
+        if(to!=room_sel){room_sel=to;std::snprintf(room_id,sizeof room_id,"%s",chat.rooms[to].chan);render(b);}}
+    if((down&kCross)&&chat.nrooms&&room_sel<chat.nrooms){
+        const Room& r=chat.rooms[room_sel];
+        if(!r.here){
+            char command[64];
+            if(std::snprintf(command,sizeof command,"join %s %s",r.guild,r.chan)>=48)return; // cmd.bin holds 47
+            b.send(command);}
+        set_page(0,b);}
+}
+
 void on_pad(std::uint32_t down,float lx,float ly,Builder& b){
     if(!open)return;
     const bool repeated=down&kPadRepeat;down&=~kPadRepeat; // the engine's repeat of a held button
@@ -1346,6 +1394,7 @@ void on_pad(std::uint32_t down,float lx,float ly,Builder& b){
         if(repeated)return;}
     if(page==1){chat_pad(down,b);return;}
     if(page==2){men_pad(down,b);return;}
+    if(page==3){rooms_pad(down,b);return;}
     const int dir=lx<-kStickMove?-1:lx>kStickMove?1:0;
     const int step=(dir&&dir!=stick?dir:0)+((down&(kRight|kDown))?1:0)-((down&(kLeft|kUp))?1:0);
     if(dir||(lx>-kStickRest&&lx<kStickRest))stick=dir;
@@ -1404,6 +1453,9 @@ void on_chat(const char* feed,Builder& b){
     men_sel=0;
     for(int i=0;i<chat.nmen;i++)if(!std::strcmp(chat.men[i].id,sel)){men_sel=i;break;}
     if(chat.nmen)std::snprintf(men_id,sizeof men_id,"%s",chat.men[men_sel].id);else men_id[0]=0;
+    room_sel=0; // the selected room stays selected as the list changes
+    for(int i=0;i<chat.nrooms;i++)if(!std::strcmp(chat.rooms[i].chan,room_id)){room_sel=i;break;}
+    if(chat.nrooms)std::snprintf(room_id,sizeof room_id,"%s",chat.rooms[room_sel].chan);else room_id[0]=0;
     if(open&&page==2&&chat.unseen>0){chat.unseen=0;b.send("seen");} // read as they come in
     render(b);
 }
@@ -1420,7 +1472,7 @@ void on_tick(std::uint64_t frame,Builder& b){
     if(open&&slide_t<kSlide){ // the tab highlight slides to its tab
         const float t=float(++slide_t)/kSlide,e=1-(1-t)*(1-t);
         pill_x=pill_from+(pill_target()-pill_from)*e;
-        b.set_rect(tab_on,{pill_x,kStripY+4,167,56});}
+        b.set_rect(tab_on,{pill_x,kStripY+4,kTabOnW,56});}
     if(reveal&&open&&!--reveal)render(b); // the content, laid out by now
     if(live_probe_wait&&!open&&st.state!='x'&&st.live[0]&&!--live_probe_wait){
         float tw=0,cw=0;

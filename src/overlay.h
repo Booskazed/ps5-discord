@@ -74,6 +74,15 @@ typedef struct {
 // messages go first when it is too long. Text is cut at 120 bytes, control characters become spaces.
 // Returns its length.
 int overlay_chat_feed(char *out, int cap, const overlay_chat *c, time_t now);
+// The Rooms tab: server voice rooms with people in them (R records after the chat's). here: we are in it.
+#define OVERLAY_ROOMS 8
+typedef struct {
+    char guild[24], chan[24], server[64], name[64], people[96];
+    int count, here;
+} overlay_room;
+// Appends the rooms (busiest first) to the feed text of length at in out, whole records only, as many as
+// fit in cap (and OVERLAY_FEED_MAX). Returns the new length.
+int overlay_rooms_feed(char *out, int cap, int at, const overlay_room *rooms, int n);
 // "now", "2m", "1h", "3d": how long ago, for the mentions.
 void overlay_age(char *out, size_t cap, long seconds);
 // "6:14 PM".
