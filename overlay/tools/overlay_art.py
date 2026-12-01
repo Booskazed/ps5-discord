@@ -534,13 +534,13 @@ def main():
     G, GW, GH = 56, 568 + 112, 1100 + 112
     colours = conic(GW // 4, GH // 4, start=-2.2).resize((GW, GH), Image.BILINEAR)
     edge_l = Image.new("L", (GW, GH), 0)
-    ImageDraw.Draw(edge_l).rounded_rectangle((G, G, GW - G, GH - G), 28, outline=255, width=10)
-    edge_l = edge_l.filter(ImageFilter.GaussianBlur(24)).point(lambda v: min(255, int(v * 1.5)))
+    ImageDraw.Draw(edge_l).rounded_rectangle((G, G, GW - G, GH - G), 28, outline=255, width=16)
+    edge_l = edge_l.filter(ImageFilter.GaussianBlur(22)).point(lambda v: min(255, int(v * 2.2)))
     hole = Image.new("L", (GW, GH), 0)
     ImageDraw.Draw(hole).rounded_rectangle((G, G, GW - G, GH - G), 28, fill=255)
     edge_l = ImageChops.subtract(edge_l, hole)
     glow = Image.new("RGBA", (GW, GH), (0, 0, 0, 0))
-    glow.paste(colours.convert("RGBA"), (0, 0), edge_l.point(lambda v: int(v * 0.5)))
+    glow.paste(colours.convert("RGBA"), (0, 0), edge_l.point(lambda v: int(min(255, v * 0.9))))
     glow.save(os.path.join(OUT, "panel_glow.png"), optimize=True)
     # The aurora's lights inside the panel: a soft white disc that discord_app.inc tints and drifts.
     blob = Image.new("L", (360, 360), 0)
