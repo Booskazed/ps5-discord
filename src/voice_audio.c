@@ -421,11 +421,11 @@ void vau_people_load(const char *path)
     snprintf(people_path, sizeof people_path, "%s", path ? path : "");
     people_n = 0;
     FILE *f = people_path[0] ? fopen(people_path, "r") : NULL;
-    char id[64];
+    char id[VAU_ID];
     int volume, muted;
-    while (f && people_n < PEOPLE_MAX && fscanf(f, "%63s %d %d", id, &volume, &muted) == 3)
+    while (f && people_n < PEOPLE_MAX && fscanf(f, "%31s %d %d", id, &volume, &muted) == 3)
         if (is_snowflake(id) && volume >= 0 && volume <= 200) {
-            snprintf(people[people_n].id, VAU_ID, "%s", id);
+            memcpy(people[people_n].id, id, VAU_ID);
             people[people_n].volume = volume;
             people[people_n].muted = muted != 0;
             people_n++;
@@ -448,7 +448,9 @@ int vau_set_person(const char *user_id, int volume, int muted)
             memmove(people, people + 1, sizeof people[0] * (PEOPLE_MAX - 1));
             i = --people_n;
         }
-        snprintf(people[i].id, VAU_ID, "%s", user_id);
+        const size_t len = strlen(user_id); // is_snowflake: under VAU_ID
+        memcpy(people[i].id, user_id, len);
+        people[i].id[len] = 0;
         people[i].volume = 100;
         people[i].muted = 0;
         people_n++;
@@ -471,7 +473,7 @@ int vau_people(char ids[][VAU_ID], int *volumes, int *muted, int max)
     pthread_mutex_lock(&people_mu);
     int n = 0;
     for (; n < people_n && n < max; n++) {
-        snprintf(ids[n], VAU_ID, "%s", people[n].id);
+        memcpy(ids[n], people[n].id, VAU_ID);
         volumes[n] = people[n].volume;
         muted[n] = people[n].muted;
     }
