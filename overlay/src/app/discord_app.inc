@@ -458,10 +458,13 @@ void place(Builder& b,float tiles_top,float content_end){
     const Rect back_w[4]={{1390,hy+5,50,40},{1788,hy+5,62,40},{1687,hy+5,48,40},{1493,hy+5,96,40}};
     const Rect list_g[4]={{1347,hy+1,37,37},{1722,hy+1,37,37},{1528,hy+5,82,28},{0,0,1,1}};
     const Rect list_w[4]={{1392,hy+5,90,40},{1767,hy+5,100,40},{1618,hy+5,70,40},{0,0,1,1}};
-    const bool lists=!settings&&page>0,back=lists&&page==1&&chat.focus[0];
+    // A person's row (the people menu), as on the app's person card: Mute, Volume (the d-pad), Close.
+    const Rect row_g[4]={{1347,hy+1,37,37},{1625,hy+1,37,37},{0,0,1,1},{1486,hy+1,37,37}};
+    const Rect row_w[4]={{1392,hy+5,84,40},{1670,hy+5,66,40},{0,0,1,1},{1531,hy+5,84,40}};
+    const bool lists=!settings&&page>0,back=lists&&page==1&&chat.focus[0],person=!settings&&page==0&&row_sel>=0;
     for(int i=0;i<4;i++){
-        b.set_rect(hint_icon[i],back?back_g[i]:lists?list_g[i]:call_g[i]);
-        b.set_rect(hint_text[i],back?back_w[i]:lists?list_w[i]:call_w[i]);}
+        b.set_rect(hint_icon[i],back?back_g[i]:lists?list_g[i]:person?row_g[i]:call_g[i]);
+        b.set_rect(hint_text[i],back?back_w[i]:lists?list_w[i]:person?row_w[i]:call_w[i]);}
 }
 
 void set_avatar(Builder& b,void* w,const Person& who){
@@ -1072,7 +1075,7 @@ void render_now(Builder& b){
             b.set_tint(row_avatar[i],Color{1,1,1,lmute?0.5f:1.f});
             char v[32]="";
             if(lmute)std::snprintf(v,sizeof v,"Muted for you");
-            else if(volume!=100||i==row_sel)std::snprintf(v,sizeof v,"%d%%",volume);
+            else if(volume!=100||i==row_sel)std::snprintf(v,sizeof v,"Volume %d%%",volume); // as on the app's tile
             b.set_text(row_vol[i],v);}
         const bool on=call_page&&used;
         const bool talks=on&&st.people[i].flag=='t'&&!lmute;
@@ -1111,15 +1114,16 @@ void render_now(Builder& b){
     render_settings(b);
 
     // Hints: Cross, Circle and Options (Chat and Mentions: the action, L1/R1, Close); their words follow the page.
-    const bool lists=!settings&&page>0;
-    b.set_text(hint_text[0],page==3?"Join":page==2?"Open":page==1?"Type":row_sel>=0&&row_sel<st.count&&st.people[row_sel].lmute?"Unmute for me":row_sel>=0?"Mute for me":"Select");
+    const bool lists=!settings&&page>0,person=call_page&&row_sel>=0;
+    b.set_text(hint_text[0],page==3?"Join":page==2?"Open":page==1?"Type":row_sel>=0&&row_sel<st.count&&st.people[row_sel].lmute?"Unmute":row_sel>=0?"Mute":"Select");
     art(b,hint_icon[0],page==1?"glyph_triangle":"glyph_cross");
     b.set_text(hint_text[1],settings&&!expanded?"Back":"Close");
     b.set_text(hint_text[2],lists?"Tabs":"Settings");
     art(b,hint_icon[2],lists?"chip_l1r1":"chip_options");
-    b.set_text(hint_text[3],in_call?"Call chat":"Back");
+    art(b,hint_icon[3],person?"glyph_dpad":"glyph_square");
+    b.set_text(hint_text[3],person?"Volume":in_call?"Call chat":"Back");
     const bool act=settings||page==0||(page==1?chat_ready():page==2?chat.nmen>0:chat.nrooms>0);
-    const bool hints[4]={act,true,!settings,!settings&&page==1&&chat.focus[0]&&!kb}; // another chat than the default
+    const bool hints[4]={act,true,!settings&&!person,person||(!settings&&page==1&&chat.focus[0]&&!kb)}; // another chat than the default
     for(int i=0;i<4;i++){
         const bool on=open&&hints[i];
         show(b,hint_icon[i],on);show(b,hint_text[i],on);}
@@ -1266,7 +1270,7 @@ bool build(Builder& b){
         row_ring[i]=image(b,{kRowX+16,y+13,kAvatar,kAvatar},"ring");
         row_name[i]=label(b,{kRowX+150,y+40,280,52},27,3,kWhite);
         row_icon[i]=image(b,{kRowX+kRowW-66,y+48,36,36},"bars");
-        row_vol[i]=label(b,{kRowX+150,y+82,300,36},20,3,kAccent); // under the name: "120%", "Muted for you"
+        row_vol[i]=label(b,{kRowX+150,y+82,300,36},20,3,kAccent); // under the name: "Volume 120%", "Muted for you"
     }
     row_focus=image(b,{kRowX,kRowY,kRowW,kRowH},"row_focus");
     const char* icons[kTiles]={"mic","headphones","golive","leave"};

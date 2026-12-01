@@ -936,7 +936,10 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     layout.cy = 1080.0f - 32.0f - 19.0f;
     layout.item_gap = 40.0f;
     layout.font = &ink_.fonts.semibold;
+    // A person's card brings its own hints: the room's fade out under it.
+    list.push_opacity(sheet_.empty() ? 1.0f : 1.0f - hui::tween::quint_out(sheet_t_ / 0.35f));
     ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 4, kRight, true, layout);
+    list.pop_opacity();
 
     // ---- A person's menu, over the room: Mute for me and their Volume, on this console only.
     if (!sheet_.empty())

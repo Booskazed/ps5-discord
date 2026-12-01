@@ -266,6 +266,9 @@ def glyph(name, size, colour, shape):
         d.line([(32 * k, 17 * k), (46 * k, 42 * k), (18 * k, 42 * k), (32 * k, 17 * k)], fill=colour, width=int(5 * k), joint="curve")
     elif shape == "square":
         d.rectangle((21 * k, 21 * k, 43 * k, 43 * k), outline=colour, width=int(5 * k))
+    elif shape == "dpad":  # the app's d-pad glyph: a plus in the ring
+        for a, b_, c, e in ((26, 15, 38, 49), (15, 26, 49, 38)):
+            d.rounded_rectangle((a * k, b_ * k, c * k, e * k), radius=2 * k, fill=colour)
     else:
         d.ellipse((19 * k, 19 * k, 45 * k, 45 * k), outline=colour, width=int(5 * k))
     save(img, name, size, size)
@@ -594,6 +597,7 @@ def main():
     glyph("glyph_circle", 37, (255, 92, 110, 255), "circle")
     glyph("glyph_triangle", 37, (110, 210, 160, 255), "triangle")
     glyph("glyph_square", 37, (236, 140, 200, 255), "square")
+    glyph("glyph_dpad", 37, (232, 234, 242, 255), "dpad")
     keyboard_art()
     chat_art()
     text_pill("chip_options", 78, 28, None, "OPTIONS", 12, outline=True)

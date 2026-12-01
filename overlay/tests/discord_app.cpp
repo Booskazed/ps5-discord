@@ -114,11 +114,15 @@ int main(){
     assert(!std::strcmp(sent,"leave")); // left from Mute wraps to Leave
     // The people menu: Up from the tiles focuses the last row (Sam); right sets the volume, Cross mutes
     // them for us; the row says so at once; Down past the last row goes back to the tiles.
-    on_pad(0x2,0,0,b);assert(row_sel==3&&w(row_focus)->visible&&!w(tile_focus)->visible&&!std::strcmp(w(row_vol[3])->text,"100%"));
-    on_pad(0x4,0,0,b);assert(!std::strcmp(sent,"person 15 110 0")&&!std::strcmp(w(row_vol[3])->text,"110%"));
-    on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"person 15 110 1")&&!std::strcmp(w(row_vol[3])->text,"Muted for you"));
-    on_pad(0x2,0,0,b);assert(row_sel==2&&!std::strcmp(w(row_vol[2])->text,"100%"));
+    on_pad(0x2,0,0,b);assert(row_sel==3&&w(row_focus)->visible&&!w(tile_focus)->visible&&!std::strcmp(w(row_vol[3])->text,"Volume 100%"));
+    // Its hints, as on the app's person card: Mute, Volume on the d-pad, Close; Settings steps aside.
+    assert(!std::strcmp(w(hint_text[0])->text,"Mute")&&w(hint_icon[3])->visible&&!std::strcmp(w(hint_text[3])->text,"Volume"));
+    assert(ends(w(hint_icon[3])->path,"glyph_dpad.png")&&!w(hint_icon[2])->visible&&w(hint_icon[3])->r.x<w(hint_icon[1])->r.x);
+    on_pad(0x4,0,0,b);assert(!std::strcmp(sent,"person 15 110 0")&&!std::strcmp(w(row_vol[3])->text,"Volume 110%"));
+    on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"person 15 110 1")&&!std::strcmp(w(row_vol[3])->text,"Muted for you")&&!std::strcmp(w(hint_text[0])->text,"Unmute"));
+    on_pad(0x2,0,0,b);assert(row_sel==2&&!std::strcmp(w(row_vol[2])->text,"Volume 100%"));
     on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);assert(row_sel==-1&&w(tile_focus)->visible&&!w(row_focus)->visible);
+    assert(!std::strcmp(w(hint_text[0])->text,"Select")&&w(hint_icon[2])->visible&&!w(hint_icon[3])->visible);
     // The core's answer: Sam's choices come back on the line.
     on_text("3|c|o|1||0|Raid Night|42:10|720p \xc2\xb7 30 fps|0.5.5.1.0.3.1.1.1.0.0.1.1|1~~|11~11_ab~Mira~t,13~13_cd~Ana~m,14~14_ef~Theo~d,15~~Sam~-~130~0,16~~Nova~-",b);
     assert(st.people[3].volume==130&&!st.people[3].lmute);
