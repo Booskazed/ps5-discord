@@ -25,8 +25,8 @@ static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static int next_fd, paused, resume_first, stalled, create_fail, creates;
 static unsigned char streams[2][64];
-static size_t lengths[2];
-static unsigned busy_ms;
+static size_t lengths[2], send_limit;
+static unsigned busy_ms, writable_delay_ms;
 static void *(*reload_job)(void *);
 
 static int fake_socket(int domain, int type, int protocol)
@@ -56,13 +56,13 @@ static int fake_poll(struct pollfd *p, nfds_t n, int timeout)
         ticks += (unsigned)timeout;
         return 0;
     }
-    if (busy_ms >= (unsigned)timeout) {
+    const unsigned delay = busy_ms ? busy_ms : writable_delay_ms;
+    busy_ms = 0;
+    if (delay >= (unsigned)timeout) {
         ticks += (unsigned)timeout;
-        busy_ms -= (unsigned)timeout;
         return 0;
     }
-    ticks += busy_ms;
-    busy_ms = 0;
+    ticks += delay;
     p->revents = POLLOUT;
     return 1;
 }
@@ -78,6 +78,8 @@ static ssize_t fake_send(int fd, const void *bytes, size_t len, int flags)
     (void)flags;
     const int id = fd - 100;
     assert(id >= 0 && id < 2 && len <= sizeof streams[id]);
+    if (send_limit && len > send_limit)
+        len = send_limit;
     pthread_mutex_lock(&mu);
     if (id == 0) {
         paused = 1;
@@ -85,6 +87,7 @@ static ssize_t fake_send(int fd, const void *bytes, size_t len, int flags)
         while (!resume_first)
             pthread_cond_wait(&cv, &mu);
     }
+    assert(lengths[id] + len <= sizeof streams[id]);
     memcpy(streams[id] + lengths[id], bytes, len);
     lengths[id] += len;
     pthread_mutex_unlock(&mu);
@@ -171,6 +174,27 @@ int main(void)
     send_elf(path_a);
     assert(ticks == 5000 && lengths[0] == 8);
 
+    // Progress must not reset the shared deadline: the fourth write is too late.
+    next_fd = 0;
+    lengths[0] = 0;
+    send_limit = 2;
+    writable_delay_ms = 2500;
+    ticks = 0;
+    send_elf(path_a);
+    assert(ticks == 10000 && lengths[0] == 6);
+    assert(!memcmp(streams[0], "AAAAAA", 6));
+
+    // The same short writes finish when every writable delay is 1 ms shorter.
+    next_fd = 0;
+    lengths[0] = 0;
+    writable_delay_ms = 2499;
+    ticks = 0;
+    send_elf(path_a);
+    assert(ticks == 9996 && lengths[0] == 8);
+    assert(!memcmp(streams[0], "AAAAAAAA", 8));
+
+    send_limit = 0;
+    writable_delay_ms = 0;
     stalled = 1;
     ticks = 0;
     send_elf(path_a);
