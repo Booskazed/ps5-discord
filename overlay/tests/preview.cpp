@@ -18,6 +18,7 @@ static std::uint64_t lab_host_ms=100000;
 static char pill_host_dir[160]="build/preview-out/pill";
 #define LIVE_PILL_HOST
 #define LIVE_PILL_DIR pill_host_dir
+#define OVERLAY_MOTION 0 // pictures at rest
 #include "../src/app/discord_app.inc"
 #endif
 #include <cstdio>

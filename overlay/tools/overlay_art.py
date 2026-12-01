@@ -460,6 +460,15 @@ def main():
     whole.crop((0, 0, W, 40)).save(os.path.join(OUT, "dock_top.png"), optimize=True)
     whole.crop((0, H - 40, W, H)).save(os.path.join(OUT, "dock_bottom.png"), optimize=True)
     whole.crop((0, H // 2, W, H // 2 + 8)).save(os.path.join(OUT, "dock_mid.png"), optimize=True)
+    # Depth: a soft shadow under the panel. discord_app.inc stretches it over the panel and 36 px
+    # around it (30 above, 42 below), so the panel's own shape sits 36 px in from each side.
+    SW, SH = 640, 1100
+    shade_l = Image.new("L", (SW, SH), 0)
+    ImageDraw.Draw(shade_l).rounded_rectangle((36, 46, SW - 36, SH - 24), 28, fill=125)
+    shade_l = shade_l.filter(ImageFilter.GaussianBlur(20))
+    shadow = Image.new("RGBA", (SW, SH), (0, 0, 0, 0))
+    shadow.putalpha(shade_l)
+    shadow.save(os.path.join(OUT, "dock_shadow.png"), optimize=True)
     ring_dot("avatar_none", 106, (60, 64, 72, 255))
     glass("row", 519, 132, 16, CARD, (255, 255, 255, 10), 34, 10)
     glass("tile", 122, 140, 22, TILE, (255, 255, 255, 22), 70, 18, sheen=18)

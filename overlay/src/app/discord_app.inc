@@ -210,6 +210,22 @@ void* tile_focus=nullptr; void* rule=nullptr;
 // art carries its light in a margin kFocusGlow wide on every side (overlay_art.py tile_focus).
 constexpr float kFocusGlow=16;
 float focus_x=-1,focus_v=0,focus_to=0,focus_y=0;
+// Depth and motion, as in the app's redesign. OVERLAY_MOTION 0 (the host tests and previews) keeps
+// everything at rest, so layouts are checked exactly.
+#ifndef OVERLAY_MOTION
+#define OVERLAY_MOTION 1
+#endif
+void* dock_shadow=nullptr;                                   // a soft shadow under the panel
+void* row_ripple[kRows]={}; void* talk_ripple[kTalkRows]={}; // a ring leaving the face of each one talking
+bool row_talks[kRows]={},card_talks[kTalkRows]={}; Rect talk_ring_at[kTalkRows]={};
+float slide=0,slide_v=0;                    // the panel's x offset while it eases in from the right (px)
+float tile_zoom[kTiles]={1,1,1,1},tile_zoom_v[kTiles]={}; // the focused tile grows a little, springily
+float tiles_top_now=-1;                     // where place() put the tiles (-1: not shown)
+// The focus outline's rect: where it glides, grown with the focused tile.
+Rect focus_rect(){
+    const float z=tile_zoom[focus],w=134+2*kFocusGlow,h=152+2*kFocusGlow;
+    return {focus_x+w*(1-z)/2,focus_y+h*(1-z)/2,w*z,h*z};
+}
 void* hint_icon[4]={}; void* hint_text[4]={};
 // The tabs, and Chat/Mentions: the four rows are shared (never both at once).
 void* tabs_bg=nullptr; void* tab_on=nullptr; void* page_word[kPages]={}; void* tab_badge=nullptr; void* tab_count=nullptr;
@@ -368,21 +384,28 @@ namespace {
 
 // The panel is three slices (rounded top, a middle that stretches, rounded bottom), so it
 // ends under whatever it holds: content_end is that, the rule and the hints follow it.
+// A tile, its icon and its words, grown by tile_zoom about the tile's centre.
+void place_tile(Builder& b,int i,float tiles_top){
+    const float x=kRowX+kTileStep*i,z=tile_zoom[i],cx=x+kTileW/2,cy=tiles_top+kTileH/2;
+    auto at=[&](float rx,float ry,float rw,float rh){return Rect{cx+(rx-cx)*z,cy+(ry-cy)*z,rw*z,rh*z};};
+    b.set_rect(tile[i],at(x,tiles_top,kTileW,kTileH));
+    b.set_rect(tile_icon[i],at(x+38,tiles_top+(i==2?22:28),46,46));
+    b.set_rect(tile_label[i],at(x,tiles_top+(i==2?76:86),kTileW,30));
+    if(i==2)b.set_rect(tile_sub,at(kRowX+kTileStep*2,tiles_top+104,kTileW,24));
+}
+
 void place(Builder& b,float tiles_top,float content_end){
     const float ry=content_end+32,hy=ry+28,bottom=hy+70;
+    if(dock_shadow)b.set_rect(dock_shadow,{kDockX-36,kDockY-30,kDockW+72,bottom-kDockY+72}); // its art: the panel 36 px in
     b.set_rect(dock,{kDockX,kDockY,kDockW,40});
     b.set_rect(dock_mid,{kDockX,kDockY+40,kDockW,bottom-kDockY-80});
     b.set_rect(dock_end,{kDockX,bottom-40,kDockW,40});
+    tiles_top_now=tiles_top>0?tiles_top:-1;
     if(tiles_top>0){
-        for(int i=0;i<kTiles;i++){
-            const float x=kRowX+kTileStep*i;
-            b.set_rect(tile[i],{x,tiles_top,kTileW,kTileH});
-            b.set_rect(tile_icon[i],{x+38,tiles_top+(i==2?22:28),46,46});
-            b.set_rect(tile_label[i],{x,tiles_top+(i==2?76:86),kTileW,30});}
-        b.set_rect(tile_sub,{kRowX+kTileStep*2,tiles_top+104,kTileW,24});
+        for(int i=0;i<kTiles;i++)place_tile(b,i,tiles_top);
         focus_to=kRowX+kTileStep*focus-6-kFocusGlow;focus_y=tiles_top-6-kFocusGlow;
         if(focus_x<0){focus_x=focus_to;focus_v=0;} // the first time: in place (on_tick glides after)
-        b.set_rect(tile_focus,{focus_x,focus_y,134+2*kFocusGlow,152+2*kFocusGlow});}
+        b.set_rect(tile_focus,focus_rect());}
     b.set_rect(rule,{kRowX,ry,kRowW,2});
     // A label's text sits high in its box: 5 px lower lines it up with the 37 px glyphs.
     const Rect call_g[4]={{1347,hy+1,37,37},{1472,hy+1,37,37},{1600,hy+5,78,28},{0,0,1,1}};
@@ -888,7 +911,7 @@ void place_live(Builder& b){
     if(live_mic)b.set_rect(live_mic,layout.mic);
 }
 
-void render(Builder& b){
+void render_now(Builder& b){
     const bool in_call=st.state=='c'||st.state=='j';
 
     // Independent LIVE pill; card mode never gates it. Both hide under the panel.
@@ -947,6 +970,8 @@ void render(Builder& b){
         b.set_rect(talk_name[i],{cx+91,c-18,160,36});
         b.set_rect(talk_bars[i],{cx+256,c-15,30,30});
         const bool on=card_on&&i<talking;
+        talk_ring_at[i]={cx+24,c-28,56,56};card_talks[i]=OVERLAY_MOTION&&on&&talks[i];
+        show(b,talk_ripple[i],card_talks[i]);
         show(b,talk_avatar[i],on);show(b,talk_ring[i],on&&talks[i]);show(b,talk_name[i],on);show(b,talk_bars[i],on&&talks[i]);}
     show(b,card,card_on);
 
@@ -978,6 +1003,7 @@ void render(Builder& b){
         const bool on=call_page&&used;
         show(b,row_bg[i],on);show(b,row_avatar[i],on);show(b,row_name[i],on);
         show(b,row_icon[i],on);show(b,row_ring[i],on&&st.people[i].flag=='t');
+        row_talks[i]=OVERLAY_MOTION&&on&&st.people[i].flag=='t';show(b,row_ripple[i],row_talks[i]);
     }
     const bool muted=st.me=='m'||st.me=='d';
     art(b,tile_icon[0],muted?"mic_off":"mic");
@@ -1001,7 +1027,7 @@ void render(Builder& b){
     const bool tiles_on=call_page&&in_call;
     for(int i=0;i<kTiles;i++){show(b,tile[i],tiles_on);show(b,tile_icon[i],tiles_on);show(b,tile_label[i],tiles_on);}
     show(b,tile_sub,tiles_on);show(b,tile_focus,tiles_on);
-    show(b,dock,open);show(b,dock_mid,open);show(b,dock_end,open);show(b,title,open&&(settings||page==0));show(b,clock,call_page&&in_call&&st.timer[0]);show(b,timer,call_page&&in_call);
+    show(b,dock_shadow,open);show(b,dock,open);show(b,dock_mid,open);show(b,dock_end,open);show(b,title,open&&(settings||page==0));show(b,clock,call_page&&in_call&&st.timer[0]);show(b,timer,call_page&&in_call);
     show(b,rule,open);
 
     render_settings(b);
@@ -1020,6 +1046,68 @@ void render(Builder& b){
         const bool on=open&&hints[i];
         show(b,hint_icon[i],on);show(b,hint_text[i],on);}
     render_kb(b);
+}
+
+// While the panel eases in, every rect it sets moves right by slide; the talking card and the LIVE
+// pill are not the panel's and stay where they are.
+const Builder::Vt* real_vt=nullptr; void* real_ctx=nullptr;
+Builder::Vt shifted_vt{}; Builder shifted_builder; // namespace scope: no guarded statics in the worker
+bool not_panel(void* w){
+    if(w==card||w==live_background||w==live_icon||w==live_time||w==live_eye||w==live_count||w==live_mic)return true;
+    for(int i=0;i<kTalkRows;i++)
+        if(w==talk_avatar[i]||w==talk_ring[i]||w==talk_name[i]||w==talk_bars[i]||w==talk_ripple[i])return true;
+    for(int i=0;i<10;i++)if(w==live_time_probes[i]||w==live_count_probes[i])return true;
+    return false;
+}
+bool shifted_rect(void*,void* w,const Rect* r){
+    Rect s=*r;
+    if(!not_panel(w))s.x+=slide;
+    return real_vt&&real_vt->set_rect_fn&&real_vt->set_rect_fn(real_ctx,w,&s);
+}
+Builder& panel(Builder& b){
+    if(slide==0||!b.vt)return b;
+    real_vt=b.vt;real_ctx=b.ctx;shifted_vt=*b.vt;shifted_vt.set_rect_fn=shifted_rect;
+    shifted_builder.vt=&shifted_vt;shifted_builder.ctx=b.ctx;
+    return shifted_builder;
+}
+
+void render(Builder& b){render_now(panel(b));}
+
+// One 60 fps frame of a spring toward to (four steps): omega, damping.
+void spring(float& x,float& v,float to,float omega,float damping){
+    for(int i=0;i<4;i++){
+        const float a=-omega*omega*(x-to)-2.f*damping*omega*v;
+        v+=a/240.f;x+=v/240.f;}
+    const float d=x-to;
+    if((d<0?-d:d)<0.002f*(to<0?-to:to>1?to:1)&&(v<0?-v:v)<0.05f){x=to;v=0;}
+}
+
+// Every frame: the panel easing in, the focused tile's zoom, and the ripples around talking faces.
+void motion_tick(std::uint64_t frame,Builder& b){
+    if(!OVERLAY_MOTION)return;
+    if(open&&(slide!=0||slide_v!=0)){
+        spring(slide,slide_v,0,17.f,0.78f);
+        if((slide<0?-slide:slide)<0.4f&&(slide_v<0?-slide_v:slide_v)<6.f){slide=0;slide_v=0;}
+        render(b);}
+    if(open&&tiles_top_now>0)
+        for(int i=0;i<kTiles;i++){
+            const float to=i==focus?1.05f:1.f;
+            if(tile_zoom[i]==to&&tile_zoom_v[i]==0)continue;
+            spring(tile_zoom[i],tile_zoom_v[i],to,15.f,0.5f);
+            place_tile(panel(b),i,tiles_top_now);
+            if(i==focus&&tile_focus)panel(b).set_rect(tile_focus,focus_rect());}
+    // A ring leaving the face every 1.5 s, growing by a third and fading (the app's call tiles).
+    const float p=float(frame%90)/90.f,e=1-(1-p)*(1-p),grow=1+0.34f*e,alpha=0.85f*(1-p);
+    for(int i=0;i<kRows;i++){
+        if(!row_talks[i]||!row_ripple[i]||!open)continue;
+        const float y=kRowY+kRowStep*i,cx=kRowX+16+kAvatar/2,cy=y+13+kAvatar/2,s=kAvatar*grow;
+        panel(b).set_rect(row_ripple[i],{cx-s/2,cy-s/2,s,s});
+        b.set_tint(row_ripple[i],Color{1,1,1,alpha});}
+    for(int i=0;i<kTalkRows;i++){
+        if(!card_talks[i]||!talk_ripple[i]||open)continue;
+        const Rect& r=talk_ring_at[i];const float s=r.w*grow;
+        b.set_rect(talk_ripple[i],{r.x+r.w/2-s/2,r.y+r.h/2-s/2,s,s});
+        b.set_tint(talk_ripple[i],Color{1,1,1,alpha});}
 }
 
 }  // namespace
@@ -1050,7 +1138,10 @@ void reset(){
     for(void*& w:live_count_probes)w=nullptr;
     live_time_len=live_count_len=live_probe_wait=0;live_time_w=live_count_w=0;
     live_cached_corner=-1;live_cached_width=-1;live_background_ready=false;live_image_path[0]=0;
-    for(int i=0;i<kRows;i++)row_bg[i]=row_avatar[i]=row_ring[i]=row_name[i]=row_icon[i]=nullptr;
+    for(int i=0;i<kRows;i++){row_bg[i]=row_avatar[i]=row_ring[i]=row_name[i]=row_icon[i]=row_ripple[i]=nullptr;row_talks[i]=false;}
+    for(int i=0;i<kTalkRows;i++){talk_ripple[i]=nullptr;card_talks[i]=false;}
+    for(int i=0;i<kTiles;i++){tile_zoom[i]=1;tile_zoom_v[i]=0;}
+    dock_shadow=nullptr;slide=slide_v=0;tiles_top_now=-1;
     for(int i=0;i<kTiles;i++)tile[i]=tile_icon[i]=tile_label[i]=nullptr;
     for(int i=0;i<4;i++)hint_icon[i]=hint_text[i]=nullptr;
     for(int i=0;i<kTalkRows;i++)talk_avatar[i]=talk_ring[i]=talk_name[i]=talk_bars[i]=nullptr;
@@ -1058,7 +1149,8 @@ void reset(){
 
 bool build(Builder& b){
     pill::preset(2);
-    // A: the panel, back to front.
+    // A: the panel, back to front (its soft shadow first).
+    dock_shadow=image(b,{kDockX-36,kDockY-30,kDockW+72,kDockH+72},"dock_shadow");
     dock=image(b,{kDockX,kDockY,kDockW,40},"dock_top");
     dock_mid=image(b,{kDockX,kDockY+40,kDockW,kDockH-80},"dock_mid");
     dock_end=image(b,{kDockX,kDockY+kDockH-40,kDockW,40},"dock_bottom");
@@ -1071,6 +1163,7 @@ bool build(Builder& b){
     for(int i=0;i<kRows;i++){
         const float y=kRowY+kRowStep*i;
         row_bg[i]=image(b,{kRowX,y,kRowW,kRowH},"row");
+        row_ripple[i]=image(b,{kRowX+16,y+13,kAvatar,kAvatar},"ring"); // under the face
         row_avatar[i]=b.add_image({kRowX+16,y+13,kAvatar,kAvatar},"");
         row_ring[i]=image(b,{kRowX+16,y+13,kAvatar,kAvatar},"ring");
         row_name[i]=label(b,{kRowX+150,y+40,280,52},27,3,kWhite);
@@ -1138,6 +1231,7 @@ bool build(Builder& b){
     card=image(b,{kCardX,kCardY,kCardW,148},"glance_2");
     for(int i=0;i<kTalkRows;i++){
         const float c=kCardY+44+60.0f*i;
+        talk_ripple[i]=image(b,{kCardX+24,c-28,56,56},"ring_small"); // under the face
         talk_avatar[i]=b.add_image({kCardX+27,c-25,50,50},"");
         talk_ring[i]=image(b,{kCardX+24,c-28,56,56},"ring_small");
         talk_name[i]=label(b,{kCardX+91,c-18,160,36},21,3,kWhite);
@@ -1318,6 +1412,8 @@ void on_gesture(Gesture,Builder& b){
     if(!open&&st.state=='x')return; // the core is gone: nothing to show or do
     open=!open;
     focus=0;stick=0;settings=false;expanded=false;kb=false;page=0; // the draft stays
+    if(OVERLAY_MOTION&&open){slide=72;slide_v=0;} // it eases in from the right
+    else{slide=slide_v=0;}
     b.set_capture(open);
     render(b);
 }
@@ -1468,11 +1564,12 @@ void on_tick(std::uint64_t frame,Builder& b){
             focus_v+=a/240.f;focus_x+=focus_v/240.f;}
         const float d=focus_x-focus_to;
         if((d<0?-d:d)<0.3f&&(focus_v<0?-focus_v:focus_v)<5.f){focus_x=focus_to;focus_v=0;}
-        b.set_rect(tile_focus,{focus_x,focus_y,134+2*kFocusGlow,152+2*kFocusGlow});}
+        panel(b).set_rect(tile_focus,focus_rect());}
+    motion_tick(frame,b);
     if(open&&slide_t<kSlide){ // the tab highlight slides to its tab
         const float t=float(++slide_t)/kSlide,e=1-(1-t)*(1-t);
         pill_x=pill_from+(pill_target()-pill_from)*e;
-        b.set_rect(tab_on,{pill_x,kStripY+4,kTabOnW,56});}
+        panel(b).set_rect(tab_on,{pill_x,kStripY+4,kTabOnW,56});}
     if(reveal&&open&&!--reveal)render(b); // the content, laid out by now
     if(live_probe_wait&&!open&&st.state!='x'&&st.live[0]&&!--live_probe_wait){
         float tw=0,cw=0;

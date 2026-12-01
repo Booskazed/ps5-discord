@@ -5,6 +5,7 @@
 static char pill_test_dir[160]{};
 #define LIVE_PILL_HOST
 #define LIVE_PILL_DIR pill_test_dir
+#define OVERLAY_MOTION 0 // layouts at rest: the panel's ease-in and the tiles' zoom would move them
 #include "../src/app/discord_app.inc"
 #include <cassert>
 #include <dirent.h>
