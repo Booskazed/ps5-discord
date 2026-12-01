@@ -248,7 +248,7 @@ static int has(const char *path, const char *text)
 static void registration_title(void)
 {
     const char *saved[2] = {registered[0], registered[1]};
-    char dirs[2][300], path[400], source[300];
+    char dirs[2][300], path[640], source[300];
     snprintf(source, sizeof source, "%s/sce_sys", app_dir);
     assert(mkdir(app_dir, 0777) == 0 && mkdir(source, 0777) == 0);
     snprintf(path, sizeof path, "%s/param.json", source);
