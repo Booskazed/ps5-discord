@@ -432,9 +432,13 @@ def main():
     W, H = 568, 200
     body = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
     body.paste(Image.new("RGBA", body.size, DOCK), (0, 0), mask(W, H, 28))
-    sheen = Image.new("RGBA", body.size, (0, 0, 0, 0))
-    sheen.paste(vertical(W, H, (255, 255, 255, 12), (255, 255, 255, 0)), (0, 0), mask(W, H, 28))
-    body.alpha_composite(sheen)
+    # A faint sheen that is gone by the end of the top slice (the stretched middle has none).
+    shade = Image.new("L", (1, H * S))
+    for y in range(H * S):
+        shade.putpixel((0, y), int(12 * max(0.0, 1.0 - y / (40.0 * S))))
+    sheen_m = ImageChops.multiply(mask(W, H, 28), shade.resize((W * S, H * S)))
+    body.alpha_composite(Image.composite(Image.new("RGBA", body.size, WHITE), Image.new("RGBA", body.size, (0, 0, 0, 0)),
+                                         sheen_m))
     edge = ImageChops.subtract(mask(W, H, 28), mask(W, H, 28, int(1.5 * S)))
     ramp = Image.new("L", (1, H * S))
     for y in range(H * S):
