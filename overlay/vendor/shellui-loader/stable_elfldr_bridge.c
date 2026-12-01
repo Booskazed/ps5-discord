@@ -384,7 +384,7 @@ intptr_t commonfps_stable_elfldr_load(pid_t pid, uint8_t* elf, intptr_t* base, s
         if (g_trace_continued && !g_trace_stopped)
             (void)commonfps_trace_stop(pid);
         if ((!g_trace_continued || g_trace_stopped) && !pt_regs_dirty()) {
-            if (pt_munmap(pid, ctx.base_addr, ctx.base_size))
+            if (pt_munmap_cleanup(pid, ctx.base_addr, ctx.base_size))
                 puts("ELF loader: failed mapping cleanup");
         } else {
             puts("ELF loader: uncertain target state; retaining mapping");

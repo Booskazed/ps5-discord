@@ -250,11 +250,12 @@ StableInjectionResult inject_shellui_stable(
             for(std::size_t i=0;i<code_size;i++) if(stager_bytes[i]==0xcc) { trap=remote_stager+i; ++traps; }
             if(traps!=1) break;
             result.target_stack_preserved = true;
-            bootstrap_attempted = true;
+            // bootstrap_attempted means target code really began; a helper
+            // failure before pt_continue leaves the mappings safe to release.
             const long bootstrap_rc = call_until_breakpoint_on_private_stack(
                 shellui_pid,static_cast<std::uintptr_t>(remote_stager),
                 static_cast<std::uint64_t>(remote_functions),0,0,0,0,0,trap,
-                &result.registers_restored);
+                &result.registers_restored, &bootstrap_attempted);
             if(bootstrap_rc==-1) break;
             bootstrap_completed = true;
 
@@ -283,16 +284,16 @@ StableInjectionResult inject_shellui_stable(
         const bool payload_safe = !bootstrap_attempted ||
             (bootstrap_completed && result.bootstrap_started && !result.pthread_create_ok);
         if (stopped_safe && temporary_safe) {
-            if(remote_functions > 0 && pt_munmap(shellui_pid, remote_functions, sizeof(RemoteBootstrapFunctions)))
+            if(remote_functions > 0 && pt_munmap_cleanup(shellui_pid, remote_functions, sizeof(RemoteBootstrapFunctions)))
                 std::puts("injector: functions unmap failed");
-            if(remote_stager > 0 && pt_munmap(shellui_pid, remote_stager, code_size))
+            if(remote_stager > 0 && pt_munmap_cleanup(shellui_pid, remote_stager, code_size))
                 std::puts("injector: stager unmap failed");
         } else if(remote_stager > 0 || remote_functions > 0) {
             std::puts("injector: uncertain bootstrap; retaining temporary mappings");
         }
         if(stopped_safe && payload_safe) {
             elfldr_payload_release(shellui_pid, &payload);
-            if(elf_base > 0 && !pt_regs_dirty() && pt_munmap(shellui_pid, elf_base, elf_size))
+            if(elf_base > 0 && !pt_regs_dirty() && pt_munmap_cleanup(shellui_pid, elf_base, elf_size))
                 std::puts("injector: ELF unmap failed");
         } else if(!result.pthread_create_ok && (elf_base > 0 || payload.page > 0)) {
             std::puts("injector: uncertain/live renderer; retaining payload resources");

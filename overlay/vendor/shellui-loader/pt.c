@@ -293,6 +293,23 @@ pt_step(int pid) {
 }
 
 
+/* Cleanup-only step: ignores the watchdog flag so resources can still be
+ * released, but stops on the call's own short deadline instead. */
+int
+pt_cleanup_step_timeout(int pid, unsigned timeout_ms) {
+  if(sys_ptrace(PT_STEP, pid, (caddr_t)1, 0)) {
+    return -1;
+  }
+
+  int status=0;
+  if(pt_wait_stop(pid, &status, timeout_ms) < 0 || WSTOPSIG(status)!=SIGTRAP) {
+    return -1;
+  }
+
+  return 0;
+}
+
+
 int
 pt_continue(pid_t pid, int sig) {
   if(sys_ptrace(PT_CONTINUE, pid, (caddr_t)1, sig) == -1) {
@@ -404,20 +421,24 @@ pt_getlong(pid_t pid, intptr_t addr) {
 #endif
 
 /* One budget for the whole call, not one budget per instruction. A failed
- * step may still be running: never restore until a stop is confirmed. */
+ * step may still be running: never restore until a stop is confirmed.
+ * cleanup mode ignores the abort flag: it only releases resources that are
+ * already allocated in the confirmed-stopped target. */
 static long
 pt_run_call(pid_t pid, struct reg* jmp_reg, const struct reg* bak_reg,
-            uint64_t deadline) {
+            uint64_t deadline, int cleanup) {
   unsigned steps = 0;
   int failed = 0;
   while(jmp_reg->r_rsp <= bak_reg->r_rsp) {
     const uint64_t now = pt_now_ms();
-    if(overlay_abort_requested || now >= deadline || ++steps > 256) {
+    if((!cleanup && overlay_abort_requested) || now >= deadline ||
+       ++steps > 256) {
       failed = 1;
       break; // Last successful step left the target stopped.
     }
     unsigned remaining = (unsigned)(deadline - now);
-    if(pt_step_timeout(pid, remaining)) {
+    if(cleanup ? pt_cleanup_step_timeout(pid, remaining) :
+       pt_step_timeout(pid, remaining)) {
       int status = 0;
       if(kill(pid, SIGSTOP) || pt_wait_stop(pid, &status, 1000) ||
          !WIFSTOPPED(status)) {
@@ -432,7 +453,8 @@ pt_run_call(pid_t pid, struct reg* jmp_reg, const struct reg* bak_reg,
       break;
     }
   }
-  if(overlay_abort_requested || pt_now_ms() >= deadline) failed = 1;
+  if((!cleanup && overlay_abort_requested) || pt_now_ms() >= deadline)
+    failed = 1;
   if(pt_setregs(pid, bak_reg)) {
     g_pt_regs_dirty = 1;
     return -1;
@@ -470,20 +492,16 @@ pt_call(pid_t pid, intptr_t addr, ...) {
     return -1;
   }
 
-  return pt_run_call(pid, &jmp_reg, &bak_reg, deadline);
+  return pt_run_call(pid, &jmp_reg, &bak_reg, deadline, 0);
 }
 
 
-long
-pt_syscall(pid_t pid, int sysno, ...) {
-  const uint64_t deadline = pt_now_ms() + PT_CALL_TIMEOUT_MS;
-  if(overlay_abort_requested || g_pt_regs_dirty) return -1;
+static long
+pt_syscall_run(pid_t pid, int sysno, uint64_t deadline, int cleanup,
+               va_list ap) {
   intptr_t addr = pt_resolve(pid, "HoLVWNanBBc");
   struct reg jmp_reg;
   struct reg bak_reg;
-  va_list ap;
-
-  if(overlay_abort_requested || g_pt_regs_dirty) return -1;
 
   if(!addr) {
     return -1;
@@ -499,20 +517,62 @@ pt_syscall(pid_t pid, int sysno, ...) {
   jmp_reg.r_rip = addr;
   jmp_reg.r_rax = sysno;
 
-  va_start(ap, sysno);
   jmp_reg.r_rdi = va_arg(ap, uint64_t);
   jmp_reg.r_rsi = va_arg(ap, uint64_t);
   jmp_reg.r_rdx = va_arg(ap, uint64_t);
   jmp_reg.r_r10 = va_arg(ap, uint64_t);
   jmp_reg.r_r8  = va_arg(ap, uint64_t);
   jmp_reg.r_r9  = va_arg(ap, uint64_t);
-  va_end(ap);
 
   if(pt_setregs(pid, &jmp_reg)) {
     return -1;
   }
 
-  return pt_run_call(pid, &jmp_reg, &bak_reg, deadline);
+  return pt_run_call(pid, &jmp_reg, &bak_reg, deadline, cleanup);
+}
+
+
+long
+pt_syscall(pid_t pid, int sysno, ...) {
+  va_list ap;
+  long rc;
+
+  if(overlay_abort_requested || g_pt_regs_dirty) return -1;
+
+  va_start(ap, sysno);
+  rc = pt_syscall_run(pid, sysno, pt_now_ms() + PT_CALL_TIMEOUT_MS, 0, ap);
+  va_end(ap);
+
+  return rc;
+}
+
+
+/* Cleanup-only syscall: the watchdog abort refuses all new work, but the
+ * target is stopped and known descriptors/mappings must still be released. */
+long
+pt_cleanup_syscall(pid_t pid, int sysno, ...) {
+  va_list ap;
+  long rc;
+
+  /* After the abort (80 s) every cleanup call shares one window, so the
+   * loader detaches before the watchdog's 90 s kill. */
+  static uint64_t window_end;
+  const uint64_t now = pt_now_ms();
+  uint64_t deadline = now + PT_CLEANUP_TIMEOUT_MS;
+  if(!overlay_abort_requested) {
+    window_end = 0;
+  } else {
+    if(!window_end) window_end = now + PT_CLEANUP_WINDOW_MS;
+    if(now >= window_end) return -1;
+    if(deadline > window_end) deadline = window_end;
+  }
+  if(g_pt_regs_dirty) return -1;
+
+  va_start(ap, sysno);
+  rc = pt_syscall_run(pid, sysno, deadline, 1, ap);
+  va_end(ap);
+
+  return rc;
 }
 
 
@@ -536,6 +596,14 @@ int
 pt_munmap(pid_t pid, intptr_t addr, size_t len) {
   return (int)pt_syscall(pid, SYS_munmap, (uint64_t)addr, (uint64_t)len,
                          (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+}
+
+
+int
+pt_munmap_cleanup(pid_t pid, intptr_t addr, size_t len) {
+  return (int)pt_cleanup_syscall(pid, SYS_munmap, (uint64_t)addr, (uint64_t)len,
+                                 (uint64_t)0, (uint64_t)0, (uint64_t)0,
+                                 (uint64_t)0);
 }
 
 
@@ -576,6 +644,12 @@ pt_recvmsg(pid_t pid, int fd, intptr_t msg, int flags) {
 int
 pt_close(pid_t pid, int fd) {
   return (int)pt_syscall(pid, SYS_close, fd);
+}
+
+
+int
+pt_close_cleanup(pid_t pid, int fd) {
+  return (int)pt_cleanup_syscall(pid, SYS_close, fd);
 }
 
 

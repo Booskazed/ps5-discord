@@ -3,7 +3,9 @@
 // both FP and GPR restores are always attempted, failures report unrestored state
 // (including real pt_mmap/pt_munmap -> pt_syscall GPR restore failures), register ops
 // stay pinned to the captured LWP across multi-thread stops, and RFLAGS clears
-// TF/DF/NT/RF/AC for the stager call.
+// TF/DF/NT/RF/AC for the stager call. The bootstrap wait itself is exercised
+// (trap after 3 s, cancellation during the wait) and cleanup-only syscalls must
+// still release a known mapping after the watchdog abort, under their own budget.
 #include <cassert>
 #include <csignal>
 #include <cerrno>
@@ -75,8 +77,12 @@ struct FakeTrace {
     unsigned step_delay_ms = 0;
     bool polling_wait = false;
     unsigned abort_wait_at_ms = 0;
+    unsigned trap_after_ms = 0;
     int step_calls = 0;
     unsigned last_step_timeout = 0;
+    int cleanup_step_calls = 0;
+    unsigned last_cleanup_timeout = 0;
+    bool cleanup_slow_steps = false;
     bool fail_mmap_restore = false;
     bool fail_munmap_step = false;
     bool fail_munmap_restore = false;
@@ -153,6 +159,23 @@ int pt_step_timeout(pid_t pid, unsigned timeout_ms) {
         g.pid_regs.r_rax = g.munmap_result;
     else
         assert(!"unexpected syscall");
+    return 0;
+}
+
+int pt_cleanup_step_timeout(pid_t pid, unsigned timeout_ms) {
+    assert(pid == kPid && g.pid_in_syscall);
+    ++g.cleanup_step_calls;
+    g.last_cleanup_timeout = timeout_ms;
+    if (g.cleanup_slow_steps) {
+        fake_time_ms += timeout_ms < 1900 ? timeout_ms : 1900;
+        return 0; // Successful stop, unchanged RSP: cumulative latency.
+    }
+    if (g.active_sysno == SYS_munmap && g.fail_munmap_step)
+        return -1;
+    assert(g.active_sysno == SYS_munmap);
+    fake_time_ms += g.step_delay_ms;
+    g.pid_regs.r_rsp += 8;
+    g.pid_regs.r_rax = g.munmap_result;
     return 0;
 }
 
@@ -250,8 +273,14 @@ int pt_wait_stop(pid_t pid, int* status, unsigned timeout_ms) {
     assert(pid == kPid);
     ++g.wait_calls;
     if (g.polling_wait) {
-        assert(timeout_ms <= PT_CALL_POLL_MS);
+        // The bootstrap wait must poll; only the 1 s recovery stop may block.
+        assert(timeout_ms <= PT_CALL_POLL_MS || g.wait_calls > 1);
         fake_time_ms += timeout_ms;
+        if (g.trap_after_ms && fake_time_ms >= g.trap_after_ms) {
+            if (status)
+                *status = g.wait_status;
+            return 0;
+        }
         if (g.abort_wait_at_ms && fake_time_ms >= g.abort_wait_at_ms)
             overlay_abort_requested = 1;
         errno = ETIMEDOUT;
@@ -484,5 +513,85 @@ int main() {
         assert(rc == -1 && !restored && g.mmap_calls == mmap_before);
     }
 
-    std::puts("PASS: remote_call RFLAGS masking, LWP pinning, FP+GPR restore, pt_syscall helper restore propagation");
+    // 12. Bootstrap wait: a healthy INT3 after 3 s must still be accepted. A
+    //     reverted fixed pt_wait_stop(...,3000) trips the polling assert instead.
+    {
+        reset_fake();
+        g.polling_wait = true;
+        g.trap_after_ms = 3500;
+        bool restored = false, executed = false;
+        const long rc = call_until_breakpoint_on_private_stack(
+            kPid, kEntry, 0x11, 0, 0, 0, 0, 0, kTrap, &restored, &executed);
+        assert(rc == 7 && restored && executed && !pt_regs_dirty());
+        assert(fake_time_ms == 3500 && g.munmap_calls == 1);
+        assert(g.cleanup_step_calls == 1);
+        assert(std::memcmp(&g.pid_regs, &g.pid_orig_regs, sizeof(reg)) == 0);
+        assert(std::memcmp(&g.restored_regs, &g.lwp1_regs, sizeof(reg)) == 0);
+    }
+
+    // 13. Cancellation during the bootstrap wait fails promptly, one recovery
+    //     stop later, and never writes registers or memory.
+    {
+        reset_fake();
+        g.polling_wait = true;
+        g.abort_wait_at_ms = 6100;
+        bool restored = true, executed = false;
+        const long rc = call_until_breakpoint_on_private_stack(
+            kPid, kEntry, 0x11, 0, 0, 0, 0, 0, kTrap, &restored, &executed);
+        assert(rc == -1 && !restored && executed && !pt_regs_dirty());
+        assert(fake_time_ms == 6100 + 1000 && fake_time_ms < PT_CALL_TIMEOUT_MS);
+        assert(fake_kill_calls == 1 && fake_kill_sig == SIGSTOP);
+        assert(!g.setregs_restore_attempted && !g.setfpregs_restore_attempted);
+        assert(g.munmap_calls == 0 && g.cleanup_step_calls == 0);
+    }
+
+    // 14. After the watchdog abort, new work is still refused but the cleanup
+    //     syscall releases a known mapping and restores the target registers.
+    {
+        reset_fake();
+        overlay_abort_requested = 1;
+        assert(pt_mmap(kPid, 0, 128 * 1024, 0, 0, -1, 0) == -1);
+        assert(g.mmap_calls == 0 && g.step_calls == 0);
+        assert(pt_munmap_cleanup(kPid, kFakeStack, 128 * 1024) == 0);
+        assert(g.munmap_calls == 1 && g.cleanup_step_calls == 1);
+        assert(!pt_regs_dirty());
+        assert(std::memcmp(&g.pid_regs, &g.pid_orig_regs, sizeof(reg)) == 0);
+    }
+
+    // 15. Cleanup carries one short deadline of its own.
+    {
+        reset_fake();
+        overlay_abort_requested = 1;
+        g.cleanup_slow_steps = true;
+        assert(pt_munmap_cleanup(kPid, kFakeStack, 128 * 1024) == -1);
+        assert(fake_time_ms == PT_CLEANUP_TIMEOUT_MS && !pt_regs_dirty());
+        assert(std::memcmp(&g.pid_regs, &g.pid_orig_regs, sizeof(reg)) == 0);
+    }
+
+    // 16. Cleanup still refuses to touch a target whose saved registers are unknown.
+    {
+        reset_fake();
+        g.fail_mmap_restore = true;
+        assert(pt_mmap(kPid, 0, 128 * 1024, 0, 0, -1, 0) == -1);
+        assert(pt_regs_dirty());
+        const int munmaps_before = g.munmap_calls;
+        assert(pt_munmap_cleanup(kPid, kFakeStack, 128 * 1024) == -1);
+        assert(g.munmap_calls == munmaps_before && g.cleanup_step_calls == 0);
+    }
+
+    // 17. After the abort, all cleanup calls share one window: slow cleanup
+    //     stops at abort + PT_CLEANUP_WINDOW_MS instead of 2 s per call.
+    {
+        reset_fake();
+        overlay_abort_requested = 1;
+        g.cleanup_slow_steps = true;
+        for (int i = 0; i < 8; ++i)
+            (void)pt_munmap_cleanup(kPid, kFakeStack, 128 * 1024);
+        assert(fake_time_ms == PT_CLEANUP_WINDOW_MS && !pt_regs_dirty());
+        const int steps = g.cleanup_step_calls;
+        assert(pt_munmap_cleanup(kPid, kFakeStack, 128 * 1024) == -1);
+        assert(g.cleanup_step_calls == steps);
+    }
+
+    std::puts("PASS: remote_call RFLAGS masking, LWP pinning, FP+GPR restore, pt_syscall helper restore propagation, bootstrap wait and cleanup budget");
 }

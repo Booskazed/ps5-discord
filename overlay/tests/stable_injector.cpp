@@ -25,6 +25,7 @@ static std::vector<int> fds, closed;
 static intptr_t next_map;
 static int fail_write, writes, fail_socket, sockets, fail_option, options;
 static bool fail_stager_copy, rwx_seen, dirty;
+static bool helper_called, helper_runs_target;
 static int kill_stub(pid_t, int) { return 0; }
 #define kill kill_stub
 #include "../vendor/shellui-loader/stable_shellui_injector.cpp"
@@ -38,6 +39,7 @@ static void reset()
     next_map = 0x100000;
     fail_write = writes = fail_socket = sockets = fail_option = options = 0;
     fail_stager_copy = rwx_seen = dirty = false;
+    helper_called = helper_runs_target = false;
     closed.clear();
 }
 extern "C" {
@@ -70,6 +72,10 @@ int pt_munmap(pid_t, intptr_t addr, size_t len)
     assert(maps.count(addr) && maps.at(addr) == len);
     maps.erase(addr);
     return 0;
+}
+int pt_munmap_cleanup(pid_t pid, intptr_t addr, size_t len)
+{
+    return pt_munmap(pid, addr, len);
 }
 int pt_copyin(pid_t, const void*, intptr_t, size_t)
 {
@@ -105,6 +111,7 @@ int pt_close(pid_t, int fd)
     closed.push_back(fd);
     return 0;
 }
+int pt_close_cleanup(pid_t pid, int fd) { return pt_close(pid, fd); }
 void pt_perror(pid_t, const char*) {}
 intptr_t commonfps_stable_elfldr_load(pid_t pid, uint8_t*, intptr_t* base, size_t* size)
 {
@@ -124,10 +131,15 @@ const char* commonfps_stable_first_unresolved() { return ""; }
 }
 namespace common_fps::ps5 {
 long call_until_breakpoint_on_private_stack(pid_t, uintptr_t, uint64_t, uint64_t,
-    uint64_t, uint64_t, uint64_t, uint64_t, uintptr_t, bool*) noexcept
+    uint64_t, uint64_t, uint64_t, uint64_t, uintptr_t, bool* registers_restored,
+    bool* target_executed) noexcept
 {
-    assert(!"copy failure must prevent execution");
-    return -1;
+    // Never reached when the stager copy failed: nothing may have run.
+    assert(!fail_stager_copy);
+    helper_called = true;
+    if (registers_restored) *registers_restored = !dirty;
+    if (target_executed) *target_executed = helper_runs_target;
+    return -1; // e.g. pt_getfpregs failed before the target ever executed.
 }
 }
 int main()
@@ -157,6 +169,27 @@ int main()
         reset(); fail_option = i;
         assert(!elfldr_payload_args_owned(42, &owned));
         assert(maps.empty() && fds.empty());
+    }
+    // Helper failed before the target ever executed (e.g. pt_getfpregs): the
+    // stager, functions, payload and ELF mappings are all known-safe to release.
+    {
+        reset();
+        const auto never_ran = common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf);
+        assert(helper_called && !helper_runs_target);
+        assert(!never_ran.bootstrap_started && !never_ran.pthread_create_ok);
+        assert(never_ran.registers_restored && never_ran.detached);
+        assert(maps.empty() && fds.empty());
+        assert((closed == std::vector<int>{13, 12, 11, 10}));
+    }
+    // Contrast: once target execution began, nothing may be released.
+    {
+        reset();
+        helper_runs_target = true;
+        const auto ran = common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf);
+        assert(helper_called && !ran.bootstrap_started);
+        assert(maps.size() == 4 && fds.size() == 4 && closed.empty());
+        maps.clear();
+        fds.clear();
     }
     return 0;
 }

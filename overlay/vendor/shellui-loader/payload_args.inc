@@ -10,14 +10,14 @@ elfldr_payload_release(pid_t pid, elfldr_payload_resources* r) {
   for(unsigned i = 0; i < sizeof(descriptors)/sizeof(descriptors[0]); ++i) {
     if(pt_regs_dirty()) return;
     if(*descriptors[i] >= 0) {
-      if(pt_close(pid, *descriptors[i])) puts("payload args: close failed; retaining descriptor");
+      if(pt_close_cleanup(pid, *descriptors[i])) puts("payload args: close failed; retaining descriptor");
       else *descriptors[i] = -1;
     }
   }
   if(r->pipe_unknown) {
     puts("payload args: unknown pipe descriptors; retaining args page");
   } else if(r->page > 0 && !pt_regs_dirty()) {
-    if(pt_munmap(pid, r->page, PAGE_SIZE)) puts("payload args: unmap failed");
+    if(pt_munmap_cleanup(pid, r->page, PAGE_SIZE)) puts("payload args: unmap failed");
     else r->page = 0;
   }
 }
