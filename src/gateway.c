@@ -371,8 +371,6 @@ static int send_game(gateway *g)
     }
     if (strcmp(name, g->game) == 0 && strcmp(cover, g->cover) == 0)
         return 0;
-    snprintf(g->game, sizeof g->game, "%s", name);
-    snprintf(g->cover, sizeof g->cover, "%s", cover);
     cJSON *d = cJSON_CreateObject();
     cJSON_AddStringToObject(d, "status", "unknown"); // as IDENTIFY: the status set elsewhere stays
     cJSON_AddNumberToObject(d, "since", 0);
@@ -393,7 +391,12 @@ static int send_game(gateway *g)
     }
     cJSON_AddFalseToObject(d, "afk");
     LOG("gateway: playing %s", name[0] ? name : "nothing");
-    return send_json(g, op_msg(OP_PRESENCE, d));
+    int r = send_json(g, op_msg(OP_PRESENCE, d));
+    if (r == 0) { // record what we sent only once it left; a failed send retries next poll
+        snprintf(g->game, sizeof g->game, "%s", name);
+        snprintf(g->cover, sizeof g->cover, "%s", cover);
+    }
+    return r;
 }
 
 // Called on the gateway thread between reads.
