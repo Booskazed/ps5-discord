@@ -888,10 +888,11 @@ void Home::draw_tabs(const discord::Snapshot &s, DrawList &list) const
         list.push_opacity(lifted);
         list.bordered_rect({lens.x - 2.0f, lens.y + 6.0f, lens.w + 4.0f, lens.h + 4.0f}, lr + 2.0f, Color::rgb(0, 0.0f),
                            7.0f, Color::rgb(0, 0.12f));
+        // The sheen and the shade cover the whole bubble (a shorter band would round its
+        // corners less and show as a squarer ghost along the top).
         list.rounded_rect(lens, lr, kWhite.with_alpha(0.04f));
-        list.gradient_rect({lens.x, lens.y, lens.w, lens.h * 0.45f}, lr, kWhite.with_alpha(0.07f), kWhite.with_alpha(0.0f));
-        list.gradient_rect({lens.x, lens.y + lens.h * 0.45f, lens.w, lens.h * 0.55f}, lr, Color::rgb(0, 0.0f),
-                           Color::rgb(0, 0.12f));
+        list.gradient_rect(lens, lr, kWhite.with_alpha(0.07f), kWhite.with_alpha(0.0f));
+        list.gradient_rect(lens, lr, Color::rgb(0, 0.0f), Color::rgb(0, 0.12f));
         list.bordered_rect(lens, lr, Color::rgb(0, 0.0f), lens.h * 0.16f, kWhite.with_alpha(0.045f));
         list.bordered_rect(lens, lr, Color::rgb(0, 0.0f), lens.h * 0.07f, kWhite.with_alpha(0.06f));
         // The rim: a turning sheen whose bright side follows the lens along the bar.
