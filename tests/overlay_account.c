@@ -228,6 +228,9 @@ int main(void)
     assert(fake_http_calls == posts);
     pending = outgoing_new("800", "B message");
     assert(pending);
+    // Change the live credential without changing generation: the worker must
+    // still use the credential captured when this message was queued.
+    snprintf(fake_token, sizeof fake_token, "tokC");
     post_thread(pending);
     assert(fake_http_calls == posts + 1 && strcmp(fake_http_last_token, "tokB") == 0);
 

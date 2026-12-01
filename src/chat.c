@@ -31,6 +31,16 @@ static char *events[EVENT_RING];
 static long event_floor; // cursors before this belong to a previous account
 static long next_event; // sequence number of the next event
 
+#ifndef __PROSPERO__
+static void (*test_wait_hook)(void);
+void chat_test_set_wait_hook(void (*hook)(void))
+{
+    pthread_mutex_lock(&lock);
+    test_wait_hook = hook;
+    pthread_mutex_unlock(&lock);
+}
+#endif
+
 void chat_set_token(const char *t)
 {
     pthread_mutex_lock(&lock);
@@ -1099,9 +1109,13 @@ char *chat_events_json(long since, int wait_ms)
             until.tv_sec++;
             until.tv_nsec -= 1000000000L;
         }
-        while (since == next_event)
+        while (since == next_event) {
+#ifndef __PROSPERO__
+            if (test_wait_hook) test_wait_hook();
+#endif
             if (pthread_cond_timedwait(&event_ready, &lock, &until) != 0)
                 break;
+        }
     }
     long first = next_event > EVENT_RING ? next_event - EVENT_RING : 0;
     if (first < event_floor) first = event_floor;

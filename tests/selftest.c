@@ -1525,6 +1525,18 @@ static void test_reinstall(void)
     assert(unlink(registered) == 0 && rmdir(directory) == 0);
 }
 
+static pthread_mutex_t account_poll_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t account_poll_ready = PTHREAD_COND_INITIALIZER;
+static int account_poll_waiting;
+
+static void account_poll_before_wait(void)
+{
+    pthread_mutex_lock(&account_poll_lock);
+    account_poll_waiting = 1;
+    pthread_cond_signal(&account_poll_ready);
+    pthread_mutex_unlock(&account_poll_lock);
+}
+
 static void *account_poll(void *arg)
 {
     return chat_events_json(*(long *)arg, 5000);
@@ -1573,15 +1585,29 @@ static void test_account_reset(void)
     free(snapshot);
     cJSON_Delete(j);
     pthread_t poll;
+    pthread_mutex_lock(&account_poll_lock);
+    account_poll_waiting = 0;
+    chat_test_set_wait_hook(account_poll_before_wait);
     assert(pthread_create(&poll, NULL, account_poll, &cursor) == 0);
-    struct timespec delay = {.tv_nsec = 30000000};
-    nanosleep(&delay, NULL);
-    time_t before = time(NULL);
+    // The hook runs with the chat mutex held. Reset can acquire that mutex only
+    // after timedwait has atomically released it, so the broadcast is exercised.
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 2;
+    while (!account_poll_waiting)
+        assert(pthread_cond_timedwait(&account_poll_ready, &account_poll_lock, &deadline) == 0);
+    pthread_mutex_unlock(&account_poll_lock);
+    struct timespec before, after;
+    clock_gettime(CLOCK_MONOTONIC, &before);
     chat_reset();
     void *poll_result;
     assert(pthread_join(poll, &poll_result) == 0);
+    chat_test_set_wait_hook(NULL);
     char *result = poll_result;
-    assert(time(NULL) - before < 2);
+    clock_gettime(CLOCK_MONOTONIC, &after);
+    const double elapsed = (double)(after.tv_sec - before.tv_sec) +
+                           (double)(after.tv_nsec - before.tv_nsec) / 1000000000.0;
+    assert(elapsed < 2.0); // without reset's broadcast, the poll waits five seconds
     assert(result && strstr(result, "\"gap\":true") && !strstr(result, "account A secret"));
     free(result);
     result = chat_events_json(0, 0);
