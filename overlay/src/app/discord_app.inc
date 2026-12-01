@@ -1115,7 +1115,9 @@ void render_now(Builder& b){
 
     // Hints: Cross, Circle and Options (Chat and Mentions: the action, L1/R1, Close); their words follow the page.
     const bool lists=!settings&&page>0,person=call_page&&row_sel>=0;
-    b.set_text(hint_text[0],page==3?"Join":page==2?"Open":page==1?"Type":row_sel>=0&&row_sel<st.count&&st.people[row_sel].lmute?"Unmute":row_sel>=0?"Mute":"Select");
+    bool row_muted=false; // what the row shows: a choice not yet back from the core counts
+    if(person&&row_sel<st.count){int volume=100;person_menu(st.people[row_sel],volume,row_muted);}
+    b.set_text(hint_text[0],page==3?"Join":page==2?"Open":page==1?"Type":person?(row_muted?"Unmute":"Mute"):"Select");
     art(b,hint_icon[0],page==1?"glyph_triangle":"glyph_cross");
     b.set_text(hint_text[1],settings&&!expanded?"Back":"Close");
     b.set_text(hint_text[2],lists?"Tabs":"Settings");
