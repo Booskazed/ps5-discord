@@ -112,6 +112,9 @@ Snapshot sample_snapshot()
     s.voice.rp_users = {{"10000000", "Ana", true, false, true, "", 0}, {"10000001", "Guest", true, false, false, "", 0}};
     s.voice.since_ms = kNow - 42 * kMinute;
     s.voice.speaking = {"mira", "theo"};
+    // The people menu: Sam muted for us, Lily louder (their tiles say so).
+    s.voice.people["sam"] = PersonAudio{100, true};
+    s.voice.people["lily"] = PersonAudio{150, false};
     s.voice.mic_level = 0.55f;
     s.seats["raid"] = {{"me"}, {"mira"}, {"theo"}, {"kenji", true, false}, {"ana"}, {"jo", false, true},
                        {"sam"}, {"lily"}, {"rin"}, {"alex"}, {"nova"}, {"zed"}};
@@ -319,6 +322,12 @@ void apply_voice(Snapshot &s, const Request &r)
         s.voice.output_tv = r.tv;
         s.voice.controller = r.tv ? "off" : "on";
         break;
+    case Request::Kind::voice_person: // the people menu: kept only when not as received
+        if (r.value == 100 && !r.mute)
+            s.voice.people.erase(r.user_id);
+        else
+            s.voice.people[r.user_id] = PersonAudio{r.value, r.mute};
+        return;
     default:
         break;
     }

@@ -232,11 +232,13 @@ void monitor(DrawList &list, float cx, float cy, float s, Color c)
 // A person's glass tile: the face, the name and what they are doing. While they talk the
 // tile turns green, a ring holds the face and two ripples leave it; muted or deafened
 // shows as a red badge on the face.
-void draw_tile(DrawList &list, const Ink &ink, const Face &f, const Rect &r, const TileBox &b, bool you)
+void draw_tile(DrawList &list, const Ink &ink, const Face &f, const Rect &r, const TileBox &b, bool you,
+               const discord::PersonAudio &pa)
 {
-    const bool talking = f.user.speaking && !f.ringing && !f.muted && !f.deaf;
-    if (f.ringing)
-        list.push_opacity(0.5f);
+    // Muted for us (the people menu): no talking light, the face dimmed.
+    const bool talking = f.user.speaking && !f.ringing && !f.muted && !f.deaf && !pa.muted;
+    if (f.ringing || pa.muted)
+        list.push_opacity(pa.muted && !f.ringing ? 0.62f : 0.5f);
     if (talking)
         list.shadow(r, b.radius, 35.0f, kTalk.with_alpha(0.18f));
     glass_panel(list, r, b.radius, talking ? Color::rgb(0x1c382c, 0.42f) : kGlassCard);
@@ -280,14 +282,18 @@ void draw_tile(DrawList &list, const Ink &ink, const Face &f, const Rect &r, con
     if (talking)
         talk_bars(list, x0 + name_w + 12.0f * k, name_top + b.name * 0.682f + 11.0f * k, 22.0f * k, 5.0f * k, 4.0f * k,
                   kTalk, 4);
-    const char *status = f.ringing ? "Ringing…"
-                         : talking ? "Speaking"
-                         : f.deaf  ? "Deafened"
-                         : f.muted ? "Muted"
-                                   : "In voice";
+    char volume[32];
+    std::snprintf(volume, sizeof volume, "Volume %d%%", pa.volume);
+    const char *status = f.ringing          ? "Ringing…"
+                         : pa.muted         ? "Muted for you"
+                         : talking          ? "Speaking"
+                         : f.deaf           ? "Deafened"
+                         : f.muted          ? "Muted"
+                         : pa.volume != 100 ? volume
+                                            : "In voice";
     ui::text(list, ink.fonts.regular, status, cx, name_top + b.name * 1.364f + 18.0f * k + b.status * 1.0f, b.status,
-             talking ? kTalkInk : kSoftInk, gfx::Align::center);
-    if (f.ringing)
+             talking ? kTalkInk : pa.muted || pa.volume != 100 ? Color::rgb(0xc9b8ff) : kSoftInk, gfx::Align::center);
+    if (f.ringing || pa.muted)
         list.pop_opacity();
 }
 
@@ -317,6 +323,9 @@ void VoiceRoom::open(const std::string &channel_id)
     enter_ = 0.0f;
     placed_ = false;
     tiles_.clear();
+    stage_ = false;
+    person_ = 0;
+    sheet_.clear();
 }
 
 namespace
@@ -328,6 +337,28 @@ std::size_t stage_cells(std::size_t people, std::size_t &shown)
     const bool chip = people > kMaxCells;
     shown = chip ? kMaxCells - 1 : people;
     return shown + (chip ? 1 : 0);
+}
+
+// The people on the stage with our own state where the seat lags behind (what draw shows).
+std::vector<Face> stage_faces(const discord::Snapshot &s, const std::string &channel)
+{
+    const discord::Voice &v = s.voice;
+    const bool here = v.active() && v.channel_id == channel;
+    std::vector<Face> people = faces_in(s, channel);
+    for (Face &f : people)
+        if (here && f.user.id == s.me.id)
+        {
+            f.muted = v.muted;
+            f.deaf = v.deafened;
+            f.user.speaking = v.speaking.count(s.me.id) > 0;
+        }
+    return people;
+}
+
+discord::PersonAudio person_audio(const discord::Snapshot &s, const std::string &id)
+{
+    const auto found = s.voice.people.find(id);
+    return found != s.voice.people.end() ? found->second : discord::PersonAudio{};
 }
 
 const char *control_label(const discord::Voice &v, int c)
@@ -390,16 +421,47 @@ void VoiceRoom::animate(const discord::Snapshot &s, float dt)
     // The dock: the focused control grows, the ring glides to it, its name pops up.
     for (int c = 0; c < kControls; ++c)
     {
-        zoom_[static_cast<std::size_t>(c)].target = c == focus_ ? 1.14f : 1.0f;
+        zoom_[static_cast<std::size_t>(c)].target = c == focus_ && !stage_ ? 1.14f : 1.0f;
         if (!placed_)
             zoom_[static_cast<std::size_t>(c)].snap(zoom_[static_cast<std::size_t>(c)].target);
         zoom_[static_cast<std::size_t>(c)].update(dt, 15.0f, 0.5f);
     }
-    ring_x_.target = button_x(focus_);
-    if (!placed_)
-        ring_x_.snap(ring_x_.target);
-    ring_x_.update(dt, 22.0f, 0.78f);
-    const std::string label = control_label(v, focus_);
+    // The ring: around the focused face, or the focused control.
+    if (!shown)
+        stage_ = false;
+    person_ = std::clamp(person_, 0, std::max(0, static_cast<int>(shown) - 1));
+    Rect target;
+    float radius;
+    if (stage_)
+    {
+        Rect r = tile_rect(static_cast<std::size_t>(person_), cells);
+        if (const auto found = tiles_.find(people[static_cast<std::size_t>(person_)].user.id); found != tiles_.end())
+            r.x = found->second.x.value, r.y = found->second.y.value;
+        target = r.inset(-kRingPad);
+        radius = tile_box(cells).radius + kRingPad;
+    }
+    else
+    {
+        const float rr = kBtnR * zoom_[static_cast<std::size_t>(focus_)].value + kRingPad;
+        target = {button_x(focus_) - rr, kBtnCy - rr, rr * 2.0f, rr * 2.0f};
+        radius = rr;
+    }
+    ring_x_.target = target.x;
+    ring_y_.target = target.y;
+    ring_w_.target = target.w;
+    ring_h_.target = target.h;
+    for (hui::tween::Bounce *b : {&ring_x_, &ring_y_, &ring_w_, &ring_h_})
+    {
+        if (!placed_)
+            b->snap(b->target);
+        b->update(dt, 22.0f, 0.78f);
+    }
+    ring_r_ = placed_ ? ring_r_ + (radius - ring_r_) * std::min(1.0f, dt * 14.0f) : radius;
+    sheet_t_ += dt;
+    const std::string label = stage_ ? (people[static_cast<std::size_t>(person_)].user.id == s.me.id
+                                            ? std::string("You")
+                                            : people[static_cast<std::size_t>(person_)].user.name)
+                                     : std::string(control_label(v, focus_));
     if (label != label_)
     {
         label_ = label;
@@ -459,10 +521,134 @@ bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input,
         requests.push_back(r);
         feedback.play(hui::audio::Cue::toggle);
     };
+    // A person's menu: Mute for me (Cross) and Volume (left and right), Circle closes it.
+    auto send_person = [&]() {
+        discord::Request r;
+        r.kind = discord::Request::Kind::voice_person;
+        r.user_id = sheet_;
+        r.value = sheet_volume_;
+        r.mute = sheet_muted_;
+        requests.push_back(r);
+    };
+    if (!sheet_.empty())
+    {
+        if (input.is_pressed(Action::back))
+        {
+            sheet_.clear();
+            feedback.play(hui::audio::Cue::modal_close);
+        }
+        else if (input.nav == Direction::up || input.nav == Direction::down)
+        {
+            sheet_row_ ^= 1;
+            feedback.play(hui::audio::Cue::focus, 1.0f + 0.03f * static_cast<float>(sheet_row_));
+        }
+        else if (sheet_row_ == 0 && input.is_pressed(Action::confirm))
+        {
+            sheet_muted_ = !sheet_muted_;
+            send_person();
+            feedback.play(hui::audio::Cue::toggle);
+        }
+        else if (sheet_row_ == 1 && (input.nav == Direction::left || input.nav == Direction::right))
+        {
+            const int next = std::clamp(sheet_volume_ + (input.nav == Direction::right ? 10 : -10), 10, 200);
+            if (next != sheet_volume_)
+            {
+                sheet_volume_ = next;
+                send_person();
+                feedback.play(hui::audio::Cue::slider, 0.8f + 0.4f * static_cast<float>(next) / 200.0f);
+            }
+            else
+                feedback.play(hui::audio::Cue::error, 1.0f, 0.0f, 0.5f);
+        }
+        return true;
+    }
     if (input.is_pressed(Action::back))
     {
         feedback.play(hui::audio::Cue::back);
         return false; // the call goes on, on the screen behind
+    }
+    // The faces: Up from the dock moves onto them, Down from the bottom row goes back.
+    const std::vector<Face> people = stage_faces(s, live ? v.channel_id : channel_);
+    std::size_t shown = 0;
+    const std::size_t cells = stage_cells(people.size(), shown);
+    const int per = cells <= 5 ? static_cast<int>(cells) : static_cast<int>((cells + 1) / 2);
+    auto nearest = [&](float x, int from, int to) { // the face whose centre is nearest x, in [from, to)
+        int best = from;
+        for (int i = from; i < to; ++i)
+            if (std::fabs(tile_rect(static_cast<std::size_t>(i), cells).cx() - x) <
+                std::fabs(tile_rect(static_cast<std::size_t>(best), cells).cx() - x))
+                best = i;
+        return best;
+    };
+    if (stage_)
+    {
+        const int n = static_cast<int>(shown);
+        if (input.nav == Direction::left || input.nav == Direction::right)
+        {
+            const int next = person_ + (input.nav == Direction::right ? 1 : -1);
+            if (next >= 0 && next < n)
+            {
+                person_ = next;
+                feedback.play(hui::audio::Cue::focus, 1.0f + 0.02f * static_cast<float>(next % 6));
+            }
+            else
+                feedback.play(hui::audio::Cue::error, 1.0f, 0.0f, 0.5f);
+        }
+        else if (input.nav == Direction::up)
+        {
+            if (person_ >= per)
+            {
+                person_ = nearest(tile_rect(static_cast<std::size_t>(person_), cells).cx(), 0, per);
+                feedback.play(hui::audio::Cue::focus, 0.97f);
+            }
+            else
+                feedback.play(hui::audio::Cue::error, 1.0f, 0.0f, 0.5f);
+        }
+        else if (input.nav == Direction::down)
+        {
+            if (person_ < per && n > per)
+                person_ = nearest(tile_rect(static_cast<std::size_t>(person_), cells).cx(), per, n);
+            else
+            {
+                stage_ = false; // back to the dock, under the face
+                const float x = tile_rect(static_cast<std::size_t>(person_), cells).cx();
+                int best = 0;
+                for (int c = 1; c < kControls; ++c)
+                    if (std::fabs(button_x(c) - x) < std::fabs(button_x(best) - x))
+                        best = c;
+                focus_ = best;
+            }
+            feedback.play(hui::audio::Cue::focus, 1.0f);
+        }
+        if (input.is_pressed(Action::confirm) && person_ < n)
+        {
+            const Face &f = people[static_cast<std::size_t>(person_)];
+            if (f.user.id == s.me.id || f.ringing)
+                feedback.play(hui::audio::Cue::error, 1.0f, 0.0f, 0.5f);
+            else
+            {
+                const discord::PersonAudio pa = person_audio(s, f.user.id);
+                sheet_ = f.user.id;
+                sheet_name_ = f.user.name;
+                sheet_volume_ = std::clamp(pa.volume, 10, 200);
+                sheet_muted_ = pa.muted;
+                sheet_row_ = 0;
+                sheet_t_ = 0.0f;
+                feedback.play(hui::audio::Cue::modal_open);
+            }
+        }
+        if (input.is_pressed(Action::west) && live)
+            set(!v.muted, v.deafened);
+        if (input.is_pressed(Action::north) && live)
+            set(v.muted, !v.deafened);
+        return true;
+    }
+    if (input.nav == Direction::up && shown > 0)
+    {
+        stage_ = true; // onto the faces: the bottom row, above the focused control
+        const int first = cells <= 5 ? 0 : per;
+        person_ = nearest(button_x(focus_), first, static_cast<int>(shown) > first ? static_cast<int>(shown) : per);
+        feedback.play(hui::audio::Cue::focus, 1.03f);
     }
     if (input.nav == Direction::left || input.nav == Direction::right)
     {
@@ -624,14 +810,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
                  kRight, 150.0f, 22.0f, kSoftInk, gfx::Align::right);
 
     // ---- The stage: a glass tile per person.
-    std::vector<Face> people = faces_in(s, channel);
-    for (Face &f : people)
-        if (here && f.user.id == s.me.id)
-        {
-            f.muted = v.muted;
-            f.deaf = v.deafened;
-            f.user.speaking = v.speaking.count(s.me.id) > 0;
-        }
+    const std::vector<Face> people = stage_faces(s, channel);
     std::size_t shown = 0;
     const std::size_t cells = stage_cells(people.size(), shown);
     const TileBox box = tile_box(cells);
@@ -647,7 +826,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         }
         list.push_opacity(std::clamp(pop, 0.0f, 1.0f));
         list.push_transform(0.7f + 0.3f * pop, r.cx(), r.cy(), 0.0f, 40.0f * (1.0f - pop));
-        draw_tile(list, ink_, people[i], r, box, people[i].user.id == s.me.id);
+        draw_tile(list, ink_, people[i], r, box, people[i].user.id == s.me.id, person_audio(s, people[i].user.id));
         list.pop_transform();
         list.pop_opacity();
     }
@@ -733,13 +912,11 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
         list.pop_opacity();
     };
     for (int c = 0; c < kControls; ++c)
-        if (c != focus_)
-            button(c);
-    const float rr = kBtnR * zoom_[static_cast<std::size_t>(focus_)].value + kRingPad;
-    const Rect ring{ring_x_.value - rr, kBtnCy - rr, rr * 2.0f, rr * 2.0f};
-    focus_glow(list, ring, rr, 1.0f);
-    button(focus_);
-    focus_outline(list, ring, rr, 1.0f);
+        button(c);
+    // The ring, on a face or a control; its light stays outside it.
+    const Rect ring{ring_x_.value, ring_y_.value, ring_w_.value, ring_h_.value};
+    focus_glow(list, ring, ring_r_, 1.0f);
+    focus_outline(list, ring, ring_r_, 1.0f);
     {
         const float p = std::clamp(label_t_ / 0.45f, 0.0f, 1.0f);
         list.push_opacity(std::min(1.0f, p * 2.0f));
@@ -749,7 +926,7 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     }
     list.pop_transform();
 
-    const ui::Hint hints[] = {{ui::Button::cross, "Select"},
+    const ui::Hint hints[] = {{ui::Button::cross, stage_ ? "Options" : "Select"},
                               {ui::Button::circle, "Back"},
                               {ui::Button::square, "Mute"},
                               {ui::Button::triangle, "Deafen"}};
@@ -760,6 +937,71 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     layout.item_gap = 40.0f;
     layout.font = &ink_.fonts.semibold;
     ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 4, kRight, true, layout);
+
+    // ---- A person's menu, over the room: Mute for me and their Volume, on this console only.
+    if (!sheet_.empty())
+    {
+        const float p = hui::tween::quint_out(sheet_t_ / 0.35f);
+        list.rounded_rect({0.0f, 0.0f, 1920.0f, 1080.0f}, 0.0f, Color::rgb(0x08090d, 0.55f * p));
+        const Rect card{650.0f, 300.0f, 620.0f, 400.0f};
+        list.push_opacity(std::min(1.0f, p * 1.4f));
+        list.push_transform(0.92f + 0.08f * p, card.cx(), card.cy(), 0.0f, 0.0f);
+        list.shadow({card.x, card.y + 24.0f, card.w, card.h}, 34.0f, 40.0f, Color::rgb(0, 0.5f));
+        glass_panel(list, card, 34.0f, Color::rgb(0x1c1e26, 0.66f));
+        const discord::User who = person_for(s, sheet_);
+        art_circle(list, ink_, who.art, initial_of(sheet_name_), card.x + 40.0f + 36.0f, card.y + 40.0f + 36.0f, 36.0f,
+                   who.avatar_url);
+        ui::text(list, ink_.fonts.display, fit(ink_.fonts.display, sheet_name_, 36.0f, card.w - 200.0f), card.x + 136.0f,
+                 card.y + 70.0f, 36.0f, kText, gfx::Align::left, -0.6f);
+        ui::text(list, ink_.fonts.regular, "Only on this console", card.x + 136.0f, card.y + 104.0f, 21.0f, kSoftInk);
+        const Rect rows[2] = {{card.x + 32.0f, card.y + 150.0f, card.w - 64.0f, 80.0f},
+                              {card.x + 32.0f, card.y + 244.0f, card.w - 64.0f, 80.0f}};
+        for (const Rect &r : rows)
+            glass_panel(list, r, 22.0f, kWhite.with_alpha(0.06f));
+        // Mute for me: a switch in the focus ring's colours when on.
+        ui::text(list, ink_.fonts.display, "Mute for me", rows[0].x + 28.0f, centred(rows[0].cy(), 26.0f), 26.0f, kText);
+        {
+            const Rect track{rows[0].x + rows[0].w - 28.0f - 72.0f, rows[0].cy() - 20.0f, 72.0f, 40.0f};
+            if (sheet_muted_)
+                list.gradient_rect_h(track, 20.0f, look().ring[0], look().ring[2]);
+            else
+                list.rounded_rect(track, 20.0f, kWhite.with_alpha(0.18f));
+            const float kx = sheet_muted_ ? track.x + track.w - 20.0f : track.x + 20.0f;
+            list.shadow({kx - 15.0f, track.cy() - 13.0f, 30.0f, 30.0f}, 15.0f, 6.0f, Color::rgb(0, 0.3f));
+            list.circle(kx, track.cy(), 15.0f, kWhite);
+        }
+        // Volume: a slider from 10 to 200 %, filled violet to pink.
+        {
+            char value[16];
+            std::snprintf(value, sizeof value, "%d%%", sheet_volume_);
+            ui::text(list, ink_.fonts.display, "Volume", rows[1].x + 28.0f, centred(rows[1].cy(), 26.0f), 26.0f, kText);
+            ui::text(list, ink_.fonts.display, value, rows[1].x + rows[1].w - 28.0f, centred(rows[1].cy(), 24.0f), 24.0f,
+                     Color::rgb(0xc9b8ff), gfx::Align::right);
+            const Rect track{rows[1].x + 170.0f, rows[1].cy() - 4.0f, rows[1].w - 170.0f - 110.0f, 8.0f};
+            list.rounded_rect(track, 4.0f, kWhite.with_alpha(0.18f));
+            const float t = static_cast<float>(sheet_volume_ - 10) / 190.0f;
+            list.gradient_rect_h({track.x, track.y, track.w * t + 4.0f, track.h}, 4.0f, look().ring[0], look().ring[1]);
+            const float kx = track.x + track.w * t;
+            list.shadow({kx - 14.0f, track.cy() - 14.0f, 28.0f, 28.0f}, 14.0f, 10.0f, look().ring[1].with_alpha(0.55f));
+            list.circle(kx, track.cy(), 13.0f, kWhite);
+            // 100 % (as received) is marked on the track.
+            const float mark = track.x + track.w * (90.0f / 190.0f);
+            list.rounded_rect({mark - 1.5f, track.y - 8.0f, 3.0f, track.h + 16.0f}, 1.5f, kWhite.with_alpha(0.35f));
+        }
+        const Rect focus = rows[sheet_row_].inset(-kRingPad);
+        focus_glow(list, focus, 22.0f + kRingPad, 1.0f);
+        focus_outline(list, focus, 22.0f + kRingPad, 1.0f);
+        const ui::Hint sheet_hints[] = {{sheet_row_ == 0 ? ui::Button::cross : ui::Button::dpad,
+                                         sheet_row_ == 0 ? (sheet_muted_ ? "Unmute" : "Mute") : "Volume"},
+                                        {ui::Button::circle, "Close"}};
+        ui::HintLayout l = layout;
+        l.cy = card.y + card.h - 36.0f;
+        l.size = 32.0f;
+        l.text_size = 22.0f;
+        ui::draw_hints(list, ink_.fonts, hint_glyphs(), sheet_hints, 2, card.x + card.w - 36.0f, true, l);
+        list.pop_transform();
+        list.pop_opacity();
+    }
 
     if (need_pair_ && v.backend == "remote_play") // Remote Play needs pairing: Cross goes there
     {

@@ -37,6 +37,7 @@ struct Request
         voice_set,    // self mute and deafen: mute, deaf
         voice_output, // the call's audio while the app is on screen: tv, or the USB controller
         voice_broadcast, // Go Live on or off: on
+        voice_person, // the people menu: user_id plays at value (0..200, 100 as received) here, muted for us (mute)
         set_pref,     // a console-side setting (Prefs): content = its key, value
         sign_out,     // end the session with Discord and forget it on the console
         quit,         // stop the core (no alerts or calls) and close the app

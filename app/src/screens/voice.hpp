@@ -60,7 +60,18 @@ class VoiceRoom
     float time_ = 0.0f;  // talking ripples and the mic bars
     float enter_ = 1.0f; // seconds since the screen opened (it settles from a little larger)
     std::array<hui::tween::Bounce, 4> zoom_{}; // the controls grow when focused
-    hui::tween::Bounce ring_x_;                // the ring glides between the controls
+    hui::tween::Bounce ring_x_, ring_y_, ring_w_, ring_h_; // the ring glides between controls and faces
+    float ring_r_ = 0.0f;
+    // The people: Up from the dock moves onto the faces; Cross on someone opens their menu (mute
+    // for me, volume), drawn over the room.
+    bool stage_ = false;
+    int person_ = 0;           // the focused face, in the stage's order
+    std::string sheet_;        // whose menu is open, "" when none
+    std::string sheet_name_;
+    int sheet_row_ = 0;        // 0 Mute for me, 1 Volume
+    int sheet_volume_ = 100;   // what the menu shows and sends (the core's answer comes later)
+    bool sheet_muted_ = false;
+    float sheet_t_ = 1.0f;     // since it opened: it pops in
     std::string label_;                        // the focused control's name under the dock
     float label_t_ = 1.0f;                     // since it changed: it pops up
     std::map<std::string, Tile> tiles_;

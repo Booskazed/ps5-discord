@@ -248,6 +248,13 @@ struct RemotePlayUser
     std::int64_t since = 0; // when it was paired, unix seconds
 };
 
+// The people menu: how loud one person plays on this console, and whether they are muted for us.
+struct PersonAudio
+{
+    int volume = 100; // 0..200, 100 as received
+    bool muted = false;
+};
+
 struct Voice
 {
     VoiceState state = VoiceState::idle;
@@ -263,6 +270,7 @@ struct Voice
     std::int64_t since_ms = 0; // when it became connected (epoch ms), 0 otherwise
     std::string error;         // a sentence, when state is error
     std::set<std::string> speaking; // user ids heard lately, us included while we send
+    std::map<std::string, PersonAudio> people; // the people menu: only those set (by user id)
     float mic_level = 0.0f;    // our own mic, 0..1 (the console's meter; host: sample)
     std::string controller;       // the USB controller as the call's audio: "off", "on", "missing"
     bool output_tv = true;        // legacy TV/controller route flag; saved pick is in prefs

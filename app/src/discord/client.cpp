@@ -1498,6 +1498,10 @@ void Client::poll_voice()
             for (const json &id : v["speaking"])
                 if (id.is_string())
                     voice.speaking.insert(id.get<std::string>());
+        if (v.contains("people") && v["people"].is_object()) // the people menu
+            for (const auto &[id, p] : v["people"].items())
+                if (p.is_object())
+                    voice.people[id] = PersonAudio{static_cast<int>(num(p, "volume", 100.0)), flag(p, "mute", false)};
     }
     resolve_voice(snapshot_);
     publish();
@@ -1907,7 +1911,8 @@ void Client::handle(const Request &request)
     case Request::Kind::voice_leave:
     case Request::Kind::voice_set:
     case Request::Kind::voice_output:
-    case Request::Kind::voice_broadcast: {
+    case Request::Kind::voice_broadcast:
+    case Request::Kind::voice_person: {
         const char *path = "/api/voice/leave";
         json body = json::object();
         switch (request.kind)
@@ -1935,6 +1940,10 @@ void Client::handle(const Request &request)
         case Request::Kind::voice_broadcast:
             path = "/api/voice/broadcast";
             body = {{"on", request.on}};
+            break;
+        case Request::Kind::voice_person:
+            path = "/api/voice/person";
+            body = {{"user", request.user_id}, {"volume", request.value}, {"mute", request.mute}};
             break;
         default:
             break;
