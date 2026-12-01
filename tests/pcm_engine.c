@@ -321,6 +321,7 @@ static void people_menu(const char *directory)
     assert(vau_set_person("111", 100, -1) == 0); // as received again: forgotten
     assert(vau_people(ids, volumes, muted, 8) == 1 && !strcmp(ids[0], "222"));
     assert(vau_set_person("222", -1, 0) == 0 && vau_people(ids, volumes, muted, 8) == 0);
+    unlink(path); // the directory is removed at the end
 }
 
 int main(void)
