@@ -13,11 +13,13 @@
 #include "screens/voice.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
 
+#include "screens/ambient.hpp"
 #include "screens/style.hpp"
 #include "ui/glyphs.hpp"
 
@@ -33,15 +35,67 @@ namespace ui = hui::ui;
 using hui::Action;
 using hui::Direction;
 
-constexpr float kCellW = (1920.0f - 2.0f * kMargin) / 6.0f;
-constexpr int kCols = 6;
-constexpr float kRowY = 316.0f; // first row's centre
-constexpr float kRowGap = 262.0f; // room for a face, its name and its state
-constexpr float kFaceR = 76.0f;
-constexpr std::size_t kMaxCells = 12; // up to 11 faces, then a "+N" chip
-constexpr float kCtrlY = 860.0f;
-constexpr float kCtrlR = 62.0f;
-constexpr float kCtrlX[] = {600.0f, 840.0f, 1080.0f, 1320.0f};
+// Measured from the redesign's prototype (ui-refonte/prototype, 1920x1080).
+constexpr float kSide = 96.0f;
+constexpr float kRight = 1920.0f - kSide;
+constexpr std::size_t kMaxCells = 12; // up to 11 faces, then a "+N" tile
+constexpr float kStageCy = 465.0f;    // the tiles' row (or two rows) centre on this
+constexpr float kBtnR = 52.0f;
+constexpr float kBtnStep = 132.0f; // 104 px buttons, 28 px apart
+constexpr float kDockW = 60.0f + 4.0f * 104.0f + 3.0f * 28.0f;
+constexpr float kDockH = 148.0f;
+constexpr float kDockX = 960.0f - kDockW * 0.5f;
+constexpr float kDockY = 1080.0f - 116.0f - kDockH;
+constexpr float kBtnCy = kDockY + kDockH * 0.5f;
+constexpr float kRingPad = 9.0f;
+
+const Color kTalk = Color::rgb(0x3ddc84);
+const Color kTalkInk = Color::rgb(0xa6f2c9);
+const Color kDanger = Color::rgb(0xef4a50);
+const Color kSoftInk = Color::rgb(0xa6acb8);
+const Color kWhite = Color::rgb(0xffffff);
+
+float button_x(int c)
+{
+    return kDockX + 30.0f + kBtnR + kBtnStep * static_cast<float>(c);
+}
+
+// A tile's size and what is in it: up to five people in one row of tall tiles, more in
+// two rows of smaller ones.
+struct TileBox
+{
+    float w, h, face, name, status, radius, gap;
+};
+TileBox tile_box(std::size_t cells)
+{
+    return cells <= 5 ? TileBox{320.0f, 420.0f, 88.0f, 30.0f, 22.0f, 34.0f, 32.0f}
+                      : TileBox{236.0f, 222.0f, 54.0f, 25.0f, 19.0f, 28.0f, 24.0f};
+}
+Rect tile_rect(std::size_t i, std::size_t cells)
+{
+    const TileBox b = tile_box(cells);
+    if (cells <= 5)
+    {
+        const float total = static_cast<float>(cells) * b.w + static_cast<float>(cells - 1) * b.gap;
+        return {960.0f - total * 0.5f + static_cast<float>(i) * (b.w + b.gap), kStageCy - b.h * 0.5f, b.w, b.h};
+    }
+    const std::size_t per = (cells + 1) / 2;
+    const std::size_t row = i / per, col = i % per;
+    const std::size_t in_row = row == 0 ? per : cells - per;
+    const float total = static_cast<float>(in_row) * b.w + static_cast<float>(in_row - 1) * b.gap;
+    return {960.0f - total * 0.5f + static_cast<float>(col) * (b.w + b.gap),
+            kStageCy - (2.0f * b.h + b.gap) * 0.5f + static_cast<float>(row) * (b.h + b.gap), b.w, b.h};
+}
+
+float centred(float cy, float size)
+{
+    return cy + size * 0.3525f;
+}
+
+std::string initial_of(const std::string &name)
+{
+    return name.empty() ? std::string("?") : std::string(1, static_cast<char>(std::toupper(name[0])));
+}
 
 enum Control : int
 {
@@ -174,30 +228,64 @@ void monitor(DrawList &list, float cx, float cy, float s, Color c)
     list.line(cx - s * 0.25f, cy + s * 0.44f, cx + s * 0.25f, cy + s * 0.44f, s * 0.07f, c);
 }
 
-void draw_face(DrawList &list, const Ink &ink, const Face &f, float cx, float cy)
+// A person's glass tile: the face, the name and what they are doing. While they talk the
+// tile turns green, a ring holds the face and two ripples leave it; muted or deafened
+// shows as a red badge on the face.
+void draw_tile(DrawList &list, const Ink &ink, const Face &f, const Rect &r, const TileBox &b, bool you)
 {
+    const bool talking = f.user.speaking && !f.ringing && !f.muted && !f.deaf;
     if (f.ringing)
         list.push_opacity(0.5f);
-    const bool speaking = f.user.speaking && !f.ringing;
-    if (speaking) // the speaking ring: audio will drive it; the hook is the User's flag
-        list.ring(cx, cy, kFaceR + 7.0f, 5.0f, kCoral);
-    discord::User face = f.user;
-    face.voice_room.clear(); // the room's own ring says who is talking, not the green "in voice"
-    avatar(list, ink, face, cx, cy, kFaceR, false);
-    if (f.muted)
-        badge(list, cx + kFaceR * 0.72f, cy + kFaceR * 0.72f, 22.0f,
-              [](DrawList &l, float x, float y, float s) { mic_off(l, x, y, s, kDim); });
-    if (f.deaf)
-        badge(list, cx - kFaceR * 0.72f, cy + kFaceR * 0.72f, 22.0f,
-              [](DrawList &l, float x, float y, float s) { headphones(l, x, y, s, kDim, true); });
-    ui::text(list, ink.fonts.semibold, fit(ink.fonts.semibold, f.user.name, 28.0f, kCellW - 30.0f), cx,
-             cy + kFaceR + 46.0f, 28.0f, kText, gfx::Align::center);
+    if (talking)
+        list.shadow(r, b.radius, 35.0f, kTalk.with_alpha(0.18f));
+    glass_panel(list, r, b.radius, talking ? Color::rgb(0x1c382c, 0.42f) : kGlassCard);
+    if (talking)
+        list.bordered_rect(r, b.radius, Color::rgb(0, 0.0f), 2.0f, kTalk.with_alpha(0.55f));
+
+    const float k = b.face / 88.0f;
+    const float block = 2.0f * b.face + 8.0f * k + 18.0f * k + b.name * 1.364f + 18.0f * k + b.status * 1.27f;
+    const float top = r.cy() - block * 0.5f;
+    const float cx = r.cx(), cy = top + b.face;
+    if (talking)
+    {
+        for (int i = 0; i < 2; ++i) // two ripples, half a beat apart
+        {
+            const float p = look().motion ? std::fmod(look().time / 1.5f + 0.5f * static_cast<float>(i), 1.0f) : 0.35f;
+            const float s = 1.0f + 0.34f * hui::tween::cubic_out(p);
+            list.ring(cx, cy, (b.face + 4.0f * k) * s, 4.0f * k * s, kTalk.with_alpha(0.85f * (1.0f - p)));
+        }
+        list.ring(cx, cy, b.face + 5.0f * k, 5.0f * k, kTalk);
+    }
+    art_circle(list, ink, f.user.art, initial_of(f.user.name), cx, cy, b.face, f.user.avatar_url);
+    if (f.muted || f.deaf)
+    {
+        const float br = b.face * 0.307f;
+        const float bx = cx + b.face - 2.0f * k - br, by = cy + b.face - 2.0f * k - br;
+        list.circle(bx, by, br, Color::rgb(0x1b1d25));
+        list.circle(bx, by, br - 5.0f * k, kDanger);
+        if (f.deaf)
+            headphones(list, bx, by, br * 1.05f, kWhite, true);
+        else
+            mic_off(list, bx, by, br * 1.05f, kWhite);
+    }
+
+    const float name_top = top + 2.0f * b.face + 26.0f * k;
+    const float name_y = name_top + 1.011f * b.name;
+    const std::string name = fit(ink.fonts.display, you ? f.user.name + " (you)" : f.user.name, b.name, r.w - 40.0f - (talking ? 44.0f : 0.0f));
+    const float name_w = ink.fonts.display.measure(name, b.name);
+    const float bars_w = (4.0f * 5.0f + 3.0f * 4.0f) * k;
+    const float x0 = cx - (name_w + (talking ? 12.0f * k + bars_w : 0.0f)) * 0.5f;
+    ui::text(list, ink.fonts.display, name, x0, name_y, b.name, kText);
+    if (talking)
+        talk_bars(list, x0 + name_w + 12.0f * k, name_top + b.name * 0.682f + 11.0f * k, 22.0f * k, 5.0f * k, 4.0f * k,
+                  kTalk, 4);
     const char *status = f.ringing ? "Ringing…"
-                         : speaking ? "Speaking"
-                         : f.deaf   ? "Deafened"
-                         : f.muted  ? "Muted"
-                                    : "In voice";
-    ui::text(list, ink.fonts.regular, status, cx, cy + kFaceR + 78.0f, 23.0f, kDim, gfx::Align::center);
+                         : talking ? "Speaking"
+                         : f.deaf  ? "Deafened"
+                         : f.muted ? "Muted"
+                                   : "In voice";
+    ui::text(list, ink.fonts.regular, status, cx, name_top + b.name * 1.364f + 18.0f * k + b.status * 1.0f, b.status,
+             talking ? kTalkInk : kSoftInk, gfx::Align::center);
     if (f.ringing)
         list.pop_opacity();
 }
@@ -225,11 +313,104 @@ void VoiceRoom::open(const std::string &channel_id)
 {
     channel_ = channel_id;
     focus_ = kMute;
+    enter_ = 0.0f;
+    placed_ = false;
+    tiles_.clear();
 }
 
-bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input, float, hui::ui::Feedback &feedback,
+namespace
+{
+
+// The people on the stage and how many tiles they take (a "+N" tile past eleven).
+std::size_t stage_cells(std::size_t people, std::size_t &shown)
+{
+    const bool chip = people > kMaxCells;
+    shown = chip ? kMaxCells - 1 : people;
+    return shown + (chip ? 1 : 0);
+}
+
+const char *control_label(const discord::Voice &v, int c)
+{
+    switch (c)
+    {
+    case kMute:
+        return v.muted ? "Unmute" : "Mute";
+    case kDeafen:
+        return v.deafened ? "Undeafen" : "Deafen";
+    case kShare:
+        return v.broadcast == "live" || v.broadcast == "starting" ? "Stop Go Live" : "Go Live";
+    default:
+        return "Leave";
+    }
+}
+
+} // namespace
+
+void VoiceRoom::animate(const discord::Snapshot &s, float dt)
+{
+    time_ += dt;
+    enter_ += dt;
+    label_t_ += dt;
+    const discord::Voice &v = s.voice;
+    // The tiles: new faces pop in, the others slide to their new places.
+    const std::string channel = v.active() ? v.channel_id : channel_;
+    const std::vector<Face> people = faces_in(s, channel);
+    std::size_t shown = 0;
+    const std::size_t cells = stage_cells(people.size(), shown);
+    std::map<std::string, Tile> next;
+    for (std::size_t i = 0; i < shown; ++i)
+    {
+        const Rect r = tile_rect(i, cells);
+        const std::string &id = people[i].user.id;
+        Tile t;
+        if (const auto found = tiles_.find(id); found != tiles_.end())
+            t = found->second;
+        else if (!placed_)
+        {
+            t.x.snap(r.x);
+            t.y.snap(r.y);
+            t.pop.snap(1.0f);
+        }
+        else
+        {
+            t.x.snap(r.x);
+            t.y.snap(r.y);
+            t.pop.snap(0.0f);
+        }
+        t.x.target = r.x;
+        t.y.target = r.y;
+        t.pop.target = 1.0f;
+        t.x.update(dt, 10.0f, 0.8f);
+        t.y.update(dt, 10.0f, 0.8f);
+        t.pop.update(dt, 9.0f, 0.55f);
+        next[id] = t;
+    }
+    tiles_ = std::move(next);
+    // The dock: the focused control grows, the ring glides to it, its name pops up.
+    for (int c = 0; c < kControls; ++c)
+    {
+        zoom_[static_cast<std::size_t>(c)].target = c == focus_ ? 1.14f : 1.0f;
+        if (!placed_)
+            zoom_[static_cast<std::size_t>(c)].snap(zoom_[static_cast<std::size_t>(c)].target);
+        zoom_[static_cast<std::size_t>(c)].update(dt, 15.0f, 0.5f);
+    }
+    ring_x_.target = button_x(focus_);
+    if (!placed_)
+        ring_x_.snap(ring_x_.target);
+    ring_x_.update(dt, 22.0f, 0.78f);
+    const std::string label = control_label(v, focus_);
+    if (label != label_)
+    {
+        label_ = label;
+        label_t_ = 0.0f;
+    }
+    placed_ = true;
+}
+
+bool VoiceRoom::update(const discord::Snapshot &s, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback,
                        std::vector<discord::Request> &requests)
 {
+    animate(s, dt);
     const discord::Voice &v = s.voice;
     const bool live = v.active();
     if (v.backend != "remote_play")
@@ -346,144 +527,233 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
     const discord::Voice &v = s.voice;
     const std::string channel = v.active() ? v.channel_id : channel_;
     const bool dm = v.active() ? v.dm() : call_in(s, channel) != nullptr;
-    // The ground is the app's: the call's room, blurred, under a light veil.
-
-    // Title and what the room is doing.
-    ui::text(list, ink_.fonts.display, fit(ink_.fonts.display, room_title(s, channel), 60.0f, 1200.0f), kMargin,
-             kTitleBaseline, 60.0f, kText);
-    const std::string calling = calling_who(s, channel);
     const bool here = v.active() && v.channel_id == channel;
-    if (!calling.empty())
-        ui::text(list, ink_.fonts.regular, "Calling " + calling + "…", kMargin, 150.0f, 28.0f, kDim);
-    else if (here)
+    const bool connected = here && v.state == discord::VoiceState::connected;
+    // The ground is the app's: the call's room, blurred and slowly drifting. The screen
+    // settles from a little larger as it opens.
+    const float settle = hui::tween::quint_out(enter_ / 0.6f);
+    list.push_transform(1.0f + 0.05f * (1.0f - settle), 960.0f, 540.0f, 0.0f, 0.0f);
+
+    // ---- The header: the server, the room, who and how long; the connection on the right.
     {
-        list.circle(kMargin + 9.0f, 140.0f, 9.0f, kCoral);
-        const std::string line = std::to_string(v.member_count) + (dm ? " in call" : " in voice") +
-                                 (v.state == discord::VoiceState::connected ? " · " + elapsed_text(s.now_ms - v.since_ms)
-                                                                              : std::string());
-        ui::text(list, ink_.fonts.regular, line, kMargin + 28.0f, 150.0f, 28.0f, kDim);
-        if (v.state == discord::VoiceState::connected)
+        std::string place = dm ? std::string("Direct call") : v.guild_name;
+        discord::ArtIndex art = 0;
+        for (const discord::Guild &g : s.guilds)
+            for (const discord::Room &room : g.rooms)
+                if (room.id == channel)
+                {
+                    art = room.art;
+                    if (place.empty())
+                        place = g.name;
+                }
+        for (const discord::Room &room : s.live_rooms)
+            if (room.id == channel)
+            {
+                art = room.art;
+                if (place.empty())
+                    place = room.guild_name;
+            }
+        const SceneColors &colors = scene_colors(art);
+        list.gradient_rect({kSide, 52.0f, 40.0f, 40.0f}, 12.0f, colors.tint[0], colors.tint[1]);
+        ui::text(list, ink_.fonts.display, fit(ink_.fonts.display, place, 24.0f, 900.0f), kSide + 54.0f,
+                 centred(72.0f, 24.0f), 24.0f, Color::rgb(0xd5d8df));
+    }
+    ui::text(list, ink_.fonts.display, fit(ink_.fonts.display, room_title(s, channel), 68.0f, 1180.0f), kSide, 159.8f,
+             68.0f, kText, gfx::Align::left, -1.8f);
+    {
+        const float mcy = 204.8f;
+        const Color meta = Color::rgb(0xc3c7d0);
+        const std::string calling = calling_who(s, channel);
+        if (!calling.empty())
+            ui::text(list, ink_.fonts.regular, "Calling " + calling + "…", kSide, centred(mcy, 24.0f), 24.0f, meta);
+        else if (here)
         {
-            // The meter sits after the line: "Mic" then the bar.
-            const float x = kMargin + 28.0f + ink_.fonts.regular.measure(line, 28.0f) + 40.0f;
-            ui::text(list, ink_.fonts.regular, "Mic", x, 150.0f, 24.0f, kDim);
-            mic_meter(list, x + 66.0f, 143.0f, 200.0f, v.mic_level, v.muted);
+            const float x = kSide + voice_tag(list, ink_, kSide, mcy - 20.0f, 40.0f, 19.0f, 16.0f) + 16.0f;
+            std::string line = std::to_string(v.member_count) + (dm ? " in call" : " in voice");
+            if (connected)
+                line += "  ·  " + elapsed_text(s.now_ms - v.since_ms);
+            ui::text(list, ink_.fonts.regular, line, x, centred(mcy, 24.0f), 24.0f, meta);
         }
+        else
+            ui::text(list, ink_.fonts.regular, "Not in voice", kSide, centred(mcy, 24.0f), 24.0f, meta);
     }
-    else
-        ui::text(list, ink_.fonts.regular, "Not in voice", kMargin, 150.0f, 28.0f, kDim);
+    float right = kRight;
+    {
+        std::string link = "Not connected";
+        if (here)
+            link = connected ? (v.ping_ms > 0 ? std::to_string(v.ping_ms) + " ms" : std::string("Connected"))
+                             : connection_text(v);
+        const float w = 24.0f + 14.0f + 12.0f + ink_.fonts.display.measure(link, 22.0f) + 24.0f;
+        const Rect chip{right - w, 52.0f, w, 56.0f};
+        glass_panel(list, chip, 28.0f, kGlassCard);
+        const Color dot = here ? connection_dot(v) : kFaint;
+        list.shadow({chip.x + 24.0f - 2.0f, chip.cy() - 9.0f, 18.0f, 18.0f}, 9.0f, 8.0f, dot.with_alpha(0.7f));
+        list.circle(chip.x + 31.0f, chip.cy(), 7.0f, dot);
+        ui::text(list, ink_.fonts.display, link, chip.x + 50.0f, centred(chip.cy(), 22.0f), 22.0f, kText);
+        right -= w + 14.0f;
+    }
+    if (here && (v.broadcast == "live" || v.broadcast == "starting"))
+    {
+        const char *word = v.broadcast == "live" ? "LIVE" : "STARTING";
+        const float w = 24.0f + 12.0f + 12.0f + ink_.fonts.display.measure(word, 22.0f, 1.0f) + 24.0f;
+        const Rect chip{right - w, 52.0f, w, 56.0f};
+        glass_panel(list, chip, 28.0f, kGlassCard);
+        const float dx = chip.x + 30.0f, dy = chip.cy();
+        const float p = look().motion ? std::fmod(time_ / 1.6f, 1.0f) : 0.0f;
+        list.ring(dx, dy, 6.0f + 14.0f * p, 3.0f, kCoral.with_alpha(0.75f * (1.0f - p)));
+        list.circle(dx, dy, 6.0f, kCoral);
+        ui::text(list, ink_.fonts.display, word, chip.x + 48.0f, centred(dy, 22.0f), 22.0f, Color::rgb(0xffc0ad),
+                 gfx::Align::left, 1.0f);
+    }
+    // Why the call or Go Live stopped, or what Go Live is doing, under the chips.
     if (here && v.state == discord::VoiceState::error)
-        ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, v.error, 26.0f, 1300.0f), kMargin, 196.0f, 26.0f,
-                 kDnd);
-    else if (here && !v.broadcast.empty() && v.broadcast != "off")
+        ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, v.error, 22.0f, 900.0f), kRight, 150.0f, 22.0f, kDanger,
+                 gfx::Align::right);
+    else if (here && !v.broadcast.empty() && v.broadcast != "off" && v.broadcast != "live")
     {
-        // Go Live: what it is doing, or why it stopped.
         const bool failed = v.broadcast == "error";
-        const std::string line = v.broadcast == "live" && v.effective_owner == "remote_play"
-                                     ? "Live · controller mic, speaker and game input"
-                                 : v.broadcast == "live" && v.effective_owner == "controller"
-                                     ? "Live · call audio on the controller"
-                                 : v.broadcast == "live"     ? "Live"
-                                 : v.broadcast == "starting" ? "Going live…"
-                                                             : v.broadcast_error;
-        ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, line, 26.0f, 1300.0f), kMargin, 196.0f, 26.0f,
-                 failed ? kDnd : kDim);
+        const std::string line = v.broadcast == "starting" ? "Going live…" : v.broadcast_error;
+        ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, line, 22.0f, 900.0f), kRight, 150.0f, 22.0f,
+                 failed ? kDanger : kSoftInk, gfx::Align::right);
     }
-    else if (false && here) // parked with controller audio
-    {
-        // Where the call's audio is.
-        const bool missing = v.controller == "missing";
-        const std::string line = v.controller == "on" ? "Audio on the controller"
-                                 : missing ? "Plug the controller in by USB to use its mic and speaker"
-                                           : "Audio on the TV · in a game it moves to a USB controller";
-        const bool failed = missing;
-        ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, line, 26.0f, 1300.0f), kMargin, 196.0f, 26.0f,
-                 failed ? kDnd : kDim);
-    }
+    else if (here && v.broadcast == "live" && v.effective_owner != "app")
+        ui::text(list, ink_.fonts.regular,
+                 v.effective_owner == "remote_play" ? "Controller mic, speaker and game input"
+                                                    : "Call audio on the controller",
+                 kRight, 150.0f, 22.0f, kSoftInk, gfx::Align::right);
 
-    // The connection, always in the top right.
-    const std::string link = here ? connection_text(v) : std::string("Not connected");
-    const float right = 1920.0f - kMargin;
-    const float pw = ink_.fonts.regular.measure(link, 24.0f) + 84.0f;
-    const Rect pill{right - pw, 46.0f, pw, 64.0f};
-    list.rounded_rect(pill, 32.0f, kRaised);
-    list.circle(pill.x + 36.0f, pill.cy(), 9.0f, here ? connection_dot(v) : kFaint);
-    ui::text(list, ink_.fonts.regular, link, pill.x + 60.0f, pill.cy() + 9.0f, 24.0f, kText);
-
-    // Faces.
-    const std::vector<Face> people = faces_in(s, channel);
-    const bool chip = people.size() > kMaxCells;
-    const std::size_t shown = chip ? kMaxCells - 1 : people.size();
+    // ---- The stage: a glass tile per person.
+    std::vector<Face> people = faces_in(s, channel);
+    for (Face &f : people)
+        if (here && f.user.id == s.me.id)
+        {
+            f.muted = v.muted;
+            f.deaf = v.deafened;
+            f.user.speaking = v.speaking.count(s.me.id) > 0;
+        }
+    std::size_t shown = 0;
+    const std::size_t cells = stage_cells(people.size(), shown);
+    const TileBox box = tile_box(cells);
     for (std::size_t i = 0; i < shown; ++i)
     {
-        const float cx = kMargin + kFaceR + static_cast<float>(i % kCols) * kCellW;
-        const float cy = kRowY + static_cast<float>(i / kCols) * kRowGap;
-        draw_face(list, ink_, people[i], cx, cy);
+        Rect r = tile_rect(i, cells);
+        float pop = 1.0f;
+        if (const auto found = tiles_.find(people[i].user.id); found != tiles_.end())
+        {
+            r.x = found->second.x.value;
+            r.y = found->second.y.value;
+            pop = found->second.pop.value;
+        }
+        list.push_opacity(std::clamp(pop, 0.0f, 1.0f));
+        list.push_transform(0.7f + 0.3f * pop, r.cx(), r.cy(), 0.0f, 40.0f * (1.0f - pop));
+        draw_tile(list, ink_, people[i], r, box, people[i].user.id == s.me.id);
+        list.pop_transform();
+        list.pop_opacity();
     }
-    if (chip)
+    if (cells > shown)
     {
-        const std::size_t i = shown;
-        const float cx = kMargin + kFaceR + static_cast<float>(i % kCols) * kCellW;
-        const float cy = kRowY + static_cast<float>(i / kCols) * kRowGap;
-        list.circle(cx, cy, kFaceR, kRaised);
-        ui::text(list, ink_.fonts.semibold, "+" + std::to_string(people.size() - shown), cx, cy + 14.0f, 40.0f, kText,
-                 gfx::Align::center);
+        const Rect r = tile_rect(shown, cells);
+        glass_panel(list, r, box.radius, kGlassCard);
+        ui::text(list, ink_.fonts.display, "+" + std::to_string(people.size() - shown), r.cx(), centred(r.cy(), 54.0f),
+                 54.0f, kText, gfx::Align::center);
     }
 
-    // Controls. Mute and Deafen need a connection; Share is drawn faint.
-    const bool usable = v.active();
-    for (int c = 0; c < kControls; ++c)
+    // ---- Our mic: a row of bars that move with our voice, red while muted.
+    if (connected)
     {
-        const float x = kCtrlX[c];
-        const bool share = false;
-        const bool lit = c == kMute ? v.muted : c == kDeafen ? v.deafened : c == kShare ? v.broadcast == "live" : false;
-        const float alpha = share || (!usable && c != kLeave) ? 0.4f : 1.0f;
-        list.push_opacity(alpha);
-        Color fill = kRaised;
-        if (c == kLeave)
-            fill = kDnd;
-        else if (lit)
-            fill = kRaisedHigh;
-        list.circle(x, kCtrlY, kCtrlR, fill);
+        const float my = 1080.0f - 150.0f - 24.0f;
+        const bool muted = v.muted || v.deafened;
+        const Color ink = muted ? kDanger : kSoftInk;
+        if (muted)
+            mic_off(list, kSide + 17.0f, my, 34.0f, ink);
+        else
+            mic(list, kSide + 17.0f, my, 34.0f, ink);
+        const float level = std::sqrt(std::clamp(v.mic_level, 0.0f, 1.0f));
+        const float t = look().motion ? time_ : 0.0f;
+        const float x0 = kSide + 34.0f + 16.0f;
+        for (int i = 0; i < 30; ++i)
+        {
+            float h = 0.08f;
+            if (!muted)
+            {
+                const float wave = 0.5f + 0.5f * std::fabs(std::sin(static_cast<float>(i) * 0.45f + t * 6.25f));
+                h = std::max(0.08f, level * (0.3f + 0.7f * wave));
+            }
+            const float bh = 44.0f * h;
+            list.rounded_rect({x0 + 11.0f * static_cast<float>(i), my - bh * 0.5f, 6.0f, bh}, 3.0f,
+                              muted ? Color::rgb(0x4a4f5c) : kTalk);
+        }
+        ui::text(list, ink_.fonts.semibold, muted ? "Mic muted" : "Mic", x0 + 30.0f * 11.0f - 5.0f + 16.0f,
+                 centred(my, 22.0f), 22.0f, ink);
+    }
+
+    // ---- The dock: Mute, Deafen, Go Live and Leave on glass; the focused one grows,
+    // the ring glides to it and its name pops up underneath.
+    glass_panel(list, {kDockX, kDockY, kDockW, kDockH}, kDockH * 0.5f, kGlassCard);
+    const bool usable = v.active();
+    auto button = [&](int c) {
+        const float z = zoom_[static_cast<std::size_t>(c)].value, cx = button_x(c);
+        Color fill = kWhite.with_alpha(0.12f);
+        Color ink = kWhite;
+        if (c == kLeave || (c == kMute && v.muted) || (c == kDeafen && v.deafened))
+            fill = kDanger;
+        else if (c == kShare && (v.broadcast == "live" || v.broadcast == "starting"))
+        {
+            fill = kCoral;
+            ink = Color::rgb(0x1d0f0a);
+        }
+        list.push_opacity(!usable && c != kLeave ? 0.4f : 1.0f);
+        list.push_transform(z, cx, kBtnCy, 0.0f, 0.0f);
+        list.circle(cx, kBtnCy, kBtnR, fill);
         switch (c)
         {
         case kMute:
             if (v.muted)
-                mic_off(list, x, kCtrlY, 56.0f, kText);
+                mic_off(list, cx, kBtnCy, 46.0f, ink);
             else
-                mic(list, x, kCtrlY, 56.0f, kText);
+                mic(list, cx, kBtnCy, 46.0f, ink);
             break;
         case kDeafen:
-            headphones(list, x, kCtrlY, 56.0f, kText, v.deafened);
+            headphones(list, cx, kBtnCy, 46.0f, ink, v.deafened);
             break;
         case kShare:
-            monitor(list, x, kCtrlY, 52.0f, kText);
+            monitor(list, cx, kBtnCy, 44.0f, ink);
             break;
-        case kLeave:
-            hang_up(list, x, kCtrlY, 52.0f, kText);
+        default:
+            hang_up(list, cx, kBtnCy, 44.0f, ink);
             break;
         }
-        const char *label = c == kMute ? (v.muted ? "Unmute" : "Mute")
-                            : c == kDeafen ? (v.deafened ? "Undeafen" : "Deafen")
-                            : c == kShare ? (v.broadcast == "live" || v.broadcast == "starting" ? "Stop live" : "Go Live")
-                                          : "Leave";
-        ui::text(list, ink_.fonts.semibold, label, x, kCtrlY + kCtrlR + 50.0f, 26.0f, kText, gfx::Align::center);
+        list.pop_transform();
         list.pop_opacity();
-        if (focus_ == c)
-            focus_outline(list, {x - kCtrlR - 6.0f, kCtrlY - kCtrlR - 6.0f, 2 * kCtrlR + 12.0f, 2 * kCtrlR + 12.0f},
-                          kCtrlR + 6.0f, 1.0f);
+    };
+    for (int c = 0; c < kControls; ++c)
+        if (c != focus_)
+            button(c);
+    const float rr = kBtnR * zoom_[static_cast<std::size_t>(focus_)].value + kRingPad;
+    const Rect ring{ring_x_.value - rr, kBtnCy - rr, rr * 2.0f, rr * 2.0f};
+    focus_glow(list, ring, rr, 1.0f);
+    button(focus_);
+    focus_outline(list, ring, rr, 1.0f);
+    {
+        const float p = std::clamp(label_t_ / 0.45f, 0.0f, 1.0f);
+        list.push_opacity(std::min(1.0f, p * 2.0f));
+        ui::text(list, ink_.fonts.display, label_, 960.0f, 1014.0f + 12.0f * (1.0f - hui::tween::back_out(p)), 28.0f,
+                 kText, gfx::Align::center);
+        list.pop_opacity();
     }
+    list.pop_transform();
 
     const ui::Hint hints[] = {{ui::Button::cross, "Select"},
                               {ui::Button::circle, "Back"},
                               {ui::Button::square, "Mute"},
                               {ui::Button::triangle, "Deafen"}};
     ui::HintLayout layout;
-    layout.size = 34.0f;
-    layout.text_size = 23.0f;
-    layout.cy = kHintsBaseline;
-    layout.item_gap = 38.0f;
-    ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 4, right, true, layout);
+    layout.size = 38.0f;
+    layout.text_size = 24.0f;
+    layout.cy = 1080.0f - 32.0f - 19.0f;
+    layout.item_gap = 40.0f;
+    layout.font = &ink_.fonts.semibold;
+    ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 4, kRight, true, layout);
 
     if (need_pair_ && v.backend == "remote_play") // Remote Play needs pairing: Cross goes there
     {

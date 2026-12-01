@@ -3,9 +3,12 @@
 
 #pragma once
 
+#include <array>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "core/tween.hpp"
 #include "discord/request.hpp"
 #include "screens/draw.hpp"
 
@@ -38,12 +41,30 @@ class VoiceRoom
     }
 
   private:
+    // A face's tile: it slides to its place when someone joins or leaves, and pops in
+    // when it is new.
+    struct Tile
+    {
+        hui::tween::Bounce x, y, pop;
+    };
+
+    // Advances the tiles, the dock's springs and the label (every update, dialogs too).
+    void animate(const discord::Snapshot &snapshot, float dt);
+
     const Ink &ink_;
     std::string channel_;
     int focus_ = 0; // index into the controls: Mute, Deafen, Go Live, Leave
     bool need_pair_ = false;     // the note: Go Live is not paired yet
     bool need_replug_ = false;   // the question: the controller should be replugged first
     bool open_settings_ = false;
+    float time_ = 0.0f;  // talking ripples and the mic bars
+    float enter_ = 1.0f; // seconds since the screen opened (it settles from a little larger)
+    std::array<hui::tween::Bounce, 4> zoom_{}; // the controls grow when focused
+    hui::tween::Bounce ring_x_;                // the ring glides between the controls
+    std::string label_;                        // the focused control's name under the dock
+    float label_t_ = 1.0f;                     // since it changed: it pops up
+    std::map<std::string, Tile> tiles_;
+    bool placed_ = false;
 };
 
 // The incoming call over whatever is on screen: the caller, Cross to answer, Circle to decline.

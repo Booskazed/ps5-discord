@@ -65,6 +65,10 @@ void glass_panel(DrawList &list, const Rect &r, float radius, Color tint);
 // ground of screens that are not redesigned yet, and their headers over scrolled lists.
 void world_veil(DrawList &list, const Rect &r, float alpha);
 
+// The VOICE tag of a room (cards, the call's header): bars and the word on pale green,
+// h tall at (x, y). Returns its width.
+float voice_tag(DrawList &list, const Ink &ink, float x, float y, float h, float size, float pad);
+
 // Three bars bouncing out of step (someone talking, a voice room): x is the left edge,
 // h the tallest bar.
 void talk_bars(DrawList &list, float x, float bottom, float h, float bar_w, float gap, Color color, int bars = 3);

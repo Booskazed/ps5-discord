@@ -433,6 +433,14 @@ class DiscordApp final : public app::Concept
             if (open && open->join)
             {
                 join_voice(context_.snapshot, open->guild_id, open->channel_id, requests);
+                // The room's card grows to fill the screen while the call connects.
+                if (!context_.settings.reduced_motion && open->art >= 0)
+                {
+                    zoom_from_ = open->from;
+                    zoom_art_ = open->art;
+                    zoom_t_ = 0.0f;
+                    zoom_out_ = -1.0f;
+                }
                 open.reset();
             }
             if (open && open->channel_id.empty() && !open->user_id.empty())
@@ -626,6 +634,20 @@ class DiscordApp final : public app::Concept
         else
             chat_.draw(context_.snapshot, ui);
         ui.pop_opacity();
+        const bool zooming = zoom_t_ >= 0.0f;
+        float zoom_fade = 0.0f;
+        if (zooming)
+        {
+            const float p = hui::tween::cubic_in_out(zoom_t_ / 0.72f);
+            zoom_fade = zoom_out_ >= 0.0f ? hui::tween::smoothstep(zoom_out_ / 0.65f) : 0.0f;
+            const Rect r{zoom_from_.x * (1.0f - p), zoom_from_.y * (1.0f - p),
+                         zoom_from_.w + (1920.0f - zoom_from_.w) * p, zoom_from_.h + (1080.0f - zoom_from_.h) * p};
+            const float radius = 32.0f * (1.0f - p);
+            ui.push_opacity(1.0f - zoom_fade);
+            scene(ui, ink_, zoom_art_, r, radius);
+            ui.rounded_rect(r, radius, Color::rgb(0, 0.5f * zoom_fade));
+            ui.pop_opacity();
+        }
         if (reconnecting && route_ != Route::settings) // over the screen that was up, dimmed
             draw_reconnecting(ui, ink_, context_.snapshot, time_, reconnect_focus_);
         if (const discord::Call *ring = discord::ringing_call(context_.snapshot);
@@ -640,6 +662,23 @@ class DiscordApp final : public app::Concept
                 busy_card(ui, ink_, "Leaving the call", "", nullptr, time_);
             else if (!join_error_.empty())
                 busy_card(ui, ink_, "Couldn't join " + room, join_error_, "Close", time_);
+            else if (zooming) // over the room's picture: a spinner and its name
+            {
+                ui.push_opacity(std::clamp((zoom_t_ - 0.5f) / 0.3f, 0.0f, 1.0f) * (1.0f - zoom_fade));
+                ui.gradient_rect({0.0f, 480.0f, 1920.0f, 600.0f}, 0.0f, Color::rgb(0x08090d, 0.0f),
+                                 Color::rgb(0x08090d, 0.8f));
+                spinner(ui, 960.0f, 760.0f, 34.0f, time_);
+                hui::ui::text(ui, ink_.fonts.display, "Joining " + room, 960.0f, 870.0f, 44.0f, style::kText,
+                              hui::gfx::Align::center);
+                const hui::ui::Hint cancel[] = {{hui::ui::Button::circle, "Cancel"}};
+                hui::ui::HintLayout layout;
+                layout.size = 38.0f;
+                layout.text_size = 24.0f;
+                layout.cy = 1080.0f - 32.0f - 19.0f;
+                layout.font = &ink_.fonts.semibold;
+                hui::ui::draw_hints(ui, ink_.fonts, hint_glyphs(), cancel, 1, 1920.0f - 96.0f, true, layout);
+                ui.pop_opacity();
+            }
             else
                 busy_card(ui, ink_, "Joining " + room, "", "Cancel", time_);
         }
@@ -686,6 +725,21 @@ class DiscordApp final : public app::Concept
             world_set_ = true;
         }
         ambient_.set_call(route_ == Route::voice);
+        // The join's zoom grows for 0.72 s, holds while the call connects, then fades into
+        // the call (or back to Home when the join is cancelled or fails).
+        if (zoom_t_ >= 0.0f)
+        {
+            zoom_t_ += dt;
+            if (zoom_out_ < 0.0f && zoom_t_ > 0.72f &&
+                (route_ == Route::voice || joining_.empty() || !join_error_.empty()))
+                zoom_out_ = 0.0f;
+            if (zoom_out_ >= 0.0f)
+            {
+                zoom_out_ += dt;
+                if (zoom_out_ > 0.65f)
+                    zoom_t_ = -1.0f;
+            }
+        }
         const bool motion = !context_.settings.reduced_motion;
         ambient_.update(dt, motion);
         if (motion)
@@ -708,6 +762,11 @@ class DiscordApp final : public app::Concept
     Ambient ambient_;
     float ring_angle_ = 0.0f;
     bool world_set_ = false;
+    // Joining a room from Home: its card grows to fill the screen (the shared picture).
+    Rect zoom_from_{};
+    discord::ArtIndex zoom_art_ = 0;
+    float zoom_t_ = -1.0f;   // seconds since it started; -1 when there is none
+    float zoom_out_ = -1.0f; // seconds into its fade; -1 before
     Home home_;
     Server server_;
     Chat chat_;

@@ -182,6 +182,18 @@ void glass_panel(DrawList &list, const Rect &r, float radius, Color tint)
     });
 }
 
+float voice_tag(DrawList &list, const Ink &ink, float x, float y, float h, float size, float pad)
+{
+    const Color ink_color = Color::rgb(0xa6f2c9);
+    const float word = ink.fonts.display.measure("VOICE", size, 2.0f);
+    const float w = pad + 18.0f + 10.0f + word + pad;
+    list.rounded_rect({x, y, w, h}, h * 0.5f, Color::rgb(0x3ddc84, 0.18f));
+    talk_bars(list, x + pad, y + h * 0.5f + 8.0f, 16.0f, 4.0f, 3.0f, ink_color);
+    hui::ui::text(list, ink.fonts.display, "VOICE", x + pad + 28.0f, y + h * 0.5f + size * 0.3525f, size, ink_color,
+                  gfx::Align::left, 2.0f);
+    return w;
+}
+
 void world_veil(DrawList &list, const Rect &r, float alpha)
 {
     if (g_look.glass != 0)

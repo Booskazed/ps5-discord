@@ -201,18 +201,6 @@ void coral_badge(DrawList &list, const Ink &ink, int count, float right, float c
              Color::rgb(0x1d0f0a), gfx::Align::center);
 }
 
-// The VOICE tag of a room card: bars and the word on pale green. Returns its width.
-float voice_tag(DrawList &list, const Ink &ink, float x, float y, float h, float size, float pad)
-{
-    const float word = ink.fonts.display.measure("VOICE", size, 2.0f);
-    const float w = pad + 18.0f + 10.0f + word + pad;
-    list.rounded_rect({x, y, w, h}, h * 0.5f, Color::rgb(0x3ddc84, 0.18f));
-    talk_bars(list, x + pad, y + h * 0.5f + 8.0f, 16.0f, 4.0f, 3.0f, kVoiceInk);
-    ui::text(list, ink.fonts.display, "VOICE", x + pad + 28.0f, centred(y + h * 0.5f, size), size, kVoiceInk,
-             gfx::Align::left, 2.0f);
-    return w;
-}
-
 // The faces of the people in a room, overlapping: each in a dark rim, a green ring and
 // light while they talk; "+N" for the rest.
 void face_stack(DrawList &list, const Ink &ink, const discord::Snapshot &s, const discord::Room &room, float x,
@@ -687,8 +675,12 @@ void Home::update(const discord::Snapshot &s, const hui::InputFrame &input, floa
             }
             else if (zone_ == kRooms && index_[kRooms] < static_cast<int>(s.live_rooms.size()))
             {
-                const discord::Room &room = s.live_rooms[static_cast<std::size_t>(index_[kRooms])];
-                open_ = HomeOpen{room.guild_id, room.id, {}, true};
+                const int i = index_[kRooms];
+                const discord::Room &room = s.live_rooms[static_cast<std::size_t>(i)];
+                Rect card = item_rect(s, kRooms, i);
+                card.y = screen_y(kRooms, card.y);
+                const float lift = i < static_cast<int>(lift_[kRooms].size()) ? lift_[kRooms][static_cast<std::size_t>(i)].value : 0.0f;
+                open_ = HomeOpen{room.guild_id, room.id, {}, true, scaled(card, 1.0f + 0.025f * lift), room.art};
             }
             feedback.play(open_ ? hui::audio::Cue::open : hui::audio::Cue::select);
         }
@@ -1185,6 +1177,7 @@ void Home::draw(const discord::Snapshot &s, DrawList &list) const
 {
     // The world behind is the app's (screens/ambient.hpp); the page goes over it.
     const bool all = shown_ == HomeTab::all;
+    const float ring = std::clamp(ring_alpha_.value, 0.0f, 1.0f);
     list.push_opacity(body_alpha_);
     if (all)
     {
@@ -1192,36 +1185,23 @@ void Home::draw(const discord::Snapshot &s, DrawList &list) const
         draw_rooms(s, list, 0);
         draw_friends(s, list, 0);
         draw_recent(s, list, 0);
+        if (tab_ == HomeTab::all && zone_ != kChips)
+        {
+            // The ring's light, then the focused item over it, so the light only shows
+            // around it.
+            focus_glow(list, focus_.rect(), focus_.radius, ring);
+            draw_rooms(s, list, 1);
+            draw_friends(s, list, 1);
+            draw_recent(s, list, 1);
+        }
     }
     else
         draw_tab(s, list);
     list.pop_opacity();
     draw_scrims(list);
     draw_header(s, list);
-
-    const float ring = std::clamp(ring_alpha_.value, 0.0f, 1.0f);
-    if (all && tab_ == HomeTab::all)
-    {
-        if (zone_ != kChips)
-        {
-            // The ring's light, then the focused item over it (with its share of the
-            // scrims), so the light only shows around it.
-            focus_glow(list, focus_.rect(), focus_.radius, ring * body_alpha_ * (look().motion ? 1.0f : 0.8f));
-            list.push_opacity(body_alpha_);
-            draw_rooms(s, list, 1);
-            draw_friends(s, list, 1);
-            draw_recent(s, list, 1);
-            list.pop_opacity();
-            Rect box = item_rect(s, zone_, index_[zone_]);
-            box.y = screen_y(zone_, box.y);
-            list.push_clip(box.inset(-24.0f));
-            draw_scrims(list);
-            list.pop_clip();
-        }
-        focus_outline(list, focus_.rect(), focus_.radius, ring);
-    }
-    else if (zone_ != kChips)
-        focus_outline(list, focus_.rect(), focus_.radius, ring * body_alpha_);
+    if (zone_ != kChips) // the ring over everything
+        focus_outline(list, focus_.rect(), focus_.radius, ring * (all && tab_ == HomeTab::all ? 1.0f : body_alpha_));
 
     ui::Hint hints[5] = {
         {ui::Button::cross, "Select"},
