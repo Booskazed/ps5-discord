@@ -23,11 +23,11 @@ struct Widget {
     int valign=0,weight=0,align=0;float size=0;
     oui::Color tint{},ink{};
 };
-Widget widgets[192];
+Widget widgets[208];
 int used=0;
 
 void* add(bool label,bool image,const oui::Rect* r,const char* text){
-    assert(used<192); // the engine's limit
+    assert(used<208); // the engine's limit (worker.cpp widget_limit)
     Widget& w=widgets[used++];
     w=Widget{};w.label=label;w.image=image;w.r=*r;
     std::snprintf(image?w.path:w.text,image?160:2200,"%s",text?text:"");
@@ -76,7 +76,7 @@ int main(){
         FILE* f=std::fopen(path,"wb");assert(f);std::fputs("sentinel",f);assert(std::fclose(f)==0);};
     reset();
     assert(build(b));
-    assert(used==188&&used<=192);
+    assert(used==196&&used<=208); // 188, then the panel's shadow and the talking ripples
     for(int i=0;i<used;i++)assert(!widgets[i].visible); // nothing before the core says anything
 
     // In a call, only talkers appear: no call title, self row, header or hints.

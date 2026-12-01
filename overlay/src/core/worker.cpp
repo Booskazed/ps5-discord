@@ -85,10 +85,11 @@ char last_text[text_limit]{};                // UI thread only
 char last_chat[chat_limit]{};                // UI thread only
 float ui_screen_w=1920,ui_screen_h=1080;     // UI thread only
 struct WidgetSlot{std::uint32_t handle=0,asset=0;bool label=false;char path[160]{};};
-// 192: the Chat and Mentions tabs add 44 widgets (the Discord UI builds 170). A slot is a
-// 172-byte record, a pinned GC handle for the widget and one more for a picture's asset: 192 slots
-// are 33 KB and at most 384 handles, the same kind of cost as the 160 before.
-constexpr std::uint32_t widget_limit=192;
+// 208: the Chat and Mentions tabs add 44 widgets (the Discord UI builds 170), the redesign's shadow
+// and talking ripples 8 more (197). A slot is a 172-byte record, a pinned GC handle for the widget and
+// one more for a picture's asset: 208 slots are 35 KB and at most 416 handles, the same kind of cost
+// as the 192 before.
+constexpr std::uint32_t widget_limit=208;
 WidgetSlot widget_slots[widget_limit];       // UI thread only, app-facing ids
 static_assert(std::atomic<Update>::is_always_lock_free&&std::atomic<PadCall>::is_always_lock_free&&
     std::atomic<ShareCall>::is_always_lock_free&&std::atomic<std::uint64_t>::is_always_lock_free);

@@ -33,11 +33,11 @@ struct Widget {
     oui::Color tint{1,1,1,1}, ink{1,1,1,1};
     float size=20;int weight=0,align=0,valign=0;
 };
-Widget widgets[192];
+Widget widgets[208];
 int used=0;
 
 void* add(char kind,const oui::Rect* r,const char* s){
-    if(used>=192)return nullptr;
+    if(used>=208)return nullptr; // worker.cpp widget_limit
     Widget& w=widgets[used++];
     w.kind=kind;w.r=*r;
     std::snprintf(kind=='i'?w.path:w.text,kind=='i'?200:700,"%s",s?s:"");
