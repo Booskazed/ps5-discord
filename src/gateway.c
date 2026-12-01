@@ -49,10 +49,6 @@ typedef struct {
     int64_t game_check; // monotonic ms of the next look at the console's game
 } gateway;
 
-// READY: the user's linked PlayStation account already posts the game (Sony's own
-// integration), so this session sends none.
-static int sony_shows_game;
-
 // All socket I/O stays on the gateway thread (an mbedTLS context is not safe for a
 // concurrent read and write). Other threads leave requests here.
 static pthread_mutex_t pending_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -138,11 +134,6 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
         voice_on_ready(d);
         snprintf(g->session_id, sizeof g->session_id, "%s", sid ? sid : "");
         snprintf(g->resume_url, sizeof g->resume_url, "%s", url ? url : "");
-        sony_shows_game = 0;
-        cJSON *acct;
-        cJSON_ArrayForEach(acct, cJSON_GetObjectItem(d, "connected_accounts"))
-            sony_shows_game |= strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(acct, "type")) ?: "", "playstation") == 0 &&
-                               cJSON_IsTrue(cJSON_GetObjectItem(acct, "show_activity"));
         g->game[0] = g->cover[0] = 0; // IDENTIFY sent no activities
         g->game_check = 0;
         status_user(name, cJSON_GetArraySize(cJSON_GetObjectItem(d, "guilds")),
@@ -370,7 +361,7 @@ static int send_game(gateway *g)
         return 0;
     g->game_check = now + 15000;
     char title[16], name[128] = "", cover[512] = "";
-    if (prefs_get("share_game") && !sony_shows_game)
+    if (prefs_get("share_game"))
         playing_now(title, name, sizeof name);
     if (name[0])
         playing_cover(title, g->token, cover, sizeof cover);
