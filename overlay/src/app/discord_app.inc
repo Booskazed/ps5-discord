@@ -227,9 +227,7 @@ float focus_x=-1,focus_v=0,focus_to=0,focus_y=0;
 #ifndef OVERLAY_MOTION
 #define OVERLAY_MOTION 1
 #endif
-void* dock_shadow=nullptr;                                   // a soft shadow under the panel
-void* panel_glow=nullptr;          // the ring's light around the whole panel (violet, pink, blue)
-constexpr float kPanelGlow=56;     // its art's margin around the panel
+constexpr float kPanelGlow=44;     // the light around the panel, in its three slices
 constexpr int kBlobs=3;
 void* blob[kBlobs]={};             // the aurora's lights inside the panel, drifting
 float panel_h=0;                   // the panel's height now (place())
@@ -429,19 +427,21 @@ void place_blobs(Builder& b,std::uint64_t frame){
         const int n=int(frame%std::uint64_t(2*l.period));
         float p=float(n<l.period?n:2*l.period-n)/float(l.period);
         p=p*p*(3-2*p);
-        const float cx=kDockX+kDockW*l.fx+l.dx*p,cy=kDockY+panel_h*l.fy+l.dy*p;
-        b.set_rect(blob[i],{cx-l.size/2,cy-l.size/2,l.size,l.size});}
+        // A short panel (not in a call, Rooms): smaller lights, kept inside so none spills past its edge.
+        const float size=l.size<panel_h*0.9f?l.size:panel_h*0.9f,in=size*0.42f;
+        const float cx=std::clamp(kDockX+kDockW*l.fx+l.dx*p,kDockX+in,kDockX+kDockW-in);
+        const float cy=std::clamp(kDockY+panel_h*l.fy+l.dy*p,kDockY+in,kDockY+panel_h-in);
+        b.set_rect(blob[i],{cx-size/2,cy-size/2,size,size});}
 }
 
 void place(Builder& b,float tiles_top,float content_end){
     const float ry=content_end+32,hy=ry+28,bottom=hy+70;
-    if(dock_shadow)b.set_rect(dock_shadow,{kDockX-36,kDockY-30,kDockW+72,bottom-kDockY+72}); // its art: the panel 36 px in
-    if(panel_glow)b.set_rect(panel_glow,{kDockX-kPanelGlow,kDockY-kPanelGlow,kDockW+2*kPanelGlow,bottom-kDockY+2*kPanelGlow});
     panel_h=bottom-kDockY;
     place_blobs(b,OVERLAY_MOTION?frame_now:0);
-    b.set_rect(dock,{kDockX,kDockY,kDockW,40});
-    b.set_rect(dock_mid,{kDockX,kDockY+40,kDockW,bottom-kDockY-80});
-    b.set_rect(dock_end,{kDockX,bottom-40,kDockW,40});
+    // The three slices carry the panel's light, kPanelGlow px around it (overlay_art.py).
+    b.set_rect(dock,{kDockX-kPanelGlow,kDockY-kPanelGlow,kDockW+2*kPanelGlow,40+kPanelGlow});
+    b.set_rect(dock_mid,{kDockX-kPanelGlow,kDockY+40,kDockW+2*kPanelGlow,bottom-kDockY-80});
+    b.set_rect(dock_end,{kDockX-kPanelGlow,bottom-40,kDockW+2*kPanelGlow,40+kPanelGlow});
     tiles_top_now=tiles_top>0?tiles_top:-1;
     if(tiles_top>0){
         for(int i=0;i<kTiles;i++)place_tile(b,i,tiles_top);
@@ -1107,7 +1107,7 @@ void render_now(Builder& b){
     const bool tiles_on=call_page&&in_call;
     for(int i=0;i<kTiles;i++){show(b,tile[i],tiles_on);show(b,tile_icon[i],tiles_on);show(b,tile_label[i],tiles_on);}
     show(b,tile_sub,tiles_on);show(b,tile_focus,tiles_on&&row_sel<0);
-    show(b,panel_glow,open);show(b,dock_shadow,open);show(b,dock,open);show(b,dock_mid,open);show(b,dock_end,open);
+    show(b,dock,open);show(b,dock_mid,open);show(b,dock_end,open);
     for(void* w:blob)show(b,w,open);show(b,title,open&&(settings||page==0));show(b,clock,call_page&&in_call&&st.timer[0]);show(b,timer,call_page&&in_call);
     show(b,rule,open);
 
@@ -1240,7 +1240,7 @@ void reset(){
     for(int i=0;i<kTalkRows;i++){talk_ripple[i]=nullptr;card_talks[i]=false;}
     for(int i=0;i<kTiles;i++){tile_zoom[i]=1;tile_zoom_v[i]=0;}
     row_focus=nullptr;for(void*& w:row_vol)w=nullptr;row_sel=-1;pend_person=PendPerson{};
-    dock_shadow=panel_glow=tab_bubble=nullptr;slide=slide_v=0;tiles_top_now=-1;panel_h=0;
+    tab_bubble=nullptr;slide=slide_v=0;tiles_top_now=-1;panel_h=0;
     for(void*& w:blob)w=nullptr;
     lens_l=-1;lens_vl=lens_vr=lens_up=lens_vup=lens_up_to=lens_vsq=0;lens_sq=1;lens_landing=false;
     for(int i=0;i<kTiles;i++)tile[i]=tile_icon[i]=tile_label[i]=nullptr;
@@ -1251,12 +1251,10 @@ void reset(){
 bool build(Builder& b){
     pill::preset(2);
     // A: the panel, back to front (its light and its soft shadow first, the aurora over its glass).
-    panel_glow=image(b,{kDockX-kPanelGlow,kDockY-kPanelGlow,kDockW+2*kPanelGlow,kDockH+2*kPanelGlow},"panel_glow");
-    dock_shadow=image(b,{kDockX-36,kDockY-30,kDockW+72,kDockH+72},"dock_shadow");
-    dock=image(b,{kDockX,kDockY,kDockW,40},"dock_top");
-    dock_mid=image(b,{kDockX,kDockY+40,kDockW,kDockH-80},"dock_mid");
-    dock_end=image(b,{kDockX,kDockY+kDockH-40,kDockW,40},"dock_bottom");
-    {const Color tints[kBlobs]={{0.48f,0.30f,1.0f,0.50f},{1.0f,0.31f,0.64f,0.32f},{0.17f,0.30f,1.0f,0.42f}};
+    dock=image(b,{kDockX-kPanelGlow,kDockY-kPanelGlow,kDockW+2*kPanelGlow,40+kPanelGlow},"dock_top");
+    dock_mid=image(b,{kDockX-kPanelGlow,kDockY+40,kDockW+2*kPanelGlow,kDockH-80},"dock_mid");
+    dock_end=image(b,{kDockX-kPanelGlow,kDockY+kDockH-40,kDockW+2*kPanelGlow,40+kPanelGlow},"dock_bottom");
+    {const Color tints[kBlobs]={{0.48f,0.30f,1.0f,0.62f},{1.0f,0.31f,0.64f,0.46f},{0.17f,0.30f,1.0f,0.54f}};
      for(int i=0;i<kBlobs;i++){blob[i]=image(b,{kDockX,kDockY,360,360},"aurora_blob");if(blob[i])b.set_tint(blob[i],tints[i]);}}
     title=label(b,{kDockX+37,kTitleY,kDockW-74-170,kTitleH},32,1,kWhite); // the call page's: under the tabs, with the timer at its right
     clock=image(b,{kRowX+kRowW-130-34,kTitleY,26,26},"clock");

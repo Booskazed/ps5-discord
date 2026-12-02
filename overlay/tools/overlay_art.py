@@ -23,8 +23,8 @@ S = 4  # supersampling
 # red to leave, coral only for live and unread.
 DOCK = (24, 25, 32, 232)
 # No grey: the panel is night violet, lighter on the left (the app's aurora light comes over it).
-NIGHT_L = (34, 24, 70, 238)
-NIGHT_R = (16, 17, 46, 238)
+NIGHT_L = (44, 28, 92, 238)
+NIGHT_R = (22, 20, 62, 238)
 CARD = (255, 255, 255, 20)
 TILE = (255, 255, 255, 30)
 CORAL = (255, 122, 89, 255)
@@ -519,32 +519,29 @@ def main():
     edge = ImageChops.multiply(edge, ramp.resize((W * S, H * S)))
     body.alpha_composite(Image.composite(Image.new("RGBA", body.size, WHITE), Image.new("RGBA", body.size, (0, 0, 0, 0)),
                                          edge))
-    whole = body.resize((W, H), Image.LANCZOS)
-    whole.crop((0, 0, W, 40)).save(os.path.join(OUT, "dock_top.png"), optimize=True)
-    whole.crop((0, H - 40, W, H)).save(os.path.join(OUT, "dock_bottom.png"), optimize=True)
-    whole.crop((0, H // 2, W, H // 2 + 8)).save(os.path.join(OUT, "dock_mid.png"), optimize=True)
-    # Depth: a soft shadow under the panel. discord_app.inc stretches it over the panel and 36 px
-    # around it (30 above, 42 below), so the panel's own shape sits 36 px in from each side.
-    SW, SH = 640, 1100
-    shade_l = Image.new("L", (SW, SH), 0)
-    ImageDraw.Draw(shade_l).rounded_rectangle((36, 46, SW - 36, SH - 24), 28, fill=125)
-    shade_l = shade_l.filter(ImageFilter.GaussianBlur(20))
-    shadow = Image.new("RGBA", (SW, SH), (0, 0, 0, 0))
-    shadow.putalpha(shade_l)
-    shadow.save(os.path.join(OUT, "dock_shadow.png"), optimize=True)
-    # Glow: the app's ring light around the whole panel, violet, pink and blue going round, kept
-    # outside it. discord_app.inc stretches it over the panel and 56 px around (kPanelGlow).
-    G, GW, GH = 56, 568 + 112, 1100 + 112
-    colours = conic(GW // 4, GH // 4, start=-2.2).resize((GW, GH), Image.BILINEAR)
-    edge_l = Image.new("L", (GW, GH), 0)
-    ImageDraw.Draw(edge_l).rounded_rectangle((G, G, GW - G, GH - G), 28, outline=255, width=16)
-    edge_l = edge_l.filter(ImageFilter.GaussianBlur(22)).point(lambda v: min(255, int(v * 2.2)))
-    hole = Image.new("L", (GW, GH), 0)
-    ImageDraw.Draw(hole).rounded_rectangle((G, G, GW - G, GH - G), 28, fill=255)
-    edge_l = ImageChops.subtract(edge_l, hole)
-    glow = Image.new("RGBA", (GW, GH), (0, 0, 0, 0))
-    glow.paste(colours.convert("RGBA"), (0, 0), edge_l.point(lambda v: int(min(255, v * 0.9))))
-    glow.save(os.path.join(OUT, "panel_glow.png"), optimize=True)
+    panel = body.resize((W, H), Image.LANCZOS)
+    # Its light around it (kPanelGlow px, none inside), blue, violet then pink from left to right and
+    # the same at every height, so the stretched middle continues the ends. No shadow picture: one
+    # stretched over a short panel showed as a dark box past its edges.
+    G, R = 44, 28
+    FW, FH = W + 2 * G, H + 2 * G
+    full = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    px = full.load()
+    for y in range(FH):
+        for x in range(FW):
+            cx = min(max(x + 0.5, G + R), G + W - R)
+            cy = min(max(y + 0.5, G + R), G + H - R)
+            d = math.hypot(x + 0.5 - cx, y + 0.5 - cy) - R
+            if d < -2 or d >= G:
+                continue
+            a = 0.86 * (1 - max(0.0, d) / G) ** 1.8
+            t = x / (FW - 1)
+            lo, hi, k = (RING[2], RING[0], t * 2) if t < 0.5 else (RING[0], RING[1], t * 2 - 1)
+            px[x, y] = tuple(int(round(lo[c] + (hi[c] - lo[c]) * k)) for c in range(3)) + (int(255 * a),)
+    full.alpha_composite(panel, (G, G))
+    full.crop((0, 0, FW, G + 40)).save(os.path.join(OUT, "dock_top.png"), optimize=True)
+    full.crop((0, FH - G - 40, FW, FH)).save(os.path.join(OUT, "dock_bottom.png"), optimize=True)
+    full.crop((0, G + H // 2, FW, G + H // 2 + 8)).save(os.path.join(OUT, "dock_mid.png"), optimize=True)
     # The aurora's lights inside the panel: a soft white disc that discord_app.inc tints and drifts.
     blob = Image.new("L", (360, 360), 0)
     ImageDraw.Draw(blob).ellipse((70, 70, 290, 290), fill=255)
@@ -561,7 +558,7 @@ def main():
     glass("tile_leave", 122, 140, 22, LEAVE, (215, 58, 64, 255), 110, 30)
     # The focused tile's outline with its light around it: discord_app.inc draws it 16 px
     # larger on every side (kFocusGlow).
-    focus_outline("tile_focus", 134, 152, 27, 4, glow=16, strength=1.4)
+    focus_outline("tile_focus", 134, 152, 27, 4, glow=16, strength=1.8)
     focus_outline("row_focus", 519, 132, 16, 3)  # a person's row on the call page (the people menu)
     # The rule over the hints: violet to pink, fading at both ends.
     img = Image.new("RGBA", (519, 2), (0, 0, 0, 0))
