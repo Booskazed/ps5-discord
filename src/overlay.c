@@ -1021,6 +1021,20 @@ static uint64_t mono_ms(void)
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 
+// The token of the last in-game overlay loaded into this system UI: its loader writes attempt.bin
+// (overlay/src/core/protocol.hpp Attempt: signature, epoch, token, pid) before the injection. Only
+// that overlay's status counts, and only it is asked to stop: request.bin is rewritten by every launch,
+// the voice worker's too, so after a system UI restart it held the voice worker's token. 0 = none.
+static uint64_t overlay_token(void)
+{
+    uint64_t a[3];
+    FILE *f = fopen(OVERLAY_DIR "/attempt.bin", "rb");
+    const int ok = f && fread(a, 1, sizeof a, f) == sizeof a;
+    if (f)
+        fclose(f);
+    return ok && a[0] == OVERLAY_MAGIC ? a[2] : 0;
+}
+
 // The service reports in status.bin (overlay/src/core/protocol.hpp Status: signature,
 // token, at_ms on the shared monotonic clock, updates, state; 2 = running).
 static int running(void)
@@ -1035,7 +1049,9 @@ static int running(void)
     if (f)
         fclose(f);
     const uint64_t now = mono_ms();
-    if (!ok || st.signature != OVERLAY_MAGIC) // caught mid-write (5 a second): the last good read stands
+    // Caught mid-write (5 a second), or another worker's (a voice worker from an older build still
+    // writes here until the system UI restarts): the last good read stands.
+    if (!ok || st.signature != OVERLAY_MAGIC || st.token != overlay_token())
         return last_ok && now - last_ok < 3000;
     if (st.state == 2 && st.at_ms <= now + 1000 && now - st.at_ms < 3000) {
         last_ok = now;
@@ -1157,41 +1173,42 @@ static void *voice_shell_keeper(void *arg)
 // The overlay service (overlay/, built into the app), when Settings have it on. A second
 // launch exits by itself (its lock). The engine loads once per system UI instance: after
 // a core restart it may need overlay_reload().
-static void launch(void)
+static void launch(const char *why)
 {
+    LOG("overlay: loading it (%s)", why);
     send_elf(APP_ASSETS "/overlay.elf");
     launched_at = mono_ms();
 }
 
-// Stop the running service (its token from request.bin), restart the system UI (the
-// engine's rollback payload; the system brings it back) and load the service again.
-// Asks the running service to stop (stop.bin = its token, from request.bin); its widgets
+// Asks the running service to stop (stop.bin = its token, from attempt.bin); its widgets
 // go and the game keeps its controller.
-static void stop_service(void)
+static void stop_service(const char *why)
 {
-    unsigned char request[24];
-    FILE *f = fopen(OVERLAY_DIR "/request.bin", "rb");
-    const int ok = f && fread(request, 1, sizeof request, f) == sizeof request;
-    if (f)
-        fclose(f);
-    FILE *o = ok ? fopen(OVERLAY_DIR "/stop.bin", "wb") : NULL;
+    const uint64_t token = overlay_token();
+    FILE *o = token ? fopen(OVERLAY_DIR "/stop.bin", "wb") : NULL;
     if (o) {
-        fwrite(request + 16, 1, 8, o);
+        fwrite(&token, 1, sizeof token, o);
         fclose(o);
     }
+    LOG("overlay: asked it to stop (%s)%s", why, o ? "" : ", but no overlay token was found");
 }
 
+static volatile int reload_count; // overlay_reload calls: the feed's crash guard starts over after one
+
+// Stop the running service, restart the system UI (the engine's rollback payload; the
+// system brings it back) and load the service again.
 static void *reload_thread(void *arg)
 {
     (void)arg;
     if (running()) {
-        stop_service();
+        stop_service("reload");
         for (int i = 0; i < 60 && running(); i++)
             usleep(200000);
     }
+    LOG("overlay: reload: restarting the home screen");
     send_elf(APP_ASSETS "/overlay-restart.elf");
     sleep(30); // the home screen comes back
-    launch();
+    launch("reload");
     reloading = 0;
     return NULL;
 }
@@ -1200,6 +1217,7 @@ int overlay_reload(void)
 {
     if (reloading || prefs_get("overlay") != 1)
         return -1;
+    reload_count++;
     reloading = 1;
     pthread_t t;
     if (pthread_create(&t, NULL, reload_thread, NULL) != 0) {
@@ -1211,15 +1229,16 @@ int overlay_reload(void)
 }
 
 // The running overlay is from another build than the app's (an update came): its build id
-// (request.bin, after the signature) against assets/overlay.build (the overlay Makefile's).
+// (request.bin: signature, build, token) against assets/overlay.build (the overlay Makefile's).
+// request.bin counts only while it is the overlay's own, not the voice worker's.
 static int outdated(void)
 {
     uint64_t running_build = 0;
     char want[24] = "";
     FILE *f = fopen(OVERLAY_DIR "/request.bin", "rb");
     if (f) {
-        uint64_t head[2];
-        if (fread(head, 1, sizeof head, f) == sizeof head && head[0] == OVERLAY_MAGIC)
+        uint64_t head[3];
+        if (fread(head, 1, sizeof head, f) == sizeof head && head[0] == OVERLAY_MAGIC && head[2] == overlay_token())
             running_build = head[1];
         fclose(f);
     }
@@ -1263,24 +1282,66 @@ static void *feed(void *arg)
     const uint64_t started = mono_ms();
     uint64_t off_since = 0;
     uint64_t down_since = 0, reload_at = 0;
+    // The overlay stopped while on (a new home screen: the old one crashed or was restarted) is loaded
+    // again by itself, twice at most (a home screen that had one refuses another). Not after two stops
+    // within 10 minutes of loading: then it may be what brings the home screen down, and only a Reload
+    // from Settings tries again.
+    int was_on = -1, was_up = 0, lost = 0, retries = 0, quick_stops = 0, reloads_seen = reload_count;
+    uint64_t up_since = 0, retry_at = 0;
     mkdir(OVERLAY_DIR, 0755);
     mkdir(OVERLAY_DIR "/av", 0755);
     for (;;) {
         const int on = prefs_get("overlay") == 1;
         const uint64_t now = mono_ms();
+        if (was_on >= 0 && on != was_on)
+            LOG("overlay: switched %s in Settings", on ? "on" : "off");
+        was_on = on;
         off_since = on ? 0 : off_since ? off_since : now; // switched off for a second, not a reload's blip
         const int up = running();
+        if (up && !was_up) {
+            LOG("overlay: running");
+            up_since = now;
+            lost = retries = 0;
+        } else if (!up && was_up) {
+            const uint64_t ran = now - up_since;
+            lost = on && !reloading;
+            if (lost)
+                quick_stops = ran < 600000 ? quick_stops + 1 : 1;
+            LOG("overlay: not running any more, after %llu s%s", (unsigned long long)(ran / 1000),
+                lost ? "" : " (switched off or reloading)");
+        }
+        was_up = up;
+        if (reload_count != reloads_seen) { // the user's Reload: a new start for the crash guard
+            reloads_seen = reload_count;
+            quick_stops = 0;
+        }
         down_since = up || reloading ? 0 : down_since ? down_since : now; // a reload is not down
         if (on && !launched && down_since && now - down_since > 3000) {
-            launch(); // one already running (a core before this one loaded it) is used as it is
+            // One already running (a core before this one loaded it) is used as it is.
+            launch("switched on, or this core started");
             launched = 1;
         } else if (!on && off_since && now - off_since > 1000 && up && !reloading) {
-            stop_service(); // switched off in Settings
+            stop_service("switched off in Settings");
             launched = 0;
+        } else if (on && lost && !reloading && !reload_at && down_since && now - down_since > 20000 && now >= retry_at) {
+            if (quick_stops >= 2) {
+                lost = 0;
+                LOG("overlay: stopped twice within 10 minutes of loading, not loading it again by itself");
+                notify_system("Discord", "The in-game overlay stopped twice. Reload it in Settings > Overlay to get it back.", NULL);
+            } else if (retries < 2) {
+                retries++;
+                retry_at = now + 60000;
+                launch("it stopped while on");
+            } else {
+                lost = 0;
+                LOG("overlay: not loaded again: this home screen already had one (Reload in Settings brings it back)");
+            }
         } else if (on && launched && !auto_reloaded && !reloading && prefs_get("overlay_autoload") == 1 &&
-                   now - started < 60000 && down_since && now - down_since > 10000) {
+                   now - started < 60000 && down_since && now - down_since > 10000 && now - launched_at > 20000) {
             // Load at start: only while this core starts (it outlives the app), and only after the
-            // overlay stayed down for 10 s (the launch was refused: this home screen had one).
+            // overlay stayed down for 10 s (the launch was refused: this home screen had one). The
+            // launch gets 20 s first: at a boot on 2026-12-02 the reload stopped an overlay that had
+            // come up 2 s before.
             auto_reloaded = 1;
             reload_at = now + 5000;
             LOG("overlay: not loaded at start, reloading the home screen in 5 s");

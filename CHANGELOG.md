@@ -30,6 +30,15 @@ All notable changes to this project are documented here. The format follows
   with the new standalone pill lab (`overlay/`, `make pill-lab`).
 
 ### Fixed
+- In-game overlay: the core no longer takes the ShellUI voice worker for the overlay. The voice worker
+  reports in its own `audio-status.bin`, and the core counts only the status of the overlay it loaded
+  last (`attempt.bin`'s token), which is also the one it asks to stop. Before, a dead overlay looked
+  alive (Settings said "running", nothing reloaded it), and after a home screen restart a stop went to
+  the voice worker.
+- In-game overlay: when the home screen restarts under it (a crash, a game launch), the core loads it
+  again by itself, at most twice per stop; after two stops within 10 minutes of loading it stops trying
+  and says so (Reload in Settings starts over). Load at start gives a launch 20 s before reloading the
+  home screen. The core logs why it loads, stops or reloads the overlay.
 - In-game overlay: the panel opens on **Hold Options only**; the L3+R3 chord is removed (it
   fired by accident in games, where L3 and R3 are the sticks).
 - The ShellUI voice worker's playback resampler now carries its interpolation phase across

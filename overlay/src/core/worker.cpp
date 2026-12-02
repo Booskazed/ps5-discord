@@ -1111,7 +1111,10 @@ void publish(State state){
     s.create_attempts=create_attempts.load();s.text_updates=text_updates.load();
     s.pad_polls=pad_polls.load();s.share_events=share_events.load();s.chords=chords.load();
     s.double_presses=double_presses.load();s.last_buttons=last_buttons.load();
-    (void)write_file(worker_dir,"status.bin",s);
+    // status.bin is the in-game overlay's: the core reads it to know whether the overlay runs. The voice
+    // worker lives beside it in the same ShellUI for hours; in status.bin it made a dead overlay look alive
+    // (2026-12-02: no reload, Settings said "running"), so it reports in its own file.
+    (void)write_file(worker_dir,request.mode==Mode::AudioRelay?"audio-status.bin":"status.bin",s);
 }
 // Mode::AudioTest only: no Mono, no hooking, nothing shared with the rest
 // of this file. Just sceAudioOut from inside SceShellUI's own process, to
