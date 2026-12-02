@@ -197,9 +197,9 @@ int main(){
     assert(shows("Bluetooth")&&shows("AirPods")&&!shows("Call mode")); // not AirPods' own mic: no Call mode
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|2~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
     assert(shows("Call mode")&&shows("High quality")); // AirPods connected (2)
-    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);assert(w(set_focus)->r.y==kItemY+kItemStep*2); // on Call mode
+    on_pad(0x8,0,0,b);on_pad(0x8,0,0,b);assert(w(set_focus)->r.y+kLit==kItemY+kItemStep*2); // on Call mode
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
-    assert(!shows("Call mode")&&w(set_focus)->r.y==kItemY+kItemStep); // AirPods went: focus moves up a row
+    assert(!shows("Call mode")&&w(set_focus)->r.y+kLit==kItemY+kItemStep); // AirPods went: focus moves up a row
     on_pad(0x2,0,0,b); // back to Bluetooth
     on_pad(0x80,0,0,b);assert(!std::strcmp(sent,"bt off")&&ends(w(set_toggle[0])->path,"toggle_off.png"));
     on_text("3|c|o|1||0|Raid Night|1:00|720p|0.5.5.1.0.3.1.1.1.0.0.1.1|1~68:A5~68:A5^AirPods;00:1B^Buds|11~11_ab~Mira~-",b);
@@ -542,14 +542,14 @@ int main(){
     assert(!std::strcmp(w(mrow[1].loc)->text,"Direct message")&&!std::strcmp(w(mrow[1].name)->text,"Theo")&&!std::strcmp(w(mrow[3].time)->text,"3h"));
     assert(!w(mrow[0].chip)->visible&&!w(head_title)->visible&&!w(in_field)->visible&&!w(empty_text)->visible);
     assert(ends(w(mrow[0].bg)->path,"men_row.png")&&w(mrow[0].bg)->r.h==172&&w(mrow[1].bg)->r.y==124+182);
-    assert(w(men_focus)->visible&&w(men_focus)->r.y==124);
+    assert(w(men_focus)->visible&&w(men_focus)->r.y+kLit==124);
     assert(!std::strcmp(w(hint_text[0])->text,"Open")&&ends(w(hint_icon[0])->path,"glyph_cross.png")&&!std::strcmp(w(hint_text[2])->text,"Tabs"));
     assert(w(rule)->r.y==124+182*3+172+32);
     // Up and down select (no wrap); only four rows show, the list follows the selection.
     padx(0x2);assert(men_sel==0);
-    padx(0x8);assert(men_sel==1&&w(men_focus)->r.y==124+182);
-    padx(0x8);padx(0x8);assert(men_sel==3&&w(men_focus)->r.y==124+182*3);
-    padx(0x8);assert(men_sel==4&&men_top==1&&!std::strcmp(w(mrow[0].name)->text,"Theo")&&!std::strcmp(w(mrow[3].name)->text,"Miro")&&w(men_focus)->r.y==124+182*3);
+    padx(0x8);assert(men_sel==1&&w(men_focus)->r.y+kLit==124+182);
+    padx(0x8);padx(0x8);assert(men_sel==3&&w(men_focus)->r.y+kLit==124+182*3);
+    padx(0x8);assert(men_sel==4&&men_top==1&&!std::strcmp(w(mrow[0].name)->text,"Theo")&&!std::strcmp(w(mrow[3].name)->text,"Miro")&&w(men_focus)->r.y+kLit==124+182*3);
     padx(0x8);assert(men_sel==4);
     padx(0x2);padx(0x2);padx(0x2);padx(0x2);assert(men_sel==0&&men_top==0);
     // A new feed keeps the selection on the same mention, even when it moved.
@@ -614,7 +614,7 @@ int main(){
      assert(w(mrow[0].bg)->visible&&!std::strcmp(w(mrow[0].name)->text,"Raid Night")&&!std::strcmp(w(mrow[0].time)->text,"You're here"));
      assert(!std::strcmp(w(mrow[1].time)->text,"2 in voice")&&!std::strcmp(w(mrow[1].text)->text,"Sam, Nova")&&w(men_focus)->visible);
      sent[0]=0;padx(0x80);assert(!sent[0]&&page==0); // our own room: back to the call
-     set_page(3,b);settle();padx(0x8);assert(room_sel==1&&w(men_focus)->r.y==124+182);
+     set_page(3,b);settle();padx(0x8);assert(room_sel==1&&w(men_focus)->r.y+kLit==124+182);
      sent[0]=0;padx(0x80);assert(!std::strcmp(sent,"join 12 22")&&page==0);
      chat_feed(kHead,"R\t\t22\tX\tNo server\t1\t0\tA\n"); // a record without its ids is skipped
      assert(chat.nrooms==0);

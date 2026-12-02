@@ -228,6 +228,8 @@ float focus_x=-1,focus_v=0,focus_to=0,focus_y=0;
 #define OVERLAY_MOTION 1
 #endif
 constexpr float kPanelGlow=44;     // the light around the panel, in its three slices
+constexpr float kLit=12;           // a row's focus outline: its light around it (overlay_art.py glow=12)
+Rect lit_rect(Rect r){return {r.x-kLit,r.y-kLit,r.w+2*kLit,r.h+2*kLit};}
 constexpr int kBlobs=3;
 void* blob[kBlobs]={};             // the aurora's lights inside the panel, drifting
 float panel_h=0;                   // the panel's height now (place())
@@ -429,8 +431,9 @@ void place_blobs(Builder& b,std::uint64_t frame){
         p=p*p*(3-2*p);
         // A short panel (not in a call, Rooms): smaller lights, kept inside so none spills past its edge.
         const float size=l.size<panel_h*0.9f?l.size:panel_h*0.9f,in=size*0.42f;
-        const float cx=std::clamp(kDockX+kDockW*l.fx+l.dx*p,kDockX+in,kDockX+kDockW-in);
-        const float cy=std::clamp(kDockY+panel_h*l.fy+l.dy*p,kDockY+in,kDockY+panel_h-in);
+        auto keep=[](float v,float lo,float hi){return v<lo?lo:v>hi?hi:v;};
+        const float cx=keep(kDockX+kDockW*l.fx+l.dx*p,kDockX+in,kDockX+kDockW-in);
+        const float cy=keep(kDockY+panel_h*l.fy+l.dy*p,kDockY+in,kDockY+panel_h-in);
         b.set_rect(blob[i],{cx-size/2,cy-size/2,size,size});}
 }
 
@@ -573,7 +576,7 @@ void render_settings(Builder& b){
     }
     for(int i=0;i<2;i++){show(b,slider_track[i],settings&&i<slider);show(b,slider_fill[i],settings&&i<slider);
         show(b,slider_knob[i],settings&&i<slider);}
-    b.set_rect(set_focus,{kRowX,kItemY+kItemStep*row,kRowW,kItemH});
+    b.set_rect(set_focus,lit_rect({kRowX,kItemY+kItemStep*row,kRowW,kItemH}));
     show(b,set_focus,settings&&rows_in(t));
 
     // The inline choices.
@@ -874,7 +877,7 @@ float render_pages(Builder& b){
             b.set_text(r.loc,m.place);b.set_text(r.time,m.age);b.set_text(r.name,m.name);b.set_text(r.text,m.text);
         }
         const int at=men_sel-men_top;
-        b.set_rect(men_focus,{kRowX,kMenY+kMenStep*at,kRowW,kMenH});
+        b.set_rect(men_focus,lit_rect({kRowX,kMenY+kMenStep*at,kRowW,kMenH}));
         end=kMenY+kMenStep*(shown_rows-1)+kMenH;
     }else if(rows_rooms){ // Rooms: the same rows; Cross joins the selected room
         if(room_sel>=chat.nrooms)room_sel=chat.nrooms-1;
@@ -891,7 +894,7 @@ float render_pages(Builder& b){
             b.set_text(r.loc,m.server);b.set_text(r.time,n);b.set_text(r.name,m.name);b.set_text(r.text,m.people);
         }
         const int at=room_sel-room_top;
-        b.set_rect(men_focus,{kRowX,kMenY+kMenStep*at,kRowW,kMenH});
+        b.set_rect(men_focus,lit_rect({kRowX,kMenY+kMenStep*at,kRowW,kMenH}));
         end=kMenY+kMenStep*(shown_rows-1)+kMenH;
     }
     for(int i=0;i<kMsgRows;i++){
@@ -1083,7 +1086,7 @@ void render_now(Builder& b){
         show(b,row_icon[i],on);show(b,row_ring[i],talks);show(b,row_vol[i],on);
         row_talks[i]=OVERLAY_MOTION&&talks;show(b,row_ripple[i],row_talks[i]);
     }
-    if(row_sel>=0)b.set_rect(row_focus,{kRowX,kRowY+kRowStep*row_sel,kRowW,kRowH});
+    if(row_sel>=0)b.set_rect(row_focus,lit_rect({kRowX,kRowY+kRowStep*row_sel,kRowW,kRowH}));
     show(b,row_focus,call_page&&row_sel>=0&&row_sel<rows_n);
     const bool muted=st.me=='m'||st.me=='d';
     art(b,tile_icon[0],muted?"mic_off":"mic");
@@ -1272,7 +1275,7 @@ bool build(Builder& b){
         row_icon[i]=image(b,{kRowX+kRowW-66,y+48,36,36},"bars");
         row_vol[i]=label(b,{kRowX+150,y+82,300,36},20,3,kAccent); // under the name: "Volume 120%", "Muted for you"
     }
-    row_focus=image(b,{kRowX,kRowY,kRowW,kRowH},"row_focus");
+    row_focus=image(b,lit_rect({kRowX,kRowY,kRowW,kRowH}),"row_focus");
     const char* icons[kTiles]={"mic","headphones","golive","leave"};
     const char* tiles[kTiles]={"tile","tile","tile","tile_leave"}; // render() switches them with the state
     const Rect at{0,0,1,1}; // place() puts them under the rows

@@ -484,7 +484,7 @@ def chat_art():
     glass("msg_row", 519, 126, 16, CARD, (255, 255, 255, 10), 34, 10)
     glass("msg_row_me", 519, 126, 16, (255, 122, 89, 44), (255, 122, 89, 24), 90, 24)  # a message that mentions you
     glass("men_row", 519, 172, 16, CARD, (255, 255, 255, 10), 34, 10)
-    focus_outline("men_focus", 519, 172, 16, 3)
+    focus_outline("men_focus", 519, 172, 16, 3, glow=12, strength=1.2)  # discord_app.inc kLit
     img, d = canvas(150, 48)
     d.rounded_rectangle((0, 0, 150 * S - 1, 48 * S - 1), 24 * S, fill=(255, 255, 255, 52))
     d.ellipse((12 * S, 12 * S, 36 * S, 36 * S), outline=WHITE, width=2 * S)
@@ -559,7 +559,7 @@ def main():
     # The focused tile's outline with its light around it: discord_app.inc draws it 16 px
     # larger on every side (kFocusGlow).
     focus_outline("tile_focus", 134, 152, 27, 4, glow=16, strength=1.8)
-    focus_outline("row_focus", 519, 132, 16, 3)  # a person's row on the call page (the people menu)
+    focus_outline("row_focus", 519, 132, 16, 3, glow=12, strength=1.2)  # a person's row on the call page (the people menu)
     # The rule over the hints: violet to pink, fading at both ends.
     img = Image.new("RGBA", (519, 2), (0, 0, 0, 0))
     for x in range(519):
@@ -577,7 +577,7 @@ def main():
     text_pill("chip_r1", 38, 26, None, "R1", 12, outline=True)
     text_pill("chip_l1r1", 82, 28, None, "L1 / R1", 12, outline=True)
     glass("setting_row", 519, 62, 14, CARD, (255, 255, 255, 10), 30, 10)
-    focus_outline("setting_focus", 519, 62, 14, 3)
+    focus_outline("setting_focus", 519, 62, 14, 3, glow=12, strength=1.2)
     toggle("toggle_on", True)
     toggle("toggle_off", False)
     chevron("chevron_down", False)
