@@ -68,7 +68,7 @@ network (Settings, Network, Test Internet Connection on the PS5). **Retry now** 
 once instead of waiting.
 
 **A DNS blocker or custom DNS on the console.** The app needs `discord.com`,
-`gateway.discord.gg`, `cdn.discordapp.com`, `media.discordapp.net` and, for voice,
+`gateway.discord.gg`, `remote-auth-gateway.discord.gg` (QR sign-in), `cdn.discordapp.com`, `media.discordapp.net` and, for voice,
 Discord's voice servers. Updates need `api.github.com`, `github.com` and
 `release-assets.githubusercontent.com`. Blocking PlayStation servers is fine.
 
