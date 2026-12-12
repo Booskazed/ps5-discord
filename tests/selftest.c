@@ -53,6 +53,13 @@ static void test_status_session(void)
     status_state("connecting"); // normal reconnect, including a fresh READY
     status_state("ready");
     assert(status_session_value() == before + 1);
+    status_session_unsaved();
+    status_note(NULL); // gateway clears sign-in notes
+    char *unsaved = status_json(0, NULL);
+    cJSON *warning = cJSON_Parse(unsaved);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(warning, "session_unsaved")));
+    cJSON_Delete(warning);
+    free(unsaved);
     status_session_begin(); // switch away
     status_state("ready");
     status_session_begin(); // switch back to the same Discord account
@@ -62,6 +69,7 @@ static void test_status_session(void)
     assert(status_session_value() == before + 4);
     char *body = status_json(0, NULL);
     cJSON *j = cJSON_Parse(body);
+    assert(!cJSON_GetObjectItem(j, "session_unsaved"));
     assert(strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "state")), "starting") == 0);
     cJSON_Delete(j);
     free(body);

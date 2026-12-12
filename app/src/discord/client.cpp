@@ -1568,9 +1568,24 @@ void Client::poll_state()
     using CoreReply = CoreConnection::Reply;
     const CoreReply kind = core_reply(reply, state);
     const auto decision = core_connection_.observe(kind, monotonic_ms());
+    if (kind != CoreReply::responding)
+        foreign_replies_ = 0;
     if (kind == CoreReply::responding && !core_connection_.quitting())
     {
         hui::sys::log("[CLIENT] /api/state answered %d", reply.status);
+        // A busy core answers 503 and a bad app key 400; one cut-off reply is no proof
+        // either. Only a run of other answers means another program has the port.
+        if (reply.status == 503 || reply.status == 400)
+            foreign_replies_ = 0;
+        else if (++foreign_replies_ >= 5)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            snapshot_.connection = Connection::starting;
+            snapshot_.waiting_title.clear();
+            snapshot_.status_message = "Port 9041 is used by another program. Restart the console.";
+            ready_ = false;
+            publish();
+        }
         return;
     }
     // A first connection needs no failure backoff. An established core keeps the
@@ -1805,6 +1820,7 @@ void Client::poll_state()
         snapshot_.connection = Connection::connecting;
     // Account transitions above can replace the entire snapshot.
     snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
+    snapshot_.session_unsaved = flag(state, "session_unsaved", false);
     snapshot_.login_scanned = s == "scanned";
     snapshot_.login_browser = s == "browser";
     if (s == "browser" || s == "ready") browser_error_.clear();

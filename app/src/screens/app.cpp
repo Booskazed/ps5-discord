@@ -335,6 +335,7 @@ class DiscordApp final : public app::Concept
             if (!chat_.reset_account())
                 return; // retry next frame, before accepting any new-account input
             account_ = context_.snapshot.account;
+            save_warning_shown_ = false;
             route_ = voice_from_ = settings_from_ = Route::home;
             joining_.clear();
             join_error_.clear();
@@ -346,6 +347,13 @@ class DiscordApp final : public app::Concept
             banners_.clear();
             quitting_ = overlay_prompt_ = false;
             fade_.snap(0.0f);
+        }
+        if (context_.snapshot.connection == discord::Connection::ready && context_.snapshot.session_unsaved &&
+            !save_warning_shown_)
+        {
+            save_warning_shown_ = true;
+            toasts_.push(hui::ui::StatusKind::warning, "Sign-in worked but couldn't be saved.",
+                         "You'll need to sign in again next time.", 7.0f);
         }
         // VoiceRoom is entered only for an active call (or after joining), never
         // as an idle preview. Also covers calls ended while Settings was open.
@@ -758,6 +766,7 @@ class DiscordApp final : public app::Concept
     UpdateDialog update_;
     hui::ui::ToastStack toasts_;
     bool quit_toast_shown_ = false;
+    bool save_warning_shown_ = false;
     unsigned account_ = 0;
     Route route_ = Route::home;
     Route settings_from_ = Route::home; // the screen Circle returns to from settings

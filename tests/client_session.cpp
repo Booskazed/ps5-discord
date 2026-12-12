@@ -142,6 +142,25 @@ int main()
         const std::string body = std::string("{\"api_version\":6,\"state\":\"") + state + "\"" + session + "}";
         exchange(body, 200, [&] { client.poll_state(); });
     };
+    for (const char *body : {"not JSON", R"({"api_version":6})"})
+    {
+        discord::Client busy(ntohs(address.sin_port));
+        for (int i = 0; i < 4; i++)
+            exchange(body, 200, [&] { busy.poll_state(); });
+        assert(busy.snapshot_.status_message.empty()); // one bad reply is no proof
+        exchange(body, 200, [&] { busy.poll_state(); });
+        assert(busy.snapshot_.connection == discord::Connection::starting);
+        assert(busy.snapshot_.status_message == "Port 9041 is used by another program. Restart the console.");
+        exchange(R"({"api_version":6,"state":"login"})", 200, [&] { busy.poll_state(); });
+        assert(busy.snapshot_.status_message.empty());
+    }
+    {
+        discord::Client busy(ntohs(address.sin_port));
+        for (int i = 0; i < 6; i++)
+            exchange("", i % 2 ? 503 : 400, [&] { busy.poll_state(); }); // busy core, bad key
+
+        assert(busy.snapshot_.status_message.empty());
+    }
     {
         discord::Client admission(ntohs(address.sin_port));
         exchange(R"({"api_version":5,"state":"login","update":{"state":"idle"}})", 200,
@@ -283,10 +302,12 @@ int main()
     assert(client.snapshot_.account == first + 2);
     client.last_chat_ms_ = 456;
     client.last_mentions_ms_ = 789;
-    poll("ready", ",\"session\":4");
+    poll("ready", ",\"session\":4,\"session_unsaved\":true");
+    assert(client.snapshot_.session_unsaved);
     assert(client.last_chat_ms_ == 0 && client.last_mentions_ms_ == 0);
     poll("ready", ",\"session\":1"); // restarted core has a smaller counter
     assert(client.snapshot_.account == first + 3);
+    assert(!client.snapshot_.session_unsaved);
     poll("ready", ""); // old core: retain legacy state-based detection
     assert(client.snapshot_.account == first + 3);
     poll("login", "");

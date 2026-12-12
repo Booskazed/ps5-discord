@@ -107,8 +107,10 @@ static int login(char *token, size_t cap)
             return -1; // signed in on the page of a user who left: not theirs to keep
         if (result == 0) {
             browser_auth_allow(0);
-            if (session_save(DATA_DIR, token_name, token) != 0)
+            if (session_save(DATA_DIR, token_name, token) != 0) {
                 LOG("could not persist session; login will be required on next launch");
+                status_session_unsaved();
+            }
             return 0;
         }
         status_state("login");
@@ -277,11 +279,20 @@ static int claim_instance(void)
     if (fd >= 0)
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 16) != 0) {
+        int err = errno;
         if (fd >= 0)
             close(fd);
-        return -1;
+        return err > 0 ? -err : -EIO;
     }
     return fd; // kept open for the process lifetime
+}
+
+static void log_claim_failure(int result)
+{
+    if (result == -EADDRINUSE)
+        LOG("already running");
+    else
+        LOG("control: cannot claim port %d (errno %d), quitting", CONTROL_PORT, -result);
 }
 
 static void *control_loop(void *arg)
@@ -295,7 +306,7 @@ static void *control_loop(void *arg)
         for (int i = 0; i < 50 && (fd = claim_instance()) < 0; i++)
             usleep(100000);
         if (fd < 0) {
-            LOG("control: another core has the port, quitting");
+            log_claim_failure(fd);
             if (web_begin_quit()) {
                 web_drain_requests(5000);
                 core_quit(0);
@@ -418,7 +429,7 @@ int main(void)
     char token[256];
     int control = claim_instance();
     if (control < 0) {
-        LOG("already running");
+        log_claim_failure(control);
         return 1;
     }
 #ifdef __PROSPERO__

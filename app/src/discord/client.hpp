@@ -171,6 +171,7 @@ class Client
     bool signing_out_ = false; // signed out: "Signing out..." until the next core is at the QR
     std::string start_error_;     // why /api/update/start was refused (client thread)
     bool update_checked_ = false; // the launch-time check was queued (once)
+    int foreign_replies_ = 0; // /api/state answers in a row that no Dcord core gives
     bool replaced_core_ = false; // an older running core accepted quit (once per launch)
     bool replacing_core_ = false; // core replacement quit retries in progress (client thread)
     std::string replaced_version_; // the version it reported (client thread)

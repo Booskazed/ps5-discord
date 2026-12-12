@@ -519,6 +519,7 @@ struct Snapshot
     std::int32_t console_user = -1; // core's effective console owner; never the managed dummy
     std::uint32_t console_generation = 0;
     Connection connection = Connection::starting;
+    bool session_unsaved = false;
     bool reinstall_needed = false; // registered title differs from the installed package
     std::string status_message; // why we are starting or reconnecting, for the user
     std::string waiting_title;  // the waiting card's title when it is not the connection's

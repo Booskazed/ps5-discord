@@ -7,6 +7,8 @@
 #define CORE_API_VERSION 6
 
 void status_account_reset(void);
+void status_session_unsaved(void);
+void status_note_clear_if(const char *note); // clears the note only while it is still this text
 void status_session_begin(void); // new account/sign-in attempt; also sets state to starting
 void status_state(const char *state); // "starting", "login", "scanned", "connecting", "ready", ...
 void status_qr(const char *url);      // NULL clears
