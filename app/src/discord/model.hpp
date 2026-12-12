@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "discord/health.hpp"
+
 namespace discord
 {
 
@@ -519,6 +521,8 @@ struct Snapshot
     std::int32_t console_user = -1; // core's effective console owner; never the managed dummy
     std::uint32_t console_generation = 0;
     Connection connection = Connection::starting;
+    Health health;
+    std::string core_error; // known launcher, core API or app-key failure; empty during normal progress
     bool session_unsaved = false;
     bool reinstall_needed = false; // registered title differs from the installed package
     std::string status_message; // why we are starting or reconnecting, for the user

@@ -42,6 +42,7 @@ struct Request
         set_pref,     // a console-side setting (Prefs): content = its key, value
         sign_out,     // end the session with Discord and forget it on the console
         quit,         // stop the core (no alerts or calls) and close the app
+        recheck_health, // rerun system checks; console-side, independent of account
         reconnect,    // Retry now: the core ends its wait before the next attempt
         update_check, // ask the core to look for a new version: on = from Settings (force)
         update_start, // download and unpack the offered version

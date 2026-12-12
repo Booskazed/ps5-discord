@@ -34,15 +34,7 @@
 #include "platform/ps5/sce_module.hpp"
 #include "platform/ps5/system.hpp"
 
-// A failed internal check is logged instead of aborting the app. The one seen
-// (json.hpp:8661, decimals read short) came from the libc's empty decimal
-// point, fixed by localeconv() in runtime_shims.c; this stays as a safety net.
-static void json_assert_failed(const char *what, int line)
-{
-    hui::sys::log("[CLIENT] json assert at json.hpp:%d: %s", line, what);
-}
-#define JSON_ASSERT(x) ((x) ? (void)0 : json_assert_failed(#x, __LINE__))
-#include "nlohmann/json.hpp"
+#include "discord/json_log.hpp"
 #include "discord/read_state.hpp"
 
 namespace discord
@@ -396,6 +388,7 @@ struct CoreLauncher
     int sends = 0; // consecutive sends since a compatible core last answered
     std::size_t fallback_cursor = 0; // rotates among fallback/legacy/bundled candidates on failure
     bool unconfirmed_candidate = false; // a complete upload has not produced compatible state
+    std::string error; // actual launcher failures only, consumed after startup completes
     bool has_last_start = false;
     std::int64_t last_start_ms = 0;
     std::string pending_fallback_path; // a complete fallback upload awaiting a usable compatible state
@@ -479,11 +472,17 @@ struct CoreLauncher
             }
         }
         if (!loaded)
+        {
+            error = "Dcord core file is missing, unreadable, or too big. Reinstall Dcord.";
             return false;
+        }
 
         const std::int64_t upload_deadline = std::min(budget_deadline, now_fn() + kCoreUploadTimeoutMs);
-        const std::size_t sent = upload_deadline > now_fn() ? upload(elf, upload_deadline) : 0;
+        const bool attempted = upload_deadline > now_fn();
+        const std::size_t sent = attempted ? upload(elf, upload_deadline) : 0;
         const bool complete = !elf.empty() && sent == elf.size();
+        if (attempted)
+            error = complete ? "" : "Could not send the Dcord core to elfldr (port 9021). Check that the loader is running.";
         if (complete)
         {
             unconfirmed_candidate = true;
@@ -1323,6 +1322,16 @@ void Client::submit(const Request &incoming)
     std::lock_guard<std::mutex> lock(mutex_);
     if (account_owned(incoming.kind) && incoming.account != account_)
         return;
+    if (incoming.kind == Request::Kind::recheck_health)
+    {
+        // Coalesce console-side reruns; update_health prioritizes them after startup.
+        if (!health_recheck_)
+            queue_.push_back(incoming);
+        health_recheck_ = true;
+        snapshot_.health.running = true;
+        publish();
+        return;
+    }
     Request request = incoming;
     // Show a sent message at once; the gateway's echo (same nonce) replaces it.
     if (request.kind == Request::Kind::send)
@@ -1506,6 +1515,73 @@ void Client::run_images()
     }
 }
 
+void Client::poll_health(bool recheck)
+{
+    const Reply reply = http(port_, recheck ? "POST" : "GET", "/api/health");
+    last_health_ms_ = monotonic_ms();
+    health_polled_ = true;
+    std::lock_guard<std::mutex> lock(mutex_);
+    // A failed transport must not erase the last usable diagnostics. A malformed
+    // 200 is new diagnostic data: retain its rows and keep Continue disabled.
+    Health parsed = reply.status == 200 ? parse_health(reply.body) : Health{};
+    if (reply.status == 200)
+        snapshot_.health = parsed; // even malformed: its rows may explain something
+    // Only a readable answer resets the count; a failed rerun is retried after a second.
+    if (parsed.valid)
+        health_failures_ = 0;
+    else if (++health_failures_ < kHealthTries)
+        health_retry_post_ = health_retry_post_ || recheck;
+    else
+    {
+        health_retry_post_ = false;
+        // The core answers its state but cannot run its checks: something is wrong
+        // with it, so sign-in waits until a restart fixes it.
+        snapshot_.health = Health{};
+        snapshot_.health.valid = true;
+        snapshot_.health.checks.push_back(
+            {"checks", HealthStatus::block, "Dcord couldn't run its checks. Restart Dcord.", "restart"});
+    }
+    // A press during this HTTP request, or a rerun to retry, keeps the checks running.
+    if (health_recheck_ || health_retry_post_)
+        snapshot_.health.running = true;
+    publish();
+}
+
+void Client::update_health()
+{
+    // No core to ask yet, or it stopped answering its state: a silent core is the core
+    // row's problem, not failed checks. A queued rerun waits in health_recheck_.
+    if (g_core_startup.pending() || !core_connection_.has_state() || core_connection_.failures() > 0)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        health_failures_ = 0;
+        return;
+    }
+    bool recheck, due;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // A press goes at once; a failed rerun waits a second like any other poll.
+        const std::int64_t now = monotonic_ms();
+        recheck = health_recheck_ || (health_retry_post_ && now - last_health_ms_ >= 1000);
+        health_recheck_ = false;
+        if (recheck)
+        {
+            health_retry_post_ = false; // this POST is the rerun
+            std::erase_if(queue_, [](const Request &request) {
+                return request.kind == Request::Kind::recheck_health;
+            });
+        }
+        // Fast while a run is under way, then every 10 s until signed in. A missing
+        // endpoint stops the fast polls after kHealthTries.
+        const bool running = checks_running(snapshot_.health) && health_failures_ < kHealthTries;
+        due = !health_polled_ ||
+              ((running || snapshot_.connection != Connection::ready) &&
+               now - last_health_ms_ >= (running ? 1000 : 10000));
+    }
+    if (recheck || due)
+        poll_health(recheck);
+}
+
 void Client::run()
 {
     hui::sys::log("[CLIENT] start, core on 127.0.0.1:%d", port_);
@@ -1519,6 +1595,7 @@ void Client::run()
                 poll_state();
                 last_state = now;
             }
+            update_health();
             if (ready_)
             {
                 // ponytail: 3 s cadence, 1 s after an event; a 304 makes either cheap.
@@ -1573,6 +1650,15 @@ void Client::poll_state()
     if (kind == CoreReply::responding && !core_connection_.quitting())
     {
         hui::sys::log("[CLIENT] /api/state answered %d", reply.status);
+        const std::string failure = login_failure(true, key_error_, reply.status, reply.body);
+        if (login_key_failure(failure))
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            snapshot_.core_error = failure;
+            publish();
+            foreign_replies_ = 0;
+            return;
+        }
         // A busy core answers 503 and a bad app key 400; one cut-off reply is no proof
         // either. Only a run of other answers means another program has the port.
         if (reply.status == 503 || reply.status == 400)
@@ -1583,6 +1669,7 @@ void Client::poll_state()
             snapshot_.connection = Connection::starting;
             snapshot_.waiting_title.clear();
             snapshot_.status_message = "Port 9041 is used by another program. Restart the console.";
+            snapshot_.core_error = snapshot_.status_message;
             ready_ = false;
             publish();
         }
@@ -1608,10 +1695,14 @@ void Client::poll_state()
                                    : updating    ? "Starting the new Dcord core."
                                    : been_ready_ ? "Restarting the Dcord core."
                                                  : "Starting the Dcord core...";
+        // Only a launcher failure explains a silent core; a relaunch in progress is no error.
+        snapshot_.core_error = g_core_launcher.error;
         ready_ = false;
         publish();
         return;
     }
+    snapshot_.core_error.clear();
+    g_core_launcher.error.clear();
     snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     // A missing object is an older core (no update UI). Dev builds never look for an update
     // themselves; the launch check shows only an offer, never a failure.
@@ -1743,6 +1834,7 @@ void Client::poll_state()
         snapshot_.status_message = "This app needs core API " + std::to_string(kApiVersionMin) + "-" +
                                    std::to_string(kApiVersionMax) + ", the running core has " +
                                    std::to_string(api) + ". Update both to the same release.";
+        snapshot_.core_error = snapshot_.status_message;
         ready_ = false;
         publish();
         return;
@@ -1765,7 +1857,9 @@ void Client::poll_state()
     if (session_changed || (before == Connection::ready && (signing_in || s == "starting")) ||
         (before == Connection::reconnecting && signing_in))
     {
+        Health health = std::move(snapshot_.health);
         snapshot_ = Snapshot{};
+        snapshot_.health = std::move(health);
         events_next_ = -1;
         banner_freshness_.reset();
         chat_version_ = -1;
@@ -1831,7 +1925,7 @@ void Client::poll_state()
                                   (!has_key || !key_error_.empty());
     // A key error is stale once the key works (a QR arrived); other login errors stay.
     if (!snapshot_.login_qr.empty() && has_key && key_error_.empty() &&
-        (browser_error_.rfind("No core key", 0) == 0 || browser_error_.find("core rejected app key") != std::string::npos))
+        login_key_failure(browser_error_))
         browser_error_.clear();
     std::string login_note = browser_error_.empty() ? text(state, "note") : browser_error_;
     if (snapshot_.login_key_problem)
@@ -1839,6 +1933,8 @@ void Client::poll_state()
                               : "Core key: " + short_key_error(key_error_);
     if (login_note != snapshot_.login_note && (snapshot_.login_key_problem || !browser_error_.empty()))
         hui::sys::log("[CLIENT] login: %s", login_note.c_str());
+    if (snapshot_.login_key_problem || login_key_failure(browser_error_))
+        snapshot_.core_error = login_note;
     snapshot_.login_note = std::move(login_note);
     snapshot_.login_qr_size = clamp_num(num(state, "qr_size", 0.0), 0);
     snapshot_.status_message.clear();
@@ -1884,6 +1980,8 @@ void Client::poll_chat()
         if (!snapshot_.me.id.empty() && me != snapshot_.me.id)
         {
             Snapshot fresh;
+            fresh.health = std::move(snapshot_.health);
+            fresh.core_error = snapshot_.core_error;
             fresh.connection = snapshot_.connection;
             fresh.reinstall_needed = snapshot_.reinstall_needed;
             fresh.console_user = snapshot_.console_user;
@@ -1903,6 +2001,7 @@ void Client::poll_chat()
     refresh_mentions(next);
     std::lock_guard<std::mutex> lock(mutex_);
     // What the events thread changed meanwhile is newer than the copy: carry it over.
+    next.health = std::move(snapshot_.health); // submit may have marked a rerun pending during apply_tree
     next.messages = std::move(snapshot_.messages);
     next.notices = std::move(snapshot_.notices);
     next.history_start = std::move(snapshot_.history_start);
@@ -2346,6 +2445,9 @@ void Client::handle(const Request &request)
 {
     switch (request.kind)
     {
+    case Request::Kind::recheck_health:
+        update_health();
+        break;
     case Request::Kind::browser_login:
     case Request::Kind::qr_restart:
     case Request::Kind::browser_cancel: {
@@ -2357,6 +2459,12 @@ void Client::handle(const Request &request)
         if (reply.status != 200 && reply.status != 202)
         {
             browser_error_ = login_failure(!hui::ps5::core_key().empty(), key_error_, reply.status, reply.body);
+            if (login_key_failure(browser_error_))
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                snapshot_.core_error = browser_error_;
+                publish();
+            }
             hui::sys::log("[CLIENT] login: %s", browser_error_.c_str());
         }
         poll_state();
@@ -2677,7 +2785,9 @@ void Client::handle(const Request &request)
             break;
         }
         const bool reinstall = snapshot_.reinstall_needed;
+        Health health = std::move(snapshot_.health);
         snapshot_ = Snapshot{};
+        snapshot_.health = std::move(health);
         ++account_;
         snapshot_.reinstall_needed = reinstall;
         snapshot_.waiting_title = "Signing out…";

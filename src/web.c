@@ -29,6 +29,7 @@
 #include "log.h"
 #include "ratelimit.h"
 #include "status.h"
+#include "health.h"
 #include "update.h"
 #include "voice.h"
 #include "voice_audio.h"
@@ -1093,14 +1094,22 @@ static void handle(int c, int local)
         reply(c, "403 Forbidden", "text/plain", "host", 4);
         return;
     }
-    int open_path = strncmp(path, "/api/", 5) != 0 || (get && strcmp(path, "/api/state") == 0);
+    const int health = strcmp(path, "/api/health") == 0;
+    if (health && !local) {
+        reply(c, "403 Forbidden", "text/plain", "local only", 10);
+        return;
+    }
+    // /api/health skips only the key (the key is one of its checks). A POST still needs
+    // the native header below, so a browser page cannot start probes.
+    int open_path = strncmp(path, "/api/", 5) != 0 || (get && strcmp(path, "/api/state") == 0) ||
+                    (health && get);
     const int native = header_line(req, body, "\r\nX-Discord-Native: 1\r\n") != NULL;
     const int keyed = key_header_ok(req, body);
     if (!open_path && !native) {
         reply(c, "403 Forbidden", "text/plain", "native app only", 15);
         return;
     }
-    if (!open_path && !keyed) {
+    if (!open_path && !keyed && !(health && post)) {
         reply(c, "403 Forbidden", "text/plain", "key", 3);
         return;
     }
@@ -1134,7 +1143,10 @@ static void handle(int c, int local)
         app_front = !header_line(req, body, "\r\nX-App-Front: 0\r\n");
     }
 
-    if (get && strcmp(path, "/api/state") == 0) {
+    if (health && (get || post)) {
+        if (post) health_start();
+        reply_json(c, health_json());
+    } else if (get && strcmp(path, "/api/state") == 0) {
         core_key_keep(); // the app polls this first; a reinstall may have taken its key file
         reply_json(c, status_json(keyed, keyed ? update_json() : NULL));
         char audio_ready[8];

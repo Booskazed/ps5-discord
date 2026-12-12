@@ -94,6 +94,7 @@ class Client
     Client &operator=(const Client &) = delete;
 
     void start();
+
     // Queues a screen's request for the client thread.
     void submit(const Request &request);
     // Copies the latest snapshot into out when it changed since the last call.
@@ -116,6 +117,9 @@ class Client
     friend struct ClientTestAccess;
     void run();
     void poll_state();
+    void poll_health(bool recheck = false);
+    void update_health(); // worker scheduling and queued reruns
+
     void poll_chat();
     void poll_voice();
     bool poll_events(); // false: the core did not answer
@@ -139,6 +143,12 @@ class Client
     int images_started_ = 0;
     std::atomic<bool> stop_{false};
     std::mutex mutex_;
+    bool health_recheck_ = false; // guarded by mutex_
+    bool health_polled_ = false; // worker only
+    std::int64_t last_health_ms_ = 0; // worker only
+    bool health_retry_post_ = false;  // guarded by mutex_: a failed POST to send again
+    int health_failures_ = 0;         // guarded by mutex_: /api/health replies other than 200 in a row
+    static constexpr int kHealthTries = 5;
     Snapshot snapshot_;    // guarded by mutex_
     std::uint64_t version_ = 0;
     std::uint64_t taken_ = 0;

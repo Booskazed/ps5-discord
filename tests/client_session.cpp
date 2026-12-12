@@ -14,6 +14,11 @@
 #undef private
 #include "platform/ps5/sce_module.hpp"
 
+namespace
+{
+std::atomic<bool> startup_entered{false}, startup_release{false};
+}
+
 namespace hui::ps5
 {
 static std::string fixture_key(64, 'a');
@@ -142,33 +147,206 @@ int main()
         const std::string body = std::string("{\"api_version\":6,\"state\":\"") + state + "\"" + session + "}";
         exchange(body, 200, [&] { client.poll_state(); });
     };
+    {
+        discord::Client health(ntohs(address.sin_port));
+        static std::int64_t health_now = 100;
+        health.steady_clock_ = []() -> std::int64_t { return health_now; };
+        health.snapshot_.connection = discord::Connection::ready;
+        health.core_connection_.observe(discord::CoreConnection::Reply::state, health_now); // a core answers
+        const std::string running = R"({"running":true,"finished_ms":0,"checks":[{"id":"network","status":"running","detail":"Checking Discord","fix":"retry"}]})";
+        const std::string warning = R"({"running":false,"finished_ms":123,"checks":[{"id":"storage","status":"warn","detail":"Cannot save sign-in","fix":"retry"}]})";
+        // Startup polls even an already-ready session, and publishes parsed data.
+        std::string fetched;
+        std::thread first_health([&] { serve_one(running, 200, &fetched); });
+        health.update_health();
+        first_health.join();
+        assert(fetched.find("GET /api/health ") == 0);
+        assert(fetched.find("\r\nX-Discord-Native: 1\r\n") < fetched.find("\r\n\r\n"));
+        discord::Snapshot taken;
+        assert(health.take(taken));
+        assert(taken.health.valid && taken.health.running && taken.health.checks.size() == 1);
+        assert(taken.health.checks[0].id == "network");
+        assert(taken.health.checks[0].status == discord::HealthStatus::running);
+        assert(taken.health.checks[0].detail == "Checking Discord");
+        assert(taken.health.checks[0].fix == "retry");
+        health_now += 999;
+        health.update_health();
+        no_connection();
+        ++health_now;
+        // Ready sessions keep polling at one second until the run settles.
+        exchange(warning, 200, [&] { health.update_health(); });
+        assert(health.take(taken) && taken.health.finished_ms == 123);
+        assert(discord::warns(taken.health) && !discord::blocks(taken.health));
+        health_now += 10000;
+        health.update_health();
+        no_connection(); // settled ready sessions stop
+        health.snapshot_.connection = discord::Connection::signing_in;
+        exchange(warning, 200, [&] { health.update_health(); });
+        health_now += 9999;
+        health.update_health();
+        no_connection();
+        ++health_now;
+        exchange(warning, 200, [&] { health.update_health(); });
+
+        // Preserve a valid diagnostic (including its block) through 503 and transport failure.
+        const std::string blocked = R"({"running":false,"finished_ms":456,"checks":[{"id":"network","status":"block","detail":"Allow Discord."}]})";
+        exchange(blocked, 200, [&] { health.poll_health(); });
+        for (int status : {503, 0})
+        {
+            exchange("", status, [&] { health.poll_health(); });
+            assert(health.take(taken) && taken.health.valid && taken.health.finished_ms == 456);
+            assert(discord::blocks(taken.health));
+        }
+        // A core that answers its state but never its checks blocks sign-in after a few tries.
+        for (int i = 2; i < discord::Client::kHealthTries; ++i)
+            exchange("", 503, [&] { health.poll_health(); });
+        assert(health.take(taken) && taken.health.valid && !discord::checks_running(taken.health));
+        assert(taken.health.checks.size() == 1 && taken.health.checks[0].id == "checks");
+        assert(discord::blocks(taken.health));
+        exchange(blocked, 200, [&] { health.poll_health(); }); // an answer resets the count
+        assert(health.take(taken) && taken.health.finished_ms == 456 && health.health_failures_ == 0);
+
+        // Startup gates state, GET and queued POST without losing the rerun.
+        discord::g_core_startup.start([] {
+            startup_entered = true;
+            while (!startup_release)
+                std::this_thread::yield();
+        });
+        while (!startup_entered)
+            std::this_thread::yield();
+        assert(discord::g_core_startup.pending());
+        health_now += 10000; // an otherwise-due settled GET must also wait
+        health.update_health();
+        health.poll_state();
+        no_connection();
+        discord::Request recheck;
+        recheck.kind = discord::Request::Kind::recheck_health;
+        recheck.account = 999; // console-side requests survive account changes
+        health.submit(recheck);
+        health.submit(recheck); // coalesce repeated presses
+        assert(health.queue_.size() == 1 && health.health_recheck_);
+        assert(health.take(taken) && taken.health.running);
+        health.update_health();
+        no_connection();
+        assert(health.health_recheck_ && health.queue_.size() == 1);
+        startup_release = true;
+        while (discord::g_core_startup.pending())
+            std::this_thread::yield();
+        std::string posted;
+        hui::ps5::fixture_key.clear(); // health reruns do not require a key
+        std::thread server([&] { serve_one(running, 200, &posted); });
+        health.update_health();
+        server.join();
+        assert(health.queue_.empty() && !health.health_recheck_);
+        assert(posted.find("POST /api/health ") == 0);
+        assert(posted.find("\r\nX-Discord-Native: 1\r\n") < posted.find("\r\n\r\n"));
+        hui::ps5::fixture_key.assign(64, 'a');
+        assert(health.take(taken) && taken.health.running);
+
+        // Malformed 200 replies replace diagnostics but remain running, retrying at 1s.
+        health.snapshot_.connection = discord::Connection::ready;
+        exchange("not JSON", 200, [&] { health.poll_health(); });
+        assert(health.take(taken) && !taken.health.valid && discord::checks_running(taken.health));
+        health_now += 1000;
+        const std::string row_running = R"({"running":false,"finished_ms":0,"checks":[{"id":"network","status":"running"}]})";
+        exchange(row_running, 200, [&] { health.update_health(); });
+        assert(health.take(taken) && !taken.health.running && discord::checks_running(taken.health));
+        health_now += 1000;
+        exchange(warning, 200, [&] { health.update_health(); });
+        exchange(R"({"api_version":6,"state":"login","session":1})", 200,
+                 [&] { health.poll_state(); });
+        assert(health.snapshot_.core_error.empty());
+        exchange(R"({"api_version":6,"state":"ready","session":2})", 200,
+                 [&] { health.poll_state(); });
+        assert(health.snapshot_.health.finished_ms == 123 && health.snapshot_.core_error.empty());
+        exchange("", 0, [&] { health.poll_state(); });
+        assert(health.snapshot_.core_error.empty()); // transient state failure never creates a block
+
+        // A core that stopped answering its state is not asked for checks at all.
+        health.update_health();
+        no_connection();
+        health.core_connection_.observe(discord::CoreConnection::Reply::state, health_now);
+
+        // A failed rerun is sent again after a second, not on the next loop tick.
+        health.health_failures_ = 0;
+        discord::Request again;
+        again.kind = discord::Request::Kind::recheck_health;
+        health.submit(again);
+        std::string first_post;
+        std::thread failing([&] { serve_one("", 503, &first_post); });
+        health.update_health();
+        failing.join();
+        assert(first_post.find("POST /api/health ") == 0 && health.health_retry_post_);
+        health.update_health();
+        no_connection(); // too soon
+        health_now += 1000;
+        std::string second_post;
+        std::thread retry([&] { serve_one(warning, 200, &second_post); });
+        health.update_health();
+        retry.join();
+        assert(second_post.find("POST /api/health ") == 0 && !health.health_retry_post_);
+
+        // Unreadable 200s count as failures too, so polling cannot run at 1 s forever.
+        for (int i = 0; i < discord::Client::kHealthTries; ++i)
+            exchange("not JSON", 200, [&] { health.poll_health(); });
+        assert(health.take(taken) && taken.health.checks.size() == 1 && taken.health.checks[0].id == "checks");
+    }
     for (const char *body : {"not JSON", R"({"api_version":6})"})
     {
         discord::Client busy(ntohs(address.sin_port));
         for (int i = 0; i < 4; i++)
             exchange(body, 200, [&] { busy.poll_state(); });
-        assert(busy.snapshot_.status_message.empty()); // one bad reply is no proof
+        assert(busy.snapshot_.status_message.empty() && busy.snapshot_.core_error.empty()); // one bad reply is no proof
         exchange(body, 200, [&] { busy.poll_state(); });
         assert(busy.snapshot_.connection == discord::Connection::starting);
         assert(busy.snapshot_.status_message == "Port 9041 is used by another program. Restart the console.");
+        assert(busy.snapshot_.core_error == busy.snapshot_.status_message);
         exchange(R"({"api_version":6,"state":"login"})", 200, [&] { busy.poll_state(); });
-        assert(busy.snapshot_.status_message.empty());
+        assert(busy.snapshot_.status_message.empty() && busy.snapshot_.core_error.empty());
     }
     {
         discord::Client busy(ntohs(address.sin_port));
         for (int i = 0; i < 6; i++)
             exchange("", i % 2 ? 503 : 400, [&] { busy.poll_state(); }); // busy core, bad key
 
-        assert(busy.snapshot_.status_message.empty());
+        assert(busy.snapshot_.status_message.empty() && busy.snapshot_.core_error.empty());
     }
     {
         discord::Client admission(ntohs(address.sin_port));
         exchange(R"({"api_version":5,"state":"login","update":{"state":"idle"}})", 200,
                  [&] { admission.poll_state(); });
         assert(!admission.update_checked_ && !admission.ready_);
+        assert(admission.snapshot_.core_error.find("core API") != std::string::npos);
         exchange(R"({"api_version":6,"state":"login","update":{"state":"idle"}})", 200,
                  [&] { admission.poll_state(); });
-        assert(admission.update_checked_);
+        assert(admission.update_checked_ && admission.snapshot_.core_error.empty());
+    }
+    {
+        discord::Client failed_launch(ntohs(address.sin_port));
+        discord::g_core_launcher.error = "Dcord core file is missing, unreadable, or too big. Reinstall Dcord.";
+        exchange("", 0, [&] { failed_launch.poll_state(); });
+        assert(failed_launch.snapshot_.core_error == discord::g_core_launcher.error);
+        exchange(R"({"api_version":6,"state":"ready"})", 200, [&] { failed_launch.poll_state(); });
+        assert(failed_launch.snapshot_.core_error.empty() && discord::g_core_launcher.error.empty());
+    }
+    {
+        discord::Client keys(ntohs(address.sin_port));
+        hui::ps5::fixture_key.clear();
+        exchange(R"({"api_version":6,"state":"login","key_error":"control.key unreadable"})", 200,
+                 [&] { keys.poll_state(); });
+        assert(keys.snapshot_.core_error.find("No core key") == 0);
+        // Valid state clears the old error, then re-detects a key failure on that same reply.
+        hui::ps5::fixture_key.assign(64, 'a');
+        exchange(R"({"api_version":6,"state":"login","key_error":"permission denied"})", 200,
+                 [&] { keys.poll_state(); });
+        assert(keys.snapshot_.core_error == "Core key: permission denied");
+        exchange(R"({"api_version":6,"state":"login","qr":"1"})", 200,
+                 [&] { keys.poll_state(); });
+        assert(keys.snapshot_.core_error.empty());
+        exchange(R"({"error":"key"})", 403, [&] { keys.poll_state(); });
+        assert(keys.snapshot_.core_error.find("core rejected app key") != std::string::npos);
+        exchange(R"({"api_version":6,"state":"ready"})", 200, [&] { keys.poll_state(); });
+        assert(keys.snapshot_.core_error.empty());
     }
     {
         discord::Client timed(ntohs(address.sin_port));
@@ -339,8 +517,10 @@ int main()
     exchange("", 0, [&] { client.handle(signout); });
     assert(client.snapshot_.account == first + 6 && client.ready_);
     assert(client.snapshot_.sign_out_error == "Dcord core is not responding. Try again.");
+    client.snapshot_.health = discord::parse_health(R"({"running":false,"finished_ms":789,"checks":[{"id":"network","status":"ok"}]})");
     exchange("{}", 200, [&] { client.handle(signout); });
     assert(client.take(snapshot));
+    assert(snapshot.health.valid && snapshot.health.finished_ms == 789 && snapshot.core_error.empty());
     assert(snapshot.account == first + 7 && !client.ready_);
     assert(snapshot.sign_out_error.empty());
     poll("login", ",\"session\":3");

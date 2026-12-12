@@ -188,6 +188,12 @@ int main(int argc, char **argv)
     hui::app::attach_text_engine(shaper, renderer, assets + "/fonts", {&regular, &semibold, &display, &mono});
     const hui::app::ArtSet art = hui::app::load_art(renderer, assets + "/art");
     discord::Snapshot snapshot = discord::sample_snapshot();
+    snapshot.health = discord::parse_health(R"({"running":false,"finished_ms":123,"checks":[
+        {"id":"console_user","status":"ok"},
+        {"id":"install","status":"ok"},
+        {"id":"clock","status":"ok"},
+        {"id":"network","status":"ok"},
+        {"id":"storage","status":"ok"}]})");
     // Include the Updates row and its status in the About help snapshot.
     snapshot.update.state = "none"; // Up to date; no check or download is requested.
     int quit_requests = 0;
@@ -305,6 +311,35 @@ int main(int argc, char **argv)
             }
         };
         snapshot.connection = discord::Connection::signing_in;
+        snapshot.health.running = true;
+        snapshot.health.checks[3].status = discord::HealthStatus::running;
+        settle();
+        render("00-system-check-running");
+        snapshot.health = ready.health;
+        settle();
+        render("00-system-check-ok");
+        snapshot.health.checks[4].status = discord::HealthStatus::warn;
+        snapshot.health.checks[4].detail = "Dcord can't save to its data folder, so sign-in won't be remembered.";
+        settle();
+        render("00-system-check-warning");
+        snapshot.health = ready.health;
+        snapshot.health.checks[3].status = discord::HealthStatus::block;
+        snapshot.health.checks[3].detail = "Can't reach Discord. Check your network or DNS blocker.";
+        settle();
+        render("00-system-check-network-block");
+        snapshot.health = discord::Health{}; // no core, no /api/health answer
+        snapshot.connection = discord::Connection::starting;
+        snapshot.core_error = "Port 9041 is used by another program. Restart the console.";
+        settle();
+        render("00-system-check-core-port-block");
+        snapshot.health = ready.health;
+        snapshot.connection = discord::Connection::signing_in;
+        snapshot.core_error.clear();
+        snapshot.status_message.clear();
+        settle();
+        hui::InputFrame proceed = idle;
+        proceed.pressed = hui::action_bit(hui::Action::confirm);
+        shell.update(proceed, kDt);
         snapshot.login_qr_size = 25;
         snapshot.login_qr.assign(25 * 25, '0');
         for (int i = 0; i < 25 * 25; ++i) // a stand-in pattern; the core sends the real code
@@ -323,6 +358,9 @@ int main(int argc, char **argv)
         settle();
         render("00-reconnecting");
         snapshot.connection = discord::Connection::starting;
+        snapshot.status_message = "Starting the Dcord core...";
+        settle();
+        render("00-starting-core");
         snapshot.status_message = "Waiting for the Dcord core. Send its payload to elfldr (port 9021).";
         settle();
         render("00-waiting-core");
