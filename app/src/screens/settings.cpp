@@ -328,7 +328,7 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
             choice_row("Speaker card", "", "overlay_glance", kGlance, s.prefs.overlay_glance),
             choice_row("Speaker card position", "", "overlay_card_corner", kCorners, s.prefs.overlay_card_corner),
             choice_row("Live badge position", "", "overlay_pill_corner", kCorners, s.prefs.overlay_pill_corner),
-            toggle_row("Load when Dcord starts", "", "overlay_autoload", s.prefs.overlay_autoload),
+            toggle_row("Load when Dcord starts", "", "overlay_load_on_start", s.prefs.overlay_load_on_start),
             reload,
         };
     }

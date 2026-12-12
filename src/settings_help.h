@@ -91,7 +91,7 @@ static const struct SettingHelp kSettingHelp[] = {
      "hides it when everyone is quiet."},
     {"overlay_card_corner", "Speaker card position", "Where the speaker card sits on screen."},
     {"overlay_pill_corner", "Live badge position", "Where the live badge sits while you stream."},
-    {"overlay_autoload", "Load when Dcord starts",
+    {"overlay_load_on_start", "Load when Dcord starts",
      "If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it."},
     {"reload_overlay", "Reload overlay",
      "Reloads the home screen to load the overlay again. Use it if the overlay stops responding. "

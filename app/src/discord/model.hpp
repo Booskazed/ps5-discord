@@ -423,7 +423,7 @@ struct Prefs
     int overlay_open = 0;      // 0 hold Options, 1 custom buttons
     int overlay_combo = 0;     // ShellUI GamePadButtons mask
     int overlay_hold = 3;      // opening gesture: 0.3 s + this many tenths
-    bool overlay_autoload = false; // not loaded when Discord starts: reload the home screen by itself
+    bool overlay_load_on_start = true; // not loaded when Discord starts: reload the home screen by itself
 
     void set(const std::string &key, int value) // a set_pref request, applied here
     {
@@ -499,8 +499,8 @@ struct Prefs
             overlay_combo = value;
         else if (key == "overlay_hold")
             overlay_hold = value;
-        else if (key == "overlay_autoload")
-            overlay_autoload = value != 0;
+        else if (key == "overlay_load_on_start")
+            overlay_load_on_start = value != 0;
     }
 };
 
