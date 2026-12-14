@@ -78,7 +78,7 @@ typedef struct {
     uint64_t video_bytes; // encoded video since the last 5 s line (the encoder's real rate)
     voice_rtx_cache rtx;
     int64_t rtx_window_ms;
-    unsigned rtx_window_video, rtx_window_attempts;
+    unsigned rtx_window_video, rtx_window_attempts, rtx_prev_video;
     // Frame pacing diagnosis (capture_proto.h cap_gap_bucket): gaps between frames handed to
     // on_video, gaps between the RTP timestamps sent, the longest send (us), per 5 s
     unsigned in_gaps[CAP_GAP_BUCKETS], ts_gaps[CAP_GAP_BUCKETS];
@@ -293,13 +293,26 @@ static int send_packet(conn *c, const uint8_t *plain, size_t n)
     return 0;
 }
 
+#define RTX_MIN_BUDGET 32
+
 // mlock held. Independent of logging, so a delayed log cannot extend the RTX budget.
 static void rtx_window(conn *c, int64_t now)
 {
     if (now - c->rtx_window_ms >= 5000) {
+        // Carry the window right before over: without it the budget is zero until a few video
+        // packets go out in the new window, and the NACKs that arrive meanwhile are skipped.
+        c->rtx_prev_video = now - c->rtx_window_ms < 10000 ? c->rtx_window_video : 0;
         c->rtx_window_ms = now;
         c->rtx_window_video = c->rtx_window_attempts = 0;
     }
+}
+
+// mlock held. A quarter of the video packets sent in this window or the one before, whichever
+// is larger, and never less than RTX_MIN_BUDGET.
+static unsigned rtx_budget(const conn *c)
+{
+    unsigned v = c->rtx_window_video > c->rtx_prev_video ? c->rtx_window_video : c->rtx_prev_video;
+    return v / 4 < RTX_MIN_BUDGET ? RTX_MIN_BUDGET : v / 4;
 }
 
 // mlock held. One RTP packet: header (+ the playout-delay extension on video), payload,
@@ -425,7 +438,7 @@ static void retransmit(conn *c, const uint16_t *nacks, size_t n)
                 continue;
             }
             if ((p->last_rtx_ms >= 0 && now - p->last_rtx_ms < 100) ||
-                c->rtx_window_attempts >= c->rtx_window_video / 4)
+                c->rtx_window_attempts >= rtx_budget(c))
                 continue;
             uint8_t plain[14 + RTP_MTU + 3];
             size_t len = voice_rtx_build(p, c->video_rtx_pt, c->rtx_ssrc, c->seq_rtx, plain, sizeof plain);
