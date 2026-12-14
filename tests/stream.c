@@ -747,6 +747,27 @@ static void test_r1_17_pacing_generation(void)
     free(c);
 }
 
+// A new 5 s RTX window starts from the previous window's video count instead of zero, so NACKs
+// that arrive before the first video packets of the window are still answered.
+static void test_rtx_budget_window_start(void)
+{
+    conn *c = calloc(1, sizeof *c);
+    assert(c);
+    pthread_mutex_lock(&mlock);
+    c->rtx_window_ms = 1000;
+    c->rtx_window_video = 400;
+    c->rtx_window_attempts = 7;
+    rtx_window(c, 6000); // the next window opens
+    assert(c->rtx_window_video == 0 && c->rtx_window_attempts == 0 && c->rtx_prev_video == 400);
+    assert(rtx_budget(c) == 100);
+    c->rtx_window_video = 800; // this window outgrows the previous one
+    assert(rtx_budget(c) == 200);
+    rtx_window(c, 20000); // more than a window without video: nothing carried over, the floor applies
+    assert(c->rtx_prev_video == 0 && rtx_budget(c) == RTX_MIN_BUDGET);
+    pthread_mutex_unlock(&mlock);
+    free(c);
+}
+
 // R14-12: stream_main passes a cancel predicate to ws_open_cancel that becomes
 // true on stream_stop(), and stream_wait_stopped() waits until stream_main exits.
 static void test_r14_12_stream_cancel_and_wait(void)
@@ -1291,6 +1312,7 @@ int main(void)
     test_failed_starts_without_gateway_drain();
     test_r7_7_generation_teardown();
     test_r1_17_pacing_generation();
+    test_rtx_budget_window_start();
     test_remote_video_queue();
     test_r14_12_stream_cancel_and_wait();
     test_r13_2_bounded_readds();
