@@ -219,7 +219,7 @@ static void health_launch(void)
     }
     if (rc != 0) {
         for (int i = 0; i < HEALTH_CHECK_COUNT; ++i) {
-            health_checks[i].status = "warn";
+            health_checks[i].status = "block"; // nothing ran: never let Continue through
             health_checks[i].detail = "System checks couldn't start. Try again.";
             health_checks[i].fix = "retry";
         }

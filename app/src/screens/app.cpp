@@ -348,7 +348,7 @@ class DiscordApp final : public app::Concept
             dismissed_ring_.clear();
             cued_ring_.clear();
             banners_.clear();
-            quitting_ = overlay_prompt_ = false;
+            quitting_ = overlay_prompt_ = reached_ready_ = false; // a new account must reach ready itself
             fade_.snap(0.0f);
         }
         if (context_.snapshot.connection == discord::Connection::ready && context_.snapshot.session_unsaved &&
@@ -380,10 +380,18 @@ class DiscordApp final : public app::Concept
         // requirement; the exit below then fades out like any other.
         health_required_ = snapshot.connection == discord::Connection::signing_in && !health_acknowledged_;
         // Never over a signed-in session: there a core error or block cannot be current.
+        // A reconnect after Discord was ready keeps its own card (Retry now, Settings): a block
+        // there may be left over from startup, since a finished run is not repeated without a
+        // press. "Reconnecting" alone is no proof: a core that answered once can drop before ready.
+        if (snapshot.connection == discord::Connection::ready)
+            reached_ready_ = true;
+        else if (snapshot.connection != discord::Connection::reconnecting)
+            reached_ready_ = false;
         const bool show_health = health_required_ ||
                                  (snapshot.connection != discord::Connection::ready &&
                                   (!snapshot.core_error.empty() ||
-                                   (snapshot.health.valid && discord::blocks(snapshot.health))));
+                                   (!(snapshot.connection == discord::Connection::reconnecting && reached_ready_) &&
+                                    snapshot.health.valid && discord::blocks(snapshot.health))));
         // A state poll can clear and re-set an error between two publishes: leave only once
         // the screen has had no reason to stay for a moment, so it never flashes.
         system_idle_ = show_health ? 0.0f : system_idle_ + dt;
@@ -398,6 +406,7 @@ class DiscordApp final : public app::Concept
         else if (!show_health && route_ == Route::system_check &&
                  (system_idle_ >= 0.3f || snapshot.connection == discord::Connection::ready))
         {
+            quitting_ = false; // its input lives on this screen: never leave the card up without it
             route_ = return_from_system();
             fade_.snap(0.0f);
         }
@@ -437,6 +446,8 @@ class DiscordApp final : public app::Concept
             cued_ring_.clear();
         }
         const bool reconnecting = context_.snapshot.connection == discord::Connection::reconnecting;
+        if (reconnecting && route_ != Route::system_check && route_ != Route::settings)
+            quitting_ = false; // the Reconnecting card takes the input: never leave Quit up without it
         // Asked after a call started with the overlay not loaded (the call connects anyway).
         if (overlay_prompt_)
         {
@@ -465,6 +476,28 @@ class DiscordApp final : public app::Concept
         if (update_.update(context_.snapshot, input, feedback, requests,
                            context_.snapshot.connection == discord::Connection::ready && !ring))
         {
+        }
+        else if (route_ == Route::system_check && (quitting_ || input.is_pressed(Action::back)))
+        {
+            // Circle: quit, as on Home ("Restart Dcord" needs a way out of this screen).
+            if (!quitting_)
+            {
+                quitting_ = true;
+                feedback.play(hui::audio::Cue::modal_open);
+            }
+            else if (input.is_pressed(Action::confirm))
+            {
+                discord::Request r;
+                r.kind = discord::Request::Kind::quit;
+                requests.push_back(r);
+                feedback.play(hui::audio::Cue::select);
+                quitting_ = false;
+            }
+            else if (input.is_pressed(Action::back))
+            {
+                quitting_ = false;
+                feedback.play(hui::audio::Cue::modal_close);
+            }
         }
         else if (route_ == Route::system_check)
         {
@@ -847,6 +880,7 @@ class DiscordApp final : public app::Concept
     std::string dismissed_ring_;     // a ring answered or declined: hidden until it ends
     std::string cued_ring_;          // the ring whose chime has played
     bool from_server_ = false; // the open chat came from a server's page
+    bool reached_ready_ = false; // Discord was ready since the last sign-in or first connect
     bool quitting_ = false;    // the Quit question is up (Circle on Home)
     bool reinstall_quitting_ = false;
     bool overlay_prompt_ = false; // "Load the in-game overlay?" is up

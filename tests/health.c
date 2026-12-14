@@ -298,7 +298,7 @@ static void lifecycle(void)
     a = cJSON_GetObjectItemCaseSensitive(j, "checks");
     for (int i = 0; i < 5; ++i) {
         cJSON *c = cJSON_GetArrayItem(a, i);
-        assert(!strcmp(field(c, "status"), "warn"));
+        assert(!strcmp(field(c, "status"), "block")); // nothing ran: Continue stays off
         assert(!strcmp(field(c, "detail"), "System checks couldn't start. Try again."));
         assert(!strcmp(field(c, "fix"), "retry"));
     }
@@ -320,6 +320,7 @@ static void lifecycle(void)
 }
 int main(void)
 {
+    alarm(60); // a worker that never starts fails the test instead of hanging make test
     lifecycle();
     reset_probes();
     ok(health_console());
