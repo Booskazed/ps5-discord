@@ -95,9 +95,11 @@ SystemCheck::Action SystemCheck::update(const discord::Health &health, const hui
 {
     time_ += dt;
     const bool proceed = can_continue(health);
+    // A press on the frame the checks pass was aimed at Check again, still focused on screen.
+    const bool jumped = proceed && !could_continue_;
     if (!proceed)
         focus_ = 0;
-    else if (!could_continue_)
+    else if (jumped)
         focus_ = 1; // checks just passed: one press goes on
     could_continue_ = proceed;
     const float limit = max_scroll(layout(ink_, health));
@@ -117,7 +119,7 @@ SystemCheck::Action SystemCheck::update(const discord::Health &health, const hui
     if (input.is_pressed(hui::Action::confirm))
     {
         feedback.play(hui::audio::Cue::select);
-        if (focus_ == 1 && proceed)
+        if (focus_ == 1 && proceed && !jumped)
             return Action::proceed;
         could_continue_ = false; // even a rerun completed before next frame must focus Continue
         focus_ = 0;
@@ -198,12 +200,12 @@ void SystemCheck::draw(const discord::Health &health, DrawList &list) const
         if (on)
             focus_outline(list, button, 33.0f, 1.0f);
     }
-    const ui::Hint hints[] = {{ui::Button::cross, "Select"}};
+    const ui::Hint hints[] = {{ui::Button::cross, "Select"}, {ui::Button::circle, "Quit"}};
     ui::HintLayout hint_layout;
     hint_layout.size = 34.0f;
     hint_layout.text_size = 23.0f;
     hint_layout.cy = kHintsBaseline;
-    ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 1, 1920.0f - kMargin, true, hint_layout);
+    ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, 2, 1920.0f - kMargin, true, hint_layout);
 }
 
 } // namespace screens

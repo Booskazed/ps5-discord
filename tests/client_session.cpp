@@ -31,6 +31,7 @@ std::string fixture_core_key() { return fixture_key; }
 
 #include <cassert>
 #include <poll.h>
+#include <unistd.h>
 #include <thread>
 #include "discord/sample.hpp"
 
@@ -55,6 +56,7 @@ void stbi_image_free(void *) {}
 
 int main()
 {
+    alarm(120); // a startup worker that never runs fails the test instead of hanging make test
     {
         discord::Snapshot sample = discord::sample_snapshot();
         sample.bt.name = "AirPods Pro";

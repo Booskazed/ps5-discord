@@ -295,7 +295,17 @@ int main()
         assert(has_text("Dcord core") && has_text("Discord is reachable."));
         assert(has_text("Check again") && has_text("Continue"));
         assert(g_sign_in_drawn == 0 && g_waiting_drawn == 0 && g_home_drawn == 0);
+        // Circle asks to quit, as on Home; Circle again keeps the check screen.
         app->update(back, 0.016f, feedback);
+        draw_app(*app);
+        assert(std::count(g_confirm_titles.begin(), g_confirm_titles.end(), "Quit Dcord?") == 1);
+        app->update(back, 0.016f, feedback);
+        draw_app(*app);
+        assert(g_confirm_titles.empty() && has_text("System check") && submitted.empty());
+        app->update(back, 0.016f, feedback);
+        app->update(confirm, 0.016f, feedback);
+        assert(submitted.size() == 1 && submitted[0].kind == discord::Request::Kind::quit);
+        submitted.clear();
         hui::InputFrame left;
         left.nav = hui::Direction::left;
         app->update(left, 0.016f, feedback);
@@ -311,7 +321,13 @@ int main()
         assert(has_text("System check") && g_sign_in_drawn == 0);
         snapshot.health = all_ok;
         submitted.clear();
-        app->update(confirm, 0.016f, feedback); // passed checks focus Continue automatically
+        // A press on the frame the checks pass was aimed at Check again: rerun, not Continue.
+        app->update(confirm, 0.016f, feedback);
+        assert(submitted.size() == 1 && submitted[0].kind == discord::Request::Kind::recheck_health);
+        submitted.clear();
+        snapshot.health = all_ok;
+        app->update(hui::InputFrame{}, 0.016f, feedback); // passed checks focus Continue automatically
+        app->update(confirm, 0.016f, feedback);
         draw_app(*app);
         assert(!has_text("System check") && g_sign_in_drawn == 1 && submitted.empty());
 
@@ -401,6 +417,7 @@ int main()
         snapshot.health.checks[0].status = discord::HealthStatus::block;
         app->update(hui::InputFrame{}, 0.016f, feedback);
         draw_app(*app);
+        // This app never saw ready, so even "reconnecting" may hide a first-connect block.
         assert(has_text("System check") == (connection != discord::Connection::ready));
         if (connection != discord::Connection::ready)
             assert(g_waiting_drawn == 0 && g_home_drawn == 0);
@@ -408,6 +425,53 @@ int main()
         app->update({}, 0.5f, feedback); // the screen leaves once it has had no reason to stay
         draw_app(*app);
         assert(!has_text("System check"));
+    }
+
+    // After ready, a reconnect keeps its own card over a block left from startup.
+    {
+        const auto saved = snapshot;
+        snapshot.connection = discord::Connection::ready;
+        snapshot.health = all_ok;
+        snapshot.health.checks[0].status = discord::HealthStatus::block;
+        auto app = make_app();
+        app->update({}, 0.016f, feedback);
+        snapshot.connection = discord::Connection::reconnecting;
+        app->update({}, 0.016f, feedback);
+        draw_app(*app);
+        assert(!has_text("System check"));
+        // A new account must reach ready itself, even if it shows up already reconnecting.
+        snapshot.connection = discord::Connection::ready;
+        app->update({}, 0.016f, feedback);
+        ++snapshot.account;
+        snapshot.connection = discord::Connection::reconnecting;
+        app->update({}, 0.016f, feedback);
+        draw_app(*app);
+        assert(has_text("System check"));
+        snapshot.connection = discord::Connection::connecting; // a new connect counts again
+        app->update({}, 0.016f, feedback);
+        draw_app(*app);
+        assert(has_text("System check"));
+
+        // The Quit card closes with the screen that owns its input.
+        app->update(back, 0.016f, feedback);
+        draw_app(*app);
+        assert(std::count(g_confirm_titles.begin(), g_confirm_titles.end(), "Quit Dcord?") == 1);
+        snapshot.health = all_ok;
+        app->update({}, 0.5f, feedback);
+        draw_app(*app);
+        assert(!has_text("System check") && g_confirm_titles.empty());
+
+        // Quit opened on Home closes when the Reconnecting card takes the input.
+        snapshot.connection = discord::Connection::ready;
+        app->update({}, 0.5f, feedback);
+        app->update(back, 0.016f, feedback);
+        draw_app(*app);
+        assert(std::count(g_confirm_titles.begin(), g_confirm_titles.end(), "Quit Dcord?") == 1);
+        snapshot.connection = discord::Connection::reconnecting;
+        app->update({}, 0.016f, feedback);
+        draw_app(*app);
+        assert(g_confirm_titles.empty());
+        snapshot = saved;
     }
 
     // Startup failures retain the actual port error, even if health itself answers.
