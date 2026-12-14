@@ -1,0 +1,32 @@
+name: console-build
+# Fork only: the full core (DAVE + FFmpeg, as in a release) for a console test.
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install cross-build host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-18 lld-18 llvm-18-dev cmake ninja-build perl nasm pkg-config xz-utils
+      - run: make deps
+      - run: make dave
+      - run: make ffmpeg
+      - name: Build the core as a release does
+        run: make RELEASE=1 CORE_LAN=0 -j4 all
+      - run: ls -l build/dcord.elf && sha256sum build/dcord.elf
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dcord-core-full
+          if-no-files-found: error
+          path: build/dcord.elf
