@@ -308,9 +308,15 @@ static void lifecycle(void)
     health_start(); // failed creation remains retryable
     wait_entered(); finish_worker();
     assert(launches == 4);
-    health_start(); // within the cooldown after a finished run: ignored
-    j = snapshot(0); cJSON_Delete(j);
+    health_start(); // within the cooldown after a finished run: remembered, not dropped
     assert(launches == 4);
+    j = snapshot(1); cJSON_Delete(j); // still "running" while it waits
+    assert(launches == 4);
+    reset_probes(); // cooldown over (and fresh fakes for the run)
+    j = snapshot(1); cJSON_Delete(j);
+    assert(launches == 5); // the next GET started it
+    wait_entered(); finish_worker();
+    j = snapshot(0); cJSON_Delete(j);
 }
 int main(void)
 {

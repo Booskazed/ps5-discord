@@ -31,7 +31,7 @@ struct health_check {
     const char *id, *status, *detail, *fix;
 };
 static pthread_mutex_t health_lock = PTHREAD_MUTEX_INITIALIZER;
-static int health_started, health_running;
+static int health_started, health_running, health_pending; // pending: a press inside the cooldown
 static int64_t health_finished_ms, health_done_mono;
 static struct health_check health_checks[] = {
     {"console_user", "running", "", ""},
@@ -196,8 +196,13 @@ static void *health_worker(void *unused)
 // DNS slot after it gives up, and sign-in needs those.
 static void health_launch(void)
 {
-    if (health_running || (health_done_mono && tls_now_ms() - health_done_mono < 5000)) return;
+    if (health_running) return;
+    if (health_done_mono && tls_now_ms() - health_done_mono < 5000) {
+        health_pending = 1; // the next GET after the cooldown starts it
+        return;
+    }
     health_started = health_running = 1;
+    health_pending = 0;
     health_finished_ms = 0;
     for (int i = 0; i < HEALTH_CHECK_COUNT; ++i) {
         health_checks[i].status = "running";
@@ -234,9 +239,9 @@ char *health_json(void)
 {
     struct health_check snapshot[HEALTH_CHECK_COUNT];
     pthread_mutex_lock(&health_lock);
-    if (!health_started) health_launch();
-    int running = health_running;
-    int64_t finished = health_finished_ms;
+    if (!health_started || health_pending) health_launch();
+    int running = health_running || health_pending; // a waiting rerun keeps the app polling
+    int64_t finished = health_pending ? 0 : health_finished_ms; // no finished result while a rerun waits
     for (int i = 0; i < HEALTH_CHECK_COUNT; ++i) snapshot[i] = health_checks[i];
     pthread_mutex_unlock(&health_lock);
 
