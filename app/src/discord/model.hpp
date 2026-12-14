@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "discord/health.hpp"
+
 namespace discord
 {
 
@@ -421,7 +423,7 @@ struct Prefs
     int overlay_open = 0;      // 0 hold Options, 1 custom buttons
     int overlay_combo = 0;     // ShellUI GamePadButtons mask
     int overlay_hold = 3;      // opening gesture: 0.3 s + this many tenths
-    bool overlay_autoload = false; // not loaded when Discord starts: reload the home screen by itself
+    bool overlay_load_on_start = true; // not loaded when Discord starts: reload the home screen by itself
 
     void set(const std::string &key, int value) // a set_pref request, applied here
     {
@@ -497,8 +499,8 @@ struct Prefs
             overlay_combo = value;
         else if (key == "overlay_hold")
             overlay_hold = value;
-        else if (key == "overlay_autoload")
-            overlay_autoload = value != 0;
+        else if (key == "overlay_load_on_start")
+            overlay_load_on_start = value != 0;
     }
 };
 
@@ -519,6 +521,9 @@ struct Snapshot
     std::int32_t console_user = -1; // core's effective console owner; never the managed dummy
     std::uint32_t console_generation = 0;
     Connection connection = Connection::starting;
+    Health health;
+    std::string core_error; // known launcher, core API or app-key failure; empty during normal progress
+    bool session_unsaved = false;
     bool reinstall_needed = false; // registered title differs from the installed package
     std::string status_message; // why we are starting or reconnecting, for the user
     std::string waiting_title;  // the waiting card's title when it is not the connection's

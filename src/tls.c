@@ -357,7 +357,7 @@ static int connect_one(const char *host, const struct sockaddr *sa, socklen_t le
 
 // TCP connect with a deadline (mbedtls_net_connect blocks for the system's minute or more)
 // to each address in turn, the ones that timed out lately last. 0 or an mbedTLS net error.
-static int connect_timed(mbedtls_net_context *net, const char *host, const char *port,
+static int connect_timed(tls_conn *c, const char *host, const char *port,
                          int64_t deadline_ms, tls_cancel_fn cancel, void *cancel_ctx)
 {
     if (cancel && cancel(cancel_ctx))
@@ -367,7 +367,10 @@ static int connect_timed(mbedtls_net_context *net, const char *host, const char 
     struct sockaddr_storage addrs[10];
     socklen_t lens[10];
     int n = resolve_timed(host, port, addrs, lens, deadline_ms, cancel, cancel_ctx);
-    if (n < 0) return n;
+    if (n < 0) {
+        c->dns_failed = !(cancel && cancel(cancel_ctx));
+        return n;
+    }
     for (int pass = 0; pass < 2; pass++) // the live ones, then the dead ones
         for (int i = 0; i < n; i++) {
             if (cancel && cancel(cancel_ctx))
@@ -379,7 +382,7 @@ static int connect_timed(mbedtls_net_context *net, const char *host, const char 
             int fd = connect_one(host, (struct sockaddr *)&addrs[i], lens[i], i, n,
                                  deadline_ms, cancel, cancel_ctx);
             if (fd >= 0) {
-                net->fd = fd;
+                c->net.fd = fd;
                 return 0;
             }
         }
@@ -397,7 +400,7 @@ int tls_connect_cancel(tls_conn *c, const char *host, const char *port, int64_t 
     c->cancel_ctx = ctx;
     mbedtls_net_init(&c->net);
     mbedtls_ssl_init(&c->ssl);
-    if ((ret = connect_timed(&c->net, host, port, deadline_ms, cancel, ctx)) != 0)
+    if ((ret = connect_timed(c, host, port, deadline_ms, cancel, ctx)) != 0)
         return log_err("connect", ret), ret;
     if ((ret = mbedtls_ssl_setup(&c->ssl, &conf)) != 0 ||
         (ret = mbedtls_ssl_set_hostname(&c->ssl, host)) != 0)
@@ -406,8 +409,14 @@ int tls_connect_cancel(tls_conn *c, const char *host, const char *port, int64_t 
     while ((ret = mbedtls_ssl_handshake(&c->ssl)) != 0) {
         if (c->cancel && c->cancel(c->cancel_ctx))
             return MBEDTLS_ERR_NET_CONNECT_FAILED;
-        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE)
+        if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+                uint32_t flags = mbedtls_ssl_get_verify_result(&c->ssl);
+                c->cert_date_invalid = flags != UINT32_MAX &&
+                    (flags & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE));
+            }
             return log_err("handshake", ret), ret;
+        }
     }
     return 0;
 }

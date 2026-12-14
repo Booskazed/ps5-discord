@@ -4,6 +4,10 @@
 int main()
 {
     using discord::login_failure;
+    assert(discord::login_key_failure(login_failure(false, "", 200, "")));
+    assert(discord::login_key_failure(login_failure(true, "", 403, "key")));
+    assert(!discord::login_key_failure(login_failure(true, "", 0, "")));
+    assert(!discord::login_key_failure(login_failure(true, "", 403, "native app only")));
     assert(login_failure(true, "", 0, "") == "Core not answering");
     assert(login_failure(false, "install folder not found", 0, "") == "Core not answering");
     assert(login_failure(false, "", -1, "") == "Core not answering");

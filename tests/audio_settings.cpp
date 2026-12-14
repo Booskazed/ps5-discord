@@ -596,7 +596,7 @@ int main()
     assert(screens::rows_for(4,s,app,"test")[1].value=="L1 + R1");
     assert(screens::rows_for(4,s,app,"test")[0].desc=="Loaded and ready");
     const char *overlay_keys[] = {"overlay", "overlay_open", "overlay_hold", "overlay_glance",
-                                  "overlay_card_corner", "overlay_pill_corner", "overlay_autoload"};
+                                  "overlay_card_corner", "overlay_pill_corner", "overlay_load_on_start"};
     auto overlay_rows=screens::rows_for(4,s,app,"test");
     assert(overlay_rows.size()==8 && !std::strcmp(overlay_rows.back().help_id,"reload_overlay"));
     for(unsigned i=0;i<7;++i) assert(!std::strcmp(overlay_rows[i].key,overlay_keys[i]));

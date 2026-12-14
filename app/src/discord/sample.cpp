@@ -349,6 +349,11 @@ void apply_voice(Snapshot &s, const Request &r)
 
 void apply_sample(Snapshot &s, const Request &r)
 {
+    if (r.kind == Request::Kind::recheck_health)
+    {
+        s.health.running = true;
+        return;
+    }
     if (r.kind == Request::Kind::set_pref)
     {
         s.prefs.set(r.content, r.value);

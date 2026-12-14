@@ -59,7 +59,8 @@ static pref prefs[] = {
     {"overlay_open", 0, 1, 0, 0}, // 0 hold Options, 1 custom buttons
     {"overlay_combo", 0, 1048575, 0, 0}, // ShellUI GamePadButtons mask
     {"overlay_hold", 0, 12, 3, 3},  // opening gesture: 0.3 s + this many tenths
-    {"overlay_autoload", 0, 1, 0, 0}, // the core starts and the overlay is not loaded: reload the home screen
+    {"overlay_load_on_start", 0, 1, 1, 1}, // overlay not loaded when the core starts: reload the home screen.
+    // On by default; renamed from overlay_autoload (saved as 0 for everyone) so upgrades get it on too.
 };
 #define COUNT ((int)(sizeof prefs / sizeof *prefs))
 

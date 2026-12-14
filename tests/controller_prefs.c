@@ -105,6 +105,23 @@ int main(void)
     assert(prefs_set("golive_h265", -1) == -1 && prefs_set("golive_h265", 2) == -1);
     assert(prefs_set("golive_h265", 1) == 0);
     assert(prefs_get("golive_rp_hevc") == 1); // Remote Play H.265 defaults on
+    {
+        // Overlay load at start is on by default, also over a file saved before the rename
+        // (every save wrote overlay_autoload 0, so that old key must stay ignored).
+        char old_dir[] = "/tmp/controller-prefs-upgrade-XXXXXX", old_file[80];
+        assert(mkdtemp(old_dir));
+        snprintf(old_file, sizeof old_file, "%s/prefs-%08x", old_dir, 2u);
+        FILE *f = fopen(old_file, "w");
+        assert(f && fputs("overlay_autoload 0\noverlay_hold 5\n", f) >= 0 && fclose(f) == 0);
+        prefs_load(old_dir, 2);
+        assert(prefs_get("overlay_load_on_start") == 1 && prefs_get("overlay_hold") == 5);
+        assert(prefs_set("overlay_load_on_start", 0) == 0);
+        prefs_load(old_dir, 2);
+        assert(prefs_get("overlay_load_on_start") == 0); // turning it off sticks
+        unlink(old_file);
+        rmdir(old_dir);
+        prefs_load(directory, 1);
+    }
     assert(prefs_set("golive_rp_hevc", -1) == -1 && prefs_set("golive_rp_hevc", 2) == -1);
     assert(prefs_set("golive_rp_hevc", 0) == 0);
     assert(prefs_set("golive_method", 1) == 0 && prefs_get("golive_method") == 1);

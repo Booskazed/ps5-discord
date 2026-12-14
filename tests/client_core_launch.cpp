@@ -275,6 +275,32 @@ void test_upload_deadline()
     }
 }
 
+void test_launcher_errors()
+{
+    discord::CoreLauncher launcher;
+    std::int64_t now = 100000;
+    bool readable = false, loader_reachable = false;
+    const auto launch = [&] {
+        now += discord::kCoreStartCooldownMs;
+        return launcher.launch(discord::kCoreUploadTimeoutMs, [&] { return now; },
+            [&](const char *, std::size_t, std::string &out) {
+                if (!readable)
+                    return false;
+                out = "core";
+                return true;
+            },
+            [&](const std::string &elf, std::int64_t) -> std::size_t {
+                return loader_reachable ? elf.size() : 0;
+            });
+    };
+    assert(launcher.error.empty());
+    assert(!launch() && launcher.error.find("missing, unreadable, or too big") != std::string::npos);
+    readable = true;
+    assert(!launch() && launcher.error.find("elfldr (port 9021)") != std::string::npos);
+    loader_reachable = true;
+    assert(launch() && launcher.error.empty());
+}
+
 void test_fallback_rotation_and_retention()
 {
     discord::CoreLauncher launcher;
@@ -370,6 +396,7 @@ int main()
     test_elf_size_cap();
     test_upload_deadline();
     test_fallback_rotation_and_retention();
+    test_launcher_errors();
     std::puts("Client core launch: 64 MiB ELF cap, 10 s connect/send deadline, startup budget cap, fallback rotation and retention passed");
     return 0;
 }

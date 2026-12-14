@@ -17,6 +17,11 @@ inline std::string short_key_error(const std::string &error)
     return error.size() <= 96 ? short_login_detail(error)
                               : "..." + short_login_detail(error.substr(error.size() - 93));
 }
+inline bool login_key_failure(const std::string &error)
+{
+    return error.rfind("No core key", 0) == 0 ||
+           error.find("core rejected app key") != std::string::npos;
+}
 inline std::string login_failure(bool has_key, const std::string &key_error, int status,
                                  const std::string &body)
 {

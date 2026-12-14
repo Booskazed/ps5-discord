@@ -16,6 +16,7 @@
 #include "screens/home.hpp"
 #include "screens/server.hpp"
 #include "screens/signin.hpp"
+#include "screens/system_check.hpp"
 #include "screens/style.hpp"
 #include "screens/settings.hpp"
 #include "screens/update.hpp"
@@ -304,7 +305,7 @@ class DiscordApp final : public app::Concept
   public:
     explicit DiscordApp(app::Context &context)
         : context_(context), ink_{context.fonts, context.art}, home_(ink_), server_(ink_), chat_(ink_), voice_(ink_),
-          settings_(ink_), update_(ink_)
+          settings_(ink_), update_(ink_), system_check_(ink_)
     {
     }
 
@@ -332,9 +333,12 @@ class DiscordApp final : public app::Concept
         if (account_ != context_.snapshot.account)
         {
             banners_.clear(); // the previous account's banners must not stay up while the keyboard closes
+            health_required_ = false;
+            system_from_ = Route::home;
             if (!chat_.reset_account())
                 return; // retry next frame, before accepting any new-account input
             account_ = context_.snapshot.account;
+            save_warning_shown_ = false;
             route_ = voice_from_ = settings_from_ = Route::home;
             joining_.clear();
             join_error_.clear();
@@ -345,6 +349,56 @@ class DiscordApp final : public app::Concept
             cued_ring_.clear();
             banners_.clear();
             quitting_ = overlay_prompt_ = false;
+            fade_.snap(0.0f);
+        }
+        if (context_.snapshot.connection == discord::Connection::ready && context_.snapshot.session_unsaved &&
+            !save_warning_shown_)
+        {
+            save_warning_shown_ = true;
+            toasts_.push(hui::ui::StatusKind::warning, "Sign-in worked but couldn't be saved.",
+                         "You'll need to sign in again next time.", 7.0f);
+        }
+        const auto &snapshot = context_.snapshot;
+        const discord::Health health = system_health();
+        if (!health_warning_shown_ &&
+            (snapshot.connection == discord::Connection::connecting ||
+             snapshot.connection == discord::Connection::ready) &&
+            !discord::blocks(health) && !discord::checks_running(health) && discord::warns(health))
+        {
+            health_warning_shown_ = true;
+            auto warning = std::find_if(health.checks.begin(), health.checks.end(),
+                [](const discord::HealthCheck &row) {
+                    return row.status == discord::HealthStatus::warn && !row.detail.empty();
+                });
+            if (warning == health.checks.end())
+                warning = std::find_if(health.checks.begin(), health.checks.end(),
+                    [](const discord::HealthCheck &row) { return row.status == discord::HealthStatus::warn; });
+            toasts_.push(hui::ui::StatusKind::warning, "Something may not work right.",
+                         warning->detail.empty() ? discord::health_check_title(warning->id) : warning->detail, 7.0f);
+        }
+        // Leaving sign-in any other way (signed in elsewhere, account switch) drops the
+        // requirement; the exit below then fades out like any other.
+        health_required_ = snapshot.connection == discord::Connection::signing_in && !health_acknowledged_;
+        // Never over a signed-in session: there a core error or block cannot be current.
+        const bool show_health = health_required_ ||
+                                 (snapshot.connection != discord::Connection::ready &&
+                                  (!snapshot.core_error.empty() ||
+                                   (snapshot.health.valid && discord::blocks(snapshot.health))));
+        // A state poll can clear and re-set an error between two publishes: leave only once
+        // the screen has had no reason to stay for a moment, so it never flashes.
+        system_idle_ = show_health ? 0.0f : system_idle_ + dt;
+        if (show_health && route_ != Route::system_check)
+        {
+            system_from_ = route_;
+            quitting_ = false;
+            route_ = Route::system_check;
+            system_check_.enter();
+            fade_.snap(0.0f);
+        }
+        else if (!show_health && route_ == Route::system_check &&
+                 (system_idle_ >= 0.3f || snapshot.connection == discord::Connection::ready))
+        {
+            route_ = return_from_system();
             fade_.snap(0.0f);
         }
         // VoiceRoom is entered only for an active call (or after joining), never
@@ -411,6 +465,23 @@ class DiscordApp final : public app::Concept
         if (update_.update(context_.snapshot, input, feedback, requests,
                            context_.snapshot.connection == discord::Connection::ready && !ring))
         {
+        }
+        else if (route_ == Route::system_check)
+        {
+            const auto action = system_check_.update(health, input, dt, feedback);
+            if (action == SystemCheck::Action::recheck)
+            {
+                discord::Request request;
+                request.kind = discord::Request::Kind::recheck_health;
+                submit(request);
+            }
+            else if (action == SystemCheck::Action::proceed)
+            {
+                health_acknowledged_ = true;
+                health_required_ = false;
+                route_ = return_from_system();
+                fade_.snap(0.0f);
+            }
         }
         else if (reconnecting && route_ != Route::settings)
         {
@@ -646,7 +717,7 @@ class DiscordApp final : public app::Concept
             feedback.play(hui::audio::Cue::open);
         }
         // Touchpad: the newest banner's chat.
-        if (!waiting && input.is_pressed(Action::touch) && !banners_.empty() &&
+        if (route_ != Route::system_check && !waiting && input.is_pressed(Action::touch) && !banners_.empty() &&
             context_.snapshot.connection == discord::Connection::ready)
         {
             const discord::Notice n = banners_.front().notice;
@@ -690,7 +761,9 @@ class DiscordApp final : public app::Concept
         }
         frame.scene.push_opacity(std::clamp(fade_.value, 0.0f, 1.0f));
         const bool reconnecting = context_.snapshot.connection == discord::Connection::reconnecting;
-        if (context_.snapshot.connection == discord::Connection::signing_in)
+        if (route_ == Route::system_check)
+            system_check_.draw(system_health(), frame.scene);
+        else if (context_.snapshot.connection == discord::Connection::signing_in)
             draw_sign_in(frame.scene, ink_, context_.snapshot, time_);
         else if (context_.snapshot.connection != discord::Connection::ready && !reconnecting)
             draw_waiting(frame.scene, ink_, context_.snapshot, time_);
@@ -705,14 +778,15 @@ class DiscordApp final : public app::Concept
         else if (account_ == context_.snapshot.account) // a pending reset keeps the old account's chat off screen
             chat_.draw(context_.snapshot, frame.scene);
         frame.scene.pop_opacity();
-        if (reconnecting && route_ != Route::settings) // over the screen that was up, dimmed
+        if (reconnecting && route_ != Route::settings && route_ != Route::system_check) // over the screen that was up, dimmed
             draw_reconnecting(frame.scene, ink_, context_.snapshot, time_, reconnect_focus_);
         const discord::Call *ring = discord::ringing_call(context_.snapshot);
-        if (ring && ring->channel_id != dismissed_ring_)
+        if (route_ != Route::system_check && ring && ring->channel_id != dismissed_ring_)
             draw_incoming(frame.scene, ink_, context_.snapshot, *ring);
         if (quitting_)
             confirm_card(frame.scene, ink_, "Quit Dcord?", kQuitText, "Quit");
-        if (context_.snapshot.connection == discord::Connection::ready && (leaving_ || !joining_.empty()))
+        if (route_ != Route::system_check && context_.snapshot.connection == discord::Connection::ready &&
+            (leaving_ || !joining_.empty()))
         {
             const std::string room = room_title(context_.snapshot, joining_);
             if (leaving_)
@@ -742,6 +816,7 @@ class DiscordApp final : public app::Concept
   private:
     enum class Route
     {
+        system_check,
         home,
         server,
         chat,
@@ -756,8 +831,15 @@ class DiscordApp final : public app::Concept
     VoiceRoom voice_;
     SettingsScreen settings_;
     UpdateDialog update_;
+    SystemCheck system_check_;
+    bool health_acknowledged_ = false; // once per app run, including account switches
+    bool health_required_ = false;
+    bool health_warning_shown_ = false;
+    Route system_from_ = Route::home;
+    float system_idle_ = 0.0f; // seconds the system check has had no reason to stay
     hui::ui::ToastStack toasts_;
     bool quit_toast_shown_ = false;
+    bool save_warning_shown_ = false;
     unsigned account_ = 0;
     Route route_ = Route::home;
     Route settings_from_ = Route::home; // the screen Circle returns to from settings
@@ -793,6 +875,50 @@ class DiscordApp final : public app::Concept
     };
     std::vector<Banner> banners_;   // newest first
     std::uint64_t notice_seen_ = 0; // notices only come from live messages, so any new one is news
+
+    Route return_from_system()
+    {
+        const auto &snapshot = context_.snapshot;
+        const auto valid = [&](Route route) {
+            if (route == Route::system_check)
+                return false;
+            if (route == Route::voice)
+                return snapshot.voice.active();
+            if (route == Route::server)
+                return std::any_of(snapshot.guilds.begin(), snapshot.guilds.end(),
+                    [&](const discord::Guild &guild) { return guild.id == server_.guild(); });
+            if (route == Route::chat)
+            {
+                if (snapshot.no_access.count(chat_.channel()))
+                    return false;
+                if (chat_.dm())
+                    return std::any_of(snapshot.recent.begin(), snapshot.recent.end(),
+                        [&](const discord::Conversation &dm) { return dm.channel_id == chat_.channel(); });
+                for (const auto &guild : snapshot.guilds)
+                    for (const auto &channel : guild.channels)
+                        if (channel.id == chat_.channel() && channel.kind != discord::ChannelKind::voice)
+                            return true;
+                return false;
+            }
+            return true;
+        };
+        // Settings and voice have their own Back routes; sanitize those too.
+        if (!valid(voice_from_))
+            voice_from_ = Route::home;
+        if (!valid(settings_from_))
+            settings_from_ = Route::home;
+        return valid(system_from_) ? system_from_ : Route::home;
+    }
+
+    discord::Health system_health() const
+    {
+        const auto &snapshot = context_.snapshot;
+        discord::Health health = snapshot.health;
+        // A state-level startup failure must remain visible even if /api/health answers.
+        health.checks.insert(health.checks.begin(), discord::core_health_check(
+            snapshot.health.valid, snapshot.core_error));
+        return health;
+    }
 
     void submit(const discord::Request &request)
     {

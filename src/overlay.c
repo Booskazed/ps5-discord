@@ -2258,7 +2258,7 @@ static void *feed(void *arg)
         const uint64_t gen = account_gen;
         pthread_mutex_unlock(&chat_mu);
         overlay_lifecycle_step(&lc, mono_ms(), gen, prefs_get("overlay") == 1,
-                               prefs_get("overlay_autoload") == 1, running(), launch_state(NULL), &ops);
+                               prefs_get("overlay_load_on_start") == 1, running(), launch_state(NULL), &ops);
         compose(line, sizeof line, &live_since);
         {
             static char state_was;

@@ -27,6 +27,17 @@
 
 static atomic_uint cancel_generation;
 
+// The failure note this file last set. A QR clears only that one, never a captcha or
+// browser-login note someone set since.
+static const char *net_note;
+
+static void note_failure(const char *text)
+{
+    net_note = text;
+    status_note(text);
+}
+
+
 void remote_auth_restart(void)
 {
     atomic_fetch_add(&cancel_generation, 1);
@@ -100,6 +111,8 @@ static int redeem_ticket(mbedtls_pk_context *pk, const char *ticket, char *out, 
         if (res.body && strstr(res.body, "captcha-required"))
             status_note("Discord asked for a captcha, which the QR sign-in cannot show. "
                         "Press Cross to sign in through the browser instead.");
+        else
+            status_note("Couldn't finish QR sign-in."); // stays on the next QR, like the captcha note
     } else {
         unsigned char tok[256];
         int n = decrypt_b64(pk, cJSON_GetStringValue(cJSON_GetObjectItem(j, "encrypted_token")), tok,
@@ -110,6 +123,7 @@ static int redeem_ticket(mbedtls_pk_context *pk, const char *ticket, char *out, 
             r = 0;
         } else {
             LOG("remote auth: token decrypt failed");
+            status_note("Couldn't finish QR sign-in."); // stays on the next QR, like the captcha note
         }
         cJSON_Delete(j);
     }
@@ -131,6 +145,7 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
         mbedtls_rsa_set_padding(mbedtls_pk_rsa(pk), MBEDTLS_RSA_PKCS_V21, MBEDTLS_MD_SHA256) != 0 ||
         (spki_len = mbedtls_pk_write_pubkey_der(&pk, der, sizeof der)) <= 0) {
         LOG("remote auth: key setup failed");
+        note_failure("Couldn't prepare QR sign-in.");
         mbedtls_pk_free(&pk);
         return -1;
     }
@@ -142,6 +157,10 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
 
     ws_conn ws;
     if (ws_open(&ws, REMOTE_AUTH_URL) != 0) {
+        if (atomic_load(&cancel_generation) == generation && !browser_auth_pending() && !gateway_switching())
+            note_failure(ws.tls.dns_failed ? "No internet connection." :
+                         ws.tls.cert_date_invalid ? "Check the console's date and time." :
+                         "Can't connect to Discord.");
         tls_close(&ws.tls);
         mbedtls_pk_free(&pk);
         return -1;
@@ -210,6 +229,7 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
                 break;
             }
             snprintf(qr_url, sizeof qr_url, QR_PREFIX "%s", fp);
+            status_note_clear_if(net_note);
             status_qr(qr_url);
             status_state("login");
             if (!qr_shown) {
@@ -251,6 +271,9 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
         LOG("remote auth: logged in");
         status_note(NULL);
         result = 0;
+    } else if (!qr_shown && !ticket[0] && atomic_load(&cancel_generation) == generation &&
+               !browser_auth_pending() && !gateway_switching()) {
+        note_failure("Couldn't get a QR code from Discord.");
     }
     mbedtls_pk_free(&pk);
     return result;

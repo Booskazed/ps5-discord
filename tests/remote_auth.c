@@ -6,6 +6,8 @@
 #include <errno.h>
 #include <sys/random.h>
 
+static const char *last_note;
+static int open_error;
 static int opens, receives, closes, cancel_on_open, switch_user, browser;
 
 int tls_random(void *unused, unsigned char *out, size_t len)
@@ -23,8 +25,12 @@ int tls_random(void *unused, unsigned char *out, size_t len)
 void tls_close(tls_conn *tls) { (void)tls; }
 int ws_open(ws_conn *ws, const char *url)
 {
-    (void)ws;
     assert(strcmp(url, REMOTE_AUTH_URL) == 0);
+    if (open_error) {
+        ws->tls.dns_failed = open_error == 1;
+        ws->tls.cert_date_invalid = open_error == 2;
+        return -1;
+    }
     ++opens;
     if (opens == 1 && cancel_on_open) remote_auth_restart();
     return 0;
@@ -56,7 +62,8 @@ int browser_auth_pending(void) { return browser; }
 int gateway_switching(void) { return switch_user; }
 void status_qr(const char *qr) { assert(!qr); }
 void status_state(const char *state) { assert(strcmp(state, "login") == 0); }
-void status_note(const char *note) { assert(!note); }
+void status_note(const char *note) { last_note = note; }
+void status_note_clear_if(const char *note) { if (note && last_note && !strcmp(note, last_note)) last_note = NULL; }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 http_response http_request(const char *method, const char *path, const char *body, const char *token)
 {
@@ -71,9 +78,11 @@ int main(void)
         opens = receives = closes = 0;
         char token[256] = "";
         assert(remote_auth_login(token, sizeof token) == -1);
+        assert(last_note && strstr(last_note, "QR code"));
         assert(opens == 2 && closes == 2 && !token[0]);
         assert(receives == (cancel_on_open ? 1 : 2));
     }
+    last_note = NULL;
     cancel_on_open = 0;
     browser = 1;
     opens = receives = closes = 0;
@@ -85,6 +94,14 @@ int main(void)
     opens = receives = closes = 0;
     assert(remote_auth_login(token, sizeof token) == -1);
     assert(opens == 1 && receives == 0 && closes == 1);
+    assert(!last_note);
+    switch_user = 0;
+    const char *reasons[] = {"No internet connection.", "Check the console's date and time.",
+                             "Can't connect to Discord."};
+    for (open_error = 1; open_error <= 3; ++open_error) {
+        assert(remote_auth_login(token, sizeof token) == -1);
+        assert(last_note && strcmp(last_note, reasons[open_error - 1]) == 0);
+    }
     puts("remote auth: cancellation generation, stale ticket, browser/user handoff passed");
     return 0;
 }
