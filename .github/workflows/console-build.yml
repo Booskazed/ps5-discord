@@ -24,7 +24,10 @@ jobs:
       - run: make dave
       - run: make ffmpeg
       - name: Build the core as a release does
-        run: make RELEASE=1 CORE_LAN=0 -j4 all
+        # The installed 0.8.3-alpha app reports 0.8.3-alpha; the tag's VERSION file still says 0.8.2-alpha.1.
+        run: |
+          echo 0.8.3-alpha > VERSION
+          make RELEASE=1 CORE_LAN=0 -j4 all
       - run: ls -l build/dcord.elf && sha256sum build/dcord.elf
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
