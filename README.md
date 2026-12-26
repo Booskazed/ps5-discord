@@ -8,14 +8,14 @@
 
 Dcord is not affiliated with Discord or Sony.
 
-Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
+Text chat, voice calls, Go Live and a Control Center menu, on a jailbroken PS5.
 
 [![Release](https://img.shields.io/badge/release-v0.9.0--rc.1-blue)](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1)
 [![Tests](https://github.com/abhi245y/dcord/actions/workflows/test.yml/badge.svg)](https://github.com/abhi245y/dcord/actions/workflows/test.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 ![Go Live on all firmwares](https://img.shields.io/badge/Go_Live-all_firmwares-black)
 
-[**User guide**](https://abhi245y.github.io/dcord/) · [Install](#install) · [Troubleshooting](TROUBLESHOOTING.md) · [Develop](#development) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+[**User guide**](https://abhi245y.github.io/dcord/) · [**Discord server**](https://discord.gg/b6w3jfPrk) · [Install](#install) · [Troubleshooting](TROUBLESHOOTING.md) · [Develop](#development) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
 
 ![Home](screenshots/02-home.jpg)
 
@@ -23,13 +23,13 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 
 ## Features
 
+- [x] **Control Center menu**: join calls and voice rooms, read and answer messages, start Go Live
+      and change settings without leaving your game.
 - [x] **Go Live** on all firmwares: stream your game with the PS5's own encoder, or with Remote
       Play as the fallback, with a walkthrough in the app for its
       [one-time setup](guide/guides/go-live.md#set-up-remote-play).
       Stream with H.264, or **H.265** for sharper streams at the same bitrate.
       Bitrate defaults to **Auto**.
-- [x] **Control Center menu**: join calls, read messages, start Go Live and change settings
-      without leaving your game.
 - [x] **Per-person volume and mute**: set each person's volume from 0 to 200% or mute them
       just for you.
 - [x] **Chat audio to headphones**: hear the call through headphones plugged into the
@@ -38,12 +38,13 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
       microphone before others hear you. On by default.
 - [x] **Echo removal (experimental)**: play without a headset and keep the call voices from your TV
       out of your microphone. On by default.
-- [x] **38 colour themes** for the app and overlay.
-- [x] **Languages**: menus, overlay and Control Center menu in English, Spanish, French, German,
+- [x] **38 colour themes** for the app, what Dcord shows over your game and your controller's light
+      bar.
+- [x] **Languages**: app and Control Center menu in English, Spanish, French, German,
       Italian, Brazilian Portuguese, Polish, Russian and Turkish. Dcord follows your PS5's language
       by default.
-- [x] **Messages in many languages**: read messages in the app, the overlay's chat and the Control
-      Center menu, with fonts that come with Dcord.
+- [x] **Messages in many languages**: read messages in the app and the Control Center menu, with
+      fonts that come with Dcord.
       South Asian: Hindi, Marathi, Nepali, Bengali, Assamese, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi (Gurmukhi), Odia, Sinhala, Urdu and Dhivehi.
       Middle Eastern: Arabic, Persian and Hebrew. Caucasus and East Africa: Armenian, Georgian, Amharic and Tigrinya.
       Southeast Asian: Khmer, Lao and Burmese. Japanese, Chinese, Korean and Thai use the PS5's own fonts.
@@ -61,7 +62,8 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
       The game sound and the call follow the device you pick.
 - [x] **Mute that matches the console**: calls start muted, and the app's Mute, the controller's
       mute button and the PS menu's mic toggle are always in sync.
-- [x] **In-game overlay**: call controls, voice rooms, who is talking, chat and settings.
+- [x] **In-game overlay**: a speaker card that shows who is talking, and a live badge while you
+      stream.
 - [x] **System check**: find problems with sign-in, the app, audio and Go Live.
 - [x] **Notifications** for DMs and mentions, and **"Playing"** status with the game's icon.
 - [x] **Signed updates** inside the app, with roll back, when installed in `/data/homebrew`.
@@ -85,18 +87,18 @@ shows your call and your status.
 | | |
 |---|---|
 | ![Clearer voice in busy calls. Clean your microphone with experimental noise and echo removal.](screenshots/feature/10-voice-room.jpg) | ![Right inside Control Center. Manage calls, rooms, messages and volume without leaving your game.](screenshots/feature/18-control-center.jpg) |
-| ![Know who is talking. Choose a full, compact or avatar-only speaker card.](screenshots/feature/16-overlay-speaker.jpg) | ![Switch rooms mid-game. Join another voice room from inside the game.](screenshots/feature/19-overlay-rooms.jpg) |
-| ![Stream your game live. Go Live to your call with Auto bitrate, H.264 or H.265.](screenshots/feature/21-go-live-settings.jpg) | ![Balance every voice. Set anyone from 0 to 200 percent, or mute them for yourself.](screenshots/feature/20-person-volume.jpg) |
-| ![Call controls over your game. Mute, deafen, leave or change volume while you play.](screenshots/feature/14-overlay-call.jpg) | ![Reply without leaving play. Read and write messages over your game with the on-screen keyboard.](screenshots/feature/15-overlay-chat.jpg) |
-| ![Follow the whole server. Browse rooms and channels beside the latest messages.](screenshots/feature/05-server.jpg) | ![All mentions in one place. List every message that mentions you, with a preview beside it.](screenshots/feature/22-mentions.jpg) |
-| ![Make it your colour. Pick from 38 themes; overlay and controller light bar follow.](screenshots/feature/24-theme-picker.jpg) | ![Tune how you sound. Adjust your microphone and try experimental noise and echo removal.](screenshots/feature/23-voice-settings.jpg) |
-| ![Conversations with full context. Read and send messages with pictures, mentions, replies and reactions.](screenshots/feature/06-chat.jpg) | ![Read and talk together. Keep call controls beside the chat while you type.](screenshots/feature/13-chat-in-call.jpg) |
-| ![Your friends at a glance. See who is around, send a message or join them.](screenshots/feature/03-friends.jpg) | ![Every server, one view. Spot voice activity and unread mentions across your servers.](screenshots/feature/04-servers.jpg) |
-| ![Say it with emoji. Pick colour emoji, server emoji and stickers.](screenshots/feature/07-emoji-picker.jpg) | ![Never miss who wrote. See who, where and what, then open it in one press.](screenshots/feature/11-notification.jpg) |
-| ![Your overlay, your layout. Choose what appears over your game and where.](screenshots/feature/17-overlay-settings.jpg) | ![Sign in with your phone. Scan a QR code with the Discord phone app.](screenshots/feature/01-sign-in.jpg) |
+| ![See who is where. Check each voice room, then join or switch.](screenshots/feature/19-menu-rooms.jpg) | ![Answer chats from Control Center. Read recent chats and reply using the PS5 keyboard.](screenshots/feature/15-menu-messages.jpg) |
+| ![Start streaming mid-game. Pick quality and bitrate, then start or stop your stream.](screenshots/feature/28-menu-go-live.jpg) | ![Settings within easy reach. Adjust voice, streaming, overlay, alerts and status mid-game.](screenshots/feature/17-menu-settings.jpg) |
+| ![Know who is talking. Choose a full, compact or avatar-only speaker card.](screenshots/feature/16-overlay-speaker.jpg) | ![Stream your game live. Go Live to your call with Auto bitrate, H.264 or H.265.](screenshots/feature/21-go-live-settings.jpg) |
+| ![Balance every voice. Set anyone from 0 to 200 percent, or mute them for yourself.](screenshots/feature/20-person-volume.jpg) | ![Follow the whole server. Browse rooms and channels beside the latest messages.](screenshots/feature/05-server.jpg) |
+| ![All mentions in one place. List every message that mentions you, with a preview beside it.](screenshots/feature/22-mentions.jpg) | ![Make it your colour. Pick from 38 themes; overlay and controller light bar follow.](screenshots/feature/24-theme-picker.jpg) |
+| ![Tune how you sound. Adjust your microphone and try experimental noise and echo removal.](screenshots/feature/23-voice-settings.jpg) | ![Conversations with full context. Read and send messages with pictures, mentions, replies and reactions.](screenshots/feature/06-chat.jpg) |
+| ![Read and talk together. Keep call controls beside the chat while you type.](screenshots/feature/13-chat-in-call.jpg) | ![Your friends at a glance. See who is around, send a message or join them.](screenshots/feature/03-friends.jpg) |
+| ![Every server, one view. Spot voice activity and unread mentions across your servers.](screenshots/feature/04-servers.jpg) | ![Say it with emoji. Pick colour emoji, server emoji and stickers.](screenshots/feature/07-emoji-picker.jpg) |
+| ![Never miss who wrote. See who, where and what, then open it in one press.](screenshots/feature/11-notification.jpg) | ![Sign in with your phone. Scan a QR code with the Discord phone app.](screenshots/feature/01-sign-in.jpg) |
 | ![Guided from the start. Set up Dcord with help in your PS5's language.](screenshots/feature/25-welcome.jpg) | ![Ready before you sign in. Check at a glance that everything Dcord needs is ready.](screenshots/feature/26-system-check.jpg) |
 
-Dcord has colour themes for the app and the overlay in games, each with its own stock pictures. See [all 38 themes](guide/themes/index.md) in the guide.
+Dcord has colour themes for the app and what it shows over your game, each with its own stock pictures. See [all 38 themes](guide/themes/index.md) in the guide.
 
 ![All 38 themes](guide/screenshots/themes/all.webp)
 
