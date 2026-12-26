@@ -316,7 +316,7 @@ static void signing_validation(const char *directory)
         " 'LICENSE', 'THIRD_PARTY_NOTICES.txt',\n"
         " 'assets/dcord-overlay.elf', 'assets/dcord-overlay-restart.elf', 'assets/dcord-overlay.build',\n"
         " 'assets/dcord-control-center.elf',\n"
-        " 'assets/dcord-capture.elf', 'assets/dcord-capture-LICENSE.txt', 'assets/controller-audio.elf',\n"
+        " 'assets/dcord-capture.elf', 'assets/dcord-capture-LICENSE.txt', 'assets/capture-layouts.json', 'assets/controller-audio.elf',\n"
         " 'firmware/rtl8761bu_fw.bin', 'firmware/LICENCE.rtlwifi_firmware.txt']\n"
         "with zipfile.ZipFile(path, 'w') as z:\n"
         " for index, name in enumerate(names):\n"
@@ -334,7 +334,7 @@ static void signing_validation(const char *directory)
         "  z.writestr(entry, data)\n");
     assert(python(generator, zip, "-1", "-1") == 0);
     assert(python(validator, zip, "0.5.0", NULL) == 0);
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 17; i++) {
         char index[16];
         snprintf(index, sizeof index, "%d", i);
         assert(python(generator, zip, index, "-1") == 0);

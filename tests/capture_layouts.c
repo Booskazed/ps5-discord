@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "capture_layout_def.h"
@@ -21,6 +22,8 @@ int http_get_url(const char *url, int (*allowed)(const char *host), unsigned lon
 }
 static int skip_download;
 int bc_encoder_download_skip(void) { return skip_download; }
+static const char *shipped = "/nonexistent"; // the layouts.json in the app
+const char *app_asset(const char *name) { assert(!strcmp(name, "capture-layouts.json")); return shipped; }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 
 // Reference legacy build_config() for byte-for-byte equivalence checks against capture/layouts.json.
@@ -126,6 +129,7 @@ int main(void)
     cap_layout_profile profiles[CAP_LAYOUTS_MAX_PROFILES];
     uint32_t count = 0;
     assert(capture_layouts_parse_json(json, json_len, profiles, CAP_LAYOUTS_MAX_PROFILES, &count) == 0);
+    const uint32_t count_all = count;
     assert(count >= 4);
 
     static const struct { uint32_t fw; int shift; uint16_t desc; int verified; } cases[] = {
@@ -339,6 +343,49 @@ int main(void)
     assert(capture_layouts_sync_now() != 0);
     struct stat st;
     assert(stat(bin_path, &st) == 0 && st.st_size == (off_t)bin_len);
+
+    // 5. The app's own layouts: there with no download, and only where a downloaded one says nothing.
+    skip_download = 1;
+    assert(unlink(bin_path) == 0);
+    capture_layouts_set_test_hooks(bin_path, NULL, mock_fetch);
+    capture_layouts_init(bin_path);
+    assert(access(bin_path, F_OK) != 0 && !capture_layouts_has_hevc(0x14420001u)); // no file in the app
+    shipped = "capture/layouts.json";
+    capture_layouts_init(bin_path);
+    assert(capture_layouts_has_hevc(0x14420001u) && capture_layouts_has_hevc(0x04030000u));
+    bin_data = read_entire_file(bin_path, &bin_len);
+    assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
+    assert(ucount == count_all);
+    free(bin_data);
+    // A download that knows one new firmware and one old one: both kept, the app fills in the rest.
+    static const char newer[] =
+        "{\"schema\":2,\"profiles\":["
+        "{\"id\":\"new-15\",\"fw_min\":\"0x15000000\",\"fw_max\":\"0x15ffffff\",\"config_size\":\"0x230\",\"read_desc_size\":\"0x58\","
+        "\"u64\":[[\"0x00\",\"0x230\"]],\"fields\":{\"selector\":\"0x18\",\"fps_flag\":\"0x1c\",\"fps_x10\":\"0x84\",\"output_mode\":\"0x218\","
+        "\"rate_mode\":\"bitrate\",\"bitrate_target\":\"0xa0\",\"bitrate_max\":\"0xa4\",\"bitrate_frame\":\"0xa8\"}},"
+        "{\"id\":\"new-14\",\"fw_min\":\"0x14000000\",\"fw_max\":\"0x14ffffff\",\"config_size\":\"0x230\",\"read_desc_size\":\"0x58\","
+        "\"u64\":[[\"0x00\",\"0x230\"]],\"fields\":{\"selector\":\"0x18\",\"fps_flag\":\"0x1c\",\"fps_x10\":\"0x84\",\"output_mode\":\"0x218\","
+        "\"rate_mode\":\"bitrate\",\"bitrate_target\":\"0xa0\",\"bitrate_max\":\"0xa4\",\"bitrate_frame\":\"0xa8\"}}]}";
+    mock_body = newer; mock_len = strlen(newer); mock_fail = 0;
+    assert(capture_layouts_sync_now() == 0);
+    for (int restart = 0; restart < 2; restart++) { // the next start changes nothing
+        bin_data = read_entire_file(bin_path, &bin_len);
+        assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
+        free(bin_data);
+        assert(ucount == count_all + 1);
+        assert(!strcmp(find_fw(unpacked, ucount, 0x15000000u, 0)->id, "new-15"));
+        assert(!strcmp(find_fw(unpacked, ucount, 0x14420001u, 0)->id, "new-14"));
+        assert(find_fw(unpacked, ucount, 0x14420001u, 1) && find_fw(unpacked, ucount, 0x04030000u, 0));
+        capture_layouts_init(bin_path);
+    }
+    // An app updated after that download: its layouts win again, the firmware only the download knew stays.
+    assert(utimes(bin_path, (struct timeval[2]){{1, 0}, {1, 0}}) == 0);
+    capture_layouts_init(bin_path);
+    bin_data = read_entire_file(bin_path, &bin_len);
+    assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
+    free(bin_data);
+    assert(ucount == count_all + 1 && !strcmp(find_fw(unpacked, ucount, 0x14420001u, 0)->id, "fw-1400-14ff"));
+    assert(!strcmp(find_fw(unpacked, ucount, 0x15000000u, 0)->id, "new-15"));
 
     unlink(bin_path);
     assert(rmdir(dir) == 0);
