@@ -1199,8 +1199,8 @@ msgstr "Mover"
 msgid "Moving around, selecting and going back."
 msgstr "Navegar, selecionar e voltar."
 
-msgid "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone or browser that plays H.265. Others see a stream that never loads. Turn it off if they can't watch."
-msgstr "Muito mais nítido que o H.264 nas taxas de bits do Discord. Quem assiste precisa do app do Discord para computador, ou de um celular ou navegador que reproduza H.265. Os outros veem uma transmissão que nunca carrega. Desative se não conseguirem assistir."
+msgid "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone that plays H.265. Discord's website may show an error, and others see a stream that never loads. Turn it off if they can't watch."
+msgstr "Muito mais nítido que o H.264 nas taxas de bits do Discord. Quem assiste precisa do app do Discord para computador, ou de um celular que reproduza H.265. O site do Discord pode mostrar um erro, e os outros veem uma transmissão que nunca carrega. Desative se não conseguirem assistir."
 
 msgid "Mute"
 msgstr "Silenciar"
@@ -1364,8 +1364,11 @@ msgstr "OK"
 msgid "Off"
 msgstr "Desativado"
 
-msgid "Off keeps your messages off your stream."
-msgstr "Desativado mantém suas mensagens fora da transmissão."
+msgid "Off hides Dcord message and call notifications and message cards while you stream. Viewers still see chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names."
+msgstr "Desativado oculta as notificações de mensagens e chamadas do Dcord e os banners de mensagens durante a transmissão. Quem assiste ainda vê as conversas abertas no Dcord ou no overlay dele e, enquanto o Dcord estiver aberto, as conversas recentes no Início e os nomes de quem liga."
+
+msgid "Off hides notifications and message cards."
+msgstr "Desativado oculta notificações e banners de mensagens."
 
 msgid "Offline"
 msgstr "Offline"
@@ -1471,9 +1474,6 @@ msgstr "PS > Perfil > Alternar usuário"
 
 msgid "PS > Profile > Switch User > Add User"
 msgstr "PS > Perfil > Alternar usuário > Adicionar usuário"
-
-msgid "PS5 notifications during your stream. Viewers see your whole screen, so Off keeps messages off your stream."
-msgstr "Notificações do PS5 durante a transmissão. Quem assiste vê sua tela inteira, então Desativado mantém as mensagens fora da transmissão."
 
 msgid "PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show instead."
 msgstr "Notificações do PS5 quando um jogo ou outro app está na frente do Dcord. Dentro do Dcord, aparecem banners."
@@ -1862,8 +1862,8 @@ msgstr "A configuração continua automaticamente quando o Uso Remoto está ativ
 msgid "Share game activity"
 msgstr "Compartilhar atividade de jogo"
 
-msgid "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone or browser that plays H.265; others see a stream that never loads. Turn it off if your stream looks wrong or stutters. Applies from your next stream."
-msgstr "Transmissões mais nítidas na mesma taxa de bits. Ao ativar, é feito um teste de alguns segundos; se não funcionar, continua desativado e a Transmissão ao vivo usa H.264. Quem assiste precisa do app do Discord para computador, ou de um celular ou navegador que reproduza H.265; os outros veem uma transmissão que nunca carrega. Desative se a transmissão ficar estranha ou travar. Vale a partir da próxima transmissão."
+msgid "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone that plays H.265; Discord's website may show an error, and others see a stream that never loads. Turn it off if your stream looks wrong or stutters. Applies from your next stream."
+msgstr "Transmissões mais nítidas na mesma taxa de bits. Ao ativar, é feito um teste de alguns segundos; se não funcionar, continua desativado e a Transmissão ao vivo usa H.264. Quem assiste precisa do app do Discord para computador, ou de um celular que reproduza H.265; o site do Discord pode mostrar um erro, e os outros veem uma transmissão que nunca carrega. Desative se a transmissão ficar estranha ou travar. Vale a partir da próxima transmissão."
 
 msgid "Shift"
 msgstr "Shift"

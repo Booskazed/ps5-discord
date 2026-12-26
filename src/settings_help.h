@@ -75,12 +75,13 @@ static const struct SettingHelp kSettingHelp[] = {
      "the encoder works."},
     {"golive_h265", "H.265 (encoder, experimental)",
      "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, "
-     "it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone or browser "
-     "that plays H.265; others see a stream that never loads. "
+     "it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone that plays H.265; "
+     "Discord's website may show an error, and others see a stream that never loads. "
      "Turn it off if your stream looks wrong or stutters. Applies from your next stream."},
     {"golive_rp_hevc", "H.265 (Remote Play)",
      "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone "
-     "or browser that plays H.265. Others see a stream that never loads. Turn it off if they can't watch."},
+     "that plays H.265. Discord's website may show an error, and others see a stream that never loads. "
+     "Turn it off if they can't watch."},
     {"golive_pairing", "Remote Play setup",
      "Lets Go Live stream through the PS5's own Remote Play when the hardware encoder can't be used. It "
      "runs as a second local user, dcord-live-dummy, so your controller stays yours. The guide "
@@ -136,8 +137,8 @@ static const struct SettingHelp kSettingHelp[] = {
      "PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show "
      "instead."},
     {"notify_live", "Notifications while streaming",
-     "PS5 notifications during your stream. Viewers see your whole screen, so Off keeps messages "
-     "off your stream."},
+     "Off hides Dcord message and call notifications and message cards while you stream. Viewers still see "
+     "chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names."},
     {"quiet_hours", "Quiet hours",
      "No sounds and no PS5 notifications during these hours. Banners inside Dcord still show."},
 

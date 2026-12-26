@@ -47,7 +47,10 @@ H.265 for your capture method and start the stream again.
 ## Things to know
 
 - Viewers see the whole screen, including menus and any alert on screen.
-  **Notifications while streaming** is off by default (**Settings → Notifications**).
+  **Notifications while streaming** is off by default (**Settings → Notifications**), which
+  hides PS5 notifications from Dcord about messages and incoming calls, and its message
+  cards. Viewers can still read chats open in Dcord or its overlay. While Dcord is open,
+  they can also see the recent conversations on Home and a caller's name.
 - Protected apps or scenes can show a black picture.
 - The stream keeps going through the screen change when a game starts. It pauses while the
   display is in a mode it cannot capture, and resumes after.

@@ -1199,8 +1199,8 @@ msgstr "Ruch"
 msgid "Moving around, selecting and going back."
 msgstr "Poruszanie się, wybieranie i cofanie."
 
-msgid "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone or browser that plays H.265. Others see a stream that never loads. Turn it off if they can't watch."
-msgstr "Dużo ostrzejszy niż H.264 przy bitrate Discorda. Widzowie potrzebują aplikacji Discord na komputer albo telefonu lub przeglądarki z obsługą H.265. Inni widzą transmisję, która nigdy się nie wczytuje. Wyłącz, jeśli nie mogą oglądać."
+msgid "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone that plays H.265. Discord's website may show an error, and others see a stream that never loads. Turn it off if they can't watch."
+msgstr "Dużo ostrzejszy niż H.264 przy bitrate Discorda. Widzowie potrzebują aplikacji Discord na komputer albo telefonu z obsługą H.265. Strona Discorda może pokazać błąd, a inni widzą transmisję, która nigdy się nie wczytuje. Wyłącz, jeśli nie mogą oglądać."
 
 msgid "Mute"
 msgstr "Wycisz"
@@ -1364,8 +1364,11 @@ msgstr "OK"
 msgid "Off"
 msgstr "Wył."
 
-msgid "Off keeps your messages off your stream."
-msgstr "Wył. sprawia, że wiadomości nie trafiają na transmisję."
+msgid "Off hides Dcord message and call notifications and message cards while you stream. Viewers still see chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names."
+msgstr "Wył. ukrywa powiadomienia Dcord o wiadomościach i połączeniach oraz banery wiadomości podczas transmisji. Widzowie nadal widzą czaty otwarte w Dcord lub w jego nakładce, a gdy Dcord jest otwarty, także ostatnie rozmowy na ekranie Główna i nazwy dzwoniących."
+
+msgid "Off hides notifications and message cards."
+msgstr "Wył. ukrywa powiadomienia i banery wiadomości."
 
 msgid "Offline"
 msgstr "Offline"
@@ -1471,9 +1474,6 @@ msgstr "PS > Profil > Przełącz użytkownika"
 
 msgid "PS > Profile > Switch User > Add User"
 msgstr "PS > Profil > Przełącz użytkownika > Dodaj użytkownika"
-
-msgid "PS5 notifications during your stream. Viewers see your whole screen, so Off keeps messages off your stream."
-msgstr "Powiadomienia PS5 podczas transmisji. Widzowie widzą cały ekran, więc Wył. chroni wiadomości przed pokazaniem na transmisji."
 
 msgid "PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show instead."
 msgstr "Powiadomienia PS5, gdy przed Dcord jest gra lub inna aplikacja. W Dcord pokazują się banery."
@@ -1862,8 +1862,8 @@ msgstr "Konfiguracja ruszy dalej sama, gdy Gra zdalna będzie włączona."
 msgid "Share game activity"
 msgstr "Udostępniaj aktywność w grze"
 
-msgid "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone or browser that plays H.265; others see a stream that never loads. Turn it off if your stream looks wrong or stutters. Applies from your next stream."
-msgstr "Ostrzejsza transmisja przy tym samym bitrate. Włączenie testuje to przez kilka sekund; jeśli nie zadziała, pozostaje wyłączone, a transmisja na żywo używa H.264. Widzowie potrzebują aplikacji Discord na komputer albo telefonu lub przeglądarki z obsługą H.265; inni widzą transmisję, która nigdy się nie wczytuje. Wyłącz, jeśli transmisja wygląda źle lub przycina. Działa od następnej transmisji."
+msgid "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone that plays H.265; Discord's website may show an error, and others see a stream that never loads. Turn it off if your stream looks wrong or stutters. Applies from your next stream."
+msgstr "Ostrzejsza transmisja przy tym samym bitrate. Włączenie testuje to przez kilka sekund; jeśli nie zadziała, pozostaje wyłączone, a transmisja na żywo używa H.264. Widzowie potrzebują aplikacji Discord na komputer albo telefonu z obsługą H.265; strona Discorda może pokazać błąd, a inni widzą transmisję, która nigdy się nie wczytuje. Wyłącz, jeśli transmisja wygląda źle lub przycina. Działa od następnej transmisji."
 
 msgid "Shift"
 msgstr "Shift"

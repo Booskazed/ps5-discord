@@ -91,7 +91,7 @@ See [The overlay](../guides/overlay.md).
 | **DMs and mentions** | On, Off | On | Banners and PS5 notifications for direct messages and @mentions. Chats you muted in Discord stay quiet. |
 | **Server messages** | Off, Follow Discord, All messages | Follow Discord | Messages in servers that don't mention you. **Follow Discord** uses each server's setting from your account. **All messages** notifies for every one. |
 | **Notifications while gaming** | On, Off | On | PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show instead. |
-| **Notifications while streaming** | On, Off | Off | PS5 notifications during your stream. Viewers see your whole screen, so Off keeps messages off your stream. |
+| **Notifications while streaming** | On, Off | Off | PS5 message and call notifications and message cards during your stream. Off hides them, but viewers still see chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names. |
 | **Quiet hours** | Off, 22:00–07:00, 23:00–08:00, 00:00–08:00, 21:00–06:00 | Off | No sounds and no PS5 notifications during these hours. Banners inside Dcord still show. |
 
 See [Notifications](../guides/notifications.md).

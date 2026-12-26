@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.9.0] - DATE
+## [0.9.0] - 2026-12-27
 
 Dcord 0.9.0 is the first stable release since the alphas.
 You can now join calls, read messages and start Go Live from the PS5 Control Center without leaving your game.
@@ -66,6 +66,7 @@ Thanks to [tepaseointenso](https://github.com/tepaseointenso) (Eric Trasancos Pa
 - **Go Live bitrate**: **Auto** is the new default. It uses about 4 Mbit/s without Nitro and 6 to 9 Mbit/s with Nitro, depending on stream quality. Remote Play now follows your bitrate choice and sends pictures more evenly.
 - **Go Live sound**: Game sound from the console's encoder is now sent in 20 ms pieces at 128 kbit/s, up from 96 kbit/s in 10 ms pieces. The log gets a new line every five seconds during a call to help find breaks in the sound. It contains no names, messages or recordings.
 - **Call audio in games**: **Settings** now tells you whether the overlay can carry call audio. If it hasn't loaded, the call warns you after 10 seconds instead of 90, and waits while it starts or reloads. If you turn the overlay off yourself, Home no longer warns you about it.
+- **Notifications while streaming**: Off now also hides the message cards inside Dcord, not just PS5 notifications about messages and incoming calls. Viewers can still see chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names.
 - **Keeping your settings**: When you delete the Dcord icon from the PS5 home screen and add it again, Dcord keeps **Navigation sounds**, **Notification sounds**, **Reduce motion**, **Swap Cross and Circle** and your chat text size. Your recently used emoji are still cleared.
 - Cards, buttons and message bubbles now have soft shadows in every theme. Grey and coloured text in the overlay is a bit brighter and easier to read, in the default look too.
 - **USB installer**: After a successful install, it tries to sign the PS5 browser out of Discord for the user who was on screen when the installer started. If that fails, the install is still fine. Your Dcord sign-in, settings and other websites are left alone.
