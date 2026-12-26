@@ -80,21 +80,21 @@ Planned (see the [roadmap](ROADMAP.md)):
 Press the PS button, then select the Dcord icon in the bottom row, first on the left. The icon
 shows your call and your status.
 
-![PS5 Control Center with the Dcord menu open and its icon circled, above the icon's call states and status badges](screenshots/27-control-center-icon.jpg)
+![Status visible in the icon. See your status and whether you're in a call, muted or live.](screenshots/feature/27-control-center-icon.jpg)
 
 | | |
 |---|---|
-| ![Voice room call screen](screenshots/10-voice-room.jpg) Twelve people in a voice room, with "Noise and echo removal" by your microphone level | ![Dcord menu in Control Center](screenshots/18-control-center.jpg) The Dcord menu in Control Center: main, call and voice rooms, without leaving the game |
-| ![One person's call window](screenshots/20-person-volume.jpg) Set one person's volume from 0 to 200 percent, or use "Mute for me" | ![Go Live settings page](screenshots/21-go-live-settings.jpg) "Go Live" settings: stream quality, bitrate on "Auto", H.265 switches and "Set up Remote Play" |
-| ![Server page](screenshots/05-server.jpg) A server's voice rooms and text channels, with "Latest messages" on the right | ![Mentions view on Home](screenshots/22-mentions.jpg) "Mentions" on Home: your list on the left, the chosen mention and picture on the right |
-| ![Speaker card sizes](screenshots/16-overlay-speaker.jpg) The speaker card in "Full", "Compact" and "Avatar only" sizes, with the "You're live" badge | ![Overlay Rooms tab](screenshots/19-overlay-rooms.jpg) Join a voice room from the overlay's "Rooms" tab without leaving the game |
-| ![Overlay Call tab](screenshots/14-overlay-call.jpg) Call controls on the overlay's "Call" tab | ![Overlay chat with keyboard](screenshots/15-overlay-chat.jpg) The overlay's "Chat" tab with the on-screen keyboard |
-| ![Voice settings page](screenshots/23-voice-settings.jpg) "Voice" settings: volumes, "Echo removal (experimental)" and "Noise removal (experimental)" | ![Colour theme picker](screenshots/24-theme-picker.jpg) Pick a colour theme with a live preview |
-| ![Welcome page](screenshots/25-welcome.jpg) The "Welcome" page at the first start | ![System check screen](screenshots/26-system-check.jpg) The system check before sign-in, here with everything ready |
-| ![Friends view on Home](screenshots/03-friends.jpg) "Friends" on Home: who is in voice, online or away | ![Servers view on Home](screenshots/04-servers.jpg) The "Servers" view on Home |
-| ![Chat with a picture](screenshots/06-chat.jpg) A chat with a picture and a mention | ![Chat with call controls](screenshots/13-chat-in-call.jpg) A chat with the call's controls beside it |
-| ![Emoji picker](screenshots/07-emoji-picker.jpg) The emoji picker | ![Message banner on Home](screenshots/11-notification.jpg) A message banner shows who wrote, where and what they said |
-| ![QR code sign-in](screenshots/01-sign-in.jpg) Sign in by scanning a QR code | ![Overlay settings](screenshots/17-overlay-settings.jpg) The overlay's settings |
+| ![Clearer voice in busy calls. Clean your microphone with experimental noise and echo removal.](screenshots/feature/10-voice-room.jpg) | ![Right inside Control Center. Manage calls, rooms, messages and volume without leaving your game.](screenshots/feature/18-control-center.jpg) |
+| ![Know who is talking. Choose a full, compact or avatar-only speaker card.](screenshots/feature/16-overlay-speaker.jpg) | ![Switch rooms mid-game. Join another voice room from inside the game.](screenshots/feature/19-overlay-rooms.jpg) |
+| ![Stream your game live. Go Live to your call with Auto bitrate, H.264 or H.265.](screenshots/feature/21-go-live-settings.jpg) | ![Balance every voice. Set anyone from 0 to 200 percent, or mute them for yourself.](screenshots/feature/20-person-volume.jpg) |
+| ![Call controls over your game. Mute, deafen, leave or change volume while you play.](screenshots/feature/14-overlay-call.jpg) | ![Reply without leaving play. Read and write messages over your game with the on-screen keyboard.](screenshots/feature/15-overlay-chat.jpg) |
+| ![Follow the whole server. Browse rooms and channels beside the latest messages.](screenshots/feature/05-server.jpg) | ![All mentions in one place. List every message that mentions you, with a preview beside it.](screenshots/feature/22-mentions.jpg) |
+| ![Make it your colour. Pick from 38 themes; overlay and controller light bar follow.](screenshots/feature/24-theme-picker.jpg) | ![Tune how you sound. Adjust your microphone and try experimental noise and echo removal.](screenshots/feature/23-voice-settings.jpg) |
+| ![Conversations with full context. Read and send messages with pictures, mentions, replies and reactions.](screenshots/feature/06-chat.jpg) | ![Read and talk together. Keep call controls beside the chat while you type.](screenshots/feature/13-chat-in-call.jpg) |
+| ![Your friends at a glance. See who is around, send a message or join them.](screenshots/feature/03-friends.jpg) | ![Every server, one view. Spot voice activity and unread mentions across your servers.](screenshots/feature/04-servers.jpg) |
+| ![Say it with emoji. Pick colour emoji, server emoji and stickers.](screenshots/feature/07-emoji-picker.jpg) | ![Never miss who wrote. See who, where and what, then open it in one press.](screenshots/feature/11-notification.jpg) |
+| ![Your overlay, your layout. Choose what appears over your game and where.](screenshots/feature/17-overlay-settings.jpg) | ![Sign in with your phone. Scan a QR code with the Discord phone app.](screenshots/feature/01-sign-in.jpg) |
+| ![Guided from the start. Set up Dcord with help in your PS5's language.](screenshots/feature/25-welcome.jpg) | ![Ready before you sign in. Check at a glance that everything Dcord needs is ready.](screenshots/feature/26-system-check.jpg) |
 
 Dcord has colour themes for the app and the overlay in games, each with its own stock pictures. See [all 38 themes](guide/themes/index.md) in the guide.
 
