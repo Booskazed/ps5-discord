@@ -7,6 +7,8 @@ different devices.
 
 - In the app: in a call, choose **Audio**, then **Input device** or **Output device**.
 - In a game: open the [overlay](overlay.md), then **Settings → Voice → Input** or **Output**.
+- In the [Control Center menu](control-center.md): on the **Voice** page of its settings, choose
+  **Input** or **Output**.
 
 **Automatic** picks for you and shows the device in use, for example *Automatic (ddHiFi DAC)*.
 If it picks the wrong one, choose yours by name.
@@ -17,7 +19,7 @@ If it picks the wrong one, choose yours by name.
 
 The PS5's own audio: the TV, or headphones plugged into the controller, and the controller's
 mic. It works in games, with the controller on USB or Bluetooth. Call voices never play from
-the controller's speaker, so there is no echo.
+the controller's speaker.
 
 !!! note "In a game, the overlay carries this audio"
     With **TV / Controller**, the call keeps playing in games through the
@@ -40,7 +42,7 @@ Your friends' voices play in the headset plugged into your controller, while gam
 - The [overlay](overlay.md) must be loaded.
 - This setting is for a headset plugged into your controller. It does not apply to USB or Bluetooth headsets.
 - If you unplug your headset, your friends' voices move to the TV. They move back when you plug it in again.
-- This automatic switch was only tested on PS5 firmware 13.00. On other versions, if you hear nobody after unplugging your headset, turn off **Chat audio to headphones**.
+- If you hear nobody after unplugging your headset, turn off **Chat audio to headphones**.
 
 **How to go back**
 

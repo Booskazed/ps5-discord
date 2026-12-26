@@ -725,6 +725,9 @@ msgstr "Yankı giderme"
 msgid "Echo removal (experimental)"
 msgstr "Yankı giderme (deneysel)"
 
+msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Yankı giderme (deneysel), görüşmedekilerin TV'den gelen seslerini mikrofonundan çıkarır. Açık durumdadır ve Ayarlar'da, Ses bölümünden kapatabilirsin."
+
 msgid "Echo removal is on"
 msgstr "Yankı giderme açık"
 
@@ -1217,8 +1220,8 @@ msgstr "Hareket"
 msgid "Moving around, selecting and going back."
 msgstr "Gezinme, seçme ve geri dönme."
 
-msgid "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone or browser that plays H.265. Others see a stream that never loads. Turn it off if they can't watch."
-msgstr "Discord'un bit hızlarında H.264'ten çok daha net. İzleyicilerin Discord masaüstü uygulamasına ya da H.265 oynatabilen bir telefona veya tarayıcıya ihtiyacı var. Diğerleri hiç yüklenmeyen bir yayın görür. İzleyemiyorlarsa kapat."
+msgid "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone that plays H.265. Discord's website may show an error, and others see a stream that never loads. Turn it off if they can't watch."
+msgstr "Discord'un bit hızlarında H.264'ten çok daha net. İzleyicilerin Discord masaüstü uygulamasına ya da H.265 oynatabilen bir telefona ihtiyacı var. Discord'un web sitesi hata gösterebilir, diğerleri ise hiç yüklenmeyen bir yayın görür. İzleyemiyorlarsa kapat."
 
 msgid "Mute"
 msgstr "Mik kapat"
@@ -1316,6 +1319,9 @@ msgstr "Gürültü giderme"
 msgid "Noise removal (experimental)"
 msgstr "Gürültü giderme (deneysel)"
 
+msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Gürültü giderme (deneysel), fan sesini, oda gürültüsünü ve tuş tıklamalarını mikrofonundan temizler. Açık durumdadır ve Ayarlar'da, Ses bölümünden kapatabilirsin."
+
 msgid "Noise removal is on"
 msgstr "Gürültü giderme açık"
 
@@ -1400,8 +1406,11 @@ msgstr "Tamam"
 msgid "Off"
 msgstr "Kapalı"
 
-msgid "Off keeps your messages off your stream."
-msgstr "Kapalı, mesajlarını yayınının dışında tutar."
+msgid "Off hides Dcord message and call notifications and message cards while you stream. Viewers still see chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names."
+msgstr "Kapalı, yayın yaparken Dcord'un mesaj ve arama bildirimlerini ve mesaj afişlerini gizler. İzleyiciler Dcord'da veya kaplamasında açık olan sohbetleri, Dcord açıkken de Ana ekran'daki son konuşmaları ve arayanların adlarını yine görür."
+
+msgid "Off hides notifications and message cards."
+msgstr "Kapalı, bildirimleri ve mesaj afişlerini gizler."
 
 msgid "Offline"
 msgstr "Çevrimdışı"
@@ -1507,9 +1516,6 @@ msgstr "PS > Profil > Kullanıcı Değiştir"
 
 msgid "PS > Profile > Switch User > Add User"
 msgstr "PS > Profil > Kullanıcı Değiştir > Kullanıcı Ekle"
-
-msgid "PS5 notifications during your stream. Viewers see your whole screen, so Off keeps messages off your stream."
-msgstr "Yayının sırasında PS5 bildirimleri. İzleyiciler tüm ekranını görür, bu yüzden Kapalı mesajları yayının dışında tutar."
 
 msgid "PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show instead."
 msgstr "Dcord'un önünde bir oyun veya başka bir uygulama olduğunda PS5 bildirimleri. Dcord içinde bunun yerine afişler görünür."
@@ -1898,8 +1904,8 @@ msgstr "Uzaktan Oynatma açılınca kurulum otomatik olarak devam eder."
 msgid "Share game activity"
 msgstr "Oyun etkinliğini paylaş"
 
-msgid "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone or browser that plays H.265; others see a stream that never loads. Turn it off if your stream looks wrong or stutters. Applies from your next stream."
-msgstr "Aynı bit hızında daha net yayınlar. Açtığında birkaç saniye test edilir; çalışmazsa kapalı kalır ve Yayın Aç H.264 kullanır. İzleyicilerin Discord masaüstü uygulamasına ya da H.265 oynatabilen bir telefona veya tarayıcıya ihtiyacı var; diğerleri hiç yüklenmeyen bir yayın görür. Yayının hatalı görünüyor veya takılıyorsa kapat. Bir sonraki yayınından itibaren geçerlidir."
+msgid "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone that plays H.265; Discord's website may show an error, and others see a stream that never loads. Turn it off if your stream looks wrong or stutters. Applies from your next stream."
+msgstr "Aynı bit hızında daha net yayınlar. Açtığında birkaç saniye test edilir; çalışmazsa kapalı kalır ve Yayın Aç H.264 kullanır. İzleyicilerin Discord masaüstü uygulamasına ya da H.265 oynatabilen bir telefona ihtiyacı var; Discord'un web sitesi hata gösterebilir, diğerleri ise hiç yüklenmeyen bir yayın görür. Yayının hatalı görünüyor veya takılıyorsa kapat. Bir sonraki yayınından itibaren geçerlidir."
 
 msgid "Shift"
 msgstr "Shift"

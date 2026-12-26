@@ -6,107 +6,133 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0-rc.1] - 2026-12-27
+
+Dcord 0.9.0-rc.1 is the release candidate for the next big version of Dcord.
+
+- **Go Live on all firmwares**, with the PS5's own encoder, or Remote Play as the fallback with a
+  walkthrough in the app.
+- **Control Center menu**: join calls, read messages and start Go Live without leaving your game.
+- **H.265** for sharper streams at the same bitrate.
+- **Volume for each person**, from 0 to 200%.
+- **Chat audio to headphones** on the controller while the game stays on the TV.
+- **Noise removal (experimental)** cuts fan noise, room noise and button clicks from your
+  microphone.
+- **Echo removal (experimental)** for playing without a headset, so friends don't hear themselves
+  from your TV.
+- **38 colour themes**.
+- **Menus in nine languages**.
+- **New ways to catch up** on messages and mentions.
+
+Dcord is unofficial and is not affiliated with Discord or Sony.
+
+### How to get it
+
+- 0.9.0-rc.1 can't be installed through the update inside the app. Get it from the
+  [release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) and install it with the USB installer
+  (`dcord-installer.elf`, recommended). It installs everything properly, file permissions
+  included. If you can't use it, use FTP. This applies to new users and to 0.6 and earlier,
+  0.8.2-alpha.1 and 0.8.3-alpha. Your sign-in and settings stay.
+- Until 0.9.1 is out, **Check** under **Settings → About → Updates** on 0.6, 0.8.2-alpha.1 and
+  0.8.3-alpha says **v0.9.0-rc.1 is not a valid release**. That is no fault.
+- 0.9.1 is the next version that comes as an update inside the app. When it is out,
+  0.8.2-alpha.1, 0.8.3-alpha and 0.9.0-rc.1 in `/data/homebrew` get it with **Check**. 0.6 and
+  earlier show **v0.9.1 must be installed by hand** and use the USB installer.
+- If Dcord won't open or something looks wrong after updating, reinstall the same version
+  with `dcord-installer.elf` (recommended) or copy it again by FTP. Your sign-in and settings stay.
+- If Dcord is on USB or extended storage, use FTP instead to replace `PPSA99072` there.
+
+The installer always installs in `/data/homebrew`. After a successful install, it tries to sign
+the PS5 browser out of Discord for the user on screen.
+
 ### Added
 
-- **First start**: new users get a Welcome page, a system check, sign-in, a theme choice and
-  **Choose your menus**, with a switch for the Control Center menu and the overlay menu.
-- **What's new**: shows once after an update, and again from **Settings → About**.
-- **Release notes**: lists the smaller changes and fixes in this version, opened from
-  **What's new** and from **Settings → About**.
-- **Getting started**: an optional page of six cards for setting things up, also in
-  **Settings → About**.
-- **Overlay menu**: turn the panel over the game on or off. The speaker card, live badge
-  and call audio still work without it. It is off for new users and stays on for people who update.
-- **Themes**: 38 colour themes under **Appearance** in Settings, for the app and the overlay. Choosing a theme has its own page, with a live preview of six screens.
-  Servers, voice rooms and people without a picture of their own now get stock pictures made
-  from one large abstract painting for each theme. The default Dcord theme keeps its painted
-  scenes and gets eight new ones.
-  The theme also colours the buttons, switches, sliders and names in chat in Dcord's Control
-  Center menu, which keeps the PS5's own dark background; the default theme, Dcord, keeps the
-  menu's usual blue.
-- **Echo removal (experimental)**: takes the call's voices that come from the TV out of your microphone,
-  so others don't hear themselves. It doesn't remove game sound. It rests while a Bluetooth or USB
-  headset plays the call.
-- **Noise removal (experimental)**: cuts fan noise, room noise and button clicks from your microphone.
-- Both are on by default, and the call screen shows when they work. Your voice reaches others about
-  0.1 seconds later. Turn them off in **Settings → Voice**.
-- **Server page**: the low banner shows the server's icon, name and member count, and a card of
-  friends in a voice room with Join. Voice rooms are in one row on the left that scrolls sideways,
-  and the text channels are below that row in two columns. A column on the right is always
-  visible, with the newest unread mention on top, a small pile when there are more, and below it
-  up to 50 of the server's messages that Dcord already has, newest first. Cross on a message or
-  the mention opens its channel at that message. Server pictures on Home show the faces of people
-  in the busiest voice room.
-- **Mentions**: the Mentions tab on Home now has the list on the left and the selected mention on
-  the right, as much of it as fits, with its picture, the message it answers, and the messages
-  around it when that chat is already loaded. Unread ones are coloured. Cross opens the chat at
-  that message.
-- **Languages**: Dcord's menus, in-game overlay and Control Center menu can now be shown in
-  English, Spanish, French, German, Italian, Brazilian Portuguese, Polish, Russian and Turkish.
-  It follows the PS5's language by default, or uses English if that language is not one of
-  these. Chat messages are not translated, and PS5 notifications from Dcord stay in English
-  for now.
-- **More scripts in chat and names**: messages in scripts the PS5 font lacks, such as Malayalam,
-  Hindi, Tamil, Urdu, Hebrew, Georgian and Amharic, now show as text instead of empty boxes in
-  the overlay's chat and mentions and in the Control Center menu. Names in these scripts now do
-  too in the overlay's call title, Call and Rooms tabs, call switch question and speaker card.
-  In the app, right-to-left messages start at the right side.
-- **Control Center menu**: A new Dcord icon in the PS5 Control Center opens a menu for your
-  call, rooms, messages, streaming and settings without leaving your game. It is on by default.
-  The status you pick there is saved to your Discord account, so it applies on your other
-  devices too.
-- **Speaker card positions**: The card can now sit in the middle of any side. At the top and bottom
-  middle it shows only avatars, side by side in one row.
-- **Speaker card in the Control Center menu**: You can now change Card style and Background opacity
-  from Dcord's menu in the PS5 Control Center, not only in the app.
-- **Audio devices in the Control Center menu**: The Voice page now also has Chat audio to
-  headphones, Input and Output, so you can pick your devices from the PS5 Control Center.
-- **Live badge**: When a stream starts, a small dark notch grows out of the screen edge and says
-  "You're live". After about five seconds it shrinks to a red light that stays while you stream. Both
-  curve smoothly out of the edge. The badge no longer shows the time, viewer count or microphone
-  state, and its position is now Top middle or Bottom middle only.
-- **Menu logs**: The menu writes `menu-loader.log` and `menu-worker.log`, which are next to the
-  overlay's logs.
+- **More firmware versions**: Added Go Live support for 4.03 and 14.xx, including starting Dcord and the installer on 14.23, 14.40 and 14.42. On 14.xx this also covers loading the overlay, detecting games and streaming. The encoder settings for all supported firmwares come with the app, H.265 included, so no download is needed. Dcord can download newer encoder settings without an app update.
+- **Go Live through Remote Play**: With **Capture method** set to **Automatic**, Dcord tries the console's encoder first. If the PS5 refuses it, Go Live can switch to Remote Play, even while a stream is starting. You can also choose Remote Play yourself.
+- **Set up Remote Play**: After the first refusal, open the guide from **System check** or **Settings → Go Live**. It takes you through creating a second local PS5 user named `dcord-live-dummy`, activating it without a PSN sign-in, restarting once and pairing. You keep your game, controller and Discord account. Once set up, Dcord keeps using Remote Play after an encoder refusal until **Check again** succeeds or new encoder settings arrive for your firmware.
+- **Control Center menu**: A new Dcord icon in the PS5 Control Center opens a menu for your call, rooms, messages, streaming and settings without leaving your game. It is on by default. The icon shows whether you're in a call, muted or deafened, with a badge for your Discord status or a red one while you're live.
+- **H.265**: A video format that the Discord desktop app and some phones can play. **H.265 (Remote Play)** is on by default. **H.265 (encoder, experimental)** is off by default. Turning it on tests it for a few seconds. If the test fails, Dcord tells you why and keeps using H.264. If the console's encoder has already failed on this PS5, turning it on only saves your choice and no test starts. It remembers a successful test on that firmware.
+- **Per-person volume and mute**: Press Up on the call screen, choose a person and open **Volume**, or select them in the overlay's **Call** tab. Set their volume from 0 to 200% or choose **Mute for me**. Dcord remembers both for each PS5 user. Nobody else in the call is affected.
+- **Chat audio to headphones**: Hear your friends through a headset plugged into the controller while game sound stays on the TV. Set Dcord's **Output** to **TV / Controller** and the PS5's **Output to Headphones** to **Chat Audio**. The overlay must be loaded. Unplug the headset and voices move to the TV. Plug it back in and they move back.
+- **Noise removal (experimental)**: Cuts fan noise, room noise and button clicks from your microphone before others hear you. It works best while you talk. Faint sounds can come through when you're quiet. It is on by default, also for people who update. Turn it off in **Settings → Voice**. Your voice reaches others about 0.1 seconds later. When the PS5 is very busy, it can pause. The call screen shows when it works.
+- **Echo removal (experimental)**: For playing without a headset. It takes the voices of your call that come out of the TV out of your microphone, so others don't hear themselves. It doesn't remove game sound. Some echo may remain, and you may sound a bit softer while others talk. It rests while a Bluetooth or USB headset plays the call. It is on by default, also for people who update. Turn it off in **Settings → Voice**. Your voice reaches others about 0.1 seconds later. When the PS5 is very busy, it can pause. The call screen shows when it works.
+- **Themes**: 38 colour themes under **Settings → Appearance**, with a live preview of six screens. Your choice applies to the app, the overlay and the controller's light bar while Dcord is in front. It is saved for your PS5 user and leaves your Discord account's theme alone.
+  - Servers, voice rooms and people without a picture of their own get stock pictures made from one large abstract painting for each theme. The default Dcord theme keeps its painted scenes and gets eight new ones.
+  - The theme also colours buttons, switches, sliders and names in chat in Dcord's Control Center menu. The menu keeps the PS5's own dark background and, with the default theme, its usual blue.
+- **Languages**: Dcord's menus, in-game overlay and Control Center menu can now be shown in English, Spanish, French, German, Italian, Brazilian Portuguese, Polish, Russian and Turkish. Dcord follows the PS5's language by default, or uses English if that language isn't one of these. Change **Language** at any time in **Settings → Sounds and controls**.
+- **Latest messages**: A column on the right of the server page is always visible. Your newest unread mention is at the top, with a small stack when there are more. Below it are up to 50 messages Dcord already has from that server, newest first. Press Cross on a message or mention to open its channel at that message. New messages come in at the top without moving the list while you're reading older ones.
+- **Mentions**: The new **Mentions** layout on Home shows the list on the left and the selected mention on the right. You can see its picture, the message it answers and the messages around it when that chat is already loaded. Unread mentions stand out in a different colour. Press Cross to open the chat at that message.
+- **First start**: New users get a Welcome page, a system check, sign-in, a theme choice and **Choose your menus**, with a switch for the Control Center menu and the overlay menu.
+- **System check**: Before sign-in, Dcord checks your console account, the app's files, the date and time, the network and storage. It lists problems first and tells you what to do. If only QR sign-in is blocked, you can still sign in with the browser. Problems with call audio, sound in Dcord, the overlay or a headset show as warnings and don't block sign-in.
+- **What's new**: Shows once after an update, after the system check. Both pages open again from **Settings → About**.
+- **Release notes**: Lists the smaller changes and fixes in this version. Open it from **What's new** or **Settings → About**.
+- **Getting started**: An optional page of up to six cards for setting up headsets, Go Live, notifications, the speaker card, chat audio and game activity. Each card shows your current choice and opens its setting. Also in **Settings → About**.
+- **Discord status**: The status you pick in the Control Center menu is saved to your Discord account, so it applies on your other devices too. Dcord follows changes you make there. If Discord doesn't confirm a change, the menu tells you and shows your actual status again.
+- **Overlay menu**: Turn the panel over the game on or off. The speaker card, live badge and call audio still work without it. It is off for new users and stays on for people who update.
+- **Rooms in the overlay**: Join a voice room without leaving your game. Rooms with people in them come first, followed by other rooms you can join. Before switching calls, Dcord shows both rooms and their servers and asks you to confirm.
+- **Group chats and calls**: Group chats stay in **Recent**, unread first, with their names and the people in them. Press Square to join a call. Running group calls also appear at the start of **Live rooms**. Joining from there never starts a new call or rings anyone.
+- **Audio devices in the Control Center menu**: The **Voice** page now has **Chat audio to headphones**, **Input** and **Output**. Pick your microphone and where you hear the call. **Automatic** shows the device in use.
+- **Speaker card**: Choose **Full**, **Compact** or **Avatar only** and set the background from fully opaque to none, in the app or the Control Center menu. The card can now sit in the middle of any side as well as in the corners. At the top and bottom middle it shows only avatars, side by side in one row. Move it back and your chosen style returns.
+- **Go Live encoder check**: Choose **Check again** in **Settings → About → System check** to repeat all the checks. It also tests the PS5's video encoder if the encoder is not known to work yet. The test takes a few seconds, streams nothing and records no sound. It never starts by itself. Joining a call or starting Go Live cancels the test. Dcord remembers a working encoder across updates on the same firmware.
+- **Server page**: A low banner shows the server's icon, name and member count, and a card with friends in a voice room and a **Join** button. Voice rooms are in one row on the left that scrolls sideways. Text channels are below it in two columns. Server pictures on Home show the faces of people in the busiest voice room.
+- **More scripts in chat and names**: Messages in many more languages now show as text instead of empty boxes, with fonts that come with Dcord. The overlay's chat and mentions and the Control Center menu can now show all the languages in the groups below. In the app, Hindi through Malayalam in this list already worked, and the languages after Malayalam are new or complete now. South Asian: Hindi, Marathi, Nepali, Bengali, Assamese, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi (Gurmukhi), Odia, Sinhala, Urdu and Dhivehi. Middle Eastern: Arabic, Persian and Hebrew. Caucasus and East Africa: Armenian, Georgian, Amharic and Tigrinya. Southeast Asian: Khmer, Lao and Burmese. Japanese, Chinese, Korean and Thai are shown with the PS5's own fonts, and languages in Latin, Cyrillic and Greek letters as before. Names in these scripts now do too in the overlay's call title, **Call** and **Rooms** tabs, call switch question and speaker card. In the app, right-to-left messages start at the right side.
+- **Menu logs**: `menu-loader.log` and `menu-worker.log` are next to the overlay's logs.
 
-Thanks to [tepaseointenso](https://github.com/tepaseointenso) (Eric Trasancos Palmeiro) for
-the Spanish translation and for building the way texts are looked up (#108).
+Thanks to [tepaseointenso](https://github.com/tepaseointenso) (Eric Trasancos Palmeiro) for the Spanish translation and for building the way texts are looked up (#108), and to [Booskazed](https://github.com/Booskazed) for suggesting rooms in the overlay and chat audio through controller headphones.
 
 ### Changed
 
-- Cards, buttons and message bubbles now have soft shadows, in every theme.
-- The **Overlay** page in Settings is now called **Overlay and menus**.
-- If you turn the overlay off yourself, Dcord no longer warns on Home that call audio in games
-  needs it. It still warns if the overlay should be on but isn't loaded.
-- Grey and coloured text in the in-game overlay was darker than intended on the PS5. It now shows
-  the right colours, so it is a bit brighter and easier to read, in the default look too.
-- **Go Live sound**: Game sound in your stream is now sent in 20 ms pieces at 128 kbit/s, up from
-  96 kbit/s in 10 ms pieces. The log also gets a new call sound line every five seconds.
+- The **Overlay** page in **Settings** is now called **Overlay and menus**.
+- **Live badge**: When a stream starts or resumes, a small dark notch grows out of the screen edge and says "You're live". After about five seconds it shrinks to a red light that stays while you stream. The badge no longer shows the time, viewer count or microphone state. Its position is now **Top middle** or **Bottom middle**, with **Bottom middle** the default.
+- **Go Live bitrate**: **Auto** is the new default. It uses about 4 Mbit/s without Nitro and 6 to 9 Mbit/s with Nitro, depending on stream quality. Remote Play now follows your bitrate choice and sends pictures more evenly.
+- **Go Live sound**: Game sound from the console's encoder is now sent in 20 ms pieces at 128 kbit/s, up from 96 kbit/s in 10 ms pieces. The log gets a new line every five seconds during a call to help find breaks in the sound. It contains no names, messages or recordings.
+- **Call audio in games**: **Settings** now tells you whether the overlay can carry call audio. If it hasn't loaded, the call warns you after 10 seconds instead of 90, and waits while it starts or reloads. If you turn the overlay off yourself, Home no longer warns you about it.
+- **Notifications while streaming**: Off now also hides the message cards inside Dcord, not just PS5 notifications about messages and incoming calls. Viewers can still see chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names.
+- **Keeping your settings**: When you delete the Dcord icon from the PS5 home screen and add it again, Dcord keeps **Navigation sounds**, **Notification sounds**, **Reduce motion**, **Swap Cross and Circle** and your chat text size. Your recently used emoji are still cleared.
+- Cards, buttons and message bubbles now have soft shadows in every theme. Grey and coloured text in the overlay is a bit brighter and easier to read, in the default look too.
+- **USB installer**: After a successful install, it tries to sign the PS5 browser out of Discord for the user who was on screen when the installer started. If that fails, the install is still fine. Your Dcord sign-in, settings and other websites are left alone.
 
 ### Fixed
 
-- **Breaking voices**: Each friend's voice now has a receive buffer that reorders late packets,
-  repairs or fills in lost ones, and grows on a bad connection. Lost packets can be repaired when
-  the sender includes copies.
-- **Call sound timing**: Dcord now sends call sound to its app steadily, also between words, and
-  catches up during pauses. Dcord's voice packets now carry a small copy of the previous packet so
-  friends' apps can repair losses.
-- Fixed your voice being sent with a growing delay after short pauses in a quiet room.
-- Fixed a false "This message was deleted." notice when many new messages arrived while a
-  message was open in the Control Center menu.
-- Fixed a chat's server jumping to the end of the server list when you opened the chat.
-- Fixed a loop between calls and Settings when pressing Circle.
-- Prevented settings changed in the app or Control Center menu during a PS5 user switch from
-  being saved for the next user.
-- Fixed the overlay speaker card showing the old theme's background when the new one failed to
-  load.
-- Made the app check the console language again each time it returned to the front.
-- Fixed Microphone volume help asking players already in a call to join one and System check
-  saying "Everything is ready." before Go Live had been tested.
-- **Control Center menu**: After the home screen restarts, a notification now says that the menu
-  is coming back. After a Dcord update, an older menu is replaced by reloading the home screen once.
-- **Overlay**: The overlay now comes back on its own if the home screen restarts by itself. If the
-  home screen restarts within a minute of loading the overlay twice in a row, Dcord stops loading it
-  by itself and tells you how to load it again.
+- **Breaking voices**: Dcord now puts late pieces of each friend's voice back in order, repairs lost ones when the sender includes a copy, and fills short gaps. It allows more time on a bad connection and less when it improves. Dcord sends copies too, so friends' apps can repair losses. Call sound now runs steadily between words and catches up during pauses. A moment of silence no longer makes Dcord mistake one speaker for another.
+- **Delayed voice after pauses**: In a quiet room, your voice could be sent with a growing delay after short pauses. Fixed.
+- **Connecting**: If a call or stream server accepts the connection but sends no reply, Dcord closes the connection after 15 seconds instead of staying on "Connecting". If the connection drops while you join, mute, leave or start Go Live, Dcord tries again when it reconnects.
+- **Joining and leaving calls**: A dropped connection or a late reply from Discord is less likely to leave a call stuck, silent or in the wrong room. **Answer** only joins a call that's still running, and "Joining" closes after about a second and a half if the caller has just hung up. Leaving closes the microphone at once, and you stay out even if you quickly rejoin and leave again. A late request to leave no longer ends a call you've joined on your phone. Quick presses of **Mute** and **Deafen** no longer get in each other's way.
+- **Microphones and headsets**: The mic meter follows your volume, and Dcord warns you if the mic keeps failing to open. You can select a Bluetooth headset's mic as often as you need in the same call. A game with no sound no longer interrupts the call or mutes the TV. Unreadable letters in a Bluetooth device's name now show as question marks instead of making the call and settings disappear.
+- **Audio devices in the overlay**: Choosing an output while Dcord saves your USB microphone no longer cancels the microphone choice.
+- **Go Live**: Fixed streams stuck on "Starting" after a call ended, streams that kept sending a picture after Discord stopped them, and trouble restarting Remote Play soon after stopping it. If the connection drops while you stop and restart Go Live, the end of the old stream can no longer stop the new one. Stopping a stream while it connects no longer shows "Lost Discord's stream server." A busy encoder no longer turns H.265 off.
+- **Chats**: Open chats refresh after Discord reconnects. If a chat fails to reload after a break in the connection or a return from a game, Dcord tells you to switch channels to try again. Incoming DMs and unsent messages are less likely to disappear, even if you sent the same text twice. Older messages load again even with an unsent message at the top, and a send with no reply is marked "not sent" after a minute. Opening a chat no longer moves its server to the end of the list or changes the chat you're reading in the overlay. Long messages with many brackets now display faster.
+- **Read messages**: Opening a channel now marks it as read even if its newest message was deleted. In the Control Center menu, the channel is marked as read when you reach the end of the chat.
+- **Drafts and the keyboard**: The PS5 keyboard opens with your draft and keeps spaces at the end until you send it. If you clear the draft and confirm, it stays empty. If the whole draft won't fit, Dcord opens its own keyboard with all your text. Editing a picture without a caption no longer puts your draft into it.
+- **Editing and deleting**: Edits keep links, mentions and formatting. Opening another chat cancels the edit and brings back your draft. Link previews no longer blank a message or mark it as edited. Messages deleted together disappear together in the app and overlay. A reaction no longer lands on the next message when yours disappears.
+- **Mentions**: Edits and removed pictures now show at once on the server page and in the **Mentions** tab. The overlay's list also follows edits and deletions.
+- **Switching accounts**: Dcord clears old drafts, delayed notifications and waiting requests when the account changes, even if the overlay stayed open through a restart. The app and Control Center menu no longer save settings for the wrong PS5 user.
+- **Controls**: A quick double press when reopening Dcord no longer confirms **Quit** and ends your call. A call arriving over "Quit Dcord?" no longer takes the press meant for **Quit**. Pressing **Restart** twice no longer cancels the restart. Fixed a loop between calls and **Settings** when pressing Circle, incorrect hints after changing **Swap Cross and Circle**, and movement behind the PS menu. Changing **Swap Cross and Circle** no longer takes you back a page.
+- **Overlay settings**: Pressing Down and Cross together now moves to the next row without opening the wrong choices or crashing the PS5's interface.
+- **Overlay and Control Center menu**: Both come back on their own after a home screen restart. A notification tells you the menu is coming back. After a Dcord update, an older menu is replaced by reloading the home screen once. If the home screen restarts within a minute of loading the overlay twice in a row, Dcord stops loading it by itself and tells you how to load it again.
+- **Other overlays**: Dcord's overlay and Control Center menu now work with nexHEN 1.10 loaded before or after Dcord.
+- **Updates**: If GitHub cuts off the release list, Dcord checks again at once and, if needed, after 15 seconds, 1 minute and 5 minutes. Automatic retries stop when an update is waiting for a restart or a download has failed. A failed download stays visible until you check again. A new check or update offer no longer hides a warning that Dcord couldn't restore the previous version.
+- **Display and help**: **Microphone volume** help no longer asks players already in a call to join one. **System check** says when Go Live hasn't been tested yet.
+
+### Known limits
+
+- **If you use OnionHEN, load it before opening Dcord.** Loading OnionHEN 0.9 beta after Dcord can freeze the PS5 and may require forcing it off.
+- **Watching H.265** needs the Discord desktop app or a phone that can play it. Discord's website may show an error instead of the stream, even in a browser that can play H.265. Other viewers may see a stream that never loads. Turn H.265 off for your capture method and start the stream again.
+- **Control Center menu**: **Rooms** lists up to 300 rooms, those with people first. While a chat is open, edits and deletions update only the newest 30 messages. Reopen the chat to refresh older ones.
+- **Overlay**: If you switch accounts immediately after sending a message or changing a setting in the overlay, it can still go to the new account.
+- **Languages**: Chat messages aren't translated, and PS5 notifications from Dcord stay in English. Some chat titles, channel names, hints and notifications can still show empty boxes. Emoji in messages drawn with Dcord's extra fonts have one colour.
+
+### Good to know
+
+- After closing a big game such as GTA VI, wait a little before opening Dcord. If the PS5 says "Can't start the game or app" (CE-100016-8), press **OK** and open Dcord again. The second press works.
+
+## [0.8.3-alpha] - 2026-12-10
+
+A test build installed by hand.
+
+- **Added**: The first USB installer.
+- **Changed**: Go Live opens the console's encoder from Dcord's own helper, leaving the system's Remote Play process alone.
+- **Fixed**: Sign-in when Dcord is installed outside `/data/homebrew`.
 
 ## [0.8.2-alpha.1] - 2026-12-06
 
@@ -458,7 +484,10 @@ First alpha of the native app. Text chat works; voice does not exist yet.
 - The session token is stored unencrypted on the console.
 - The status web UI has no authentication on the local network.
 
-[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.2...HEAD
+[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.0-rc.1...HEAD
+[0.9.0-rc.1]: https://github.com/abhi245y/dcord/compare/v0.8.3-alpha...v0.9.0-rc.1
+[0.8.3-alpha]: https://github.com/abhi245y/dcord/compare/v0.8.2-alpha.1...v0.8.3-alpha
+[0.8.2-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.2...v0.8.2-alpha.1
 [0.6.0-alpha.2]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.1...v0.6.0-alpha.2
 [0.6.0-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.5.0-alpha.1...v0.6.0-alpha.1
 [0.5.0-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.2.0-alpha.1...v0.5.0-alpha.1

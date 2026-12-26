@@ -388,7 +388,7 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
                        "notify_server", kServerMessages, s.prefs.notify_server),
             toggle_row(T("Notifications while gaming"), T("When a game covers the app, the PS5 shows who wrote."),
                        "notify_system", s.prefs.notify_system),
-            toggle_row(T("Notifications while streaming"), T("Off keeps your messages off your stream."), "notify_live",
+            toggle_row(T("Notifications while streaming"), T("Off hides notifications and message cards."), "notify_live",
                        s.prefs.notify_live),
             choice_row(T("Quiet hours"), T("No sounds and no PS5 alerts; banners in the app still show."), "quiet_hours",
                        kQuiet, s.prefs.quiet_hours),

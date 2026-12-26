@@ -46,12 +46,12 @@ page again, go to **Settings → About → Getting started**.
 If you already use Dcord, an update to a new version shows these instead:
 
 1. The system check, once for each PS5 user.
-2. Home.
-3. **What's new**, once, and only when the update brings something to show there. Right now it
+2. **What's new**, once, and only when the update brings something to show there. Right now it
    tells you about themes, the Control Center menu, languages and the new look of the Mentions
    tab and server pages, with buttons to see them, a button to **Getting started** and a
    **Release notes** button that lists the smaller changes and fixes.
    **See mentions** closes What's new and opens the Mentions tab on Home.
+3. Home.
 
 You keep your settings, so the overlay menu stays the way you had it, on or off. To see **What's new** again, go
 to **Settings → About → What's new**.

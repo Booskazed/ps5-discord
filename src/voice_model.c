@@ -14,18 +14,18 @@
 #include <xmmintrin.h>
 
 // Up to two models, one after the other, each on its own thread: ECHO takes the call's sound out, NOISE the rest.
-// A result is due DELAY frames after its sound was given (40 ms, for both together), and the models themselves are
-// lag() samples behind (31 and 50 ms). A late frame
-// goes out as captured, just as old, so nothing is skipped or heard
-// twice; the cleaned sound is back after BACK frames in time, one after the other. Each change is a fade of FADE
-// frames, without a jump.
+// A result is due DELAY frames after its sound was given (60 ms), and the models themselves are lag() samples behind
+// (31 and 50 ms). Both together need about 16 ms for a frame, but on the PS5 the microphone's frames often come two at a
+// time after a tick with none, and the second one then has 20 ms less. A late frame goes out as captured, just as old, so
+// nothing is skipped or heard twice; the cleaned sound is back after BACK frames in time, one after the other. Each
+// change is a fade of FADE frames, without a jump.
 // More than MAX_LATE late within CHECK frames (1 s): a pause of PAUSE frames (3 s) without work for the model.
 // PAUSES of them within SPAN frames (2 minutes), or numbers that are none: off until the next call or switch. The sound
 // keeps its age all the while. Another set of models in the middle of a call (LocalVQE rests while a headset plays the
 // call) changes the age by a fade of one frame, and captured sound fills the time until the new set has something.
 // Such a change, and the first start, wait for a moment without a voice, WAIT frames (5 s) at most.
 // PRIORITY: 700 is the PS5's normal, larger gives way to the game and to the voice engine.
-enum { F = 960, SLOTS = 16, DELAY = 2, WINDOW = 250, PRIORITY = 740 };
+enum { F = 960, SLOTS = 16, DELAY = 3, WINDOW = 250, PRIORITY = 740 };
 enum { BACK = 10, FADE = 5, CHECK = 50, MAX_LATE = 10, PAUSE = 150, PAUSES = 10, SPAN = 6000, WAIT = 250 };
 enum { ECHO = VOICE_MODEL_ECHO, NOISE = VOICE_MODEL_NOISE };
 enum { LOUD = 150, SILENT = 15 }; // RMS, for the line at the end of a call
@@ -49,7 +49,7 @@ typedef struct {
 } stage;
 static stage echo_in, noise_in;
 static int16_t call_in[SLOTS][F], done[SLOTS][F]; // call_in: the call's sound for echo_in
-static uint64_t done_no[SLOTS];
+static atomic_ullong done_no[SLOTS]; // written after its sound, so the engine reads both without the lock
 static uint64_t k;           // the engine's frame number
 static atomic_ullong first;  // frames up to here are not for the models: from before a reset or a change of models
 static uint64_t quiet;       // the engine's: frames up to here never come out, they are from before a reset
@@ -167,7 +167,7 @@ static void pause_model(void)
     tried = missed = 0;
 }
 
-// The engine never waits: when the worker holds the lock, this frame goes out as captured.
+// The engine never waits: when a worker holds the lock, as often with two frames at a time, this frame is given with the next.
 void voice_model_frame(int16_t pcm[F])
 {
     static int16_t raw[SLOTS * F], call[SLOTS * F]; // the engine's own copy; frame k starts at sample k * F
@@ -199,12 +199,12 @@ void voice_model_frame(int16_t pcm[F])
             s->bad[n] = 0;
             memcpy(call_in[n], call + n * F, sizeof call_in[0]);
         }
-        if (want && done_no[want % SLOTS] == want) {
-            memcpy(clean, done[want % SLOTS], sizeof clean);
-            there = 1;
-        }
         pthread_cond_broadcast(&c);
         pthread_mutex_unlock(&m);
+    }
+    if (working && want && done_no[want % SLOTS] == want) {
+        memcpy(clean, done[want % SLOTS], sizeof clean);
+        there = 1;
     }
 
     good = there && want ? good + 1 : 0;

@@ -22,9 +22,11 @@ Most settings are saved per PS5 user and apply at once. Some are also in the
 | Setting | Choices | Default | What it does |
 |---|---|---|---|
 | **Microphone volume** | 0–200% | 100% | How loud others hear you. Join a call to see your level move as you speak. |
-| **Microphone sensitivity** | 0–10 | 5 | How easily Dcord decides you are speaking. Higher picks up quieter speech, and more background noise. Start in the middle; raise it if others miss your first words. |
+| **Microphone sensitivity** | 0–100% | 50% | How easily Dcord decides you are speaking. Higher picks up quieter speech, and more background noise. Start in the middle; raise it if others miss your first words. |
+| **Echo removal (experimental)** | On, Off | On | For playing without a headset. Takes the call voices from the TV out of your microphone. It doesn't remove game sound. Your voice reaches others about 0.1 seconds later. Only in the app's Settings, not in the overlay or the Control Center menu. |
+| **Noise removal (experimental)** | On, Off | On | Cuts fan noise, room noise and button clicks from your microphone. Your voice reaches others about 0.1 seconds later. Only in the app's Settings, not in the overlay or the Control Center menu. |
 | **Call volume** | 0–200% | 100% | How loud other people sound in calls, on every output. |
-| **Headset volume** | 0–10 | 10 (full) | Volume of USB and Bluetooth headsets. For TV / Controller, use the PS5's own volume. |
+| **Headset volume** | 0–100% | 100% | Volume of USB and Bluetooth headsets. For TV / Controller, use the PS5's own volume. |
 | **Chat audio to headphones** | On, Off | Off | Plays your friends' voices in the headset plugged into your controller while game audio stays on the TV. See [Audio devices](../guides/audio.md#chat-audio-to-headphones). |
 | **Game sound during calls** | Off, Lowered while talking, Full | Lowered while talking | Game sound in a USB or Bluetooth headset during a call. **Lowered while talking** turns the game down whenever someone speaks. **Off** plays only the call. |
 | **Mute TV when using a headset** | On, Off | On | Keeps the TV silent while a USB or Bluetooth headset plays the game. Turn it off to hear the game on both. |
@@ -48,7 +50,20 @@ How to pair: [Headsets](../guides/headsets.md).
 | Setting | Choices | Default | What it does |
 |---|---|---|---|
 | **Stream quality** | 720p · 30 fps, 720p · 60 fps, 1080p · 30 fps, 1080p · 60 fps | 720p · 30 fps | Resolution and frame rate of your stream. Above 720p · 30 fps may need Nitro or a boosted server. Applies from your next stream. |
-| **Bitrate** | Auto, 2–10 Mbit/s (720p), 2–20 Mbit/s (1080p) | Auto | How much data your stream uses. Auto uses 4 Mbit/s without Nitro. With Nitro, it uses 6 Mbit/s at 720p · 30 fps, 8 at 720p · 60 fps and 9 at 1080p. Lower it if viewers stutter. |
+| **Bitrate** | Auto, 2–10 Mbit/s (720p), 2–20 Mbit/s (1080p) | Auto | How much data your stream uses. Auto uses 4 Mbit/s without Nitro. With Nitro, it uses 6 Mbit/s at 720p · 30 fps, 8 at 720p · 60 fps and 9 at 1080p. Lower it if viewers stutter. Applies from your next stream. |
+| **Capture method** | Automatic, Remote Play | Automatic | Automatic tries the console's encoder first. If it fails, Go Live can use Remote Play once you've set it up. Choose Remote Play to use it even when the encoder works. |
+| **H.265 (encoder, experimental)** | On, Off | Off | Shown with Automatic. Leave the call to turn it on. Dcord tests H.265 for a few seconds. If the test fails, the switch stays off and Go Live uses H.264. If the console's encoder has already failed on this PS5, turning it on only saves your choice and no test starts. Applies from your next stream. |
+| **H.265 (Remote Play)** | On, Off | On | Shown when you choose Remote Play or when it's ready to use with Automatic. Turn it off if viewers can't play H.265. |
+| **Set up Remote Play** | Checking…, Create user, Activate, Restart PS5, Pair, Ready | Depends on setup | Appears when you choose Remote Play or the console refuses to start its encoder. Follow the guide to set up a second local PS5 user named `dcord-live-dummy`. When it says Ready, this row opens your pairings. |
+| **Manage pairings** | Open | | Opens your Remote Play pairings. Shown during setup if at least one PS5 user is already paired. |
+
+H.265 can give a sharper picture at the same bitrate. Viewers need the Discord desktop
+app or a phone that can play H.265. Discord's website may show an error instead of the
+stream. If the stream never loads for them, turn off H.265 for your capture method and
+start the stream again.
+
+To run the checks again, open **Settings → About → System check** and choose
+**Check again**. It also tests the console's encoder if the encoder is not known to work yet.
 
 See [Go Live](../guides/go-live.md).
 
@@ -65,7 +80,7 @@ See [Go Live](../guides/go-live.md).
 | **Background opacity** | 100%, 75%, 50%, 25%, None | 100% | Change the background behind speakers. Names and avatars stay visible. |
 | **Speaker card position** | Top left, Top right, Bottom left, Bottom right, Middle left, Middle right, Top middle, Bottom middle | Top right | Where the speaker card sits on screen. At the top and bottom middle, it shows only avatars, in one row. |
 | **Live badge position** | Top middle, Bottom middle | Bottom middle | Where the live badge sits while you stream. |
-| **Load when Dcord starts** | On, Off | Off | If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it. |
+| **Load when Dcord starts** | On, Off | On | If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it. |
 | **Reload overlay** | Button | | Reloads the home screen to load the overlay again. Use it if the overlay stops responding. A running game keeps running. |
 | **Control Center menu** | On, Off | On | Adds a Dcord icon to the PS5 Control Center. It opens a menu for your call, rooms, messages, streaming and settings without leaving your game. It works by itself, also with **Overlay** off. |
 
@@ -78,7 +93,7 @@ See [The overlay](../guides/overlay.md).
 | **DMs and mentions** | On, Off | On | Banners and PS5 notifications for direct messages and @mentions. Chats you muted in Discord stay quiet. |
 | **Server messages** | Off, Follow Discord, All messages | Follow Discord | Messages in servers that don't mention you. **Follow Discord** uses each server's setting from your account. **All messages** notifies for every one. |
 | **Notifications while gaming** | On, Off | On | PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show instead. |
-| **Notifications while streaming** | On, Off | Off | PS5 notifications during your stream. Viewers see your whole screen, so Off keeps messages off your stream. |
+| **Notifications while streaming** | On, Off | Off | PS5 message and call notifications and message cards during your stream. Off hides them, but viewers still see chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names. |
 | **Quiet hours** | Off, 22:00–07:00, 23:00–08:00, 00:00–08:00, 21:00–06:00 | Off | No sounds and no PS5 notifications during these hours. Banners inside Dcord still show. |
 
 See [Notifications](../guides/notifications.md).
@@ -88,8 +103,8 @@ See [Notifications](../guides/notifications.md).
 | Setting | Choices | Default | What it does |
 |---|---|---|---|
 | **Language** | Automatic, English, Spanish, French, German, Italian, Brazilian Portuguese, Polish, Russian, Turkish | Automatic | Sets the language of the app, the overlay and the Control Center menu. Automatic follows the PS5's language, or uses English if that language is not listed. Changes at once. |
-| **Navigation sounds** | 0–10 | 7 | Sounds for moving around, selecting and going back. |
-| **Notification sounds** | 0–10 | 8 | Sounds for calls, banners and other alerts. |
+| **Navigation sounds** | 0–100% | 70% | Sounds for moving around, selecting and going back. |
+| **Notification sounds** | 0–100% | 80% | Sounds for calls, banners and other alerts. |
 | **Reduce motion** | On, Off | Off | Fewer and shorter animations. |
 | **Swap Cross and Circle** | On, Off | Off | Circle selects and Cross goes back, as on some PS5 setups. |
 
@@ -117,7 +132,8 @@ The list has three groups: **Dcord**, **Solid** and **Colour blends**. The light
 | Row | What it does |
 |---|---|
 | **Version** | The installed version. Include it in bug reports. |
-| **Updates** | Checks Dcord's releases on GitHub. An update downloads in the background and installs when you restart Dcord. See [Updating](../start/updating.md). |
+| **Updates** | Checks Dcord's releases on GitHub. If Dcord is in `/data/homebrew`, an update downloads in the background and installs when you restart Dcord. See [Updating](../start/updating.md). |
+| **System check** | Checks your console account, app files, date and time, network and storage. Choose **Check again** to repeat all the checks. It also tests the Go Live encoder if the encoder is not known to work yet. |
 | **What's new** | Shows the What's new page again. See [First start](../start/first-start.md#after-an-update). |
 | **Release notes** | Shows the smaller changes and fixes in this version. |
 | **Getting started** | Opens the [Getting started](../start/first-start.md#getting-started) page again. |

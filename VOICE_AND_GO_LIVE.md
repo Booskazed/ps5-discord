@@ -39,7 +39,7 @@ and an update restart end it.
 
 ### Choose Input and Output
 
-Pick **Audio** in the call, or the overlay's **Voice** tab.
+Pick **Audio** in the call, or the overlay's **Settings → Voice** tab.
 **Automatic** picks for you and shows the device in use, e.g. *Automatic (ddHiFi DAC)*.
 
 - **TV / Controller**: the PS5's own audio, the TV or headphones in the controller.
@@ -57,25 +57,29 @@ on by default.
 ### The in-game overlay
 
 The overlay is on by default and carries TV / Controller audio while you play.
-Hold **Options**, or your custom buttons (Settings, Overlay), to open call controls,
-audio, chat and mentions.
+For new users, the overlay menu is off. Turn on **Overlay menu** in Settings,
+**Overlay and menus**. Hold **Options** or your custom buttons to open call controls,
+rooms, audio, chat and mentions.
 
 If it isn't loaded, the PS5 shows **Overlay not loaded** during a call, and
 TV / Controller works only with the app on screen. Load it from Settings,
-**Overlay**, **Reload overlay** (the home screen restarts).
+**Overlay and menus**, **Reload overlay** (the home screen restarts).
 
 ## Go Live
 
-Go Live streams your screen and game sound into the call, end-to-end encrypted,
-using the console's own video encoder. No cable or pairing needed.
+Go Live streams your screen and game sound into the call, end-to-end encrypted.
+The console's own encoder needs no pairing. If the PS5 refuses to start it, Go Live
+can switch to Remote Play. The [one-time setup](guide/guides/go-live.md#set-up-remote-play)
+uses a second local PS5 user named `dcord-live-dummy` and pairing. Open it from
+Settings, **Go Live**, or **System check**.
 
 ### Start and stop
 
 1. Set **Stream quality** and **Bitrate** in Settings, **Go Live**.
    720p at 30 fps is the baseline. Higher qualities may need Nitro or a boosted server.
 2. Join a voice room or DM call, then choose **Go Live**.
-3. Wait for **Live**, then open your game. The overlay's live pill shows status.
-4. Choose **Stop live** in the room or overlay. Leaving the call also stops the stream.
+3. Wait for **Live**, then open your game. The overlay's live badge shrinks to a red light.
+4. Choose **Stop live** in the room or **Stop** in the overlay. Leaving the call also stops the stream.
 
 ### Things to know
 

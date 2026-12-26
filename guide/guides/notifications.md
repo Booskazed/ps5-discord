@@ -34,7 +34,7 @@ answers and <kbd>Circle</kbd> declines. Elsewhere, the PS5 shows *{name} is call
 | **DMs and mentions** | On | DMs and @mentions. |
 | **Server messages** | Follow Discord | Other server messages: **Off**, **Follow Discord** (each server's setting from your account) or **All messages**. |
 | **Notifications while gaming** | On | PS5 notifications when something else is in front of Dcord. |
-| **Notifications while streaming** | Off | PS5 notifications during Go Live. Off keeps messages off your stream. |
+| **Notifications while streaming** | Off | PS5 message and call notifications and message cards during Go Live. Off hides them. Messages still count as unread. |
 | **Quiet hours** | Off | No sounds and no PS5 notifications in these hours. In-app banners still show. |
 
 Dcord follows Discord's own mutes: muted servers, categories and channels stay quiet.

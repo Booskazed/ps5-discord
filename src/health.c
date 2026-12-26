@@ -24,9 +24,9 @@ int sceKernelGetOpenPsId(void *out);
 #define DATA_DIR "."
 #endif
 
-// 2026-12-01 UTC: bump each release.
-#define HEALTH_CLOCK_FLOOR INT64_C(1796083200)
-#define HEALTH_CLOCK_SPAN ((INT64_C(20) * 365 + 5) * 24 * 60 * 60) // through 2046-12-01 UTC
+// 2026-12-25 UTC: bump each release.
+#define HEALTH_CLOCK_FLOOR INT64_C(1798156800)
+#define HEALTH_CLOCK_SPAN ((INT64_C(20) * 365 + 5) * 24 * 60 * 60) // through 2046-12-25 UTC
 
 struct health_check {
     const char *id, *status, *detail, *fix;

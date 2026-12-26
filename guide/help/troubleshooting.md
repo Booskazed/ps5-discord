@@ -11,9 +11,12 @@ there and holds `eboot.bin` and `sce_sys/` directly, not one folder deeper
 (`/data/homebrew/PPSA99072/PPSA99072/`).
 
 **CE-107750-0 when you open it.** The console starts an app only when every file in its
-folder is open to all users (0777). Some FTP clients and `rsync`/`scp` set other modes. Copy
-the folder again with an FTP client that keeps the zip's modes, or set the modes to 777
-on the whole folder (most FTP clients: select it, Permissions, 777, recursive).
+folder is open to all users (0777). Some FTP clients and `rsync`/`scp` set other modes. If
+Dcord is in `/data/homebrew`, install it again with the
+[USB installer](../start/install.md#install-from-a-usb-drive), which sets the modes itself.
+If you can't use it, or Dcord is on USB or extended storage, copy the folder again with an FTP
+client that keeps the zip's modes, or set the modes to 777 on the whole folder (most FTP
+clients: select it, Permissions, 777, recursive).
 
 **It stays at "Starting the Dcord core...".** The app starts its background core by
 sending it to elfldr on port 9021. Run elfldr (it comes with most payload loaders) and open
@@ -86,6 +89,14 @@ How calls work, step by step: [the calls guide](../guides/calls.md).
 **Others can't hear you.** Calls start muted: press Square, or the controller's mute
 button. Check **Input device** in the call's **Audio**, and **Microphone volume** in Settings, Voice.
 
+**Others hear background noise.** Check that **Noise removal (experimental)** is on in the app
+under Settings, Voice. Also lower **Microphone sensitivity** there. Faint sounds can still come
+through when you're quiet. See [Audio devices](../guides/audio.md#noise-and-echo-removal).
+
+**Others hear themselves.** Check that **Echo removal (experimental)** is on in the app under
+Settings, Voice. Turn the TV down or use a headset. Some echo may remain. See [Audio
+devices](../guides/audio.md#noise-and-echo-removal).
+
 **You can't hear the call.** Check Deafen, Call volume and Output. If *Automatic*
 picked the wrong device, pick yours by name.
 
@@ -93,8 +104,10 @@ picked the wrong device, pick yours by name.
 play. If the PS5 shows **Overlay not loaded**, use Settings, Overlay and menus, **Reload overlay**
 (the home screen restarts). Until then it works only with the app on screen.
 
-**One person stays silent after you join.** Dcord tries to recover a missing encryption
-key. If they stay silent, leave and rejoin, then report it with `/data/dcord/logs/`.
+**One person stays silent after you join.** Press <kbd>Up</kbd> in the call, choose the
+person and open **Volume**. Check their volume and **Mute for me**. Dcord also tries to
+recover a missing encryption key. If they stay silent, leave and rejoin, then report it
+with `/data/dcord/logs/`.
 
 **A USB headset or DAC doesn't show up.** Check the cable and Settings, Headsets,
 **USB headset**. A mic-only device can be Input but not Output.
@@ -113,10 +126,16 @@ How it works: [the Go Live guide](../guides/go-live.md).
 **Go Live doesn't start.** Join a call first, and start with 720p at 30 fps (higher needs
 Nitro or a boosted server).
 
-**Firmware other than 13.00.** Only 13.00 is tested here. Go Live chooses the encoder setup
-at runtime, and the overlay does not assume 13.00. Other 13.xx firmwares are expected to
-work; reports from testers are welcome. Send the exact firmware, app version, game, display
-mode, Go Live quality, what worked or failed, and `/data/dcord/logs/`.
+1. Open Settings, About, **System check** and choose **Check again**.
+2. If the encoder still doesn't start, use **Set up Remote Play** in Settings, **Go Live** or
+   in **System check**. The app walks you through it, and the
+   [setup guide](../guides/go-live.md) explains the second PS5 user and pairing.
+3. If it still doesn't work, [report it](logs-and-bugs.md) with the firmware, app version,
+   game, display mode, quality and `/data/dcord/logs/`.
+
+**Viewers can't see the stream.** Some phones can't play H.265, and Discord's website
+may show an error instead of the stream. Turn it off for your capture method and start
+the stream again.
 
 **The first Go Live on 13.60 is slow to start.** It can take a few seconds longer while
 Dcord finds the encoder setup. The working setup is saved for later starts.
@@ -146,19 +165,28 @@ GitHub page that are signed with the project's keys.
 
 | You see | What to do |
 |---|---|
-| Could not reach GitHub | Check the network and any DNS blocker (see [Connection](#connection)). Try again later: some networks cannot reach one of GitHub's download servers for a while; the app tries the others. |
+| Could not reach GitHub | Check the network and any DNS blocker (see [Connection](#connection)). GitHub sometimes sends only a part of the list, and pressing Check again usually helps. Version 0.9.0-rc.1 asks a second time by itself; older versions do not. Try again later: some networks cannot reach one of GitHub's download servers for a while; the app tries the others. |
 | GitHub is busy; try later | GitHub allows 60 checks an hour from one address. Wait an hour. |
-| Up to date | There is no newer release. An alpha or beta is offered prereleases; a stable version only stable releases. |
+| Up to date | No newer release is available for your version. Release candidates and alphas get newer pre-releases and stable releases. Stable versions get stable releases only. |
 | Not enough free space | An update needs about three times its size free (around 100 MB) on the console's storage. |
 | Download failed / Download does not match the release | Press Update again. |
 | The app is still open | Restart now closes the app by itself; if you opened it again in the few seconds after, close it and press Restart now again. |
-| vX must be installed by hand | This version cannot update to that one: install it by FTP. |
-| Unpacking failed: ... | Press Update again. If it repeats, install by FTP and report the text. |
-| Rollback failed: install a release by FTP | Install a release by FTP (below). |
+| vX is not a valid release | On 0.6, 0.8.2-alpha.1 or 0.8.3-alpha, Check says v0.9.0-rc.1 is not a valid release until 0.9.1 is out. That is no fault. Install 0.9.0-rc.1 with the [USB installer](../start/install.md#install-from-a-usb-drive), or by FTP if you can't use it. If Dcord is on USB or extended storage, use FTP there instead. |
+| vX must be installed by hand | [Install the version shown](../start/install.md) by hand. Coming from 0.6 or earlier? See [Moving from 0.6](../start/from-0.6.md). |
+| In-app updates need the app in /data/homebrew | Use FTP to replace `PPSA99072` where you installed it, for example on USB or extended storage. |
+| Unpacking failed: ... | Press Update again. If it repeats, install with the [USB installer](../start/install.md#install-from-a-usb-drive) (or by FTP) and report the text. |
+| Rollback failed: install a release by FTP | Install a release with the [USB installer](../start/install.md#install-from-a-usb-drive), or by FTP (below). |
 
-**The new version does not open.** Nothing rolls back by itself. Copy the `PPSA99072` folder
-from a release zip over `/data/homebrew/PPSA99072` by FTP (any version you like), then open
-the app.
+**Dcord won't open, something is missing or the app behaves oddly after an update.**
+Install the same version again with
+[dcord-installer.elf](../start/install.md#install-from-a-usb-drive) (recommended). It always
+installs in `/data/homebrew`. After a successful install, it tries to sign the PS5 browser out
+of Discord for the user on screen.
+
+If Dcord is on USB or extended storage, use [FTP](../start/install.md#install-by-ftp) there
+instead. In `/data/homebrew`, use FTP only if you can't use the installer. Replace `PPSA99072`
+with the folder from the same version's zip, then open Dcord. Your Dcord sign-in and settings
+stay either way.
 
 **Roll back.** Settings, About, **Previous version, Roll back** puts back the version you had
 before the last update; the app closes and you open it again. It is there until the next

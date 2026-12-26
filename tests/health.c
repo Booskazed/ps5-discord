@@ -361,8 +361,8 @@ int main(void)
     resolved = 0;
     mapping(health_install(), "block", "Dcord can't find its install folder. Reinstall Dcord.", "reinstall");
     assert(refreshes == 3);
-    const int64_t times[] = {INT64_C(1796083199), INT64_C(1796083200),
-        INT64_C(2427235200), INT64_C(2427235201), -1};
+    const int64_t times[] = {INT64_C(1798156799), INT64_C(1798156800),
+        INT64_C(2429308800), INT64_C(2429308801), -1};
     for (int i = 0; i < 5; ++i) {
         wall = times[i];
         if (i == 1 || i == 2) ok(health_clock());

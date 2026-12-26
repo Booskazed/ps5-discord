@@ -725,6 +725,9 @@ msgstr "Suppression de l'écho"
 msgid "Echo removal (experimental)"
 msgstr "Suppression de l'écho (expérimentale)"
 
+msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Suppression de l'écho (expérimentale) retire de ton micro les voix de l'appel qui sortent de la télé. Elle est activée et tu peux la désactiver dans Paramètres, sous Voix."
+
 msgid "Echo removal is on"
 msgstr "Suppression de l'écho activée"
 
@@ -1217,8 +1220,8 @@ msgstr "Déplacer"
 msgid "Moving around, selecting and going back."
 msgstr "Se déplacer, sélectionner et revenir en arrière."
 
-msgid "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone or browser that plays H.265. Others see a stream that never loads. Turn it off if they can't watch."
-msgstr "Beaucoup plus net que le H.264 aux débits de Discord. Les spectateurs ont besoin de l'application Discord sur ordinateur, ou d'un téléphone ou navigateur compatible H.265. Les autres verront un stream qui ne charge jamais. Désactive-le s'ils ne peuvent pas regarder."
+msgid "Much sharper than H.264 at Discord's bitrates. Viewers need the Discord desktop app, or a phone that plays H.265. Discord's website may show an error, and others see a stream that never loads. Turn it off if they can't watch."
+msgstr "Beaucoup plus net que le H.264 aux débits de Discord. Les spectateurs ont besoin de l'application Discord sur ordinateur, ou d'un téléphone compatible H.265. Le site web de Discord peut afficher une erreur, et les autres verront un stream qui ne charge jamais. Désactive-le s'ils ne peuvent pas regarder."
 
 msgid "Mute"
 msgstr "Couper micro"
@@ -1316,6 +1319,9 @@ msgstr "Suppression du bruit"
 msgid "Noise removal (experimental)"
 msgstr "Suppression du bruit (expérimentale)"
 
+msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Suppression du bruit (expérimentale) réduit le bruit des ventilateurs, de la pièce et des touches dans ton micro. Elle est activée et tu peux la désactiver dans Paramètres, sous Voix."
+
 msgid "Noise removal is on"
 msgstr "Suppression du bruit activée"
 
@@ -1400,8 +1406,11 @@ msgstr "OK"
 msgid "Off"
 msgstr "Désactivé"
 
-msgid "Off keeps your messages off your stream."
-msgstr "Désactivé masque tes messages de ton stream."
+msgid "Off hides Dcord message and call notifications and message cards while you stream. Viewers still see chats open in Dcord or its overlay, and, while Dcord is open, recent conversations on Home and caller names."
+msgstr "Désactivé masque les notifications de messages et d'appels de Dcord et les bannières de messages pendant ton stream. Les spectateurs voient quand même les discussions ouvertes dans Dcord ou son overlay et, tant que Dcord est ouvert, les conversations récentes sur Accueil et les noms des appelants."
+
+msgid "Off hides notifications and message cards."
+msgstr "Désactivé masque les notifications et les bannières."
 
 msgid "Offline"
 msgstr "Hors ligne"
@@ -1507,9 +1516,6 @@ msgstr "PS > Profil > Changer d'utilisateur"
 
 msgid "PS > Profile > Switch User > Add User"
 msgstr "PS > Profil > Changer d'utilisateur > Ajouter un utilisateur"
-
-msgid "PS5 notifications during your stream. Viewers see your whole screen, so Off keeps messages off your stream."
-msgstr "Notifications PS5 pendant ton stream. Les spectateurs voient tout ton écran, donc Désactivé masque les messages sur ton stream."
 
 msgid "PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show instead."
 msgstr "Notifications PS5 lorsqu'un jeu ou une autre application est au premier plan. Dans Dcord, des bannières s'affichent à la place."
@@ -1898,8 +1904,8 @@ msgstr "La configuration continue automatiquement une fois la Lecture à distanc
 msgid "Share game activity"
 msgstr "Partager l'activité de jeu"
 
-msgid "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone or browser that plays H.265; others see a stream that never loads. Turn it off if your stream looks wrong or stutters. Applies from your next stream."
-msgstr "Des streams plus nets au même débit. L'activation lance un test de quelques secondes ; en cas d'échec, l'option reste désactivée et Go Live utilise H.264. Les spectateurs doivent utiliser l'application Discord sur ordinateur, ou un téléphone ou navigateur compatible H.265 ; pour les autres, le stream ne chargera jamais. Désactive-la si ton stream s'affiche mal ou saccade. S'applique dès ton prochain stream."
+msgid "Sharper streams at the same bitrate. Turning it on tests it for a few seconds; if it doesn't work, it stays off and Go Live uses H.264. Viewers need the Discord desktop app, or a phone that plays H.265; Discord's website may show an error, and others see a stream that never loads. Turn it off if your stream looks wrong or stutters. Applies from your next stream."
+msgstr "Des streams plus nets au même débit. L'activation lance un test de quelques secondes ; en cas d'échec, l'option reste désactivée et Go Live utilise H.264. Les spectateurs doivent utiliser l'application Discord sur ordinateur, ou un téléphone compatible H.265 ; le site web de Discord peut afficher une erreur, et pour les autres, le stream ne chargera jamais. Désactive-la si ton stream s'affiche mal ou saccade. S'applique dès ton prochain stream."
 
 msgid "Shift"
 msgstr "Maj"

@@ -4,7 +4,7 @@ The app's overlay. It runs inside the PS5 system UI (SceShellUI) and shows call 
 who is talking, the Go Live status, chat and settings on top of any game. It also carries
 the **TV / Controller** call audio while a game is running.
 
-It loads on firmware 13.00 only for now.
+Tested on firmware 13.00 and 14.42.
 
 ## Layout
 

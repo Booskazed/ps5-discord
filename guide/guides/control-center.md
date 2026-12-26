@@ -3,7 +3,7 @@
 The Control Center menu lets you use Dcord for your call, rooms, messages, streaming and
 settings without leaving your game.
 
-![The Dcord Control Center menu open on the home screen](../screenshots/control-center/menu.webp)
+![PS5 Control Center with the Dcord menu open and its icon circled, above the icon's call states and status badges](../screenshots/control-center/states.jpg)
 
 ## How to open it
 
@@ -17,8 +17,6 @@ to load first.
 4. Press <kbd>Cross</kbd>.
 
 Press <kbd>Circle</kbd> to go back. On the first page, <kbd>Circle</kbd> closes the menu.
-
-![The bottom row of the Control Center with the Dcord icon selected](../screenshots/control-center/icon.webp)
 
 The Dcord icon in the bottom row of the Control Center is a speech bubble that shows a smiling
 face when you are not in a call, a microphone when you are in one, a crossed-out microphone
@@ -75,16 +73,14 @@ The icon disappears after a few seconds. Turn the switch on again to bring it ba
   app to start it.
 - The menu works even when the overlay is turned off.
 - If the home screen restarts, the icon comes back by itself.
-- Input, Output and Record combo are not in the menu. Use the overlay or the app for
-  Input and Output. Record combos in the overlay only.
+- Record combo is not in the menu. Record combos in the overlay only.
 - The Rooms page lists up to 300 rooms, with rooms that have people in them first. Use the app
   or the overlay to see the rest.
 - You cannot use reactions in the menu.
 - Names and messages in scripts such as Malayalam, Hindi or Hebrew are drawn by Dcord and
   can be read. Some decorative letters and symbols in names can still show as empty boxes.
-- So far, the menu has only been tested on firmware 13.00.
-- The menu was tested with nexHEN v1.10 on firmware 13.00. Both icons work whether you load
-  nexHEN before or after the menu. Other versions of nexHEN have not been tested.
+- The menu works alongside nexHEN v1.10, whether you load nexHEN before or after the menu, and
+  both icons stay.
 
 ## If the icon isn't there
 

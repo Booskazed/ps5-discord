@@ -2,6 +2,9 @@
 
 ## Report a bug
 
+Questions, ideas and problems are welcome in our [Discord server](https://discord.gg/b6w3jfPrk). For a bug
+report, GitHub is still the main way.
+
 Open an issue on [GitHub](https://github.com/abhi245y/dcord/issues). Include:
 
 - the app version (**Settings → About**) and the console's firmware,
