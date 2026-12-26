@@ -41,6 +41,7 @@ static _Atomic int pair_lookup_gate, pair_lookup_entered, pair_lookup_release;
 static _Atomic int rp_account = 1, voice_active, app_recent = 1;
 static int usb_probes;
 static int usb_probe(void) { usb_probes++; return usb_on; }
+static int pref_notify_live;
 static int pref_quality, pref_method, pref_bitrate, pref_h265, pref_rp_hevc = -1;
 static int premium_type = -1;
 int chat_premium_type(void) { return premium_type; }
@@ -96,6 +97,7 @@ int prefs_get(const char *key)
            : !strcmp(key, "golive_h265")    ? pref_h265
            : !strcmp(key, "golive_rp_hevc") ? (pref_rp_hevc < 0 ? pref_h265 : pref_rp_hevc) // -1: follow pref_h265
            : !strcmp(key, "golive_bitrate") ? pref_bitrate
+           : !strcmp(key, "notify_live")    ? pref_notify_live
                                             : 0;
 }
 static int prefs_full; // saving fails, as on a full disk
@@ -817,9 +819,15 @@ static void normal_run(int quality, unsigned selector, unsigned flag, unsigned b
 {
     reset(H_NORMAL);
     pref_quality = quality;
+    assert(!bc_hides_messages());
     assert(bc_start() == 0);
     assert(!strcmp(bc_state(), "starting") || !strcmp(bc_state(), "live"));
+    assert(bc_hides_messages());
     WAIT(!strcmp(bc_state(), "live"), 5000);
+    assert(bc_hides_messages());
+    pref_notify_live = 1; // the user lets viewers read them
+    assert(!bc_hides_messages());
+    pref_notify_live = 0;
     assert(launches == 1 && hs.conn_mode_ok && hs.started);
     expect_start(selector, flag, bitrate, w, h, fps);
     assert(!__atomic_load_n(&hs.start[6], __ATOMIC_ACQUIRE)); // AVC keeps original 24-byte START with zero flags.
@@ -878,6 +886,7 @@ static void normal_run(int quality, unsigned selector, unsigned flag, unsigned b
     bc_stop();
     check_stopped_clean();
     assert(!strcmp(bc_state(), "off") && !bc_error()[0] && hs.stops == 1);
+    assert(!bc_hides_messages());
     assert(stops_of_stream == 0 && alerts == 0);
     bc_profile(&pw, &ph, &pfps); // the requested one again
     assert(pw == (h >= 1080 ? 1920 : 1280));

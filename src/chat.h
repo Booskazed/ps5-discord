@@ -57,6 +57,8 @@ int chat_call_people(const char *channel_id, char *name, size_t name_cap, char s
 // Where a message worth an alert goes (not quiet, not muted), and a ring: who and where,
 // what, the sender's avatar URL, urgent for a ring. main.c: app_alert (notify.h).
 void chat_set_alert(void (*sink)(const char *context, const char *text, const char *icon, int urgent));
+// Whether message text must stay off the screen now (a stream shows it): no alert and no app banner then.
+void chat_set_private(int (*check)(void));
 char *chat_events_json(long since, int wait_ms); // {"next":N, "events":[...]}; waits up to wait_ms for one; caller frees
 #ifndef __PROSPERO__
 // Host regression hook, called under the chat mutex immediately before a poll waits.
