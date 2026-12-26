@@ -91,7 +91,6 @@ An empty or one-button combo falls back to **Hold Options**.
 
 !!! note
     You can load nexHEN 1.10 before or after Dcord. **Load OnionHEN 0.9 beta before
-    opening Dcord.** Loading it afterwards froze the PS5 in tests. Both were tested
-    on firmware 13.00.
+    opening Dcord**, because loading it afterwards can freeze the PS5.
 
 Problems? See [Troubleshooting](../help/troubleshooting.md#voice).

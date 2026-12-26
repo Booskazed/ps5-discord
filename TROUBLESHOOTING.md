@@ -125,11 +125,11 @@ How it works: [the Go Live guide](VOICE_AND_GO_LIVE.md#go-live).
 **Go Live doesn't start.** Join a call first, and start with 720p at 30 fps (higher needs
 Nitro or a boosted server).
 
-**Other firmwares.** Go Live with H.264 was tested on 4.03, 13.00 and 14.42. Other 14.xx
-versions get the same encoder settings as 14.42 but haven't been tested on a console. On
-other firmwares, Dcord has encoder settings or looks for them. Reports are welcome. Send
-the exact firmware, app version, game, display mode, Go Live quality, what worked or
-failed, and `/data/dcord/logs/`.
+1. Open Settings, About, **System check** and choose **Check again**.
+2. If the encoder still doesn't start, use **Set up Remote Play** in Settings, **Go Live**.
+   The app walks you through it.
+3. If it still doesn't work, report it with the firmware, app version, game, display mode,
+   quality and `/data/dcord/logs/`.
 
 **The first Go Live on 13.60 is slow to start.** It can take a few seconds longer while
 Dcord finds the encoder setup. The working setup is saved for later starts.

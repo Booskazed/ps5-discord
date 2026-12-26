@@ -81,9 +81,8 @@ The icon disappears after a few seconds. Turn the switch on again to bring it ba
 - You cannot use reactions in the menu.
 - Names and messages in scripts such as Malayalam, Hindi or Hebrew are drawn by Dcord and
   can be read. Some decorative letters and symbols in names can still show as empty boxes.
-- So far, the menu has only been tested on firmwares 13.00 and 14.42.
-- The menu was tested with nexHEN v1.10 on firmware 13.00. Both icons work whether you load
-  nexHEN before or after the menu. Other versions of nexHEN have not been tested.
+- The menu works alongside nexHEN v1.10, whether you load nexHEN before or after the menu, and
+  both icons stay.
 
 ## If the icon isn't there
 

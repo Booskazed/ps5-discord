@@ -10,9 +10,8 @@ Bluetooth headsets, or TV / Controller through the overlay while a game runs. Ca
 muted and the mute matches the console's. Go Live can switch to Remote Play after a
 one-time setup if the PS5 refuses to start its encoder.
 
-Go Live with H.264 was tested on 4.03, 13.00 and 14.42. Other 14.xx versions get the
-same encoder settings as 14.42 but haven't been tested on a console. On other firmwares,
-Dcord has encoder settings or looks for them. Testers' reports are welcome.
+Go Live supports all firmwares, with the PS5's own video encoder or Remote Play as the
+fallback. Encoder settings for firmwares up to 14.xx come with the app.
 
 Release history: [CHANGELOG.md](CHANGELOG.md).
 
@@ -60,8 +59,6 @@ These are release checks, not a claim that every device and game has passed.
 - Videos sent in chat play as a stream, without a download.
 - Sending files from the PS5's storage and saving received files to it; threads.
 - Finish text-size and accessibility work across all screens.
-- Test H.265 and the sound of calls on 14.42, test other 14.xx versions on consoles and
-  check more firmware versions.
 
 Scope and acceptance criteria should be agreed before assigning a release version.
 

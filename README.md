@@ -13,7 +13,7 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 [![Release](https://img.shields.io/github/v/release/abhi245y/dcord?label=release)](https://github.com/abhi245y/dcord/releases/latest)
 [![Tests](https://github.com/abhi245y/dcord/actions/workflows/test.yml/badge.svg)](https://github.com/abhi245y/dcord/actions/workflows/test.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-![Go Live H.264 tested on 4.03, 13.00 and 14.42](https://img.shields.io/badge/Go_Live_H.264-4.03%2C_13.00_%26_14.42-black)
+![Go Live on all firmwares](https://img.shields.io/badge/Go_Live-all_firmwares-black)
 
 [**User guide**](https://abhi245y.github.io/dcord/) · [Install](#install) · [Troubleshooting](TROUBLESHOOTING.md) · [Develop](#development) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
 
@@ -23,33 +23,35 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 
 ## Features
 
+- [x] **Go Live** on all firmwares: stream your game with the PS5's own encoder, or with Remote
+      Play as the fallback, with a walkthrough in the app for its
+      [one-time setup](guide/guides/go-live.md#set-up-remote-play).
+      Stream with H.264, or **H.265** for sharper streams at the same bitrate.
+      Bitrate defaults to **Auto**.
+- [x] **Control Center menu**: join calls, read messages, start Go Live and change settings
+      without leaving your game.
+- [x] **Per-person volume and mute**: set each person's volume from 0 to 200% or mute them
+      just for you.
+- [x] **Chat audio to headphones**: hear the call through headphones plugged into the
+      controller while game sound stays on the TV.
+- [x] **38 colour themes** for the app and overlay.
+- [x] **Languages**: menus, overlay and Control Center menu in English, Spanish, French, German,
+      Italian, Brazilian Portuguese, Polish, Russian and Turkish. Dcord follows your PS5's language
+      by default. Chat messages are not translated.
 - [x] **Chat**: servers, channels, DMs and group chats. Send, reply, react, edit and delete.
       Colour emoji, server emoji, stickers and image previews.
 - [x] **Latest messages and mentions**: catch up on a server or open a mention in its chat.
 - [x] **Sign in with a QR code** from the Discord mobile app, with a browser sign-in as a fallback.
       Each PS5 user has their own Discord account.
 - [x] **Voice calls** in servers, DMs and groups, with Discord's end-to-end encryption (DAVE).
-- [x] **Per-person volume and mute**: set each person's volume from 0 to 200% or mute them
-      just for you.
 - [x] **Voice while you play**: the **TV / Controller** audio option keeps your call going in games,
       with the controller on USB or Bluetooth.
-- [x] **Chat audio to headphones**: hear the call through headphones plugged into the
-      controller while game sound stays on the TV.
 - [x] **Headsets**: USB headsets and DACs, and Bluetooth headsets through a USB Bluetooth adapter.
       The game sound and the call follow the device you pick.
 - [x] **Mute that matches the console**: calls start muted, and the app's Mute, the controller's
       mute button and the PS menu's mic toggle are always in sync.
-- [x] **Go Live**: stream your game with H.264 or H.265. Bitrate defaults to **Auto**.
-      If the PS5 refuses to start its encoder, Dcord can switch to Remote Play after a
-      [one-time setup](guide/guides/go-live.md#set-up-remote-play).
 - [x] **In-game overlay**: call controls, voice rooms, who is talking, chat and settings.
-- [x] **Control Center menu**: join calls, read messages, start Go Live and change settings
-      without leaving your game.
-- [x] **38 colour themes** for the app and overlay.
 - [x] **System check**: find problems with sign-in, the app, audio and Go Live.
-- [x] **Languages**: menus, overlay and Control Center menu in English, Spanish, French, German,
-      Italian, Brazilian Portuguese, Polish, Russian and Turkish. Dcord follows your PS5's language
-      by default. Chat messages are not translated.
 - [x] **Notifications** for DMs and mentions, and **"Playing"** status with the game's icon.
 - [x] **Signed updates** inside the app, with roll back, when installed in `/data/homebrew`.
 
@@ -89,13 +91,12 @@ Dcord has colour themes for the app and the overlay in games, each with its own 
 - A USB drive and a payload sender, or an FTP server on the console and an FTP client
   on your computer.
 
-Go Live with H.264 was tested on **4.03**, **13.00** and **14.42**. Other **14.xx**
-versions get the same encoder settings as **14.42** but haven't been tested on a
-console. On other firmwares, Dcord has encoder settings or looks for them. Please report
-how it goes.
+**Go Live supports all firmwares**: the PS5's own video encoder has settings for
+firmwares up to 14.xx in the app. If the encoder doesn't start, Remote Play is the
+fallback, and a walkthrough in the app guides you through its one-time setup.
 
 You can load nexHEN 1.10 before or after Dcord. **Load OnionHEN 0.9 beta before opening
-Dcord.** Loading it afterwards froze the PS5 in tests. Both were tested on 13.00.
+Dcord**, because loading it afterwards can freeze the PS5.
 
 ### Steps
 

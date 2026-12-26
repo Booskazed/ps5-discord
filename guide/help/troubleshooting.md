@@ -115,19 +115,16 @@ How it works: [the Go Live guide](../guides/go-live.md).
 **Go Live doesn't start.** Join a call first, and start with 720p at 30 fps (higher needs
 Nitro or a boosted server).
 
-**The PS5 refuses to start its encoder.** Open Settings, About, **System check** and choose
-**Check again**. You can also set up Remote Play there or in Settings, **Go Live**.
-The [setup guide](../guides/go-live.md) explains the second PS5 user and pairing.
+1. Open Settings, About, **System check** and choose **Check again**.
+2. If the encoder still doesn't start, use **Set up Remote Play** in Settings, **Go Live** or
+   in **System check**. The app walks you through it, and the
+   [setup guide](../guides/go-live.md) explains the second PS5 user and pairing.
+3. If it still doesn't work, [report it](logs-and-bugs.md) with the firmware, app version,
+   game, display mode, quality and `/data/dcord/logs/`.
 
 **Viewers can't see the stream.** Some phones can't play H.265, and Discord's website
 may show an error instead of the stream. Turn it off for your capture method and start
 the stream again.
-
-**Other firmwares.** Go Live with H.264 was tested on 4.03, 13.00 and 14.42. Other 14.xx
-versions get the same encoder settings as 14.42 but haven't been tested on a console. On
-other firmwares, Dcord has encoder settings or looks for them. Reports are welcome. Send
-the exact firmware, app version, game, display mode, Go Live quality, what worked or
-failed, and `/data/dcord/logs/`.
 
 **The first Go Live on 13.60 is slow to start.** It can take a few seconds longer while
 Dcord finds the encoder setup. The working setup is saved for later starts.

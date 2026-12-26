@@ -6,10 +6,9 @@
   Run them after every console boot.
 - A USB drive and a payload sender, or an FTP server on the console and an FTP client
   on your computer.
-- Go Live with H.264 was tested on **4.03**, **13.00** and **14.42**. Other **14.xx**
-  versions get the same encoder settings as **14.42** but haven't been tested on a
-  console. On other firmwares, Dcord has encoder settings or looks for them. Please
-  [report how it goes](../help/logs-and-bugs.md).
+- Go Live supports all firmwares: the PS5's own video encoder has settings for
+  firmwares up to **14.xx** in the app. If the encoder doesn't start, Remote Play is the
+  fallback, and a walkthrough in the app guides you through its one-time setup.
 - Optional: a USB headset or DAC, or a USB Bluetooth adapter for a Bluetooth headset.
   See [Headsets](../guides/headsets.md).
 

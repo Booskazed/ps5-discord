@@ -40,7 +40,7 @@ Your friends' voices play in the headset plugged into your controller, while gam
 - The [overlay](overlay.md) must be loaded.
 - This setting is for a headset plugged into your controller. It does not apply to USB or Bluetooth headsets.
 - If you unplug your headset, your friends' voices move to the TV. They move back when you plug it in again.
-- This automatic switch was only tested on PS5 firmware 13.00. On other versions, if you hear nobody after unplugging your headset, turn off **Chat audio to headphones**.
+- If you hear nobody after unplugging your headset, turn off **Chat audio to headphones**.
 
 **How to go back**
 

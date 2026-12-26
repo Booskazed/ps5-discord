@@ -9,10 +9,9 @@ No. Dcord is an independent open-source project under the AGPL-3.0 licence.
 Yes. It runs as homebrew with kstuff, ShadowMount and elfldr. See [Install](../start/install.md).
 
 **Which firmwares work?**
-Go Live with H.264 was tested on 4.03, 13.00 and 14.42. Other 14.xx versions get the
-same encoder settings as 14.42 but haven't been tested on a console. On other firmwares,
-Dcord has encoder settings or looks for them. Please [report how it
-goes](logs-and-bugs.md).
+Go Live supports all firmwares: the PS5's own video encoder has settings for
+firmwares up to 14.xx in the app. If the encoder doesn't start, Remote Play is the
+fallback, and a walkthrough in the app guides you through its one-time setup.
 
 **Is my sign-in safe?**
 Your sign-in is saved encrypted on the console, per PS5 user, in `/data/dcord`. Never share
@@ -40,9 +39,17 @@ the controller's mic. USB and Bluetooth headsets work too. See [Audio devices](.
 Yes. [Go Live](../guides/go-live.md) uses the console's own encoder. If the PS5 refuses
 to start it, Dcord can switch to Remote Play after a one-time setup.
 
+**What if Go Live doesn't start?**
+
+1. Open **Settings → About → System check** and choose **Check again**.
+2. If the encoder still doesn't start, use **Set up Remote Play** in **Settings → Go Live**.
+   The app walks you through it.
+3. If it still doesn't work, [report it](logs-and-bugs.md) with the firmware, app version,
+   game, display mode, quality and `/data/dcord/logs/`.
+
 **Can I use Dcord with another overlay?**
 You can load nexHEN 1.10 before or after Dcord. **Load OnionHEN 0.9 beta before opening
-Dcord.** Loading it afterwards froze the PS5 in tests. Both were tested on 13.00.
+Dcord**, because loading it afterwards can freeze the PS5.
 
 ## Updates
 

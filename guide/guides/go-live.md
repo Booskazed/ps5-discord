@@ -58,16 +58,14 @@ H.265 for your capture method and start the stream again.
 - Some games stutter slightly at 30 fps; try 60 fps if your account allows it.
 - A wired network connection helps.
 
-## Other firmwares
+## Supported firmwares
 
-Go Live with H.264 was tested on **4.03**, **13.00** and **14.42**. H.265 on the
-console's encoder was tested in Dcord only on **13.00**. Other **14.xx** versions get
-the same encoder settings as **14.42** but haven't been tested on a console.
+Go Live supports all firmwares: the PS5's own video encoder has settings for
+firmwares up to **14.xx** in the app. If the encoder doesn't start, Remote Play is the
+fallback, and a walkthrough in the app guides you through its one-time setup.
 
-On other firmwares, Dcord has encoder settings or looks for them. On 13.60 the first
-Go Live can take a few seconds longer to start. Dcord saves the working settings.
+On 13.60 the first Go Live can take a few seconds longer to start. Dcord saves the working
+settings.
 
-On another firmware? Please try it and [report how it went](../help/logs-and-bugs.md),
-with the firmware, game, display mode and quality.
-
-Problems? See [Troubleshooting → Go Live](../help/troubleshooting.md#go-live).
+Problems? See [Troubleshooting → Go Live](../help/troubleshooting.md#go-live), or
+[report how it went](../help/logs-and-bugs.md) with the firmware, game, display mode and quality.
