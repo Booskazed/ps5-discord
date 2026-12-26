@@ -1,6 +1,6 @@
 # Control Center menu
 
-**In development:** it is not part of a release yet.
+Part of Dcord since 0.9.0-rc.1.
 
 Adds a **Dcord** icon and menu to the PS5's own **Control Center** (`NPXS40003`), alongside `nexHEN` and the in-game overlay. The app ships `dist/dcord-control-center.elf` and the core loads it by itself (`menu_tick` in `src/overlay.c`): about 15 seconds after the home screen has settled, and again whenever the home screen restarted. It never reloads the home screen.
 
@@ -27,7 +27,7 @@ Logs: `/data/dcord/logs/menu-loader.log` and `/data/dcord/logs/menu-worker.log` 
 
 The dock icon is a white speech bubble that shows your call state: a smiling face when you are not in a call, a microphone when you are in one, a crossed-out microphone when muted, and a crossed-out headset when deafened. A round badge at the top right shows your Discord status (Online, Idle, Do Not Disturb or Offline), and a red badge with a broadcast symbol takes its place while you stream in a call. Offline is also used for Invisible and while Dcord is not running.
 
-Dcord hides itself in Control Center's Customize screen, so it is not saved to the console's settings. Tested on FW 13.00 only.
+Dcord hides itself in Control Center's Customize screen, so it is not saved to the console's settings. Tested on firmware 13.00 and 14.42.
 
 ## Host test
 
