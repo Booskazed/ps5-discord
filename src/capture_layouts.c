@@ -3,6 +3,8 @@
 #include "capture_layout_file.h"
 #include "app_path.h"
 #include "broadcast.h"
+#include "capture_bc.h"
+#include "capture_proto.h"
 
 #include <cJSON.h>
 #include <errno.h>
@@ -453,7 +455,8 @@ static void load_hevc_ranges_from_disk(const char *path)
     free(profiles);
 }
 
-// The layouts.json shipped in the app: how many profiles, 0 when there is no usable file.
+// The layouts.json shipped in the app: how many profiles, 0 when there is no usable file. Without
+// the ones for this firmware where the helper's own record is measured: that proven path stays.
 static uint32_t read_shipped(cap_layout_profile out[CAP_LAYOUTS_MAX_PROFILES], time_t *changed)
 {
     uint32_t n = 0;
@@ -471,20 +474,28 @@ static uint32_t read_shipped(cap_layout_profile out[CAP_LAYOUTS_MAX_PROFILES], t
         n = 0;
     }
     free(json);
-    return n;
+    const uint32_t fw = capture_firmware();
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const int proven = (out[i].flags & CAP_LAYOUT_HEVC) ? cap_hardware_h265(fw) : cap_layout_measured(fw);
+        if (!proven || fw < out[i].fw_min || fw > out[i].fw_max)
+            out[kept++] = out[i];
+    }
+    return kept;
 }
 
-// Adds the profiles of more for firmwares that to (CAP_LAYOUTS_MAX_PROFILES long) says nothing about.
+// Where to (CAP_LAYOUTS_MAX_PROFILES long) has nothing for this console's firmware, takes it from
+// more, for this firmware only: ranges in one file must not overlap. Profiles added.
 static uint32_t fill_gaps(cap_layout_profile *to, uint32_t *count, const cap_layout_profile *more, uint32_t n)
 {
-    const uint32_t before = *count;
-    for (uint32_t i = 0; i < n && *count < CAP_LAYOUTS_MAX_PROFILES; i++) {
-        uint32_t j = 0;
-        while (j < before && (((more[i].flags ^ to[j].flags) & CAP_LAYOUT_HEVC) ||
-                              more[i].fw_min > to[j].fw_max || to[j].fw_min > more[i].fw_max))
-            j++;
-        if (j == before)
-            to[(*count)++] = more[i];
+    const uint32_t fw = capture_firmware(), before = *count;
+    for (int hevc = 0; fw && hevc < 2; hevc++) {
+        const cap_layout_profile *p = cap_layout_find(more, n, fw, hevc);
+        if (!p || cap_layout_find(to, *count, fw, hevc) || *count == CAP_LAYOUTS_MAX_PROFILES)
+            continue;
+        to[*count] = *p;
+        to[*count].fw_min = to[*count].fw_max = fw;
+        ++*count;
     }
     return *count - before;
 }
@@ -497,8 +508,11 @@ static void install_shipped(const char *path)
     time_t changed = 0;
     struct stat st;
     cap_layout_profile *shipped = calloc(CAP_LAYOUTS_MAX_PROFILES, sizeof *shipped);
+    errno = 0;
     cap_layout_profile *saved = capture_layouts_read(path, &have); // CAP_LAYOUTS_MAX_PROFILES long
-    if (shipped && (own = read_shipped(shipped, &changed)) > 0) {
+    if (!saved && errno == ENOMEM) // may well be a good file: not overwritten
+        ;
+    else if (shipped && (own = read_shipped(shipped, &changed)) > 0) {
         const int newer = !saved || stat(path, &st) != 0 || changed > st.st_mtime;
         const uint32_t added = newer ? fill_gaps(shipped, &own, saved, have) : fill_gaps(saved, &have, shipped, own);
         const cap_layout_profile *use = newer ? shipped : saved;

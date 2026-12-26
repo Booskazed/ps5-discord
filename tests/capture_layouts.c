@@ -22,6 +22,8 @@ int http_get_url(const char *url, int (*allowed)(const char *host), unsigned lon
 }
 static int skip_download;
 int bc_encoder_download_skip(void) { return skip_download; }
+static uint32_t console_fw = 0x14420001u;
+uint32_t capture_firmware(void) { return console_fw; }
 static const char *shipped = "/nonexistent"; // the layouts.json in the app
 const char *app_asset(const char *name) { assert(!strcmp(name, "capture-layouts.json")); return shipped; }
 void log_printf(const char *fmt, ...) { (void)fmt; }
@@ -357,7 +359,7 @@ int main(void)
     assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
     assert(ucount == count_all);
     free(bin_data);
-    // A download that knows one new firmware and one old one: both kept, the app fills in the rest.
+    // A download that knows one new firmware and one old one: both kept, the app fills in what this console lacks.
     static const char newer[] =
         "{\"schema\":2,\"profiles\":["
         "{\"id\":\"new-15\",\"fw_min\":\"0x15000000\",\"fw_max\":\"0x15ffffff\",\"config_size\":\"0x230\",\"read_desc_size\":\"0x58\","
@@ -372,10 +374,10 @@ int main(void)
         bin_data = read_entire_file(bin_path, &bin_len);
         assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
         free(bin_data);
-        assert(ucount == count_all + 1);
+        assert(ucount == 3); // and H.265 for this console, from the app
         assert(!strcmp(find_fw(unpacked, ucount, 0x15000000u, 0)->id, "new-15"));
         assert(!strcmp(find_fw(unpacked, ucount, 0x14420001u, 0)->id, "new-14"));
-        assert(find_fw(unpacked, ucount, 0x14420001u, 1) && find_fw(unpacked, ucount, 0x04030000u, 0));
+        assert(find_fw(unpacked, ucount, 0x14420001u, 1) && !find_fw(unpacked, ucount, 0x14400000u, 1));
         capture_layouts_init(bin_path);
     }
     // An app updated after that download: its layouts win again, the firmware only the download knew stays.
@@ -384,8 +386,33 @@ int main(void)
     bin_data = read_entire_file(bin_path, &bin_len);
     assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
     free(bin_data);
-    assert(ucount == count_all + 1 && !strcmp(find_fw(unpacked, ucount, 0x14420001u, 0)->id, "fw-1400-14ff"));
-    assert(!strcmp(find_fw(unpacked, ucount, 0x15000000u, 0)->id, "new-15"));
+    assert(ucount == count_all && !strcmp(find_fw(unpacked, ucount, 0x14420001u, 0)->id, "fw-1400-14ff"));
+    // A console the app does not know yet keeps the downloaded layout through an app update.
+    console_fw = 0x15000000u;
+    assert(capture_layouts_sync_now() == 0 && utimes(bin_path, (struct timeval[2]){{1, 0}, {1, 0}}) == 0);
+    capture_layouts_init(bin_path);
+    bin_data = read_entire_file(bin_path, &bin_len);
+    assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
+    free(bin_data);
+    assert(ucount == count_all + 1 && !strcmp(find_fw(unpacked, ucount, 0x15000000u, 0)->id, "new-15"));
+    // A damaged file never wins, however new it is.
+    FILE *bad = fopen(bin_path, "r+b");
+    assert(bad && fputs("damaged", bad) >= 0 && fclose(bad) == 0);
+    assert(utimes(bin_path, (struct timeval[2]){{4000000000, 0}, {4000000000, 0}}) == 0);
+    // Where the helper's own record is measured, the app's file stays out of the way.
+    static const struct { uint32_t fw; int avc, hevc; } own[] = {
+        {0x13000040u, 0, 0}, {0x10200000u, 0, 1}, {0x04030000u, 0, 1}, {0x13600000u, 1, 1}, {0x14420001u, 1, 1}};
+    for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
+        console_fw = own[i].fw;
+        capture_layouts_init(bin_path);
+        bin_data = read_entire_file(bin_path, &bin_len);
+        assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
+        free(bin_data);
+        assert(!!find_fw(unpacked, ucount, console_fw, 0) == own[i].avc);
+        assert(!!find_fw(unpacked, ucount, console_fw, 1) == own[i].hevc);
+        assert(unlink(bin_path) == 0);
+    }
+    capture_layouts_init(bin_path);
 
     unlink(bin_path);
     assert(rmdir(dir) == 0);
