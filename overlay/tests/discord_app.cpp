@@ -1881,8 +1881,8 @@ int main(){
             live("C\t0\t555\t123\t"+from+"\t"+room+"\nL\t0\t1\tc\nR\t11\t22\t2\t"+to+"\t"+room+"\tJo, Bo\n");
             press(kCross);assert(rooms.choice==0);
         };
-        question("General","Kalamadan server","Starcraft's server");
-        assert(shows("From General: Kalamadan server")&&shows("To General: Starcraft's server"));
+        question("General","Weekend server","Robin's server");
+        assert(shows("From General: Weekend server")&&shows("To General: Robin's server"));
         press(kCircle); // chat.bin already has the next call, text.bin not yet: never one's room with the other's server
         live("C\t0\t777\t124\tNight Shift\tDrift Club\nL\t0\t1\tc\nR\t11\t22\t2\tHome\tRaid\tJo\n");
         press(kCross);assert(rooms.choice==0&&shows("From Drift Club: Night Shift")&&!shows("From General: Night Shift"));
