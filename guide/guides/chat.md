@@ -10,7 +10,7 @@ Home has four tabs; switch them with <kbd>L1</kbd> / <kbd>R1</kbd>.
 
 | Tab | What's there |
 |---|---|
-| **All** | **Friends online**, **Live rooms** (voice rooms with people in them) and **Recent conversations**. |
+| **All** | **Friends online**, **Live rooms** (voice rooms with people in them) and **Recent conversations**. Group chats are there too, unread first. |
 | **Friends** | Your friends, grouped In voice, Online, Away and Offline. <kbd>Cross</kbd> opens a DM. |
 | **Servers** | Your servers. <kbd>Cross</kbd> opens one, with its **Voice rooms** and **Text channels**. |
 | **Mentions** | A list of your mentions on the left, with unread ones coloured, and the selected one on the right, as much as fits, with its picture, the message it answers and, if that chat is loaded, the messages around it. <kbd>Cross</kbd> opens the chat at that message. |
@@ -22,6 +22,22 @@ In a server chat:
 - <kbd>L1</kbd> / <kbd>R1</kbd> go to the previous or next channel.
 - <kbd>Options</kbd> (**Channels**) opens the channel list.
 - <kbd>Circle</kbd> goes back.
+
+## The server page
+
+A low banner shows the server's icon, name and member count. It also has a card with
+friends in a voice room and a **Join** button.
+
+![A server page](../screenshots/05-server.jpg)
+
+- **Voice rooms** are in one row on the left that scrolls sideways.
+- **Text channels** are below them in two columns.
+- **Latest messages** is always visible on the right. Your newest unread mention is at the top.
+  Below it are up to 50 messages from that server, newest first.
+
+Press <kbd>Cross</kbd> on a message or mention to open its channel at that message. New messages
+come in at the top without moving the list while you read older ones. The list fills up as Dcord
+sees messages, so it can be short or empty at first.
 
 ## Write a message
 

@@ -55,12 +55,16 @@ With the menu closed, a small **speaker card** shows who is talking.
 ![Speaker card](../screenshots/16-overlay-speaker.jpg)
 
 - **Speaker card**: **Off**, **While someone talks** (default) or **Always**.
+- **Card style**: **Full** (default), **Compact** or **Avatar only**.
+- **Background opacity**: Goes from 100% to none.
 - **Speaker card position**: Put the card in any corner or at the middle of any side. The default is top right. At the top and bottom middle it shows only avatars, in one row.
 - **Live badge position**: Choose **Top middle** or **Bottom middle** (default). When your stream starts, or comes back after breaking off, a small dark notch grows out of that screen edge and says "You're live" with a red live symbol. After about five seconds, the notch shrinks to a red light at the same edge of the screen, and the light stays there while you stream.
 
 ![Card settings and positions in the Control Center](../screenshots/control-center/card-position.webp)
 
-All are in **Settings → Overlay and menus**, and in the overlay's own Settings.
+**Card style** and **Background opacity** are in Dcord's **Settings → Overlay and menus** and in the
+Control Center menu, not in the overlay's own Settings. The others are in
+**Settings → Overlay and menus**, and in the overlay's own Settings.
 
 ## Overlay settings in a game
 

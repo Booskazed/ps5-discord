@@ -21,7 +21,8 @@ Planned for the release after 0.9.0:
 
 - Remove background noise from the microphone.
 - Remove echo from the microphone.
-- Improve how Dcord repairs voice packets that arrive late.
+- Remove game sound from the microphone.
+- Show messages on the server page that Dcord has not loaded yet.
 
 ### Remaining acceptance
 
@@ -54,6 +55,7 @@ These are release checks, not a claim that every device and game has passed.
 - Chat in other languages.
 - Push to talk.
 - Camera support, and other people's cameras in a call, shown in the overlay.
+- Watch friends' streams.
 - YouTube in a picture-in-picture window while a game runs.
 - Integration with Spot5.
 - Videos sent in chat play as a stream, without a download.

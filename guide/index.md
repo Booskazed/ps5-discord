@@ -38,6 +38,8 @@ This guide covers the first stable release,
 
 - **Chat** in servers, DMs and group chats: send, reply, react, edit and delete, with colour
   emoji, server emoji, stickers and image previews. [Chat guide](guides/chat.md)
+- **Latest messages and mentions**: catch up on a server or open a mention in its chat.
+  [The server page](guides/chat.md#the-server-page)
 - **Voice calls** in servers, DMs and groups, end-to-end encrypted. Set each person's volume
   from 0 to 200% or mute them just for you. [Calls guide](guides/calls.md)
 - **Voice while you play**, through the TV, the controller's headphone jack, a USB headset

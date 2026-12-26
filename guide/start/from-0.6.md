@@ -39,9 +39,11 @@ Whether you used the USB installer or FTP, open Dcord and follow these steps onc
 
 ## What changed
 
-- New: the [in-game overlay](../guides/overlay.md), [voice while you play](../guides/audio.md),
-  [USB and Bluetooth headsets](../guides/headsets.md), and
-  [Go Live through the console's encoder](../guides/go-live.md).
+- New: the [in-game overlay](../guides/overlay.md), the
+  [Control Center menu](../guides/control-center.md), [voice while you play](../guides/audio.md),
+  [USB and Bluetooth headsets](../guides/headsets.md),
+  [Go Live through the console's encoder](../guides/go-live.md),
+  [38 colour themes](../themes/index.md) and [menus in nine languages](../guides/language.md).
 - Calls start muted, and mute matches the controller and the PS menu.
 - Settings are regrouped. See the [settings reference](../settings/index.md).
 - If the PS5 refuses to start its encoder, Go Live can switch to Remote Play after a

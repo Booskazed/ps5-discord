@@ -7,6 +7,8 @@ different devices.
 
 - In the app: in a call, choose **Audio**, then **Input device** or **Output device**.
 - In a game: open the [overlay](overlay.md), then **Settings → Voice → Input** or **Output**.
+- In the [Control Center menu](control-center.md): on the **Voice** page of its settings, choose
+  **Input** or **Output**.
 
 **Automatic** picks for you and shows the device in use, for example *Automatic (ddHiFi DAC)*.
 If it picks the wrong one, choose yours by name.
