@@ -690,6 +690,8 @@ static int check(int force)
     }
     pthread_mutex_unlock(&lock);
     cJSON *rels = NULL, *pick = NULL;
+    size_t bytes = 0;
+    const int64_t began = tls_now_ms();
     if (!update_version_ok(installed)) {
         snprintf(why, sizeof why, "No installed version to update");
     } else {
@@ -697,6 +699,7 @@ static int check(int force)
         int status = fetch(RELEASES, 2u << 20, &list);
         rels = status == 200 ? cJSON_Parse(list.data) : NULL;
         free(list.data);
+        bytes = list.len;
         if (!cJSON_IsArray(rels)) {
             LOG("update: no list of releases: status %d, %zu bytes", status, list.len);
             snprintf(why, sizeof why, status == 403 || status == 429 ? "GitHub is busy; try later" : "Could not reach GitHub");
@@ -721,6 +724,9 @@ static int check(int force)
         LOG("update: %s replaces the staged %s", best, staged);
         remove_tree(work);
     }
+    if (!why[0]) // also when a retry got through
+        LOG("update: check: ok, installed %s, newer %s (%zu bytes, %lld ms)", installed, best ? best : "none", bytes,
+            (long long)(tls_now_ms() - began));
     cJSON_Delete(rels);
     pthread_mutex_lock(&lock);
     snprintf(u.installed, sizeof u.installed, "%s", installed);

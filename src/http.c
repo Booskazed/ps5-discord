@@ -214,6 +214,7 @@ static int get_once(const char *host, const char *path, unsigned long long limit
     unsigned long long got = 0;
     long long whole = -1;
     const char *failed = NULL; // the step, for the log
+    int said = -1;             // the server's status, for the log
     const int64_t began = tls_now_ms();
     for (;;) {
         if (tls_now_ms() >= deadline) {
@@ -222,7 +223,7 @@ static int get_once(const char *host, const char *path, unsigned long long limit
         }
         int r = tls_read(&c, buf + len, sizeof buf - 1 - len);
         if (r < 0) {
-            failed = "read", status = -1;
+            failed = c.timed_out ? "time limit" : "read", status = -1;
             break;
         }
         if (r == 0)
@@ -247,6 +248,7 @@ static int get_once(const char *host, const char *path, unsigned long long limit
                 failed = "no status";
                 break;
             }
+            said = status;
             if (status >= 300 && status < 400) {
                 const char *l = strstr(buf, "\r\nLocation: ");
                 if (!l)
@@ -283,8 +285,9 @@ static int get_once(const char *host, const char *path, unsigned long long limit
     if (!end && !failed)
         failed = "no reply";
     if (failed)
-        LOG("http: download from %s failed: %s (status %d, %llu of %lld bytes, %lld ms)", host, failed, status, got,
-            whole, (long long)(tls_now_ms() - began));
+        LOG("http: download from %s failed: %s (status %d, %llu of %lld bytes, %lld ms)", host, failed, said, got,
+            whole, // -1: not told
+            (long long)(tls_now_ms() - began));
     if (end && status == 200 && whole >= 0 && got < (unsigned long long)whole) {
         LOG("http: download from %s cut off, %llu of %lld bytes", host, got, whole);
         return HTTP_CUT;

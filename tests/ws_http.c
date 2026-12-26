@@ -277,7 +277,7 @@ static void test_cut_reply(void)
     // A download that fails says which step it was.
     static const struct { const char *reply, *says; int status; } failures[] = {
         {"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n", "failed: status (status 503,", 503},
-        {"HTTP/1.1 302 Found\r\n\r\n", "failed: redirect (status -1,", -1},
+        {"HTTP/1.1 302 Found\r\n\r\n", "failed: redirect (status 302,", -1},
         {"nonsense\r\n\r\n", "failed: no status (", -1},
         {"HTTP/1.1 200", "failed: no reply (status -1,", -1},
         {"", "failed: no reply (status -1,", -1}};
@@ -322,7 +322,7 @@ static void test_r12_7_http_overall_deadline(void)
     size_t sink_bytes = 0;
     int status = http_get_url("https://example.com/file", allow_all, 1024, sink_count, &sink_bytes);
     assert(status == -1 && fake_tls_reads < (int)fake_reply_len);
-    assert(strstr(last_log, "failed: read (") || strstr(last_log, "failed: time limit ("));
+    assert(strstr(last_log, "failed: time limit ("));
 
     // 3. Fast reply well within deadline succeeds cleanly.
     fake_clock_ms = 1000;
