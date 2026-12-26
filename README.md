@@ -21,6 +21,8 @@ Text chat, voice calls, Go Live and a Control Center menu, on a jailbroken PS5.
 
 </div>
 
+![Twelve things Dcord does on PS5. Control Center menu, Go Live, headphones, chat audio separation, noise and echo removal, volume per person, encrypted calls, chat, themes, languages and updates.](screenshots/feature/00-overview.jpg)
+
 ## Features
 
 - [x] **Control Center menu**: join calls and voice rooms, read and answer messages, start Go Live
@@ -89,14 +91,16 @@ shows your call and your status.
 | ![Clearer voice in busy calls. Clean your microphone with experimental noise and echo removal.](screenshots/feature/10-voice-room.jpg) | ![Right inside Control Center. Manage calls, rooms, messages and volume without leaving your game.](screenshots/feature/18-control-center.jpg) |
 | ![See who is where. Check each voice room, then join or switch.](screenshots/feature/19-menu-rooms.jpg) | ![Answer chats from Control Center. Read recent chats and reply using the PS5 keyboard.](screenshots/feature/15-menu-messages.jpg) |
 | ![Start streaming mid-game. Pick quality and bitrate, then start or stop your stream.](screenshots/feature/28-menu-go-live.jpg) | ![Settings within easy reach. Adjust voice, streaming, overlay, alerts and status mid-game.](screenshots/feature/17-menu-settings.jpg) |
-| ![Know who is talking. Choose a full, compact or avatar-only speaker card.](screenshots/feature/16-overlay-speaker.jpg) | ![Stream your game live. Go Live to your call with Auto bitrate, H.264 or H.265.](screenshots/feature/21-go-live-settings.jpg) |
+| ![Noise and echo removal. Experimental: cuts fan noise, button clicks and call echo.](screenshots/feature/32-noise-echo.jpg) | ![Connect your headset. Bluetooth through a USB adapter, plus USB headsets and DACs.](screenshots/feature/29-headsets.jpg) |
+| ![Friends in your headset. Chat plays on your controller headset, game sound on TV.](screenshots/feature/31-chat-audio.jpg) | ![Choose where you listen. TV, controller, USB or Bluetooth headset, or let Dcord choose.](screenshots/feature/30-output.jpg) |
+| ![Stream your game live. Go Live to your call with Auto bitrate, H.264 or H.265.](screenshots/feature/21-go-live-settings.jpg) | ![Know who is talking. Choose a full, compact or avatar-only speaker card.](screenshots/feature/16-overlay-speaker.jpg) |
 | ![Balance every voice. Set anyone from 0 to 200 percent, or mute them for yourself.](screenshots/feature/20-person-volume.jpg) | ![Follow the whole server. Browse rooms and channels beside the latest messages.](screenshots/feature/05-server.jpg) |
 | ![All mentions in one place. List every message that mentions you, with a preview beside it.](screenshots/feature/22-mentions.jpg) | ![Make it your colour. Pick from 38 themes; overlay and controller light bar follow.](screenshots/feature/24-theme-picker.jpg) |
-| ![Tune how you sound. Adjust your microphone and try experimental noise and echo removal.](screenshots/feature/23-voice-settings.jpg) | ![Conversations with full context. Read and send messages with pictures, mentions, replies and reactions.](screenshots/feature/06-chat.jpg) |
-| ![Read and talk together. Keep call controls beside the chat while you type.](screenshots/feature/13-chat-in-call.jpg) | ![Your friends at a glance. See who is around, send a message or join them.](screenshots/feature/03-friends.jpg) |
-| ![Every server, one view. Spot voice activity and unread mentions across your servers.](screenshots/feature/04-servers.jpg) | ![Say it with emoji. Pick colour emoji, server emoji and stickers.](screenshots/feature/07-emoji-picker.jpg) |
-| ![Never miss who wrote. See who, where and what, then open it in one press.](screenshots/feature/11-notification.jpg) | ![Sign in with your phone. Scan a QR code with the Discord phone app.](screenshots/feature/01-sign-in.jpg) |
-| ![Guided from the start. Set up Dcord with help in your PS5's language.](screenshots/feature/25-welcome.jpg) | ![Ready before you sign in. Check at a glance that everything Dcord needs is ready.](screenshots/feature/26-system-check.jpg) |
+| ![Conversations with full context. Read and send messages with pictures, mentions, replies and reactions.](screenshots/feature/06-chat.jpg) | ![Read and talk together. Keep call controls beside the chat while you type.](screenshots/feature/13-chat-in-call.jpg) |
+| ![Your friends at a glance. See who is around, send a message or join them.](screenshots/feature/03-friends.jpg) | ![Every server, one view. Spot voice activity and unread mentions across your servers.](screenshots/feature/04-servers.jpg) |
+| ![Say it with emoji. Pick colour emoji, server emoji and stickers.](screenshots/feature/07-emoji-picker.jpg) | ![Never miss who wrote. See who, where and what, then open it in one press.](screenshots/feature/11-notification.jpg) |
+| ![Sign in with your phone. Scan a QR code with the Discord phone app.](screenshots/feature/01-sign-in.jpg) | ![Guided from the start. Set up Dcord with help in your PS5's language.](screenshots/feature/25-welcome.jpg) |
+| ![Ready before you sign in. Check at a glance that everything Dcord needs is ready.](screenshots/feature/26-system-check.jpg) | ![Tune how you sound. Adjust your microphone and try experimental noise and echo removal.](screenshots/feature/23-voice-settings.jpg) |
 
 Dcord has colour themes for the app and what it shows over your game, each with its own stock pictures. See [all 38 themes](guide/themes/index.md) in the guide.
 
