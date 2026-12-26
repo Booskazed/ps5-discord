@@ -17,7 +17,7 @@ struct ReleaseNote
     bool heading = false;
 };
 
-inline constexpr const char *kReleaseNotesVersion = "0.9.0";
+inline constexpr const char *kReleaseNotesVersion = "0.9.0-rc.1";
 
 inline constexpr ReleaseNote kReleaseNotes[] = {
     {TN("Calls"), true},
