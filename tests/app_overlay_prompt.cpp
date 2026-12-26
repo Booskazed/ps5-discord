@@ -1224,6 +1224,45 @@ int main()
         snapshot = saved;
     }
 
+    // The microphone is cleaned: said once for each user, in the first call in which it really happens.
+    {
+        const auto saved = snapshot;
+        snapshot = discord::Snapshot{};
+        snapshot.connection = discord::Connection::ready;
+        snapshot.health = all_ok;
+        snapshot.prefs_loaded = true;
+        snapshot.prefs.user = 7;
+        snapshot.prefs.noise_removal = true;
+        snapshot.prefs.cleaning_notice = false;
+        auto app = make_app();
+        g_toasts.clear();
+        app->update({}, 0.25f, feedback); // no call
+        snapshot.voice.state = discord::VoiceState::connected;
+        snapshot.voice.channel_id = "call";
+        app->update({}, 0.25f, feedback); // not cleaned yet
+        snapshot.voice.noise_removal_state = "off"; // given up
+        app->update({}, 0.25f, feedback);
+        const auto told = [&] {
+            return std::count_if(submitted.begin(), submitted.end(), [](const discord::Request &r) {
+                return r.kind == discord::Request::Kind::set_pref && r.content == "cleaning_notice" && r.value == 1;
+            });
+        };
+        assert(g_toasts.empty() && !told());
+        snapshot.voice.noise_removal_state = "on";
+        app->update({}, 0.25f, feedback);
+        app->update({}, 0.25f, feedback);
+        assert(g_toasts.size() == 1 && g_toasts[0].title == "Noise removal is on");
+        assert(g_toasts[0].body == "This is still experimental. You can turn it off in Settings, under Voice.");
+        assert(told() == 1);
+        snapshot.prefs.user = 9; // told before
+        snapshot.prefs.cleaning_notice = true;
+        const auto before = g_toasts.size();
+        app->update({}, 0.25f, feedback);
+        assert(g_toasts.size() == before);
+        g_toasts.clear();
+        snapshot = saved;
+    }
+
     // Mic failures toast once per call; mute, system mute and deafen suppress it.
     for (int muted = 0; muted < 3; ++muted)
     {

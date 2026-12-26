@@ -548,6 +548,9 @@ msgstr "Создать пользователя"
 msgid "Custom buttons"
 msgstr "Свои кнопки"
 
+msgid "Cuts fan noise, room noise and button clicks from your microphone before others hear you. It works best while you talk, so faint sounds can come through when you're quiet. Your voice reaches others about 0.1 seconds later. When your PS5 is very busy, this can pause."
+msgstr "Убирает шум вентилятора, шум в комнате и щелчки кнопок с микрофона, прежде чем тебя услышат другие. Лучше всего работает, когда ты говоришь, поэтому в тишине могут проскакивать слабые звуки. Твой голос доходит до других примерно на 0,1 секунды позже. При высокой нагрузке на PS5 может приостанавливаться."
+
 msgid "DMs and @mentions. Chats muted in Discord stay quiet."
 msgstr "ЛС и @упоминания. Чаты, заглушённые в Discord, не беспокоят."
 
@@ -1285,6 +1288,18 @@ msgstr "Нет обновления для запуска"
 
 msgid "No voice rooms you can see"
 msgstr "Нет доступных тебе голосовых комнат"
+
+msgid "Noise removal"
+msgstr "Шумоподавление"
+
+msgid "Noise removal (experimental)"
+msgstr "Шумоподавление (экспериментальное)"
+
+msgid "Noise removal is on"
+msgstr "Шумоподавление включено"
+
+msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
+msgstr "Шумоподавление приостановлено, пока PS5 сильно нагружена. Оно включится само."
 
 msgid "None"
 msgstr "Нет"
@@ -2237,6 +2252,9 @@ msgstr "Этому каналу нужно сквозное шифрование
 msgid "This console user has no PSN account id: sign in to PSN once on it."
 msgstr "У этого пользователя консоли нет идентификатора PSN: один раз войди в PSN под ним."
 
+msgid "This is still experimental. You can turn it off in Settings, under Voice."
+msgstr "Это пока эксперимент. Отключить можно в настройках, в разделе «Голос»."
+
 msgid "This is the start of {0}."
 msgstr "Это начало {0}."
 
@@ -2509,6 +2527,9 @@ msgstr "Твоя учётная запись Discord на этой консол�
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Твоя игра PS5 в Discord. Обложки: prosperopatches.com"
+
+msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
+msgstr "PS5 слишком нагружена, поэтому шумоподавление отключено для этого звонка. Выключи и снова включи его, чтобы попробовать ещё раз."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "После этого PS5 потребуется перезагрузить."

@@ -128,6 +128,15 @@ CORE_LAN ?= 0
 PS5_CFLAGS += -Ibuild
 HOST_CFLAGS += -Ibuild
 
+# Noise removal (src/voice_model.c): the network needs AVX2, and its files next to the core (tools/deps.sh).
+VOICE_MODEL_SRC := src/voice_model.c src/nn/d8.c
+APP_SRC += $(VOICE_MODEL_SRC)
+build/ps5/src/nn/d8.o: PS5_CFLAGS += -O3 -march=znver2 -ffast-math -w
+$(HOST_BUILD)/src/nn/d8.o: HOST_CFLAGS += -O3 -mavx2 -mfma -ffast-math -w
+# By hand, on a PC with AVX2: tests/voice_model.c says how.
+$(HOST_BUILD)/voice-model-test: tests/voice_model.c src/voice_model.c src/voice_model.h $(HOST_BUILD)/src/nn/d8.o
+	$(HOST_CC) -std=gnu11 -Dnn8_step=test_nn8_step -O1 -g -Wall -Wextra -Werror $(HOST_SAN_FLAGS) -o $@ $(filter %.c %.o,$^) -lm -lpthread $(HOST_LDFLAGS)
+
 PS5_OBJ = $(patsubst %.c,build/ps5/%.o,$(APP_SRC) $(PS5_ONLY_SRC) $(PS5_DAVE_SRC) src/platform/entropy_ps5.c src/platform/kernel_1423_shim.c build/ca_bundle.c $(DEP_SRC)) \
 	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX) src/usb_headset.cpp) \
 	$(patsubst %,build/ps5/%.o,$(basename $(TEXT_CXX)))
@@ -154,6 +163,7 @@ release:
 	@test -f $(DAVE_PS5)/lib/libdave.a || { echo "release: libdave is missing (voice would fail with 4017): run make dave first"; exit 1; }
 	@test "$(FFMPEG_ENABLED)" = 1 && test -f $(FFMPEG_PS5)/lib/libavcodec.a && test -f $(FFMPEG_PS5)/lib/libavutil.a || { echo "release: FFmpeg is missing (no AirPods mic): run make ffmpeg first"; exit 1; }
 	@test -f .deps/firmware/rtl8761bu_fw.bin || { echo "release: the adapter firmware is missing: run make deps first"; exit 1; }
+	@test -f .deps/voice-model/weights.d8.bin || { echo "release: the noise removal files are missing: run make deps first"; exit 1; }
 	$(MAKE) clean
 	$(MAKE) RELEASE=1 CORE_LAN=0 all
 	$(MAKE) test
@@ -576,7 +586,7 @@ $(HOST_BUILD)/stream-test: tests/stream.c src/stream.c src/stream.h src/broadcas
 
 # The external sender is libdave's test helper (C++, tests/dave): it signs the group's proposals.
 # The media leg links the engine's packet code, Opus and mbedTLS (GCM) as objects.
-DAVE_TEST_LIB = $(HOST_BUILD)/src/console_user.o $(HOST_BUILD)/src/voice_audio.o $(HOST_BUILD)/src/voice_jitter.o $(HOST_BUILD)/src/voice_people.o $(HOST_BUILD)/src/core_key.o $(HOST_BUILD)/src/app_path.o $(HOST_BUILD)/src/prefs.o $(HOST_BUILD)/$(DS5)/pcm_stream.o $(HOST_BUILD)/src/voice_proto.o $(HOST_BUILD)/$(CJSON)/cJSON.o \
+DAVE_TEST_LIB = $(patsubst %.c,$(HOST_BUILD)/%.o,$(VOICE_MODEL_SRC)) $(HOST_BUILD)/src/console_user.o $(HOST_BUILD)/src/voice_audio.o $(HOST_BUILD)/src/voice_jitter.o $(HOST_BUILD)/src/voice_people.o $(HOST_BUILD)/src/core_key.o $(HOST_BUILD)/src/app_path.o $(HOST_BUILD)/src/prefs.o $(HOST_BUILD)/$(DS5)/pcm_stream.o $(HOST_BUILD)/src/voice_proto.o $(HOST_BUILD)/$(CJSON)/cJSON.o \
 	$(patsubst %.c,$(HOST_BUILD)/%.o,$(OPUS_SRC) $(wildcard $(MBED)/library/*.c))
 $(HOST_BUILD)/dave-test: tests/dave_session.c tests/dave/external_sender.cpp tests/dave/external_sender_wrapper.cpp \
 		$(DAVE_TEST_LIB)
@@ -731,7 +741,7 @@ $(HOST_BUILD)/ds5-usb-test: $(DS5)/test_usb.c $(DS5)/pcm_stream.c $(DS5)/ds5_usb
 	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g -Itests/ds5_usb_stubs -I$(DS5) -o $@ $(DS5)/test_usb.c $(DS5)/pcm_stream.c tests/ds5_usb_runtime.c $(HOST_LDFLAGS) -lm
 # From the same objects as the host build: our sources with -Werror, the libraries quiet.
 SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/overlay_paint.c src/png_circle.c src/ws.c src/tls.c src/zstream.c src/log.c src/status.c src/chat.c src/ratelimit.c src/http.c src/props.c \
-	src/core_key.c src/app_path.c src/console_user.c src/voice.c src/voice_proto.c src/voice_audio.c src/voice_jitter.c src/voice_people.c src/prefs.c src/notify.c $(DS5)/pcm_stream.c $(OPUS_SRC) \
+	src/core_key.c src/app_path.c src/console_user.c src/voice.c src/voice_proto.c src/voice_audio.c $(VOICE_MODEL_SRC) src/voice_jitter.c src/voice_people.c src/prefs.c src/notify.c $(DS5)/pcm_stream.c $(OPUS_SRC) \
 	$(HOST_DAVE_SRC) $(CJSON)/cJSON.c $(QRGEN)/qrcodegen.c $(ZLIB_SRC) $(ZLIB)/deflate.c $(ZLIB)/trees.c \
 	$(wildcard $(MBED)/library/*.c) build/ca_bundle.c
 $(HOST_BUILD)/selftest: $(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC)) | build/build_config.h
@@ -795,7 +805,7 @@ HOST_TEST_OBJ = $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/tests/web-lan.o $(H
 # The SDK suppresses compiler warnings under --analyze; check them separately.
 .PHONY: analyze-console
 analyze-console: build/build_config.h build/ca_bundle.c
-	@set -e; for source in $(APP_SRC) $(DS5)/ds5_usb.c $(DS5)/ds5_usb_owner.c $(DS5)/bridge_main.c src/platform/entropy_ps5.c; do \
+	@set -e; for source in $(filter-out src/nn/d8.c,$(APP_SRC)) $(DS5)/ds5_usb.c $(DS5)/ds5_usb_owner.c $(DS5)/bridge_main.c src/platform/entropy_ps5.c; do \
 		PS5_PAYLOAD_SDK=$(abspath $(SDK)) bash tools/ci/analyze-console.sh $(PS5_CC) --analyze \
 			$(filter-out -Werror,$(PS5_CFLAGS)) -Wconversion -Wshadow -fno-color-diagnostics \
 			-Xanalyzer -analyzer-output=text "$$source"; \

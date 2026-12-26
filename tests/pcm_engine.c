@@ -111,6 +111,13 @@ static void engine_transition(DAVEDecryptorHandle d, DAVEKeyRatchetHandle r)
 #define send engine_send
 #define opus_encode engine_encode
 #define clock_gettime engine_clock_gettime
+// The networks have a test of their own (tests/voice_model.c); here: when the engine asks them, and that without them
+// it is as if they did not exist.
+static int cleaning_wanted, cleaning_talking, cleaning_works, cleaned_frames;
+static int engine_model_update(int want, int talking) { cleaning_wanted = want; cleaning_talking = talking; return want & cleaning_works; }
+static void engine_model_frame(int16_t pcm[960]) { (void)pcm; cleaned_frames++; }
+#define voice_model_update engine_model_update
+#define voice_model_frame engine_model_frame
 #include "../src/voice_audio.c"
 #undef clock_gettime
 #undef daveSessionGetKeyRatchet
@@ -314,6 +321,44 @@ static void assert_encoded(int index, int value)
     assert(index < encoded_count);
     for (int i = 0; i < VAU_FRAME; i++)
         assert(encoded_pcm[index][i] == (i % 2 ? value : -value));
+}
+
+static void voice_cleaning(void)
+{
+    const int was = output_owner;
+    for (int on = 0; on < 2; on++) {
+            assert(prefs_set("noise_removal", on) == 0);
+            attached = 1;
+            tx();
+            assert(cleaning_wanted == (on ? VOICE_MODEL_NOISE : 0));
+            attached = 0; // no call
+            tx();
+            assert(!cleaning_wanted);
+    }
+    output_owner = was;
+    // Off, or without a network that works, no frame goes there: the microphone's way is the one from before.
+    attached = 1;
+    vau_set_flags(0, 0);
+    for (int how = 0; how < 3; how++) {
+        assert(prefs_set("noise_removal", how > 0) == 0);
+        cleaning_works = how == 1 ? 0 : ~0; // off; on, without its files; on
+        cleaned_frames = mic_head = 0;
+        mic_count = 2 * VAU_FRAME;
+        memset(mic, 0, sizeof mic);
+        tx();
+        assert(!mic_count && cleaned_frames == (how == 2 ? 2 : 0));
+    }
+    // A change waits while somebody talks, but not for a muted microphone or after the call.
+    vad_on = 1;
+    tx();
+    assert(cleaning_talking == 1);
+    vau_set_flags(1, 0);
+    vad_on = 1;
+    tx();
+    assert(cleaning_talking == -1);
+    vau_set_flags(0, 0);
+    vad_on = vad.hang = 0;
+    cleaning_works = attached = 0;
 }
 
 static void speech_onsets(void)
@@ -3473,6 +3518,7 @@ int main(void)
     app_pause_clock();
     selected_input_levels();
     universal_mute();
+    voice_cleaning();
     speech_onsets();
     speaking_wakeup();
     automatic_routes();

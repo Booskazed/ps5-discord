@@ -108,4 +108,11 @@ fetch "$FW_URL/rtl_bt/rtl8761bu_fw.bin?h=20260810" \
 fetch "$FW_URL/LICENSES/LICENCE.rtlwifi_firmware.txt?h=20260810" \
     a61351665b4f264f6c631364f85b907d8f8f41f8b369533ef4021765f9f3b62e "$deps/firmware/LICENCE.rtlwifi_firmware.txt"
 
+# The numbers of the noise removal network (src/voice_model.c): Ceva's DPDFNet, Apache-2.0,
+# converted by tools/voice-model/gen.py. Its licence (src/nn/LICENSE) ships next to them in the app.
+VM_URL=https://github.com/abhi245y/dcord/releases/download/deps-voice-model-1
+mkdir -p "$deps/voice-model"
+fetch "$VM_URL/weights.d8.bin" 3685b43f6982d22fed3f823ee4503fda531c33c268e94a1333d8a2f955237cbe "$deps/voice-model/weights.d8.bin"
+fetch "$VM_URL/init.d8.bin" 30458ce20440fbbc907e64aa8ee1cf4ec06162ad0f6785a695025e32fbeaadb2 "$deps/voice-model/init.d8.bin"
+
 echo "deps ready in $deps"

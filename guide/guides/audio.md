@@ -56,6 +56,18 @@ Output. See [Headsets](headsets.md#usb-headsets-and-dacs).
 Through a USB Bluetooth adapter plugged into the PS5. Pair it first in
 **Settings → Headsets**. See [Headsets](headsets.md#bluetooth-headsets).
 
+## Noise removal
+
+Experimental and on by default. While it works, the call screen shows it next to **Mic**.
+Turn it off in **Settings → Voice**.
+
+- It cuts fan noise, room noise and button clicks from your microphone before others hear you.
+- It works best while you talk. Faint sounds can come through when you're quiet.
+- Your voice reaches others about 0.1 seconds later.
+- When the PS5 is very busy, for example while a game loads, it pauses and comes back by itself.
+  Others then hear your microphone as it is. If that keeps happening, it stays off until the next
+  call, or until you turn it off and on.
+
 ## Game sound and the TV
 
 With a USB or Bluetooth headset as Output, the game sound plays there too:

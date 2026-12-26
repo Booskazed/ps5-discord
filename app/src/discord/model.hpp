@@ -320,6 +320,7 @@ struct Voice
     float mic_level = 0.0f;    // our own mic, 0..1 (the console's meter; host: sample)
     std::string controller;       // the USB controller as the call's audio: "off", "on", "missing"
     bool output_tv = true;        // legacy TV/controller route flag; saved pick is in prefs
+    std::string noise_removal_state; // on, paused, off (gave up for this call), empty: not working now
     std::string effective_owner = "app"; // app, bluetooth, usb_headset, controller, remote_play
     bool controller_available = false; // USB cable or active controller PCM path
     AudioRoute speaker, microphone;
@@ -441,6 +442,9 @@ struct Prefs
     bool voice_chat_audio = false; // TV / Controller voices play as PS5 chat audio
     int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
+    bool noise_removal = false;     // takes noise out of the microphone
+    bool has_noise_removal = false; // an older core refuses the setting
+    bool cleaning_notice = true;    // this user has been told that the microphone is cleaned
     bool mute_tv = true;   // TV silent while a Bluetooth or USB-audio headset has the game sound
     int speaker = 0, microphone = 0; // Automatic, TV / Controller, USB controller, Bluetooth, USB audio
     int usb_headset = 0; // Automatic, Always, Manual, Off
@@ -500,6 +504,10 @@ struct Prefs
             call_game_audio = value;
         else if (key == "controller_audio")
             controller_audio = value != 0;
+        else if (key == "noise_removal")
+            noise_removal = value != 0;
+        else if (key == "cleaning_notice")
+            cleaning_notice = value != 0;
         else if (key == "mute_tv")
             mute_tv = value != 0;
         else if (key == "speaker")

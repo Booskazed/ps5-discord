@@ -548,6 +548,9 @@ msgstr "Kullanıcı oluştur"
 msgid "Custom buttons"
 msgstr "Özel tuşlar"
 
+msgid "Cuts fan noise, room noise and button clicks from your microphone before others hear you. It works best while you talk, so faint sounds can come through when you're quiet. Your voice reaches others about 0.1 seconds later. When your PS5 is very busy, this can pause."
+msgstr "Fan sesini, oda gürültüsünü ve tuş tıklamalarını başkaları seni duymadan önce mikrofonundan temizler. En iyi konuşurken çalışır, bu yüzden sessizken hafif sesler geçebilir. Sesin başkalarına yaklaşık 0,1 saniye geç ulaşır. PS5'in çok yoğun olduğunda bu özellik duraklayabilir."
+
 msgid "DMs and @mentions. Chats muted in Discord stay quiet."
 msgstr "DM'ler ve @bahsetmeler. Discord'da susturulan sohbetler sessiz kalır."
 
@@ -1285,6 +1288,18 @@ msgstr "Başlatılacak güncelleme yok"
 
 msgid "No voice rooms you can see"
 msgstr "Görebileceğin ses odası yok"
+
+msgid "Noise removal"
+msgstr "Gürültü giderme"
+
+msgid "Noise removal (experimental)"
+msgstr "Gürültü giderme (deneysel)"
+
+msgid "Noise removal is on"
+msgstr "Gürültü giderme açık"
+
+msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
+msgstr "PS5'in yoğun olduğu için gürültü giderme duraklatıldı. Kendiliğinden geri gelecek."
 
 msgid "None"
 msgstr "Yok"
@@ -2237,6 +2252,9 @@ msgstr "Bu kanal, bu yapının henüz desteklemediği uçtan uca şifreleme gere
 msgid "This console user has no PSN account id: sign in to PSN once on it."
 msgstr "Bu konsol kullanıcısının PSN hesap kimliği yok: bu kullanıcıda bir kez PSN'e giriş yap."
 
+msgid "This is still experimental. You can turn it off in Settings, under Voice."
+msgstr "Henüz deneysel. Ayarlar'da, Ses bölümünden kapatabilirsin."
+
 msgid "This is the start of {0}."
 msgstr "{0} burada başlıyor."
 
@@ -2509,6 +2527,9 @@ msgstr "Bu konsoldaki Discord hesabın."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "PS5 oyunun Discord'da. Kapaklar: prosperopatches.com"
+
+msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
+msgstr "PS5'in çok yoğun olduğu için bu aramada gürültü giderme kapatıldı. Yeniden denemek için kapatıp aç."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Sonrasında PS5'in yeniden başlatılması gerekir."

@@ -646,6 +646,16 @@ void shield(DrawList &list, float cx, float cy, float s, Color c)
     list.line(cx - s * 0.03f, cy + s * 0.11f, cx + s * 0.16f, cy - s * 0.12f, t, c);
 }
 
+void clean_sound(DrawList &list, float cx, float cy, float s, Color c)
+{
+    speaking_bars(list, cx - s * 0.12f, cy + s * 0.06f, s * 0.84f, c);
+    const float x = cx + s * 0.44f, y = cy - s * 0.30f, a = s * 0.24f, b = s * 0.06f;
+    const float up[] = {x, y - a, x + b, y, x, y + a, x - b, y};
+    const float across[] = {x - a, y, x, y - b, x + a, y, x, y + b};
+    list.polygon(up, 4, c);
+    list.polygon(across, 4, c);
+}
+
 // The handset: an arch with its two ends turned down.
 void hang_up(DrawList &list, float cx, float cy, float s, Color c)
 {

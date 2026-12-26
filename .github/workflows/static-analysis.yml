@@ -48,7 +48,7 @@ jobs:
           cppcheck --enable=warning,portability --inconclusive --inline-suppr \
             --template=gcc --library=posix --std=c11 --std=c++20 \
             --file-list=reports/sources.txt \
-            -ithird_party/ -ioverlay/vendor/ -iapp/src/third_party/ \
+            -ithird_party/ -isrc/nn/ -ioverlay/vendor/ -iapp/src/third_party/ \
             '--suppress=*:*/third_party/*' '--suppress=*:overlay/vendor/*' \
             -Isrc -Isrc/dave_fallback -Icapture/src -Ioverlay/src \
             -Ioverlay/src/core -Ioverlay/src/app -Ioverlay/vendor/shellui-loader \

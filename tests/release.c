@@ -161,15 +161,16 @@ static void required_release_files(const char *directory)
     assert(f && fputs("set -eu\nroot=\"$1/app\"\napp=\"$1/package\"\nRELEASE=1\n", f) >= 0);
     assert(fputs(core, f) >= 0 && fputs(firmware, f) >= 0 && fclose(f) == 0);
     free(source);
-    const char *folders[] = {"build", ".deps", ".deps/firmware"};
-    for (unsigned i = 0; i < 3; i++) {
+    const char *folders[] = {"build", ".deps", ".deps/firmware", ".deps/voice-model", "src", "src/nn"};
+    for (unsigned i = 0; i < 6; i++) {
         join_path(path, sizeof path, directory, folders[i]);
         assert(mkdir(path, 0700) == 0);
     }
     const char *required[] = {"build/dcord.elf", ".deps/firmware/rtl8761bu_fw.bin",
-                              ".deps/firmware/LICENCE.rtlwifi_firmware.txt"};
-    for (int missing = 0; missing < 3; missing++) {
-        for (int i = 0; i < 3; i++) {
+                              ".deps/firmware/LICENCE.rtlwifi_firmware.txt", ".deps/voice-model/weights.d8.bin",
+                              ".deps/voice-model/init.d8.bin", "src/nn/LICENSE"};
+    for (int missing = 0; missing < 6; missing++) {
+        for (int i = 0; i < 6; i++) {
             join_path(path, sizeof path, directory, required[i]);
             put(path, "current artifact");
         }
@@ -178,7 +179,7 @@ static void required_release_files(const char *directory)
         put(path, "");
         assert(package(runner, directory) != 0);
     }
-    join_path(path, sizeof path, directory, required[2]);
+    join_path(path, sizeof path, directory, required[5]);
     put(path, "license");
     assert(package(runner, directory) == 0);
 }
@@ -201,7 +202,7 @@ static void license_bundle_packaging(const char *directory)
         "third_party/jerasure/COPYING", "third_party/jerasure/License.txt",
         "third_party/gf-complete/COPYING", "third_party/gf-complete/License.txt",
         "third_party/bluev/LICENSE", "third_party/bluev/third_party/sbc/COPYING.LIB",
-        "overlay/vendor/shellui-loader/COPYING", "app/src/third_party/stb/LICENSE",
+        "overlay/vendor/shellui-loader/COPYING", "src/nn/LICENSE", "app/src/third_party/stb/LICENSE",
         "app/src/third_party/thorvg/LICENSE", "app/src/third_party/thorvg/rapidjson/LICENSE",
     };
     for (size_t i = 0; i < sizeof tracked / sizeof *tracked; i++) {
@@ -317,7 +318,8 @@ static void signing_validation(const char *directory)
         " 'assets/dcord-overlay.elf', 'assets/dcord-overlay-restart.elf', 'assets/dcord-overlay.build',\n"
         " 'assets/dcord-control-center.elf',\n"
         " 'assets/dcord-capture.elf', 'assets/dcord-capture-LICENSE.txt', 'assets/capture-layouts.json', 'assets/controller-audio.elf',\n"
-        " 'firmware/rtl8761bu_fw.bin', 'firmware/LICENCE.rtlwifi_firmware.txt']\n"
+        " 'firmware/rtl8761bu_fw.bin', 'firmware/LICENCE.rtlwifi_firmware.txt',\n"
+        " 'voice-model/weights.d8.bin', 'voice-model/init.d8.bin', 'voice-model/LICENSE']\n"
         "with zipfile.ZipFile(path, 'w') as z:\n"
         " for index, name in enumerate(names):\n"
         "  if index == int(missing): continue\n"
@@ -326,7 +328,7 @@ static void signing_validation(const char *directory)
         "  if name == 'version.txt': data = b'0.5.0'\n"
         "  elif name == 'LICENSE': data = b'GNU AFFERO GENERAL PUBLIC LICENSE\\n'\n"
         "  elif name == 'THIRD_PARTY_NOTICES.txt':\n"
-        "   data = b'chiaki-ng BlueV libsbc FFmpeg libdave shellui-loader ThorVG stb\\n'\n"
+        "   data = b'chiaki-ng BlueV libsbc FFmpeg libdave shellui-loader ThorVG stb DPDFNet\\n'\n"
         "  else: data = b'payload'\n"
         "  if empty == 'bad-lic' and name == 'LICENSE': data = b'MIT\\n'\n"
         "  elif empty == 'bad-notices' and name == 'THIRD_PARTY_NOTICES.txt': data = b'chiaki-ng only\\n'\n"
@@ -334,7 +336,7 @@ static void signing_validation(const char *directory)
         "  z.writestr(entry, data)\n");
     assert(python(generator, zip, "-1", "-1") == 0);
     assert(python(validator, zip, "0.5.0", NULL) == 0);
-    for (int i = 0; i < 17; i++) {
+    for (int i = 0; i < 20; i++) {
         char index[16];
         snprintf(index, sizeof index, "%d", i);
         assert(python(generator, zip, index, "-1") == 0);

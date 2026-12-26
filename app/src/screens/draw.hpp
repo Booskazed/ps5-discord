@@ -100,6 +100,8 @@ void mic(DrawList &list, float cx, float cy, float s, Color c);
 void speaker(DrawList &list, float cx, float cy, float s, Color c);
 void broadcast(DrawList &list, float cx, float cy, float s, Color c);
 void shield(DrawList &list, float cx, float cy, float s, Color c);
+// Sound that has been cleaned: a waveform with a sparkle.
+void clean_sound(DrawList &list, float cx, float cy, float s, Color c);
 void headphones(DrawList &list, float cx, float cy, float s, Color c, bool slash);
 void hang_up(DrawList &list, float cx, float cy, float s, Color c);
 

@@ -256,6 +256,8 @@ int main(void)
     assert(prefs_set("usb_headset_vid", -1) == -1 && prefs_set("usb_headset_vid", 65536) == -1);
     assert(prefs_set("usb_headset_pid", -1) == -1 && prefs_set("usb_headset_pid", 65536) == -1);
     assert(prefs_get("voice_chat_audio") == 0); // opt-in
+    assert(prefs_get("noise_removal") == 1 && !prefs_valid("noise_removal", 2)); // on for everybody
+    assert(prefs_get("cleaning_notice") == 0);
     assert(prefs_set("voice_chat_audio", -1) == -1 && prefs_set("voice_chat_audio", 2) == -1);
     assert(prefs_set("voice_chat_audio", 1) == 0);
     assert(prefs_get_for(1, "voice_chat_audio") == 1 && prefs_get_for(2, "voice_chat_audio") == 0 &&

@@ -18,6 +18,7 @@
 
 #include "audio_limiter.h"
 #include "mic_agc.h"
+#include "voice_model.h"
 #include "headset_volume.h"
 #include "core_key.h"
 #include "log.h"
@@ -1299,6 +1300,7 @@ static void mic_state_reset(void)
     mic_skip = socket ? (int)socket->mic_phase : 0;
     vau_speaking_drain();
     encoder_restart();
+    voice_model_reset();
 }
 
 static void send_silence(void)
@@ -1481,6 +1483,8 @@ static void mic_frame(const int16_t *in, uint8_t *scratch)
 
 static void tx(void)
 {
+    int want = attached && prefs_get("noise_removal") ? VOICE_MODEL_NOISE : 0;
+    const int model = voice_model_update(want, !attached || mute || system_mute || deaf ? -1 : vad_on || vad.hang);
     if (mute || system_mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
         if (vad_on)
             speak_stop();
@@ -1504,14 +1508,19 @@ static void tx(void)
             f[i] = mic[(mic_head + i) % MIC_CAP];
         mic_head = (mic_head + VAU_FRAME) % MIC_CAP;
         mic_count -= VAU_FRAME;
+        if (model)
+            voice_model_frame(f); // before everything else: the gate and the levels hear what the call will
         mic_frame(f, scratch);
     }
     // The app sends 5 ms grains, so a tick often finds a little under a frame: wait for it.
     // Only a real gap (the app stopped sending) is filled with silence, so the hang time runs out.
     if (mic_count < VAU_FRAME && (vad_on || onset_abandoned) && now_ms() - mic_last_ms > MIC_GAP_MS) {
         memset(f, 0, sizeof f);
+        if (model)
+            voice_model_frame(f); // the last real sound still comes out
         mic_process(f, scratch, 0);
-    }
+    } else if (model && mic_count < VAU_FRAME && now_ms() - mic_last_ms > MIC_GAP_MS)
+        voice_model_reset(); // what is still in it would come out whenever the microphone is back
 }
 
 // Lock held. A new five seconds, or a new call.
@@ -1760,6 +1769,7 @@ static void mute_update(void)
         mic_count = 0;
         mic_skip = mic_carry >= 0 || mic_skip;
         mic_carry = -1;
+        voice_model_reset();
     }
 }
 
@@ -2081,6 +2091,7 @@ void vau_detach(void)
 {
     pthread_mutex_lock(&mu);
     attached = 0;
+    voice_model_update(0, -1); // no tx() without a call; the next call is a new chance
     key_recovery_peer = -1;
     key_recoveries = 0;
     key_epoch_ms = key_retry_ms = 0;

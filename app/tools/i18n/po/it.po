@@ -548,6 +548,9 @@ msgstr "Crea utente"
 msgid "Custom buttons"
 msgstr "Tasti personalizzati"
 
+msgid "Cuts fan noise, room noise and button clicks from your microphone before others hear you. It works best while you talk, so faint sounds can come through when you're quiet. Your voice reaches others about 0.1 seconds later. When your PS5 is very busy, this can pause."
+msgstr "Riduce il rumore di ventole, ambiente e tasti dal microfono prima che gli altri ti sentano. Funziona meglio mentre parli, quindi quando sei in silenzio può passare qualche suono lieve. La tua voce arriva agli altri con circa 0,1 secondi di ritardo. Quando la PS5 è molto carica, può andare in pausa."
+
 msgid "DMs and @mentions. Chats muted in Discord stay quiet."
 msgstr "Messaggi diretti e @menzioni. Le chat silenziate in Discord restano silenziose."
 
@@ -1285,6 +1288,18 @@ msgstr "Nessun aggiornamento da avviare"
 
 msgid "No voice rooms you can see"
 msgstr "Nessuna stanza vocale visibile"
+
+msgid "Noise removal"
+msgstr "Rimozione rumore"
+
+msgid "Noise removal (experimental)"
+msgstr "Rimozione rumore (sperimentale)"
+
+msgid "Noise removal is on"
+msgstr "Rimozione rumore attiva"
+
+msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
+msgstr "La rimozione rumore è in pausa mentre la PS5 è carica. Riprenderà da sola."
 
 msgid "None"
 msgstr "Nessuno"
@@ -2237,6 +2252,9 @@ msgstr "Questo canale richiede la crittografia end-to-end, che questa build non 
 msgid "This console user has no PSN account id: sign in to PSN once on it."
 msgstr "Questo utente della console non ha un ID account PSN: effettua una volta l'accesso a PSN su di esso."
 
+msgid "This is still experimental. You can turn it off in Settings, under Voice."
+msgstr "È ancora sperimentale. Puoi disattivarla in Impostazioni, sotto Voce."
+
 msgid "This is the start of {0}."
 msgstr "Questo è l'inizio di {0}."
 
@@ -2509,6 +2527,9 @@ msgstr "Il tuo account Discord su questa console."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Il tuo gioco PS5 su Discord. Copertine: prosperopatches.com"
+
+msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
+msgstr "La PS5 è troppo carica, quindi la rimozione rumore è disattivata per questa chiamata. Disattivala e riattivala per riprovare."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Dopo bisogna riavviare la PS5."

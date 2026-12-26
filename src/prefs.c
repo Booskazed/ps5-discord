@@ -31,6 +31,8 @@ static pref prefs[] = {
     {"golive_rp_hevc", 0, 1, 1, 1}, // Remote Play HEVC: on by default, its H.264 breaks up at Discord bitrates
     {"mic_sensitivity", 0, 10, 5, 5}, // 5 = RMS 150, 2 dB more sensitive per step
     {"mic_agc", 0, 1, 1, 1},        // automatic mic level (mic_agc.h)
+    {"noise_removal", 0, 1, 1, 1},  // takes noise out of the microphone (voice_model.c)
+    {"cleaning_notice", 0, 1, 0, 0}, // the app has said that the microphone is cleaned, and where to turn that off
     {"mute_tv", 0, 1, 1, 1},        // TV silent while a Bluetooth or USB-audio headset has the game sound (game_audio.cpp)
     {"call_game_audio", 0, 2, 1, 1}, // Bluetooth in calls: off, duck, full
     {"controller_audio", 0, 1, 0, 0}, // opt-in automatic USB mic/speaker capture during calls

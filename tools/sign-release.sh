@@ -66,7 +66,8 @@ with zipfile.ZipFile(path) as z:
                  "assets/dcord-control-center.elf",
                  "assets/dcord-capture.elf", "assets/dcord-capture-LICENSE.txt", "assets/capture-layouts.json",
                  "assets/controller-audio.elf",
-                 "firmware/rtl8761bu_fw.bin", "firmware/LICENCE.rtlwifi_firmware.txt"):
+                 "firmware/rtl8761bu_fw.bin", "firmware/LICENCE.rtlwifi_firmware.txt",
+                 "voice-model/weights.d8.bin", "voice-model/init.d8.bin", "voice-model/LICENSE"):
         entry = "PPSA99072/" + need
         if entry not in names or not z.getinfo(entry).file_size or z.getinfo(entry).is_dir():
             sys.exit(f"sign-release: missing or empty {need}")
@@ -74,7 +75,7 @@ with zipfile.ZipFile(path) as z:
     if "GNU AFFERO GENERAL PUBLIC LICENSE" not in license_text:
         sys.exit("sign-release: LICENSE is not AGPL-3.0")
     notices_text = z.read("PPSA99072/THIRD_PARTY_NOTICES.txt").decode("utf-8", errors="replace")
-    for component in ("chiaki-ng", "BlueV", "libsbc", "FFmpeg", "libdave", "shellui-loader", "ThorVG", "stb"):
+    for component in ("chiaki-ng", "BlueV", "libsbc", "FFmpeg", "libdave", "shellui-loader", "ThorVG", "stb", "DPDFNet"):
         if component not in notices_text:
             sys.exit(f"sign-release: THIRD_PARTY_NOTICES.txt missing {component}")
     # The compatibility entry is mandatory until released old updaters are retired.
