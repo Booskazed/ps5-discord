@@ -1,0 +1,23 @@
+{
+  "$description": "Indigo windows and a sodium street lamp.",
+  "$extensions": {
+    "io.github.dcord": { "id": 31, "name": "Night Bus", "group": "Dcord", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.1059, 0.1216, 0.3686 ], "hex": "#1b1f5e" }, "position": 0.0 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.1725, 0.1647, 0.4196 ], "hex": "#2c2a6b" }, "position": 0.6 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.7608, 0.4157, 0.1098 ], "hex": "#c26a1c" }, "position": 1.0 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 115, "veil": 0.62 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9333, 0.9412, 0.9843 ], "hex": "#eef0fb" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.6431, 0.6627, 0.8 ], "hex": "#a4a9cc" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 1.0, 0.6902, 0.2275 ], "hex": "#ffb03a" } }
+  }
+}

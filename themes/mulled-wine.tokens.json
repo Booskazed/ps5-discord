@@ -1,0 +1,23 @@
+{
+  "$description": "Berry, spice and honey on a winter evening.",
+  "$extensions": {
+    "io.github.dcord": { "id": 23, "name": "Mulled Wine", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.6863, 0.102, 0.4235 ], "hex": "#af1a6c" }, "position": 0.1879 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.7608, 0.4196, 0.1255 ], "hex": "#c26b20" }, "position": 0.4976 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.9059, 0.6471, 0.1451 ], "hex": "#e7a525" }, "position": 0.8072 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 161.03, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9529, 0.9451, 0.9333 ], "hex": "#f3f1ee" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.698, 0.6902, 0.6941 ], "hex": "#b2b0b1" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.949, 0.6941, 0.2039 ], "hex": "#f2b134" } }
+  }
+}

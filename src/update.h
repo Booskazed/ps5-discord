@@ -12,6 +12,8 @@
 
 // At core start: finishes a swap or a restore cut short, and starts the update thread.
 void update_init(const char *app_dir, const char *work_dir, const char *bad_file);
+// Gate Settings > Previous version until /data/ps5-discord rollback snapshot is verified complete.
+void update_set_rollback_ready(int ready);
 void update_check(int force);           // asks GitHub (at most once an hour unless forced)
 int update_start(char *why, size_t cap); // download and unpack the release found; 0 started
 int update_apply(void);                 // ready: swap once the app has closed; 0 accepted
@@ -40,7 +42,5 @@ int update_manifest_parse(const char *text, update_manifest *m);
 int update_signature_ok(const char *text, size_t len, const unsigned char *sig, size_t sig_len,
                         const unsigned char (*keys)[65], int key_count);
 
-// The release zip (stored or deflated entries, one PPSA99072/ folder) into dir: 0 on success.
-// progress (may be NULL): bytes unpacked of all, after each entry. why: short.
-int update_unzip(const char *zip_path, const char *dir, uint64_t max_total, void (*progress)(uint64_t done, uint64_t total),
-                 char *why, size_t cap);
+// The release zip (update_zip.c).
+#include "update_zip.h"

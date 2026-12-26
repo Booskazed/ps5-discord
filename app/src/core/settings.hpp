@@ -30,6 +30,8 @@ struct Settings
     int hint_size = 1;
     // The design shown when the app opens (index into the concept list).
     int concept_index = 0;
+    bool stored = false; // these are in the app's own file (never saved itself)
+    bool golive_restart = false; // saw the restart step, resume once when the PS5 has restarted
 
     struct Resolution
     {

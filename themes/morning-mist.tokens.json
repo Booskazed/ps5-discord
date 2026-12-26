@@ -1,0 +1,24 @@
+{
+  "$description": "Cool blue-grey haze with a lilac middle.",
+  "$extensions": {
+    "io.github.dcord": { "id": 7, "name": "Morning Mist", "group": "Colour blends", "mode": "light" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.2275, 0.4863, 0.6314 ], "hex": "#3a7ca1" }, "position": 0.0564 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.498, 0.4941, 0.7255 ], "hex": "#7f7eb9" }, "position": 0.2638 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.498, 0.4941, 0.7255 ], "hex": "#7f7eb9" }, "position": 0.4992 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.2275, 0.4863, 0.6314 ], "hex": "#3a7ca1" }, "position": 0.7312 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 148.71, "veil": 0.85 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.1647, 0.2196, 0.2824 ], "hex": "#2a3848" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.3373, 0.4, 0.4784 ], "hex": "#56667a" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.298, 0.3843, 0.6784 ], "hex": "#4c62ad" } }
+  }
+}

@@ -18,6 +18,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "core/i18n.hpp"
 
 namespace hui::ui
 {
@@ -54,13 +55,13 @@ struct NotificationCenterStyle : ComponentStyle
     bool unread_dot = true;   // a dot in the primary colour before a row not seen yet
     bool action_hints = true; // a row that still has an action shows its label
     // ---- words ----
-    std::string new_label = "New";
-    std::string earlier_label = "Earlier";
-    std::string clear_label = "Clear all";
-    std::string unread_suffix = " unread"; // the summary: the count, then this
-    std::string read_label = "All read";   // the summary when nothing is unread
-    std::string empty_title = "No notifications";
-    std::string empty_body = "What you miss while you play will wait for you here.";
+    std::string new_label = T("New");
+    std::string earlier_label = T("Earlier");
+    std::string clear_label = T("Clear all");
+    std::string unread_suffix = std::string(" ") + T("unread"); // the summary: the count, then this
+    std::string read_label = T("All read");   // the summary when nothing is unread
+    std::string empty_title = T("No notifications");
+    std::string empty_body = T("What you miss while you play will wait for you here.");
     // ---- behaviour ----
     bool clear_button = true;    // a "Clear all" button above the list
     bool relative_time = true;   // "now", "5 min", "2 h" from the record's age; false: its own text

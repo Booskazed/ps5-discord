@@ -12,6 +12,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "core/i18n.hpp"
 
 namespace hui::ui
 {
@@ -99,8 +100,8 @@ struct FormStyle : ComponentStyle
     bool description_inline = true; // the focused row unfolds to show its description
     bool scroll_thumb = true;       // shown only when the form overflows
     StepperButtons stepper_buttons = StepperButtons::surface;
-    const char *on_text = "On";
-    const char *off_text = "Off";
+    const char *on_text = T("On");
+    const char *off_text = T("Off");
     // ---- behaviour ----
     bool wrap = false;           // past the last row comes the first
     bool wrap_choices = true;    // a choice goes round at its ends

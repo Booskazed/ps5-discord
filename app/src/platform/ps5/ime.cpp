@@ -69,10 +69,11 @@ struct ImeApi
     int (*init)(const ImeDialogParam *, void *) = nullptr;
     int (*status)() = nullptr; // 1: running, 2: finished
     int (*result)(ImeDialogResult *) = nullptr;
+    void (*abort)() = nullptr;
     int (*term)() = nullptr;
     bool ok() const
     {
-        return common_init && init && status && result && term;
+        return common_init && init && status && result && abort && term;
     }
 };
 
@@ -95,10 +96,11 @@ const ImeApi &ime_api()
     resolve(ime, "libSceImeDialog.sprx", "sceImeDialogInit", a.init);
     resolve(ime, "libSceImeDialog.sprx", "sceImeDialogGetStatus", a.status);
     resolve(ime, "libSceImeDialog.sprx", "sceImeDialogGetResult", a.result);
+    resolve(ime, "libSceImeDialog.sprx", "sceImeDialogAbort", a.abort);
     resolve(ime, "libSceImeDialog.sprx", "sceImeDialogTerm", a.term);
-    hui::sys::log("[IME] sysmodule=0x%08x common=0x%x ime=0x%x found=%d%d%d%d%d", static_cast<unsigned>(sys_rc),
+    hui::sys::log("[IME] sysmodule=0x%08x common=0x%x ime=0x%x found=%d%d%d%d%d%d", static_cast<unsigned>(sys_rc),
                   static_cast<unsigned>(common), static_cast<unsigned>(ime), !!a.common_init, !!a.init, !!a.status,
-                  !!a.result, !!a.term);
+                  !!a.result, !!a.abort, !!a.term);
     if (a.ok())
     {
         const int rc = a.common_init();
@@ -176,11 +178,14 @@ bool Ime::open(int user_id, const std::string &title, const std::string &initial
 {
     if (state_ == State::open)
         return false;
-    to_utf16(initial, buffer_, sizeof buffer_ / sizeof buffer_[0]);
+    constexpr std::size_t kMaxText = 2000; // Discord's limit for a message
+    // A draft that does not fit (an emoji counts double here) would come back cut.
+    if (to_utf16(initial, buffer_, sizeof buffer_ / sizeof buffer_[0]) > kMaxText || to_utf8(buffer_) != initial)
+        return false;
     to_utf16(title, title_, sizeof title_ / sizeof title_[0]);
     ImeDialogParam param{};
     param.user_id = user_id;
-    param.max_text_length = 2000; // Discord's limit for a message
+    param.max_text_length = kMaxText;
     param.input_text_buffer = buffer_;
     param.pos_x = 960.0f;
     param.pos_y = 540.0f;
@@ -198,8 +203,38 @@ bool Ime::open(int user_id, const std::string &title, const std::string &initial
     return true;
 }
 
+bool Ime::close()
+{
+    if (state_ == State::open)
+    {
+        const ImeApi &api = ime_api();
+        if (api.status() == 1)
+            api.abort();
+        // Abort may finish asynchronously. Keep ownership until termination succeeds.
+        if (api.status() != 2 || api.term() < 0)
+            return false;
+    }
+    state_ = State::idle;
+    cancelling_ = false;
+    text_.clear();
+    buffer_[0] = title_[0] = 0;
+    return true;
+}
+
+void Ime::cancel()
+{
+    if (state_ == State::open)
+    {
+        cancelling_ = true;
+        if (close())
+            state_ = State::cancelled;
+    }
+}
+
 Ime::State Ime::poll()
 {
+    if (cancelling_)
+        return close() ? State::cancelled : State::open;
     if (state_ != State::open)
     {
         const State out = state_;

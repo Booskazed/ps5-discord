@@ -1,0 +1,23 @@
+{
+  "$description": "Velvet seats, butter-coloured house lights.",
+  "$extensions": {
+    "io.github.dcord": { "id": 32, "name": "Matinee", "group": "Dcord", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.549, 0.1098, 0.1843 ], "hex": "#8c1c2f" }, "position": 0.0 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.2902, 0.0627, 0.1255 ], "hex": "#4a1020" }, "position": 0.6 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.1333, 0.0314, 0.0588 ], "hex": "#22080f" }, "position": 1.0 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 180, "veil": 0.62 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9922, 0.9529, 0.8902 ], "hex": "#fdf3e3" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.7961, 0.6667, 0.651 ], "hex": "#cbaaa6" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.9569, 0.8275, 0.5412 ], "hex": "#f4d38a" } }
+  }
+}

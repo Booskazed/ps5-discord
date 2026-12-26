@@ -267,6 +267,9 @@ out vec4 frag_color;
 void main()
 {
     frag_color = v_color;
+    // Dark, slow gradients band on TVs: half a step of noise, only where the colour changes.
+    if (dot(fwidth(v_color.rgb), vec3(1.0)) > 0.0)
+        frag_color.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
 }
 )";
 

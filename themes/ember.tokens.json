@@ -1,0 +1,23 @@
+{
+  "$description": "The default's coral, left glowing in a dark hearth.",
+  "$extensions": {
+    "io.github.dcord": { "id": 28, "name": "Ember", "group": "Dcord", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 1.0, 0.4157, 0.2392 ], "hex": "#ff6a3d" }, "position": 0.0 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.5412, 0.1412, 0.2 ], "hex": "#8a2433" }, "position": 0.45 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.102, 0.0588, 0.0784 ], "hex": "#1a0f14" }, "position": 1.0 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 160, "veil": 0.72 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9843, 0.9451, 0.9255 ], "hex": "#fbf1ec" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.7608, 0.6667, 0.6275 ], "hex": "#c2aaa0" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 1.0, 0.4784, 0.2902 ], "hex": "#ff7a4a" } }
+  }
+}

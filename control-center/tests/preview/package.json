@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "description": "The browser preview of the Control Center menu (make preview)",
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "esbuild": "0.25.12"
+  }
+}

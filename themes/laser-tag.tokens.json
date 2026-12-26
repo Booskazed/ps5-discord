@@ -1,0 +1,25 @@
+{
+  "$description": "Cyan and violet beams crossing a dark arena.",
+  "$extensions": {
+    "io.github.dcord": { "id": 14, "name": "Laser Tag", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.0549, 0.7098, 0.749 ], "hex": "#0eb5bf" }, "position": 0.0394 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.298, 0.0471, 0.8784 ], "hex": "#4c0ce0" }, "position": 0.261 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.6392, 0.0314, 0.6549 ], "hex": "#a308a7" }, "position": 0.3982 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.6039, 0.3255, 1.0 ], "hex": "#9a53ff" }, "position": 0.5689 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.1294, 0.5451, 0.8784 ], "hex": "#218be0" }, "position": 0.7645 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 128.92, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9255, 0.9529, 0.9608 ], "hex": "#ecf3f5" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.6706, 0.698, 0.7216 ], "hex": "#abb2b8" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.1843, 0.8392, 0.8706 ], "hex": "#2fd6de" } }
+  }
+}

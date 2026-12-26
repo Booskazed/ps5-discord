@@ -1,11 +1,12 @@
 # Troubleshooting
 
 Find what you see below. The app's version is in Settings (Options on Home), About; put it
-in any bug report. Tested on firmware 13.00 only.
+in any bug report.
 
 - [The app does not start](#the-app-does-not-start)
 - [Signing in](#signing-in)
 - [Connection](#connection)
+- [Game status](#game-status)
 - [Voice](#voice)
 - [Go Live](#go-live)
 - [Notifications](#notifications)
@@ -22,21 +23,29 @@ there and holds `eboot.bin` and `sce_sys/` directly, not one folder deeper
 (`/data/homebrew/PPSA99072/PPSA99072/`).
 
 **CE-107750-0 when you open it.** The console starts an app only when every file in its
-folder is open to all users (0777). Some FTP clients and `rsync`/`scp` set other modes. Copy
-the folder again with an FTP client that keeps the zip's modes, or set the modes to 777
-on the whole folder (most FTP clients: select it, Permissions, 777, recursive).
+folder is open to all users (0777). Some FTP clients and `rsync`/`scp` set other modes. If
+Dcord is in `/data/homebrew`, install it again with the
+[USB installer](guide/start/install.md#install-from-a-usb-drive), which sets the modes itself.
+If you can't use it, or Dcord is on USB or extended storage, copy the folder again with an FTP
+client that keeps the zip's modes, or set the modes to 777 on the whole folder (most FTP
+clients: select it, Permissions, 777, recursive).
 
-**It stays at "Starting the ps5-discord core...".** The app starts its background core by
+**It stays at "Starting the Dcord core...".** The app starts its background core by
 sending it to elfldr on port 9021. Run elfldr (it comes with most payload loaders) and open
 the app again. If another payload already uses port 9041, the core cannot start: stop it.
 
-**"Updating the ps5-discord core..." for a long time.** After an update the old core is
+**"Updating…" (Starting the new Dcord core) for a long time.** After an update the old core is
 still running; the app stops it and starts its own. During a call or Go Live this waits for
-them to end (up to 30 s for Go Live to give the controller back).
+them to end and for capture cleanup to finish.
 
 **"This app needs core API ...".** The running core is too old or too new for this app.
-Settings, Account, **Quit** stops it; open the app again and it starts its own. Without the
+Settings, Account, **Quit Dcord** stops it; open the app again and it starts its own. Without the
 app, a reboot also stops it.
+
+**A data-folder error appears in the log.** Dcord starts even if `/data/dcord` could
+not be prepared. It tries to recover saved sign-ins, settings and Bluetooth and Remote Play
+pairings from `/data/ps5-discord` when the new folder is accessible. Current files are kept.
+If it repeats, check free space and folder permissions, and share `/data/dcord/logs/`.
 
 ## Signing in
 
@@ -52,7 +61,8 @@ security check, or "Log out all devices"). Quit the app, open it again and sign 
 the user who is on screen. Switch to your PS5 user, or sign in with your own account there.
 
 **Signing out.** Settings, Account, **Sign out** ends the session with Discord too and goes
-back to the QR code.
+back to the QR code. If it fails, the message says whether Discord or the Dcord core
+could not be reached. Try again once the connection is back.
 
 ## Connection
 
@@ -61,48 +71,96 @@ network (Settings, Network, Test Internet Connection on the PS5). **Retry now** 
 once instead of waiting.
 
 **A DNS blocker or custom DNS on the console.** The app needs `discord.com`,
-`gateway.discord.gg`, `cdn.discordapp.com`, `media.discordapp.net` and, for voice,
+`gateway.discord.gg`, `remote-auth-gateway.discord.gg` (QR sign-in), `cdn.discordapp.com`, `media.discordapp.net` and, for voice,
 Discord's voice servers. Updates need `api.github.com`, `github.com` and
 `release-assets.githubusercontent.com`. Blocking PlayStation servers is fine.
 
+## Game status
+
+**The game shows without its icon.** Dcord tries Discord's own game list, then
+prosperopatches (or orbispatches for PS4), then Sony's store. A name may not match the list,
+a site may be unreachable, or Discord may refuse the image. Sony hosts are often blocked
+on jailbroken consoles; keeping them blocked is fine. Report the game name and title ID
+with `/data/dcord/logs/` if the icon stays missing.
+
+**No game status.** Check Settings, Privacy, **Share game activity**. A linked PlayStation
+account does not stop Dcord from sharing the game.
+
 ## Voice
+
+**Opening the in-game panel.** In Settings, **Overlay and menus**, turn on **Overlay**,
+then **Overlay menu**. Hold Options or your custom buttons.
+Set buttons inside the overlay: Settings, Overlay, **Record combo**.
+An empty or one-button custom combo falls back to Options. Record two or more
+buttons; Touchpad is supported.
 
 How calls work, step by step: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md).
 
-**Others cannot hear you.** The app's microphone works while the app is on screen. During a
-game the console does not give the mic to the app: use Go Live, where the USB DualSense is
-your headset. Check mute (the room's mic button) and Settings, Voice & audio, Mic gain.
+**Others can't hear you.** Calls start muted: press Square, or the controller's mute
+button. Check **Input device** in the call's **Audio**, and **Microphone volume** in Settings, Voice.
 
-**You cannot hear the call.** Check deafen and Settings, Voice & audio, Call volume. Outside
-Go Live the call plays while the app is on screen.
+**Others hear background noise.** Check that **Noise removal (experimental)** is on in the app
+under Settings, Voice. Also lower **Microphone sensitivity** there. Faint sounds can still come
+through when you're quiet. See [Audio devices](guide/guides/audio.md#noise-and-echo-removal).
 
-**Joining fails at once.** If you built the core yourself: voice needs libdave (`make
-dave`); without it every join fails with close code 4017. Release builds include it.
+**Others hear themselves.** Check that **Echo removal (experimental)** is on in the app under
+Settings, Voice. Turn the TV down or use a headset. Some echo may remain. See [Audio
+devices](guide/guides/audio.md#noise-and-echo-removal).
+
+**You can't hear the call.** Check Deafen, Call volume and Output. If *Automatic*
+picked the wrong device, pick yours by name.
+
+**No call audio in a game with TV / Controller.** The overlay carries it while you
+play. If the PS5 shows **Overlay not loaded**, use Settings, Overlay and menus, **Reload overlay**
+(the home screen restarts). Until then it works only with the app on screen.
+
+**One person stays silent after you join.** Dcord tries to recover a missing encryption
+key. If they stay silent, leave and rejoin, then report it with `/data/dcord/logs/`.
+
+**A USB headset or DAC doesn't show up.** Check the cable and Settings, Headsets,
+**USB headset**. A mic-only device can be Input but not Output.
+
+**A Bluetooth headset won't connect, or has no mic.** Check the USB Bluetooth adapter and
+Settings, **Headsets**. Mic support depends on the headset.
+
+**The TV is silent with a headset.** That's **Mute TV when using a headset** (Settings,
+Voice). The game plays on the headset you picked as Output.
+
+**Joining a call fails at once** (custom builds only). The build is missing libdave: run
+`make dave` and rebuild.
 
 ## Go Live
 
-**Go Live does not start.**
-- The DualSense must be plugged in by USB. A Bluetooth controller does not work for Go Live.
-- Remote Play must be on (PS5 Settings, System, Remote Play) for a user signed in to PSN.
-- Pair once: Settings, Voice & audio, Go Live pairing. Pair again if you removed the device
-  from the PS5's Remote Play list.
-- The steps: [VOICE_AND_GO_LIVE.md](VOICE_AND_GO_LIVE.md#go-live).
-- Above 720p · 30 fps needs Nitro or a boosted server; 720p · 30 fps is the safe choice.
+How it works: [the Go Live guide](VOICE_AND_GO_LIVE.md#go-live).
 
-**The second Go Live does not start.** After a Go Live, unplug the controller and plug it
-back in (the app asks you to).
+**Go Live doesn't start.** Join a call first, and start with 720p at 30 fps (higher needs
+Nitro or a boosted server).
 
-**The controller does not work after a Go Live.** Unplug it and plug it back in. If the core
-was stopped while it held the controller, a reboot frees it.
+1. Open Settings, About, **System check** and choose **Check again**.
+2. If the encoder still doesn't start, use **Set up Remote Play** in Settings, **Go Live**.
+   The app walks you through it.
+3. If it still doesn't work, report it with the firmware, app version, game, display mode,
+   quality and `/data/dcord/logs/`.
+
+**The first Go Live on 13.60 is slow to start.** It can take a few seconds longer while
+Dcord finds the encoder setup. The working setup is saved for later starts.
+
+**It stops when a game starts.** The stream usually survives the screen change. If it
+ends, note the game, display mode, quality and the message in the room, and report it.
+
+**A second Go Live won't start.** Restart the console, then report it with the message from
+the room.
+
+**Slight stutter at 30 fps.** Try 60 fps if your account allows it.
 
 ## Notifications
 
 **No PS5 alerts for DMs or mentions.** The core keeps running in the background after you
 close the app, and it shows the PS5's alerts while the app is not in front. Check:
-- Settings, Notifications: Direct messages and mentions, Server messages, PS5 alerts while
-  playing, Alerts during Go Live and Quiet hours.
+- Settings, Notifications: DMs and mentions, Server messages, Notifications while gaming,
+  Notifications while streaming and Quiet hours.
 - The channel or server is not muted in Discord (the app follows Discord's mutes).
-- You did not use Settings, Account, **Quit**: that stops the core too, and with it the
+- You did not use Settings, Account, **Quit Dcord**: that stops the core too, and with it the
   alerts, until you open the app again.
 
 ## Updates
@@ -112,19 +170,27 @@ GitHub page that are signed with the project's keys.
 
 | You see | What to do |
 |---|---|
-| Could not reach GitHub | Check the network and any DNS blocker (see [Connection](#connection)). Try again later: some networks cannot reach one of GitHub's download servers for a while; the app tries the others. |
+| Could not reach GitHub | Check the network and any DNS blocker (see [Connection](#connection)). GitHub sometimes sends only a part of the list, and pressing Check again usually helps. Version 0.9.0-rc.1 asks a second time by itself; older versions do not. Try again later: some networks cannot reach one of GitHub's download servers for a while; the app tries the others. |
 | GitHub is busy; try later | GitHub allows 60 checks an hour from one address. Wait an hour. |
-| Up to date | There is no newer release. An alpha or beta is offered prereleases; a stable version only stable releases. |
+| Up to date | No newer release is available for your version. Release candidates and alphas get newer pre-releases and stable releases. Stable versions get stable releases only. |
 | Not enough free space | An update needs about three times its size free (around 100 MB) on the console's storage. |
 | Download failed / Download does not match the release | Press Update again. |
 | The app is still open | Restart now closes the app by itself; if you opened it again in the few seconds after, close it and press Restart now again. |
-| vX must be installed by hand | This version cannot update to that one: install it by FTP. |
-| Unpacking failed: ... | Press Update again. If it repeats, install by FTP and report the text. |
-| Rollback failed: install a release by FTP | Install a release by FTP (below). |
+| vX is not a valid release | On 0.6, 0.8.2-alpha.1 or 0.8.3-alpha, Check says v0.9.0-rc.1 is not a valid release until 0.9.1 is out. That is no fault. Install 0.9.0-rc.1 with the [USB installer](guide/start/install.md#install-from-a-usb-drive), or by FTP if you can't use it. If Dcord is on USB or extended storage, use FTP there instead. |
+| vX must be installed by hand | [Install the version shown](guide/start/install.md) by hand. Coming from 0.6 or earlier? See [Moving from 0.6](guide/start/from-0.6.md). |
+| In-app updates need the app in /data/homebrew | Use FTP to replace `PPSA99072` where you installed it, for example on USB or extended storage. |
+| Unpacking failed: ... | Press Update again. If it repeats, install with the [USB installer](guide/start/install.md#install-from-a-usb-drive) (or by FTP) and report the text. |
+| Rollback failed: install a release by FTP | Install a release with the [USB installer](guide/start/install.md#install-from-a-usb-drive), or by FTP (below). |
 
-**The new version does not open.** Nothing rolls back by itself. Copy the `PPSA99072` folder
-from a release zip over `/data/homebrew/PPSA99072` by FTP (any version you like), then open
-the app.
+**Dcord won't open, something is missing or the app behaves oddly after an update.**
+Install the same version again with
+[dcord-installer.elf](guide/start/install.md#install-from-a-usb-drive) (recommended). It always
+installs in `/data/homebrew`. After a successful install, it tries to sign the PS5 browser out
+of Discord for the user on screen.
+
+If Dcord is on USB or extended storage, use FTP there instead. In `/data/homebrew`, use FTP only
+if you can't use the installer. Replace `PPSA99072` with the folder from the same version's zip,
+then open Dcord. Your Dcord sign-in and settings stay either way.
 
 **Roll back.** Settings, About, **Previous version, Roll back** puts back the version you had
 before the last update; the app closes and you open it again. It is there until the next
@@ -136,26 +202,61 @@ installing is safe; it also drops the Roll back.
 
 ## Logs
 
-The core and the app write to the console's kernel log: lines start with `[discord]` (the
-core) and `[CLIENT]` (the app). With a klog server payload running you can read it from a PC,
-for example `nc <ps5-ip> 3232`. Lines like these tell most of the story:
+Share only `/data/dcord/logs/`, including previous logs. Core logs are `core.log` and
+`core.prev.log`. Overlay logs are `overlay-loader.log` and `overlay-worker.log`, and the
+Control Center menu's are `menu-loader.log` and `menu-worker.log`, all with `.prev.log` backups; Go Live logs are `capture.log` and `capture.prev.log`. The app's own
+log is in its sandbox while it runs: `/mnt/sandbox/PPSA99072_000/download0/spt/app.log`.
 
-```
-[discord] starting, version 0.5.0-alpha.1
-[discord] update: check: Could not reach GitHub
-[discord] tls: connect to release-assets.githubusercontent.com (185.199.109.133, 1 of 4) failed: Operation timed out
-[discord] crashed: signal 11
-```
+Never share other files from `/data/dcord/`. The private directory `/data/dcord/`
+contains sign-in tokens, preferences, Bluetooth bonds and runtime files. Logs exclude
+sign-in tokens, login QR codes and message text, but can include names and IDs; review
+those before sharing. Logs rotate at 1 MiB. Kernel log lines still start with `[discord]`.
 
-A log can hold names and message text from your chats: read it before you post it.
+Core file logging uses a bounded background queue. If it is busy or full, a file
+copy may be dropped so logging does not hold up calls; kernel logging continues.
+
+At first start, the core renames `/data/ps5-discord` to `/data/dcord` if only the
+old directory exists. It then creates a **real** `/data/ps5-discord` rollback snapshot:
+legacy/per-user tokens and preferences, the full Bluetooth bond tree, per-user
+Remote Play `.bin`/`.txt` files and `remoteplay-use`, and `update-bad`. Token copies
+are owner-only (`0600`); other file permissions are preserved. Logs, locks,
+`capture.conn` and `voice_session` are never copied.
+
+The snapshot is built in private staging and published only when every file is
+complete. `.rollback-copy-v1` records completion; interrupted copies retry safely.
+A dev-build symlink pointing to `/data/dcord` is replaced with the real directory.
+If both real directories already exist, Dcord uses `/data/dcord` and leaves the old
+one untouched. The snapshot is one-time: later sign-ins and settings changes do not
+sync between directories. Rolled-back versions can save new sign-ins in their real
+directory; updating again keeps Dcord's canonical data without merging either copy.
+Copy failures are non-fatal and logged. If preparing the data folder fails, Dcord still
+starts and tries to recover missing sign-ins, preferences, Bluetooth bonds and Remote Play
+pairings from `/data/ps5-discord`. Recovery needs an accessible `/data/dcord`; it does not
+replace files already there or keep the two folders in sync.
+
+One-time cleanup moves old capture logs into `logs/` without overwriting existing
+logs, removes obsolete probe output and merged old-name app assets, and records
+completion in `/data/dcord/.cleanup-v1`. Active controller helper locks defer their
+cleanup until a later start. Tokens, preferences, Bluetooth bonds, voice/Remote Play
+state, `update-bad` and capture runtime files are kept. Cleanup never deletes the
+real `/data/ps5-discord` snapshot or `assets/ps5-discord.elf` compatibility copy.
+
+The old `/data/discord-overlay-poc` tree is removed only after its parent/worker
+locks are free and a fresh running overlay matches the packaged Dcord build.
+Otherwise it is left alone and retried on a later core start; reload the home
+screen or reboot if a legacy overlay blocks the new loader. Its separate marker,
+`/data/dcord/.cleanup-v1-overlay`, is written only after that tree is gone.
+Cleanup failures and interrupted runs retry safely; actions appear as `INFO cleanup:`
+in `core.log`. The cleanup markers are private state, outside the shared logs folder.
 
 ## Starting over or removing the app
 
 With the app closed (and the core stopped: Settings, Account, Quit, or a reboot), delete by
 FTP:
 
-- `/data/ps5-discord`: every PS5 user's sign-in, settings and the Remote Play pairing.
-  Deleting it signs everyone out; the app starts at the QR code.
+- `/data/dcord`: every PS5 user's sign-in, settings, pairings and logs.
+- `/data/ps5-discord`: a copy of the sign-in and settings kept so older versions still work
+  after a rollback.
 - `/data/homebrew/.PPSA99072.update`: updates in progress and the previous version.
 - `/data/homebrew/PPSA99072`: the app itself.
 
@@ -163,9 +264,9 @@ Sign out first if you want Discord to end the session too (Settings, Account, Si
 
 ## Reporting a bug
 
-Open an issue on [GitHub](https://github.com/abhi245y/ps5-discord/issues) with:
+Open an issue on [GitHub](https://github.com/abhi245y/dcord/issues) with:
 - the version (Settings, About) and the console's firmware,
 - what you did, what you expected and what happened,
 - the log lines around it, if you can get them.
 
-Never post the files from `/data/ps5-discord`: they hold your sign-in.
+Never post the `token-*` files from `/data/dcord`: they hold your sign-in.

@@ -1,0 +1,325 @@
+[
+ {
+  "rows": [
+   {
+    "labels": [
+     "0%",
+     "20%",
+     "40%",
+     "60%",
+     "80%",
+     "100%",
+     "120%",
+     "140%",
+     "160%",
+     "180%",
+     "200%"
+    ],
+    "key": "mic_gain",
+    "title": "Mic volume",
+    "help": "Set how loud others hear you in calls.",
+    "type": "slider",
+    "min": 0
+   },
+   {
+    "labels": [
+     "0%",
+     "20%",
+     "40%",
+     "60%",
+     "80%",
+     "100%",
+     "120%",
+     "140%",
+     "160%",
+     "180%",
+     "200%"
+    ],
+    "key": "call_volume",
+    "title": "Call volume",
+    "help": "How loud other people sound in calls, on every output.",
+    "type": "slider",
+    "min": 0
+   },
+   {
+    "labels": [
+     "0%",
+     "10%",
+     "20%",
+     "30%",
+     "40%",
+     "50%",
+     "60%",
+     "70%",
+     "80%",
+     "90%",
+     "100%"
+    ],
+    "key": "headset_volume",
+    "title": "Headset volume",
+    "help": "Volume of USB and Bluetooth headsets. For TV / Controller, use the PS5's own volume.",
+    "type": "slider",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Off",
+     "On"
+    ],
+    "key": "voice_chat_audio",
+    "title": "Chat audio to headphones",
+    "help": "You hear friends in your controller headset, the game on TV. It needs Output: TV / Controller, the overlay and PS5 Output to Headphones: Chat Audio.",
+    "type": "toggle",
+    "min": 0
+   },
+   {
+    "labels": [],
+    "key": "input",
+    "title": "Input",
+    "help": "The microphone the call uses. Automatic picks for you. TV / Controller uses the PS5's own microphone.",
+    "type": "device",
+    "min": 0
+   },
+   {
+    "labels": [],
+    "key": "output",
+    "title": "Output",
+    "help": "Where you hear the call. Automatic picks for you. TV / Controller uses the PS5's own audio: the TV, or headphones in the controller.",
+    "type": "device",
+    "min": 0
+   }
+  ],
+  "title": "Voice"
+ },
+ {
+  "rows": [
+   {
+    "labels": [
+     "720p · 30 fps",
+     "720p · 60 fps",
+     "1080p · 30 fps",
+     "1080p · 60 fps"
+    ],
+    "key": "golive_quality",
+    "title": "Stream quality",
+    "help": "Resolution and frame rate of your stream. Above 720p 30 fps may need Nitro or a boosted server. Applies from your next stream.",
+    "type": "choice",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Auto",
+     "2 Mbit/s",
+     "3 Mbit/s",
+     "4 Mbit/s",
+     "5 Mbit/s",
+     "6 Mbit/s",
+     "7 Mbit/s",
+     "8 Mbit/s",
+     "9 Mbit/s",
+     "10 Mbit/s",
+     "11 Mbit/s",
+     "12 Mbit/s",
+     "13 Mbit/s",
+     "14 Mbit/s",
+     "15 Mbit/s",
+     "16 Mbit/s",
+     "17 Mbit/s",
+     "18 Mbit/s",
+     "19 Mbit/s",
+     "20 Mbit/s"
+    ],
+    "key": "golive_bitrate",
+    "title": "Bitrate",
+    "help": "How much data your stream uses. Auto uses about 9 Mbit/s with Nitro, 4 Mbit/s without, due to Discord limits. Applies to your next Go Live.",
+    "type": "choice",
+    "min": 0
+   }
+  ],
+  "title": "Go Live"
+ },
+ {
+  "rows": [
+   {
+    "labels": [
+     "Off",
+     "On"
+    ],
+    "key": "overlay_menu",
+    "title": "Overlay menu",
+    "help": "A panel over your game for call, chat, mentions, rooms and settings. When off, the overlay button goes to the game. Speaker card, Live badge and call audio still work.",
+    "type": "toggle",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Hold Options",
+     "Custom buttons"
+    ],
+    "key": "overlay_open",
+    "title": "Overlay button",
+    "help": "How you open the overlay menu in a game: hold Options, or a combo of 2 or more buttons. Record a combo in the overlay: Settings, Overlay, Record button combo.",
+    "type": "choice",
+    "min": 0
+   },
+   {
+    "labels": [
+     "0.3 s",
+     "0.4 s",
+     "0.5 s",
+     "0.6 s",
+     "0.7 s",
+     "0.8 s",
+     "0.9 s",
+     "1.0 s",
+     "1.1 s",
+     "1.2 s",
+     "1.3 s",
+     "1.4 s",
+     "1.5 s"
+    ],
+    "key": "overlay_hold",
+    "title": "Button hold time",
+    "help": "How long to hold the overlay button before the menu opens. Longer avoids opening it by accident.",
+    "type": "choice",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Off",
+     "When talking",
+     "Always"
+    ],
+    "key": "overlay_glance",
+    "title": "Speaker card",
+    "help": "A small card showing who is talking while the overlay menu is closed. While someone talks hides it when everyone is quiet.",
+    "type": "choice",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Full",
+     "Compact",
+     "Avatar only"
+    ],
+    "key": "overlay_card_style",
+    "title": "Card style",
+    "help": "Choose what appears on the speaker card. At the top and bottom middle it always shows only avatars.",
+    "type": "choice",
+    "min": 0
+   },
+   {
+    "labels": [
+     "100%",
+     "75%",
+     "50%",
+     "25%",
+     "None"
+    ],
+    "key": "overlay_card_opacity",
+    "title": "Background opacity",
+    "help": "Change the background behind speakers. Names and avatars stay visible.",
+    "type": "choice",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Top left",
+     "Top right",
+     "Bottom left",
+     "Bottom right",
+     "Middle left",
+     "Middle right",
+     "Top middle",
+     "Bottom middle"
+    ],
+    "key": "overlay_card_corner",
+    "title": "Card position",
+    "help": "Where the speaker card sits on screen. At the top and bottom middle, it shows only avatars, in one row.",
+    "type": "choice",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Top middle",
+     "Bottom middle"
+    ],
+    "key": "overlay_pill_corner",
+    "title": "Badge position",
+    "help": "Where the live badge sits while you stream.",
+    "type": "choice",
+    "min": 0
+   }
+  ],
+  "title": "Overlay"
+ },
+ {
+  "rows": [
+   {
+    "labels": [
+     "Off",
+     "On"
+    ],
+    "key": "notify_dm",
+    "title": "DMs and mentions",
+    "help": "Banners and PS5 notifications for direct messages and @mentions. Chats you muted in Discord stay quiet.",
+    "type": "toggle",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Off",
+     "Follow server",
+     "All messages"
+    ],
+    "key": "notify_server",
+    "title": "Server messages",
+    "help": "Messages in servers that don't mention you. Follow Discord uses each server's setting from your account. All messages notifies for every one.",
+    "type": "choice",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Off",
+     "On"
+    ],
+    "key": "notify_system",
+    "title": "Alerts while gaming",
+    "help": "PS5 notifications when a game or another app is in front of Dcord. Inside Dcord, banners show instead.",
+    "type": "toggle",
+    "min": 0
+   },
+   {
+    "labels": [
+     "Off",
+     "22:00 – 07:00",
+     "23:00 – 08:00",
+     "00:00 – 08:00",
+     "21:00 – 06:00"
+    ],
+    "key": "quiet_hours",
+    "title": "Quiet hours",
+    "help": "No sounds and no PS5 notifications during these hours. Banners inside Dcord still show.",
+    "type": "choice",
+    "min": 0
+   }
+  ],
+  "title": "Alerts"
+ },
+ {
+  "rows": [
+   {
+    "labels": [
+     "High quality",
+     "Low latency"
+    ],
+    "key": "bt_handsfree",
+    "title": "Call quality",
+    "help": "High quality sounds best. Low latency uses the headset's hands-free mode: less delay, phone-quality sound.",
+    "type": "choice",
+    "min": 0
+   }
+  ],
+  "title": "Headset"
+ }
+]

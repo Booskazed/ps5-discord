@@ -1,0 +1,209 @@
+{
+  "version": "2025.10",
+  "name": "Dcord themes",
+  "description": "Every theme, in the order the picker shows them.",
+  "sets": {},
+  "modifiers": {
+    "theme": {
+      "description": "One context a theme; the id saved on consoles is in each file.",
+      "default": "dcord",
+      "contexts": {
+        "dcord": [
+          {
+            "$ref": "dcord.tokens.json"
+          }
+        ],
+        "ember": [
+          {
+            "$ref": "ember.tokens.json"
+          }
+        ],
+        "daybreak": [
+          {
+            "$ref": "daybreak.tokens.json"
+          }
+        ],
+        "monsoon": [
+          {
+            "$ref": "monsoon.tokens.json"
+          }
+        ],
+        "night-bus": [
+          {
+            "$ref": "night-bus.tokens.json"
+          }
+        ],
+        "matinee": [
+          {
+            "$ref": "matinee.tokens.json"
+          }
+        ],
+        "save-room": [
+          {
+            "$ref": "save-room.tokens.json"
+          }
+        ],
+        "phosphor": [
+          {
+            "$ref": "phosphor.tokens.json"
+          }
+        ],
+        "pocket-green": [
+          {
+            "$ref": "pocket-green.tokens.json"
+          }
+        ],
+        "arcade-carpet": [
+          {
+            "$ref": "arcade-carpet.tokens.json"
+          }
+        ],
+        "tidepool": [
+          {
+            "$ref": "tidepool.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ],
+        "ash": [
+          {
+            "$ref": "ash.tokens.json"
+          }
+        ],
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "onyx": [
+          {
+            "$ref": "onyx.tokens.json"
+          }
+        ],
+        "sea-glass": [
+          {
+            "$ref": "sea-glass.tokens.json"
+          }
+        ],
+        "marmalade": [
+          {
+            "$ref": "marmalade.tokens.json"
+          }
+        ],
+        "morning-mist": [
+          {
+            "$ref": "morning-mist.tokens.json"
+          }
+        ],
+        "tea-garden": [
+          {
+            "$ref": "tea-garden.tokens.json"
+          }
+        ],
+        "vineyard": [
+          {
+            "$ref": "vineyard.tokens.json"
+          }
+        ],
+        "hydrangea": [
+          {
+            "$ref": "hydrangea.tokens.json"
+          }
+        ],
+        "boardwalk": [
+          {
+            "$ref": "boardwalk.tokens.json"
+          }
+        ],
+        "sandstone": [
+          {
+            "$ref": "sandstone.tokens.json"
+          }
+        ],
+        "bonfire": [
+          {
+            "$ref": "bonfire.tokens.json"
+          }
+        ],
+        "laser-tag": [
+          {
+            "$ref": "laser-tag.tokens.json"
+          }
+        ],
+        "moss-stone": [
+          {
+            "$ref": "moss-stone.tokens.json"
+          }
+        ],
+        "darkroom": [
+          {
+            "$ref": "darkroom.tokens.json"
+          }
+        ],
+        "inkwell": [
+          {
+            "$ref": "inkwell.tokens.json"
+          }
+        ],
+        "brick-kiln": [
+          {
+            "$ref": "brick-kiln.tokens.json"
+          }
+        ],
+        "harbour-fog": [
+          {
+            "$ref": "harbour-fog.tokens.json"
+          }
+        ],
+        "kelp-bed": [
+          {
+            "$ref": "kelp-bed.tokens.json"
+          }
+        ],
+        "wet-tarmac": [
+          {
+            "$ref": "wet-tarmac.tokens.json"
+          }
+        ],
+        "roller-rink": [
+          {
+            "$ref": "roller-rink.tokens.json"
+          }
+        ],
+        "mulled-wine": [
+          {
+            "$ref": "mulled-wine.tokens.json"
+          }
+        ],
+        "polar-sky": [
+          {
+            "$ref": "polar-sky.tokens.json"
+          }
+        ],
+        "coffee-house": [
+          {
+            "$ref": "coffee-house.tokens.json"
+          }
+        ],
+        "blue-hour": [
+          {
+            "$ref": "blue-hour.tokens.json"
+          }
+        ],
+        "miami-city": [
+          {
+            "$ref": "miami-city.tokens.json"
+          }
+        ]
+      }
+    }
+  },
+  "resolutionOrder": [
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ]
+}

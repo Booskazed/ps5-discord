@@ -6,6 +6,8 @@
 // read input, update, play the sounds it asked for, draw, present. Lifecycle
 // markers and frame pacing are logged for hardware runs.
 
+#include "../../src/update_guard.h"
+#include <cerrno>
 #include "app/shell.hpp"
 #include "app/tour.hpp"
 #include "audio/cues.hpp"
@@ -25,7 +27,9 @@
 #include "platform/ps5/audio_out.hpp"
 #include "platform/ps5/display_egl.hpp"
 #include "platform/ps5/ime.hpp"
+#include "screens/draw.hpp"
 #include "screens/emoji_picker.hpp"
+#include "screens/style.hpp"
 #include "platform/ps5/voice_audio.hpp"
 #include "platform/ps5/pad.hpp"
 #include "platform/ps5/system.hpp"
@@ -45,8 +49,13 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/i18n.hpp"
+
 extern "C" void hui_heap_stats(std::size_t *live_bytes, std::size_t *peak_bytes,
                                std::size_t *blocks, std::size_t *failures);
+extern "C" int sceKernelAvailableDirectMemorySize(off_t start, off_t end, std::size_t alignment, off_t *at,
+                                                  std::size_t *size);
+extern "C" std::size_t sceKernelGetDirectMemorySize(void);
 
 namespace
 {
@@ -107,6 +116,22 @@ int console_utc_minutes()
     return (zone_rc == 0 ? zone : 0) + (summer_rc == 0 && summer ? 60 : 0);
 }
 
+// System parameter 1 is the console's language (Settings > Language).
+void read_console_language()
+{
+    static int last = -1;
+    int language = 1;
+    const int rc = sceSystemServiceParamGetInt(1, &language);
+    if (rc != 0)
+        language = last < 0 ? 1 : last;
+    if (language == last)
+        return;
+    last = language;
+    hui::i18n::set_system_language(language);
+    hui::sys::log("[HUI] console language=%d rc=0x%08x shown=%d", language, static_cast<unsigned>(rc),
+                  hui::i18n::language());
+}
+
 // One remote key ("press" request) as the pad would have produced it.
 hui::InputFrame remote_key(const std::string &key)
 {
@@ -145,8 +170,12 @@ void log_heap(std::uint64_t frames)
     std::size_t blocks = 0;
     std::size_t failures = 0;
     hui_heap_stats(&live, &peak, &blocks, &failures);
-    hui::sys::log("[HUI] heap frames=%llu live=%zu peak=%zu blocks=%zu failures=%zu",
-                  static_cast<unsigned long long>(frames), live, peak, blocks, failures);
+    // The driver keeps textures outside that heap. The largest free block shrinks when they pile up.
+    off_t at = 0;
+    std::size_t free_block = 0;
+    sceKernelAvailableDirectMemorySize(0, static_cast<off_t>(sceKernelGetDirectMemorySize()), 0x10000, &at, &free_block);
+    hui::sys::log("[HUI] heap frames=%llu live=%zu peak=%zu blocks=%zu failures=%zu free_block=%zu",
+                  static_cast<unsigned long long>(frames), live, peak, blocks, failures, free_block);
 }
 
 // Opens at *resolution (an index into Settings::kResolutions), falling back
@@ -227,9 +256,18 @@ bool save_picture(const std::string &path, int width, int height)
 int main()
 {
     using namespace hui;
+#ifdef __PROSPERO__
+    // Held until process exit, before any packaged asset or core is read.
+    // Best effort: if the sandbox can't lock /app0, start anyway (a restore just isn't held off).
+    static int update_guard = update_guard_open("/app0", LOCK_SH);
+    if (update_guard < 0)
+        sys::log("[HUI] could not lock app files for startup (errno %d); continuing", errno);
+#endif
     sys::log("[HUI] entry");
+    read_console_language();
     sys::log("[HUI] storage dir=%d", save::ensure_directory(kDataRoot) ? 1 : 0);
     screens::EmojiPicker::set_store(std::string(kDataRoot) + "/emoji-recent.txt");
+    screens::style::open_theme_store(std::string(kDataRoot) + "/theme.txt");
 
     // First, before anything that can fail: a half-updated folder must still start the core
     // that finishes the swap (or rolls it back).
@@ -268,6 +306,7 @@ int main()
     app::attach_text_engine(shaper, renderer, std::string(kAssets) + "/fonts",
                             {&regular, &semibold, &display_font, &mono});
     app::ArtSet art = app::load_art(renderer, std::string(kAssets) + "/art");
+    app::Stock stock(std::string(kAssets) + "/art");
     // The account comes from the core payload over loopback (discord::Client);
     // a sample account stands in only for the scripted tour run.
     discord::Snapshot snapshot;
@@ -332,10 +371,13 @@ int main()
     };
 
     ps5::Pad pad;
-    pad.open();
+    pad.update_user(client.console_user(), sys::monotonic_us());
     InputTracker tracker;
     ps5::Ime ime;
-    art.keyboard_open = [&](const std::string &title) { return ime.open(pad.user(), title, ""); };
+    art.keyboard_close = [&] { return ime.close(); };
+    art.keyboard_open = [&](const std::string &title, const std::string &text) {
+        return pad.is_open() && ime.open(pad.user(), title, text);
+    };
     art.keyboard_poll = [&](std::string &out) {
         switch (ime.poll())
         {
@@ -357,10 +399,12 @@ int main()
     // Voice audio: the mic and the core's audio socket. Its playback is a
     // voice ring on the mixer, attached before the audio thread starts.
     ps5::VoiceAudio voice_audio;
-    voice_audio.start(pad.user());
+    voice_audio.start();
     mixer.attach_voice(&voice_audio.playback());
     ps5::AudioOut audio_out;
-    audio_out.start(mixer);
+    const auto audio_output_startup = audio_out.start(mixer) ? discord::AudioOutputStartup::started
+                                                           : discord::AudioOutputStartup::failed;
+    snapshot.audio_output_startup = audio_output_startup;
     audio::SoundBank sounds;
     const auto bank = sounds.load(std::string(kAssets) + "/audio/sfx");
     sys::log("[HUI] sounds files=%d rejected=%d", bank.files, bank.rejected);
@@ -455,12 +499,15 @@ int main()
     double collect_wait = -1.0; // seconds a finished tour has waited to be collected
 
     std::int64_t previous = sys::monotonic_us();
+    std::int64_t stock_since = 0; // since when a theme's pictures are being read; 0: they are here
+    int stock_theme = 0;
     std::uint64_t frames = 0;
     FrameStats stats;
     // The FPS readout averages over half a second so the number is readable.
     double fps_seconds = 0.0;
     int fps_frames = 0;
     PadSample samples[64];
+    bool in_background = false; // behind the PS5 home screen
     gfx::Canvas capture;
     std::int64_t last_frame_start = sys::monotonic_us();
     for (;;)
@@ -472,6 +519,11 @@ int main()
         last_frame_start = now;
         if (dt > 0.05f)
             dt = 0.05f; // a hitch must not teleport the animations
+        // Core owner wins when known; initial-user input also works with older/offline cores.
+        const int previous_pad_user = pad.user();
+        pad.update_user(client.console_user(), now); // tours display a synthetic snapshot
+        if (pad.user() != previous_pad_user)
+            ime.cancel();
         const std::size_t count = pad.read(samples);
         InputFrame input = tracker.update(std::span<const PadSample>(samples, count),
                                           static_cast<std::uint64_t>(now));
@@ -510,24 +562,35 @@ int main()
         if (!tour) // the tour runs on the sample account
         {
             // In front or not: the core shows the PS5's alert instead of our banner when not.
-            if (frames % 30 == 0)
+            // About ten times a second: a second press on the PS5's icon follows the first that fast.
+            if (frames % 6 == 0)
             {
                 SystemStatus status{};
+                in_background = false; // also when the PS5 does not answer: confirm must not stay blocked
                 if (sceSystemServiceGetStatus(&status) == 0)
                 {
                     const bool front = !status.in_background && !status.ui_overlaid;
                     if (front != client.front())
                         sys::log("[HUI] in front %d (background %d, overlaid %d)", front, status.in_background,
                                  status.ui_overlaid);
+                    if (front && !client.front())
+                        read_console_language(); // perhaps they were in the PS5's settings
                     client.set_front(front);
+                    in_background = status.in_background;
                 }
             }
             client.take(snapshot);
-            // The mic is open while connected and neither muted nor deafened (deafen mutes too,
-            // as in Discord); playback while not deafened.
+            // take replaces the snapshot; keep local audio health on every publication.
+            snapshot.audio_output_startup = audio_output_startup;
+            snapshot.in_background = in_background;
+            snapshot.mic_input_failures = voice_audio.input_failures();
+            // Call intent only: VoiceAudio also requires the core's exclusive mic grant.
+            // The persistent ShellUI relay owns capture while connected, even with its
+            // panel hidden; this app captures only when the relay is unavailable.
+            // Playback remains enabled while not deafened.
             const bool linked = snapshot.voice.state == discord::VoiceState::connected;
             const bool hearing = !snapshot.voice.deafened;
-            voice_audio.set_wanted(linked, linked && hearing && !snapshot.voice.muted, linked && hearing);
+            voice_audio.set_wanted(linked, linked && hearing && !snapshot.voice.muted && !snapshot.voice.system_mute, linked && hearing);
             snapshot.voice.mic_level = voice_audio.mic_level();
         }
         snapshot.utc_offset_minutes = utc_offset;
@@ -551,6 +614,17 @@ int main()
             texture_bytes += t.bytes;
         }
         evict_textures();
+        const theme_data &theme = screens::style::stock_art(dt);
+        const bool stocking = stock.follow(renderer, theme, art);
+        if (stocking && (!stock_since || stock_theme != theme.id))
+            stock_since = sys::monotonic_us(), stock_theme = theme.id;
+        else if (!stocking && stock_since)
+        {
+            sys::log("[HUI] pictures of theme %d took %lld ms", theme.id,
+                     static_cast<long long>(sys::monotonic_us() - stock_since) / 1000);
+            log_heap(frames);
+            stock_since = 0;
+        }
         shell.update(input, dt);
         if (shell.take_settings_changed())
         {
@@ -559,7 +633,7 @@ int main()
             mixer.set_bus_gain(audio::Bus::sfx, Settings::gain(settings.sfx_volume));
             mixer.set_bus_gain(audio::Bus::ui, Settings::gain(settings.ui_volume));
             InputSettings input_settings = tracker.settings();
-            input_settings.swap_confirm = settings.swap_confirm;
+            input_settings.swap_confirm = screens::swapped_hints = settings.swap_confirm;
             tracker.set_settings(input_settings);
         }
         const app::Feedback &feedback = shell.feedback();
@@ -682,10 +756,10 @@ int main()
         if (frames % 20 == 0)
         {
             poll_request();
-            if (quit_requested || client.quit_wanted() || collect_wait > kCollectSeconds)
+            if (shell.close_requested() || quit_requested || client.quit_wanted() || collect_wait > kCollectSeconds)
             {
                 sys::log("[HUI] closing: %s",
-                         quit_requested || client.quit_wanted() ? "quit requested" : "tour evidence window over");
+                         shell.close_requested() || quit_requested || client.quit_wanted() ? "quit requested" : "tour evidence window over");
                 voice_audio.stop();
                 pad.close();
                 sys::quit();

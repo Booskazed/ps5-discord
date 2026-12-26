@@ -2,15 +2,202 @@
 // The updater (src/update.c, included for its statics, and update_verify.c): version
 // order, the manifest, the FIDO signature, the release zip, the swap and its undo, the
 // restore, and the whole of it on the update thread against a fake GitHub.
+#include <unistd.h>
+#include <stdio.h>
+#include <sys/statvfs.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+static void *update_test_realloc(void *p, size_t n);
+static char *update_test_strdup(const char *s);
+static ssize_t update_test_write(int fd, const void *data, size_t size);
+static int update_test_unlink(const char *path);
+static int update_test_link(const char *from, const char *to);
+static int update_test_fsync(int fd);
+static int update_test_fflush(FILE *f);
+static int update_test_fclose(FILE *f);
+static int update_test_rename(const char *from, const char *to);
+static int update_test_statvfs(const char *path, struct statvfs *fs);
+#define realloc update_test_realloc
+#define strdup update_test_strdup
+#define link update_test_link
+#define fsync update_test_fsync
+#define fflush update_test_fflush
+#define fclose update_test_fclose
+#define rename update_test_rename
+#define statvfs(path, fs) update_test_statvfs(path, fs)
+#define write update_test_write
+#define unlink update_test_unlink
 #define http_get_url fake_get_url // GitHub, served from memory (flow())
 #include "../src/update.c"
+#undef realloc
+#undef strdup
+#undef link
+#undef fsync
+#undef fflush
+#undef fclose
+#undef rename
+#undef statvfs
+#undef write
+#undef unlink
 #include "../src/update_verify.c"
+#include "../src/update_zip.c"
 
 #include <assert.h>
 
 #include <mbedtls/ecdsa.h>
 
+#include "data_paths.h"
 #include "tls.h"
+
+static int realloc_fault, strdup_fault;
+static void *update_test_realloc(void *p, size_t n)
+{
+    if (realloc_fault && !--realloc_fault) { errno = ENOMEM; return NULL; }
+    return realloc(p, n);
+}
+static char *update_test_strdup(const char *s)
+{
+    if (strdup_fault && !--strdup_fault) { errno = ENOMEM; return NULL; }
+    return strdup(s);
+}
+static int immediate_undo_fault, close_undo_fault;
+static int undo_install_fault, undo_watch, undo_synced, undo_cut, undo_restored, undo_sync_fault;
+// Faults are one-shot, so undo can complete after the failing operation.
+static int durability_fault, watch_atomic, watch_added, race_fault, force_copy;
+static int update_test_link(const char *from, const char *to)
+{
+    if (force_copy) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    return link(from, to);
+}
+static int fd_matches(int fd, const char *suffix)
+{
+    char path[600];
+    struct stat a, b;
+    snprintf(path, sizeof path, "%s%s", work, suffix);
+    return fstat(fd, &a) == 0 && stat(path, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+static int update_test_fsync(int fd)
+{
+    if (undo_watch && fd_matches(fd, "/staged")) {
+        if (undo_sync_fault) {
+            undo_sync_fault = 0;
+            errno = EIO;
+            return -1;
+        }
+        undo_synced = 1;
+    }
+    if ((durability_fault == 1 && fd_matches(fd, "/added")) ||
+        (durability_fault == 2 && fd_matches(fd, "")) ||
+        (durability_fault == 3 && fd_matches(fd, "/previous"))) {
+        durability_fault = 0;
+        errno = EIO;
+        return -1;
+    }
+    return fsync(fd);
+}
+static int update_test_fflush(FILE *f)
+{
+    if (durability_fault == 4 && fd_matches(fileno(f), "/added")) {
+        durability_fault = 0;
+        errno = ENOSPC;
+        return EOF;
+    }
+    return fflush(f);
+}
+static int update_test_fclose(FILE *f)
+{
+    int fail = (durability_fault == 5 || close_undo_fault) && fd_matches(fileno(f), "/added");
+    if (fail) close_undo_fault = 0;
+    int r = fclose(f);
+    if (fail) {
+        durability_fault = 0;
+        errno = EIO;
+        return EOF;
+    }
+    return r;
+}
+static int update_test_rename(const char *from, const char *to)
+{
+    if (immediate_undo_fault &&
+        ((immediate_undo_fault == 1 && strstr(from, "/staged/assets")) ||
+         (immediate_undo_fault == 2 && strstr(from, "/previous/assets")))) {
+        immediate_undo_fault = immediate_undo_fault == 1 ? 2 : 0;
+        errno = EIO;
+        return -1;
+    }
+    if (undo_install_fault && strstr(from, "/staged/eboot.bin")) {
+        undo_install_fault = 0;
+        undo_watch = 1;
+        undo_synced = 0;
+        errno = EIO;
+        return -1;
+    }
+    int undo_restore = undo_watch && strstr(from, "/previous/") && !strncmp(to, app_dir, strlen(app_dir));
+    if (undo_restore) assert(undo_synced);
+    if (watch_added && strstr(from, "/staged/sce_module")) {
+        char path[300], name[256];
+        snprintf(path, sizeof path, "%s/added", work);
+        assert(read_line(path, name, sizeof name) == 0 && !strcmp(name, "sce_module"));
+    }
+    int r = rename(from, to);
+    if (undo_restore && r == 0) {
+        undo_synced = 0;
+        if (++undo_restored == undo_cut) _exit(0);
+    }
+    if (watch_atomic) {
+        char boot[300], version[300];
+        snprintf(boot, sizeof boot, "%s/eboot.bin", app_dir);
+        snprintf(version, sizeof version, "%s/version.txt", app_dir);
+        assert(exists(boot) && exists(version));
+    }
+    return r;
+}
+static int update_test_statvfs(const char *path, struct statvfs *fs)
+{
+    int r = statvfs(path, fs);
+    // Emulate another request/check during the deliberately unlocked probe.
+    pthread_mutex_lock(&lock);
+    switch (race_fault) {
+    case 1: u.state = "ready"; break;
+    case 2: ++u.manifest.size; break;
+    case 3: u.manifest.sha256[0] ^= 1; break;
+    case 4: u.zip_url[0] = 'X'; break;
+    case 5: u.manifest.asset[0] = 'X'; break;
+    default: break;
+    }
+    pthread_mutex_unlock(&lock);
+    return r;
+}
+
+static int cleanup_unlink_fault;
+static int update_test_unlink(const char *path)
+{
+    char journal[300];
+    snprintf(journal, sizeof journal, "%s/journal", work);
+    if (cleanup_unlink_fault && !strcmp(path, journal)) {
+        errno = EIO;
+        return -1;
+    }
+    return unlink(path);
+}
+
+static int copy_write_fault, copy_write_calls;
+static ssize_t update_test_write(int fd, const void *data, size_t size)
+{
+    if (copy_write_fault) {
+        copy_write_calls++;
+        if (copy_write_fault == 1) {
+            errno = ENOSPC;
+            return -1;
+        }
+        return write(fd, data, copy_write_fault == 2 ? size / 2 : 0);
+    }
+    return write(fd, data, size);
+}
 
 // main.c's, which this test does not link.
 int core_sign_out(void)
@@ -47,7 +234,7 @@ static void versions(void)
     assert(update_prerelease("0.5.0-alpha.1") && update_prerelease("0.5.0-dev") && !update_prerelease("0.5.0"));
 }
 
-static const char manifest[] = "ps5-discord-update 1\nversion 0.5.0-alpha.1\nasset ps5-discord-app-v0.5.0-alpha.1.zip\n"
+static const char manifest[] = "ps5-discord-update 1\nversion 0.5.0-alpha.1\nasset dcord-app-v0.5.0-alpha.1.zip\n"
                                "size 1234\nsha256 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\n"
                                "min_from 0.4.0\nlater a key an older core does not know\n";
 
@@ -55,7 +242,8 @@ static void manifests(void)
 {
     update_manifest m;
     assert(update_manifest_parse(manifest, &m) == 0 && strcmp(m.version, "0.5.0-alpha.1") == 0 && m.size == 1234 &&
-           m.sha256[1] == 0x11 && strcmp(m.min_from, "0.4.0") == 0);
+           m.sha256[1] == 0x11 && strcmp(m.min_from, "0.4.0") == 0 &&
+           strcmp(m.asset, "dcord-app-v0.5.0-alpha.1.zip") == 0);
     assert(update_manifest_parse("ps5-discord-update 2\nversion 0.5.0\n", &m) != 0);
     assert(update_manifest_parse("ps5-discord-update 1\nversion 0.5.0\nasset a.zip\nsize 1\nsha256 00\n", &m) != 0);
     assert(update_manifest_parse("ps5-discord-update 1\nversion 0.5.0\nasset ../a.zip\nsize 1\nsha256 "
@@ -211,6 +399,37 @@ static int has(const char *path, const char *text)
     return read_line(path, line, sizeof line) == 0 && strcmp(line, text) == 0;
 }
 
+static void registration_title(void)
+{
+    const char *saved[2] = {registered[0], registered[1]};
+    char dirs[2][300], path[640], source[300];
+    snprintf(source, sizeof source, "%s/sce_sys", app_dir);
+    assert(mkdir(app_dir, 0777) == 0 && mkdir(source, 0777) == 0);
+    snprintf(path, sizeof path, "%s/param.json", source);
+    put_file(path, "{\"titleName\":\"new title\"}");
+    snprintf(path, sizeof path, "%s/icon0.png", source);
+    put_file(path, "new icon");
+    for (int i = 0; i < 2; i++) {
+        snprintf(dirs[i], sizeof dirs[i], "%s/registered%d", tmp, i);
+        assert(mkdir(dirs[i], 0777) == 0);
+        registered[i] = dirs[i];
+        snprintf(path, sizeof path, "%s/param.json", dirs[i]);
+        put_file(path, "{\"titleName\":\"old title\"}");
+        snprintf(path, sizeof path, "%s/icon0.png", dirs[i]);
+        put_file(path, "old icon");
+    }
+    refresh_registered(); // shared by apply, rollback and interrupted-swap recovery
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof path, "%s/param.json", dirs[i]);
+        assert(has(path, "{\"titleName\":\"old title\"}"));
+        snprintf(path, sizeof path, "%s/icon0.png", dirs[i]);
+        assert(has(path, "new icon"));
+        registered[i] = saved[i];
+        remove_tree(dirs[i]);
+    }
+    remove_tree(app_dir);
+}
+
 static void zips(void)
 {
     char zip[300], out[300], path[400], why[96];
@@ -224,6 +443,17 @@ static void zips(void)
     snprintf(path, sizeof path, "%s/assets/a.txt", out);
     assert(has(path, "art"));
     remove_tree(out);
+    const char *directory_entry[] = {"PPSA99072/assets/"};
+    const char *empty_entry[] = {""};
+    for (int symlinked = 0; symlinked < 2; symlinked++) {
+        assert(mkdir(out, 0777) == 0);
+        snprintf(path, sizeof path, "%s/assets", out);
+        if (symlinked) assert(symlink("missing", path) == 0);
+        else put_file(path, "only copy");
+        make_zip(zip, directory_entry, empty_entry, 1, 0);
+        assert(update_unzip(zip, out, 1 << 20, NULL, why, sizeof why) != 0);
+        remove_tree(out);
+    }
     const char *bad[][1] = {{"PPSA99072/../x"}, {"PPSA99072//x"}, {"other/x"}, {"PPSA99072/a\\b"}};
     for (int i = 0; i < 4; i++) {
         mkdir(out, 0777);
@@ -333,6 +563,189 @@ static void swaps(void)
 }
 
 // The journal's pieces a power cut leaves: a restore's zip marked, an empty swap finished.
+static void wave3_durability(void)
+{
+    char path[400];
+    // Failed log creation must abort before any untracked entry is installed.
+    folders("0.4.0", "0.5.0", 1);
+    snprintf(path, sizeof path, "%s/added", work);
+    assert(mkdir(path, 0777) == 0);
+    assert(swap_in(0) != 0 && !app_has("sce_module", NULL));
+    assert(app_has("eboot.bin", "old boot"));
+    for (int fault = 1; fault <= 5; ++fault) {
+        folders("0.4.0", "0.5.0", 1);
+        durability_fault = fault;
+        assert(swap_in(0) != 0 && durability_fault == 0);
+        assert(app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0"));
+        assert(app_has("assets/font", "old font") && !app_has("sce_module", NULL));
+        // Failed attempt remains retryable; durable added log is safe to replay.
+        assert(swap_in(0) == 0 && restore() == 0);
+        assert(!app_has("sce_module", NULL));
+    }
+    folders("0.4.0", "0.5.0", 1);
+    watch_added = watch_atomic = 1;
+    assert(swap_in(0) == 0);
+    watch_added = 0;
+    assert(restore() == 0);
+    assert(app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0"));
+    // Retry after a cut before restore's destination directory sync: backup remains.
+    assert(restore() == 0);
+    watch_atomic = 0;
+    assert(app_has("eboot.bin", "old boot"));
+    // Filesystems without hard links still preserve installed file paths.
+    folders("0.4.0", "0.5.0", 0);
+    force_copy = watch_atomic = 1;
+    assert(swap_in(0) == 0 && restore() == 0);
+    force_copy = watch_atomic = 0;
+    assert(app_has("eboot.bin", "old boot"));
+}
+
+static void wave4_recovery(void)
+{
+    char path[400], why[96];
+    char **list = NULL;
+    folders("0.4.0", "0.5.0", 0);
+    snprintf(path, sizeof path, "%s/empty", work);
+    assert(mkdir(path, 0700) == 0);
+    assert(entries(path, &list) == 0 && list == NULL);
+    snprintf(path, sizeof path, "%s/staged", work);
+    for (int i = 1; i <= 3; i++) {
+        realloc_fault = i;
+        assert(entries(path, &list) == -1 && list == NULL && !realloc_fault);
+        strdup_fault = i;
+        assert(entries(path, &list) == -1 && list == NULL && !strdup_fault);
+    }
+    assert(journal_write("swapping", "0.5.0", "0.4.0") == 0);
+    immediate_undo_fault = close_undo_fault = 1;
+    assert(swap_in(0) == -2 && !immediate_undo_fault && !close_undo_fault);
+    assert(recovery_pending());
+    strcpy(u.zip_url, "https://github.com/r/app.zip");
+    u.manifest.size = 1;
+    u.state = "failed";
+    u.want_start = 0;
+    assert(update_start(why, sizeof why) == -1 && !u.want_start);
+    assert(stage() == -1 && recovery_pending());
+    snprintf(path, sizeof path, "%s/previous/assets/font", work);
+    assert(has(path, "old font"));
+    assert(swap_in(1) == 0 && app_has("assets/font", "new font"));
+
+    // An undo sync failure leaves the new entry staged and the old backup intact.
+    folders("0.4.0", "0.5.0", 0);
+    assert(journal_write("swapping", "0.5.0", "0.4.0") == 0);
+    undo_install_fault = undo_sync_fault = 1;
+    assert(swap_in(0) == -2 && !undo_sync_fault);
+    undo_watch = 0;
+    assert(swap_in(1) == 0 && app_has("assets/font", "new font") && app_has("eboot.bin", "new boot"));
+
+    // Reboot after either old entry is restored during undo. Forward replay must
+    // still finish with every entry from the new package, never a mixed version.
+    for (int cut = 1; cut <= 2; cut++) {
+        folders("0.4.0", "0.5.0", 0);
+        assert(journal_write("swapping", "0.5.0", "0.4.0") == 0);
+        pid_t child = fork();
+        assert(child >= 0);
+        if (!child) {
+            undo_install_fault = 1;
+            undo_cut = cut;
+            undo_restored = 0;
+            (void)swap_in(0);
+            _exit(1);
+        }
+        int status;
+        assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        assert(recovery_pending() && swap_in(1) == 0);
+        assert(app_has("assets/font", "new font") && app_has("version.txt", "0.5.0") && app_has("eboot.bin", "new boot"));
+    }
+    memset(&u.manifest, 0, sizeof u.manifest);
+    u.zip_url[0] = 0;
+}
+
+static void wave3_bad_mirror(void)
+{
+    char dir[300], path[400];
+    folders("0.4.0", "0.5.0", 0);
+    snprintf(dir, sizeof dir, "%s/legacy", tmp);
+    assert(mkdir(dir, 0777) == 0);
+    snprintf(legacy_bad_file, sizeof legacy_bad_file, "%s/legacy/update-bad", tmp);
+    mark_bad("0.5.0");
+    const char *entry = "ab00000000000000000000000000000000000000000000000000000000000000 0.5.0";
+    assert(has(bad_file, entry) && has(legacy_bad_file, entry));
+    mark_bad("0.5.0"); // replay after interrupted rollback
+    assert(has(legacy_bad_file, entry));
+    // A missing rollback snapshot must not be manufactured by mark_bad.
+    snprintf(path, sizeof path, "%s/missing", tmp);
+    snprintf(legacy_bad_file, sizeof legacy_bad_file, "%s/missing/update-bad", tmp);
+    mark_bad("0.5.0");
+    assert(!exists(path));
+    legacy_bad_file[0] = 0;
+    remove_tree(dir);
+    unlink(bad_file);
+}
+
+static void wave3_start_race(void)
+{
+    char why[96];
+    assert(mkdir(app_dir, 0777) == 0 || errno == EEXIST);
+    for (int fault = 0; fault <= 5; ++fault) {
+        memset(&u.manifest, 0, sizeof u.manifest);
+        u.manifest.size = 1;
+        strcpy(u.manifest.version, "0.5.0");
+        strcpy(u.zip_url, "https://github.com/r/app.zip");
+        u.state = "available";
+        u.want_start = 0;
+        race_fault = fault;
+        assert(update_start(why, sizeof why) == (fault ? -1 : 0));
+        assert(u.want_start == !fault);
+    }
+    race_fault = 0;
+    for (int state = 0; state < 2; ++state) {
+        u.state = state ? "ready" : "none";
+        u.want_start = 0;
+        assert(update_start(why, sizeof why) == -1 && !u.want_start);
+    }
+    // A valid failed download remains retryable; stale/empty offers do not.
+    u.state = "failed";
+    u.manifest.size = 1;
+    assert(update_start(why, sizeof why) == 0 && u.want_start);
+    u.want_start = 0;
+    u.state = "failed";
+    u.manifest.size = 0;
+    assert(update_start(why, sizeof why) == -1 && !u.want_start);
+    u.state = "available";
+    u.manifest.size = UINT64_MAX;
+    assert(update_start(why, sizeof why) == -1 && !u.want_start);
+    memset(&u.manifest, 0, sizeof u.manifest);
+    u.zip_url[0] = 0;
+    u.state = "none";
+}
+
+static void journal_startup_errors(void)
+{
+    char journal[400], backup[400];
+    snprintf(journal, sizeof journal, "%s/journal", work);
+    snprintf(backup, sizeof backup, "%s/previous/eboot.bin", work);
+    for (int fault = 0; fault < 4; fault++) {
+        folders("0.5.0", "0.6.0", 0);
+        char previous[400];snprintf(previous, sizeof previous, "%s/previous", work);
+        assert(!mkdir(previous, 0700));put_file(backup, "rollback boot");
+        if (fault == 1) put_file(journal, "torn journal\n");
+        if (fault == 2) assert(!mkdir(journal, 0700)); // fgets fails with EISDIR
+        if (fault == 3) assert(!symlink("journal", journal)); // open fails with ELOOP
+        pid_t child = fork();assert(child >= 0);
+        if (!child) {
+            char app[256], dir[256], bad[256];
+            snprintf(app, sizeof app, "%s", app_dir);
+            snprintf(dir, sizeof dir, "%s", work);
+            snprintf(bad, sizeof bad, "%s", bad_file);
+            update_init(app, dir, bad);
+            assert(fault ? has(backup, "rollback boot") : !exists(work));
+            _exit(0);
+        }
+        int result;assert(waitpid(child, &result, 0) == child && WIFEXITED(result) && !WEXITSTATUS(result));
+    }
+    remove_tree(work);
+}
+
 static void journals(void)
 {
     folders("0.4.0", "0.5.0", 0);
@@ -347,6 +760,122 @@ static void journals(void)
     mkdir(work, 0777);
     assert(swap_in(1) == 0); // a swap that ended before its journal said so: nothing left to move
     remove_tree(work);
+}
+
+static void copy_failures(void)
+{
+    char from[400], to[400];
+    snprintf(from, sizeof from, "%s/copy-source", tmp);
+    snprintf(to, sizeof to, "%s/copy-target", tmp);
+    put_file(from, "copy must report failed, short, and zero writes");
+    for (int fault = 1; fault <= 3; fault++) {
+        copy_write_fault = fault;
+        copy_write_calls = 0;
+        assert(copy_file(from, to) == -1);
+        assert(copy_write_calls == 1);
+    }
+    copy_write_fault = 0;
+    assert(copy_file(from, to) == 0 && has(to, "copy must report failed, short, and zero writes"));
+    unlink(from);
+    unlink(to);
+}
+
+static void restore_failure(void)
+{
+    folders("0.4.0", "0.5.0", 0);
+    assert(swap_in(0) == 0);
+    assert(journal_write("restoring", "0.5.0", "0.4.0") == 0);
+    char obstruction[400], child[450], backup[400];
+    snprintf(obstruction, sizeof obstruction, "%s/discard", work);
+    assert(mkdir(obstruction, 0777) == 0);
+    snprintf(obstruction, sizeof obstruction, "%s/discard/eboot.bin.new", work);
+    assert(mkdir(obstruction, 0777) == 0);
+    snprintf(child, sizeof child, "%s/block", obstruction);
+    put_file(child, "block");
+    assert(recover_restore() == 1);
+    char state[16], version[64], extra[64];
+    assert(journal_read(state, version, extra) == 0 && !strcmp(state, "restoring"));
+    snprintf(backup, sizeof backup, "%s/previous/eboot.bin", work);
+    assert(has(backup, "old boot"));
+    char title[128], mount[160], error[96];
+    snprintf(error, sizeof error, "%s", u.error);
+    snprintf(title, sizeof title, "%s/PPSA99072_000", sandbox_dir);
+    snprintf(mount, sizeof mount, "%s/app0", title);
+    assert(mkdir(title, 0777) == 0 && mkdir(mount, 0777) == 0);
+    assert(recover_restore() == 1 && !strcmp(u.state, "failed") && !strcmp(u.error, error));
+    assert(rmdir(mount) == 0 && rmdir(title) == 0);
+    assert(unlink(child) == 0 && rmdir(obstruction) == 0);
+    assert(recover_restore() == 0);
+    assert(!exists(work) && app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0"));
+    unlink(bad_file);
+}
+
+static void startup_guard_wiring(void)
+{
+    FILE *f = fopen("app/src/main.cpp", "r");
+    assert(f);
+    char *line = NULL;
+    size_t capacity = 0;
+    int guarded = 0, checked = 0;
+    while (getline(&line, &capacity, f) >= 0) {
+        if (strstr(line, "update_guard_open(\"/app0\", LOCK_SH)")) guarded = 1;
+        if (strstr(line, "discord::ensure_core();")) { assert(guarded); checked = 1; break; }
+    }
+    assert(checked);
+    free(line);
+    fclose(f);
+}
+
+static void recovery_limits_and_version(void)
+{
+    folders("0.4.0", "0.5.0", 0);
+    assert(swap_in(0) == 0);
+    assert(journal_write("restoring", "0.5.0", "0.4.0") == 0);
+    // A live startup holds the stable root before it opens any assets.
+    int app_guard = update_guard_open(app_dir, LOCK_SH);
+    assert(app_guard >= 0 && restore() != 0);
+    assert(app_has("eboot.bin", "new boot"));
+    close(app_guard);
+    char path[400], title[128], mount[160];
+    snprintf(path, sizeof path, "%s/version.txt", app_dir);
+    put_file(path, "0.6.0"); // FTP install must win over an old rollback journal.
+    restore_failures = 0;
+    assert(recover_restore() == 0 && restore_failures == RESTORE_RETRIES);
+    assert(app_has("version.txt", "0.6.0") && app_has("eboot.bin", "new boot"));
+    assert(exists(work) && strstr(u.error, "another version"));
+
+    // A damaged legacy cleanup (journal survived, previous/ did not) stops retrying.
+    snprintf(path, sizeof path, "%s/previous", work);
+    remove_tree(path);
+    snprintf(path, sizeof path, "%s/version.txt", app_dir);
+    put_file(path, "0.5.0");
+    restore_failures = 0;
+    for (unsigned i = 1; i <= RESTORE_RETRIES; i++) {
+        assert(recover_restore() == (i < RESTORE_RETRIES));
+        assert(restore_failures == i && !strcmp(u.state, "failed"));
+    }
+    char error[96];
+    snprintf(error, sizeof error, "%s", u.error);
+    snprintf(title, sizeof title, "%s/PPSA99072_000", sandbox_dir);
+    snprintf(mount, sizeof mount, "%s/app0", title);
+    assert(mkdir(title, 0777) == 0 && mkdir(mount, 0777) == 0);
+    assert(recover_restore() == 0 && !strcmp(u.error, error));
+    assert(rmdir(mount) == 0 && rmdir(title) == 0);
+    assert(exists(work));
+    remove_tree(work);
+    restore_failures = 0;
+
+    folders("0.4.0", "0.5.0", 0);
+    assert(swap_in(0) == 0 && restore() == 0);
+    assert(journal_write("restoring", "0.5.0", "0.4.0") == 0);
+    cleanup_unlink_fault = 1;
+    assert(finish_restore("0.5.0", "0.4.0") == -1);
+    cleanup_unlink_fault = 0;
+    char state[16], version[64], from[64];
+    assert(journal_read(state, version, from) == 0 && !strcmp(state, "restored"));
+    snprintf(path, sizeof path, "%s/previous", work);
+    assert(exists(path)); // Even interrupted journal removal commits restore before cleanup.
+    assert(finish_restore("0.5.0", "0.4.0") == 0 && !exists(work));
 }
 
 // The update thread's work on a stack as small as a console thread's default: copying the
@@ -407,6 +936,9 @@ static struct {
     char *body;
     size_t len;
 } served[4]; // changed only while the thread waits: update_check's lock orders it
+static _Atomic int press_update;
+static _Atomic int cuts, asked; // the next so many replies are cut off; how often the list was asked for
+static _Atomic int untold;      // the cut replies named no length: they look whole (status 200)
 
 int fake_get_url(const char *url, int (*allowed)(const char *), unsigned long long limit, http_sink sink, void *user)
 {
@@ -415,6 +947,17 @@ int fake_get_url(const char *url, int (*allowed)(const char *), unsigned long lo
     for (int i = 0; i < 4 && served[i].url; i++) {
         if (strcmp(served[i].url, url) != 0)
             continue;
+        asked += i == 0;
+        char why[96];
+        if (i == 0 && press_update) { // while the list is on its way
+            press_update = 0;
+            assert(update_start(why, sizeof why) == 0);
+        }
+        if (cuts > 0 && served[i].status == 200) { // a part of it, then the end
+            cuts--;
+            sink(user, served[i].body, served[i].len / 2);
+            return untold ? 200 : HTTP_CUT;
+        }
         if (served[i].status != 200 || served[i].len > limit)
             return served[i].status != 200 ? served[i].status : -1;
         for (size_t at = 0; at < served[i].len; at += 4096)
@@ -431,6 +974,58 @@ static void serve(int i, const char *url, int status, const void *body, size_t l
     served[i].url = url, served[i].status = status, served[i].len = len;
     served[i].body = malloc(len + 1);
     memcpy(served[i].body, body, len);
+}
+
+// Both installed core names can update to either package layout. A renamed core wins
+// over a stale compatibility copy, and restoring puts the whole original assets back.
+static void payload_names(void)
+{
+    for (int installed = 0; installed < 2; installed++)
+        for (int legacy = 0; legacy < 2; legacy++) {
+            char path[600], zip[400];
+            remove_tree(app_dir);
+            remove_tree(work);
+            mkdir(app_dir, 0777);
+            snprintf(path, sizeof path, "%s/assets", app_dir), mkdir(path, 0777);
+            snprintf(path, sizeof path, "%s/assets/ps5-discord.elf", app_dir);
+            put_file(path, installed ? "stale compatibility core" : "installed core");
+            if (installed) {
+                snprintf(path, sizeof path, "%s/assets/dcord.elf", app_dir);
+                put_file(path, "installed core");
+            }
+            snprintf(path, sizeof path, "%s/version.txt", app_dir), put_file(path, "0.4.0");
+            const char *names[] = {"PPSA99072/eboot.bin", "PPSA99072/sce_sys/param.json",
+                                  legacy ? "PPSA99072/assets/ps5-discord.elf" : "PPSA99072/assets/dcord.elf",
+                                  "PPSA99072/version.txt"};
+            const char *data[] = {"new boot", "{}", "new core", "0.5.0"};
+            snprintf(zip, sizeof zip, "%s/payload.zip", tmp);
+            make_zip(zip, names, data, 4, 8);
+            FILE *f = fopen(zip, "rb");
+            assert(f);
+            char bytes[8192];
+            const size_t len = fread(bytes, 1, sizeof bytes, f);
+            assert(!ferror(f) && feof(f));
+            fclose(f);
+            memset(&u.manifest, 0, sizeof u.manifest);
+            snprintf(u.manifest.version, sizeof u.manifest.version, "0.5.0");
+            u.manifest.size = len;
+            mbedtls_sha256((unsigned char *)bytes, len, u.manifest.sha256, 0);
+            snprintf(u.zip_url, sizeof u.zip_url, "https://github.com/r/payload.zip");
+            serve(0, "https://github.com/r/payload.zip", 200, bytes, len);
+            assert(stage() == 0);
+            snprintf(path, sizeof path, "%s/staged/assets/dcord.prev.elf", work);
+            assert(has(path, "installed core"));
+            snprintf(path, sizeof path, "%s/staged/assets/ps5-discord.prev.elf", work);
+            assert(legacy ? has(path, "installed core") : !exists(path));
+            assert(swap_in(0) == 0);
+            assert(app_has(legacy ? "assets/ps5-discord.elf" : "assets/dcord.elf", "new core"));
+            assert(restore() == 0);
+            assert(app_has("assets/ps5-discord.elf", installed ? "stale compatibility core" : "installed core"));
+            snprintf(path, sizeof path, "%s/assets/dcord.elf", app_dir);
+            assert(installed ? has(path, "installed core") : !exists(path));
+        }
+    remove_tree(work);
+    set_state("none", NULL);
 }
 
 // Up to 15 s for the thread to get the updater into state (and its check_error set or not).
@@ -461,10 +1056,10 @@ static void flow(void)
     snprintf(p, sizeof p, "%s/version.txt", app_dir), put_file(p, "0.4.0");
     // The release: its zip, update.txt signed by a key the test trusts, and the list.
     snprintf(zip, sizeof zip, "%s/release.zip", tmp);
-    const char *names[] = {"PPSA99072/eboot.bin", "PPSA99072/sce_sys/param.json", "PPSA99072/assets/ps5-discord.elf",
-                           "PPSA99072/version.txt"};
-    const char *data[] = {"new boot", "{}", "new core", "0.5.0"};
-    make_zip(zip, names, data, 4, 8);
+    const char *names[] = {"PPSA99072/eboot.bin", "PPSA99072/sce_sys/param.json", "PPSA99072/assets/dcord.elf",
+                           "PPSA99072/assets/ps5-discord.elf", "PPSA99072/version.txt"};
+    const char *data[] = {"new boot", "{}", "new core", "new core", "0.5.0"};
+    make_zip(zip, names, data, 5, 8);
     FILE *f = fopen(zip, "rb");
     static char bytes[8192];
     size_t len = fread(bytes, 1, sizeof bytes, f);
@@ -501,22 +1096,131 @@ static void flow(void)
     // On the update thread, its own stack: a check that fails says why and is not "Up to date".
     char app[256], to[256], bad[256]; // update_init copies them over these
     snprintf(app, sizeof app, "%s", app_dir), snprintf(to, sizeof to, "%s", work), snprintf(bad, sizeof bad, "%s", bad_file);
+    // Boot with an interrupted rollback while the launcher app is still open.
+    assert(mkdir(work, 0777) == 0);
+    snprintf(p, sizeof p, "%s/previous", work);
+    assert(mkdir(p, 0777) == 0);
+    char old[400], saved[400], title[128], mount[160];
+    snprintf(old, sizeof old, "%s/eboot.bin", app_dir);
+    snprintf(saved, sizeof saved, "%s/previous/eboot.bin", work);
+    assert(rename(old, saved) == 0);
+    put_file(old, "interrupted boot");
+    snprintf(old, sizeof old, "%s/version.txt", app_dir);
+    snprintf(saved, sizeof saved, "%s/previous/version.txt", work);
+    assert(rename(old, saved) == 0);
+    put_file(old, "0.5.0");
+    assert(journal_write("restoring", "0.5.0", "0.4.0") == 0);
+    snprintf(title, sizeof title, "%s/PPSA99072_000", sandbox_dir);
+    snprintf(mount, sizeof mount, "%s/app0", title);
+    assert(mkdir(title, 0777) == 0 && mkdir(mount, 0777) == 0);
     update_init(app, to, bad);
+    wait_for("restoring", -1);
+    sleep(6); // Cross a polling interval with the app open.
+    assert(app_has("eboot.bin", "interrupted boot") && has(saved, "0.4.0"));
+    assert(rmdir(mount) == 0 && rmdir(title) == 0);
+    wait_for("none", -1); // No signal or restart: idle worker must retry itself.
+    assert(!exists(work) && app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0"));
+    assert(retry_after[0] == 15 && retry_after[1] == 60 && retry_after[2] == 300 && RETRIES == 3);
+    retry_after[0] = retry_after[1] = retry_after[2] = 0;
+    pthread_mutex_lock(&lock);
+    snprintf(u.error, sizeof u.error, "Download failed");
+    pthread_mutex_unlock(&lock);
     update_check(1);
     wait_for("none", 1);
-    assert(strcmp(u.check_error, "Could not reach GitHub") == 0);
+    assert(strcmp(u.check_error, "Could not reach GitHub") == 0 && !u.error[0]);
+    // The check at the app's start: a reply cut off once is asked for again at once; when GitHub
+    // stays away it is tried again by itself while the app is open, then no more.
+    asked = 0;
+    update_check(0);
+    sleep(6);
+    assert(asked == 1 && strcmp(u.check_error, "Could not reach GitHub") == 0); // the app is closed
+    assert(mkdir(title, 0777) == 0 && mkdir(mount, 0777) == 0);
+    sleep(22);
+    assert(asked == 4); // three more, and that was it
     serve(0, RELEASES, 200, list, strlen(list));
+    retry_after[0] = retry_after[1] = 60; // the asking again at once is what brings it
+    asked = 0;
+    cuts = 1;
+    update_check(0);
+    wait_for("available", 0);
+    assert(asked == 2 && cuts == 0 && strcmp(u.version, "0.5.0") == 0);
+    // GitHub named no length for the part it sent (14.42, 2026-12-26: 51,705 of 88,023 bytes).
+    pthread_mutex_lock(&lock);
+    u.state = "none", u.checked = 0;
+    snprintf(u.check_error, sizeof u.check_error, "wait"); // the offer comes before the check has ended
+    pthread_mutex_unlock(&lock);
+    asked = 0;
+    cuts = untold = 1;
+    update_check(1);
+    wait_for("available", 0);
+    assert(asked == 2 && cuts == 0 && strcmp(u.version, "0.5.0") == 0);
+    untold = 0;
+    // Cut off twice: tried again later, and the offer comes without anybody asking.
+    retry_after[0] = 0;
+    pthread_mutex_lock(&lock);
+    u.state = "none", u.checked = 0;
+    pthread_mutex_unlock(&lock);
+    asked = 0;
+    cuts = 2;
+    update_check(0);
+    wait_for("available", 0);
+    assert(asked == 3 && cuts == 0);
+    // The same for Check in Settings soon after a check that worked.
+    pthread_mutex_lock(&lock);
+    u.state = "none";
+    assert(time(NULL) - u.checked < 3600);
+    pthread_mutex_unlock(&lock);
+    asked = 0;
+    cuts = 2;
+    update_check(1);
+    wait_for("available", 0);
+    assert(asked == 3 && cuts == 0);
+    assert(rmdir(mount) == 0 && rmdir(title) == 0);
+    pthread_mutex_lock(&lock);
+    u.state = "none";
+    pthread_mutex_unlock(&lock);
     update_check(1);
     wait_for("available", 0);
     assert(strcmp(u.version, "0.5.0") == 0 && strcmp(u.notes, "What changed") == 0);
+    // A rollback that never finished blocks every download: no offer hides its error.
+    assert(mkdir(work, 0777) == 0 && journal_write("swapping", "0.5.0", "0.4.0") == 0);
+    pthread_mutex_lock(&lock);
+    u.state = "failed";
+    snprintf(u.error, sizeof u.error, "Rollback failed");
+    pthread_mutex_unlock(&lock);
+    asked = 0;
+    update_check(1);
+    for (int i = 0; i < 300 && !asked; i++) usleep(50000);
+    wait_for("none", 0);
+    assert(asked == 1 && strcmp(u.error, "Rollback failed") == 0);
+    remove_tree(work);
+    update_check(1);
+    wait_for("available", 0);
     // A check that fails later keeps the offer.
     serve(0, RELEASES, -1, "", 0);
     update_check(1);
     wait_for("available", 1);
     serve(0, RELEASES, 200, list, strlen(list));
     char why[96];
+    // Its next try does not wipe the error of a download started meanwhile.
+    served[3].status = 500;
     assert(update_start(why, sizeof why) == 0);
+    wait_for("failed", -1);
+    assert(mkdir(title, 0777) == 0 && mkdir(mount, 0777) == 0);
+    asked = 0;
+    sleep(7);
+    assert(asked == 0 && strcmp(u.state, "failed") == 0 && u.error[0]);
+    assert(rmdir(mount) == 0 && rmdir(title) == 0);
+    served[3].status = 200;
+    // Update pressed during a check that ends the offer: the accepted one is still downloaded.
+    update_check(1);
+    wait_for("available", 0);
+    serve(0, RELEASES, 200, "[]", 2);
+    press_update = 1;
+    update_check(1);
     wait_for("ready", -1);
+    assert(!press_update && strcmp(u.version, "0.5.0") == 0);
+    serve(0, RELEASES, 200, list, strlen(list));
     char state[16], version[64], from[64];
     assert(journal_read(state, version, from) == 0 && strcmp(state, "staged") == 0 && strcmp(from, "0.4.0") == 0);
     update_check(1); // the staged version again: nothing new, no error
@@ -533,12 +1237,14 @@ static void flow(void)
     assert(update_apply() == 0);
     wait_for("none", -1);
     assert(app_has("eboot.bin", "new boot") && app_has("version.txt", "0.5.0") && app_has("assets/ps5-discord.elf", "new core"));
+    assert(app_has("assets/dcord.elf", "new core") && app_has("assets/dcord.prev.elf", "old core"));
     assert(app_has("assets/ps5-discord.prev.elf", "old core"));
     assert(journal_read(state, version, from) == 0 && strcmp(state, "done") == 0 && strcmp(u.previous, "0.4.0") == 0);
     // Settings' Restore: 0.4.0 back, the zip kept off the launch check, offered by Check.
     assert(update_restore() == 0);
     wait_for("none", -1);
     assert(app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0") && !exists(work) && !u.previous[0]);
+    assert(app_has("assets/ps5-discord.elf", "old core") && !app_has("assets/dcord.elf", "new core"));
     snprintf(p, sizeof p, "%s 0.5.0", hex);
     assert(has(bad_file, p));
     serve(1, "https://github.com/r/update.txt", 200, text, strlen(text));
@@ -552,6 +1258,91 @@ static void flow(void)
     wait_for("available", 0);
 }
 
+// R11-25 (option B): if migration's rollback snapshot cannot be created or published,
+// keep starting from current, retry on later starts, and hide/refuse Previous version
+// until the snapshot is verified complete.
+static void rollback_snapshot_gate(void)
+{
+    char legacy[200], current[200], path[400];
+    snprintf(legacy, sizeof legacy, "%s/r11-25-legacy", tmp);
+    snprintf(current, sizeof current, "%s/r11-25-current", tmp);
+    assert(mkdir(legacy, 0700) == 0);
+    snprintf(path, sizeof path, "%s/token-1234", legacy);
+    put_file(path, "migrated-token");
+    // An allowlisted symlink forces rollback_publish() to fail after migration.
+    snprintf(path, sizeof path, "%s/prefs-unsafe", legacy);
+    assert(symlink("/missing-private-source", path) == 0);
+
+    int flags = data_prepare(legacy, current);
+    assert((flags & DATA_MIGRATED) && (flags & DATA_COPY_FAILED) && !(flags & DATA_FAILED));
+    assert(!data_rollback_ready(flags));
+    assert(!exists(legacy));
+    snprintf(path, sizeof path, "%s/token-1234", current);
+    assert(has(path, "migrated-token"));
+
+    // Prepare a real done journal with previous/ = 0.4.0 while installed = 0.5.0.
+    folders("0.4.0", "0.5.0", 0);
+    assert(swap_in(0) == 0);
+    assert(journal_write("done", "0.5.0", "0.4.0") == 0);
+    set_state("none", NULL);
+    update_set_rollback_ready(data_rollback_ready(flags));
+    load_previous();
+    assert(strcmp(u.previous, "0.4.0") == 0);
+
+    // Settings > Previous version is unavailable and update_restore() refuses.
+    cJSON *j = update_json();
+    assert(j);
+    assert(strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "previous")), "") == 0);
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(j, "rollback_ready")));
+    cJSON_Delete(j);
+    assert(update_restore() == -1);
+    assert(strcmp(u.state, "none") == 0 && u.want_restore == 0);
+    go_back();
+    assert(strcmp(u.state, "none") == 0 && app_has("eboot.bin", "new boot") && app_has("version.txt", "0.5.0"));
+    char st[16], ver[64], from[64];
+    assert(journal_read(st, ver, from) == 0 && strcmp(st, "done") == 0);
+
+    // Retry while the blocker persists keeps starting from current with rollback disabled.
+    flags = data_prepare(legacy, current);
+    assert(flags == DATA_COPY_FAILED && !data_rollback_ready(flags));
+    update_set_rollback_ready(data_rollback_ready(flags));
+    assert(update_restore() == -1);
+    j = update_json();
+    assert(j && strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "previous")), "") == 0);
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(j, "rollback_ready")));
+    cJSON_Delete(j);
+
+    // Once the blocker clears, a later start publishes and verifies the snapshot.
+    snprintf(path, sizeof path, "%s/prefs-unsafe", current);
+    assert(unlink(path) == 0);
+    flags = data_prepare(legacy, current);
+    assert(flags == DATA_COPIED && data_rollback_ready(flags));
+    struct stat lstat_buf;
+    assert(lstat(legacy, &lstat_buf) == 0 && S_ISDIR(lstat_buf.st_mode));
+    snprintf(path, sizeof path, "%s/token-1234", legacy);
+    assert(has(path, "migrated-token"));
+    snprintf(path, sizeof path, "%s/.rollback-copy-v1", current);
+    assert(exists(path));
+
+    // Rollback becomes available in update_json() and update_restore() succeeds.
+    update_set_rollback_ready(data_rollback_ready(flags));
+    j = update_json();
+    assert(j && strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "previous")), "0.4.0") == 0);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(j, "rollback_ready")));
+    cJSON_Delete(j);
+    assert(update_restore() == 0 && strcmp(u.state, "restoring") == 0 && u.want_restore == 1);
+    pthread_mutex_lock(&lock);
+    u.want_restore = 0;
+    pthread_mutex_unlock(&lock);
+    go_back();
+    assert(app_has("eboot.bin", "old boot") && app_has("version.txt", "0.4.0"));
+    assert(!exists(work) && !u.previous[0] && strcmp(u.state, "none") == 0 && !u.error[0]);
+
+    unlink(bad_file);
+    remove_tree(legacy);
+    remove_tree(current);
+}
+
 int main(void)
 {
     versions();
@@ -563,11 +1354,23 @@ int main(void)
     snprintf(bad_file, sizeof bad_file, "%s/bad", tmp);
     snprintf(sandbox_dir, sizeof sandbox_dir, "%s/sandbox", tmp);
     mkdir(sandbox_dir, 0777);
+    registration_title();
     zips();
     swaps();
+    wave3_durability();
+    wave4_recovery();
+    wave3_bad_mirror();
+    wave3_start_race();
+    journal_startup_errors();
     journals();
+    copy_failures();
+    restore_failure();
+    recovery_limits_and_version();
+    startup_guard_wiring();
     notes_and_urls();
     small_stack();
+    payload_names();
+    rollback_snapshot_gate();
     flow(); // last: its thread stays, waiting
     remove_tree(tmp);
     puts("update: versions, manifest, signature, zip, swap and undo, restore, notes, URLs, the thread passed");

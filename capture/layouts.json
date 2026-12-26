@@ -1,0 +1,593 @@
+{
+  "schema": 2,
+  "count": 17,
+  "profiles": [
+    {
+      "id": "fw-0403",
+      "fw_min": "0x04030000",
+      "fw_max": "0x0403ffff",
+      "verified": true,
+      "config_size": "0x230",
+      "read_desc_size": "0x58",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x230"], ["0x08", "0x28"], ["0x30", "0x48"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x78", "0x18"],
+        ["0x90", "0x68"],  ["0x98", "0x20"], ["0xb8", "0x18"],
+        ["0xd0", "0x10"],  ["0xe0", "0x18"], ["0x148", "0xe8"],
+        ["0x150", "0x40"], ["0x190", "0x88"], ["0x220", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x21c", 2], ["0x228", 1]
+      ],
+      "u8": [
+        ["0x22c", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x84",
+        "output_mode": "0x218",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xa0",
+        "bitrate_max": "0xa4",
+        "bitrate_frame": "0xa8"
+      }
+    },
+    {
+      "id": "fw-0500-09ff",
+      "fw_min": "0x05000000",
+      "fw_max": "0x09ffffff",
+      "verified": false,
+      "config_size": "0x2c0",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2c0"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xc0"],  ["0x1c8", "0xf8"], ["0x1d0", "0x28"],
+        ["0x1f8", "0x88"], ["0x288", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x284", 2], ["0x290", 1]
+      ],
+      "u8": [
+        ["0x294", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x280",
+        "rate_mode": "qp",
+        "qp_min": "0xac",
+        "qp_max": "0xb0"
+      }
+    },
+    {
+      "id": "fw-1000-101f",
+      "fw_min": "0x10000000",
+      "fw_max": "0x101fffff",
+      "verified": false,
+      "config_size": "0x2c8",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2c8"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xc8"],  ["0x1d0", "0xf8"], ["0x1d8", "0x28"],
+        ["0x200", "0x88"], ["0x290", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x28c", 2], ["0x298", 1]
+      ],
+      "u8": [
+        ["0x29c", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x288",
+        "rate_mode": "qp",
+        "qp_min": "0xc4",
+        "qp_max": "0xc8"
+      }
+    },
+    {
+      "id": "fw-1020",
+      "fw_min": "0x10200000",
+      "fw_max": "0x1020ffff",
+      "verified": true,
+      "config_size": "0x2c8",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2c8"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xc8"],  ["0x1d0", "0xf8"], ["0x1d8", "0x28"],
+        ["0x200", "0x88"], ["0x290", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x28c", 2], ["0x298", 1]
+      ],
+      "u8": [
+        ["0x29c", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x288",
+        "rate_mode": "qp",
+        "qp_min": "0xc4",
+        "qp_max": "0xc8"
+      }
+    },
+    {
+      "id": "fw-1021-10ff",
+      "fw_min": "0x10210000",
+      "fw_max": "0x10ffffff",
+      "verified": false,
+      "config_size": "0x2c8",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2c8"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xc8"],  ["0x1d0", "0xf8"], ["0x1d8", "0x28"],
+        ["0x200", "0x88"], ["0x290", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x28c", 2], ["0x298", 1]
+      ],
+      "u8": [
+        ["0x29c", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x288",
+        "rate_mode": "qp",
+        "qp_min": "0xc4",
+        "qp_max": "0xc8"
+      }
+    },
+    {
+      "id": "fw-1100-12ff",
+      "fw_min": "0x11000000",
+      "fw_max": "0x12ffffff",
+      "verified": false,
+      "config_size": "0x2e0",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2e0"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xe0"],  ["0xc0", "0x20"], ["0xe0", "0x20"],
+        ["0x100", "0x20"], ["0x120", "0x18"], ["0x1e8", "0xf8"],
+        ["0x1f0", "0x28"], ["0x218", "0x88"], ["0x2a8", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x2a4", 2], ["0x2b0", 1]
+      ],
+      "u8": [
+        ["0x2b4", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a0",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    },
+    {
+      "id": "fw-1300",
+      "fw_min": "0x13000000",
+      "fw_max": "0x1300ffff",
+      "verified": true,
+      "config_size": "0x2e0",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2e0"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xe0"],  ["0xc0", "0x20"], ["0xe0", "0x20"],
+        ["0x100", "0x20"], ["0x120", "0x18"], ["0x1e8", "0xf8"],
+        ["0x1f0", "0x28"], ["0x218", "0x88"], ["0x2a8", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x2a4", 2], ["0x2b0", 1]
+      ],
+      "u8": [
+        ["0x2b4", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a0",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    },
+    {
+      "id": "fw-1301-133f",
+      "fw_min": "0x13010000",
+      "fw_max": "0x133fffff",
+      "verified": false,
+      "config_size": "0x2e0",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2e0"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xe0"],  ["0xc0", "0x20"], ["0xe0", "0x20"],
+        ["0x100", "0x20"], ["0x120", "0x18"], ["0x1e8", "0xf8"],
+        ["0x1f0", "0x28"], ["0x218", "0x88"], ["0x2a8", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x2a4", 2], ["0x2b0", 1]
+      ],
+      "u8": [
+        ["0x2b4", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a0",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    },
+    {
+      "id": "fw-1340-13ff",
+      "fw_min": "0x13400000",
+      "fw_max": "0x13ffffff",
+      "verified": false,
+      "config_size": "0x2e8",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2e8"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xe8"],  ["0xc0", "0x20"], ["0xe0", "0x20"],
+        ["0x100", "0x20"], ["0x120", "0x18"], ["0x1f0", "0xf8"],
+        ["0x1f8", "0x28"], ["0x220", "0x88"], ["0x2b0", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x2ac", 2], ["0x2b8", 1]
+      ],
+      "u8": [
+        ["0x2bc", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a8",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    },
+    {
+      "id": "fw-1400-14ff",
+      "fw_min": "0x14000000",
+      "fw_max": "0x14ffffff",
+      "verified": false,
+      "config_size": "0x2e8",
+      "read_desc_size": "0x70",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x10", "0x98", "0x120"],
+      "u64": [
+        ["0x00", "0x2e8"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xe8"],  ["0xc0", "0x20"], ["0xe0", "0x20"],
+        ["0x100", "0x20"], ["0x120", "0x18"], ["0x1f0", "0xf8"],
+        ["0x1f8", "0x28"], ["0x220", "0x88"], ["0x2b0", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x28", 180], ["0x2ac", 2], ["0x2b8", 1]
+      ],
+      "u8": [
+        ["0x2bc", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a8",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    },
+    {
+      "id": "fw-0403-hevc",
+      "codec": "hevc",
+      "fw_min": "0x04030000",
+      "fw_max": "0x0403ffff",
+      "verified": false,
+      "config_size": "0x230",
+      "read_api": "read",
+      "read_desc_size": "0x58",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x120", "0x10", "0x98"],
+      "u64": [
+        ["0x00", "0x230"], ["0x08", "0x28"], ["0x30", "0x48"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x78", "0x18"],
+        ["0x90", "0x68"],  ["0x98", "0x20"], ["0xb8", "0x18"],
+        ["0xd0", "0x10"],  ["0xe0", "0x18"], ["0x148", "0xe8"],
+        ["0x150", "0x40"], ["0x190", "0x88"], ["0x220", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x24", 1], ["0x28", 180], ["0x21c", 2], ["0x228", 1]
+      ],
+      "u8": [
+        ["0x22c", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x84",
+        "output_mode": "0x218",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xa0",
+        "bitrate_max": "0xa4",
+        "bitrate_frame": "0xa8"
+      }
+    },
+    {
+      "id": "fw-0960-hevc",
+      "codec": "hevc",
+      "fw_min": "0x09600000",
+      "fw_max": "0x0960ffff",
+      "verified": false,
+      "config_size": "0x2c0",
+      "read_api": "read2",
+      "read_desc_size": "0x88",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x120", "0x10", "0x98"],
+      "u64": [
+        ["0x00", "0x2c0"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xc0"],  ["0x1c8", "0xf8"], ["0x1d0", "0x28"],
+        ["0x1f8", "0x88"], ["0x288", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x24", 1], ["0x28", 180], ["0x284", 2], ["0x290", 1]
+      ],
+      "u8": [
+        ["0x294", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x280",
+        "rate_mode": "qp",
+        "qp_min": "0xac",
+        "qp_max": "0xb0"
+      }
+    },
+    {
+      "id": "fw-1000-10ff-hevc",
+      "codec": "hevc",
+      "fw_min": "0x10000000",
+      "fw_max": "0x10ffffff",
+      "verified": false,
+      "config_size": "0x2c8",
+      "read_api": "read2",
+      "read_desc_size": "0x88",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x120", "0x10", "0x98"],
+      "u64": [
+        ["0x00", "0x2c8"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xc8"],  ["0x1d0", "0xf8"], ["0x1d8", "0x28"],
+        ["0x200", "0x88"], ["0x290", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x24", 1], ["0x28", 180], ["0x28c", 2], ["0x298", 1]
+      ],
+      "u8": [
+        ["0x29c", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x288",
+        "rate_mode": "qp",
+        "qp_min": "0xc4",
+        "qp_max": "0xc8"
+      }
+    },
+    {
+      "id": "fw-1100-12ff-hevc",
+      "codec": "hevc",
+      "fw_min": "0x11000000",
+      "fw_max": "0x12ffffff",
+      "verified": false,
+      "config_size": "0x2e0",
+      "read_api": "read2",
+      "read_desc_size": "0x88",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x120", "0x10", "0x98"],
+      "u64": [
+        ["0x00", "0x2e0"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xe0"],  ["0xc0", "0x20"], ["0xe0", "0x20"],
+        ["0x100", "0x20"], ["0x120", "0x18"], ["0x1e8", "0xf8"],
+        ["0x1f0", "0x28"], ["0x218", "0x88"], ["0x2a8", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x24", 1], ["0x28", 180], ["0x2a4", 2], ["0x2b0", 1]
+      ],
+      "u8": [
+        ["0x2b4", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a0",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    },
+    {
+      "id": "fw-1300-hevc",
+      "codec": "hevc",
+      "fw_min": "0x13000000",
+      "fw_max": "0x1300ffff",
+      "verified": true,
+      "config_size": "0x2e0",
+      "read_api": "read2",
+      "read_desc_size": "0x88",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x120", "0x10", "0x98"],
+      "mem_reserve": {
+        "req_size": "0x90",
+        "hdr2_size": "0x58",
+        "hdr5_off": "0x198"
+      },
+      "fill_ff": ["0x220", "0x80"],
+      "u64": [
+        ["0x00", "0x2e0"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x60", "0x18"],
+        ["0x88", "0x30"],  ["0xb8", "0xe0"], ["0xc0", "0x20"],
+        ["0xe0", "0x20"],  ["0x100", "0x20"], ["0x120", "0x18"],
+        ["0x188", "0x10"], ["0x1e8", "0xf8"], ["0x1f0", "0x28"],
+        ["0x218", "0x88"], ["0x2a8", "0x10"], ["0x2b8", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x24", 1], ["0x28", 180], ["0x44", 1],
+        ["0x48", 1], ["0x5c", 9], ["0x98", 1], ["0xd4", 35],
+        ["0xd8", 51], ["0x12c", 25], ["0x194", 1], ["0x2a4", 2],
+        ["0x2b0", 1], ["0x2c0", 1], ["0x2c4", 110]
+      ],
+      "u8": [
+        ["0x58", 1], ["0x68", 1], ["0x108", 1],
+        ["0x128", 1], ["0x190", 1], ["0x2b4", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a0",
+        "bitrate_cap": "0x10c",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    },
+    {
+      "id": "fw-1340-13ff-hevc",
+      "codec": "hevc",
+      "fw_min": "0x13400000",
+      "fw_max": "0x13ffffff",
+      "verified": false,
+      "config_size": "0x2e8",
+      "read_api": "read2",
+      "read_desc_size": "0x88",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x120", "0x10", "0x98"],
+      "u64": [
+        ["0x00", "0x2e8"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x88", "0x30"],
+        ["0xb8", "0xe8"],  ["0xc0", "0x20"], ["0xe0", "0x20"],
+        ["0x100", "0x20"], ["0x120", "0x18"], ["0x1f0", "0xf8"],
+        ["0x1f8", "0x28"], ["0x220", "0x88"], ["0x2b0", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x24", 1], ["0x28", 180], ["0x2ac", 2], ["0x2b8", 1]
+      ],
+      "u8": [
+        ["0x2bc", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a8",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    },
+    {
+      "id": "fw-1400-14ff-hevc",
+      "codec": "hevc",
+      "fw_min": "0x14000000",
+      "fw_max": "0x14ffffff",
+      "verified": false,
+      "config_size": "0x2e8",
+      "read_api": "read2",
+      "read_desc_size": "0x88",
+      "headers_size": "0x1a8",
+      "headers_offsets": ["0x120", "0x10", "0x98"],
+      "mem_reserve": {
+        "req_size": "0x90",
+        "hdr2_size": "0x58",
+        "hdr5_off": "0x1a0"
+      },
+      "fill_ff": ["0x228", "0x80"],
+      "u64": [
+        ["0x00", "0x2e8"], ["0x08", "0x28"], ["0x30", "0x58"],
+        ["0x38", "0x18"],  ["0x50", "0x10"], ["0x60", "0x18"],
+        ["0x88", "0x30"],  ["0xb8", "0xe8"], ["0xc0", "0x20"],
+        ["0xe0", "0x20"],  ["0x100", "0x20"], ["0x120", "0x18"],
+        ["0x188", "0x18"], ["0x1f0", "0xf8"], ["0x1f8", "0x28"],
+        ["0x220", "0x88"], ["0x2b0", "0x10"], ["0x2c0", "0x10"]
+      ],
+      "u32": [
+        ["0x14", 2], ["0x24", 1], ["0x28", 180], ["0x44", 1],
+        ["0x48", 1], ["0x5c", 9], ["0x98", 1], ["0xd4", 35],
+        ["0xd8", 51], ["0x12c", 25], ["0x194", 1], ["0x2ac", 2],
+        ["0x2b8", 1], ["0x2c8", 1], ["0x2cc", 110]
+      ],
+      "u8": [
+        ["0x58", 1], ["0x68", 1], ["0x108", 1],
+        ["0x128", 1], ["0x190", 1], ["0x2bc", 1]
+      ],
+      "fields": {
+        "selector": "0x18",
+        "fps_flag": "0x1c",
+        "fps_x10": "0x94",
+        "output_mode": "0x2a8",
+        "bitrate_cap": "0x10c",
+        "rate_mode": "bitrate",
+        "bitrate_target": "0xc8",
+        "bitrate_max": "0xcc",
+        "bitrate_frame": "0xd0"
+      }
+    }
+  ]
+}

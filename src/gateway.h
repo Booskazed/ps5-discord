@@ -1,5 +1,6 @@
 // Discord main gateway session: connect, identify/resume, heartbeat, dispatch.
 #pragma once
+#include "account_status.h"
 
 // Runs until the session is unrecoverable (bad token, disallowed intents...), or another
 // console user's account is wanted (GATEWAY_SWITCH). Returns the close code, or -1.
@@ -27,6 +28,11 @@ static inline int gateway_next_wait(int last)
 {
     return last * 2 < 15 ? last * 2 : 15;
 }
+
+// The status the account has now, for our own session. -1: none in there, another device changed it
+// since, or `session` (chat_session) is no longer the account. Any thread; the gateway thread
+// sends it within about a second. Until the first one Discord fills it in.
+int gateway_set_status(const account_status *s, unsigned session);
 
 // Ask for live events of a guild (op 37), as the web client does when one is opened.
 // Callable from any thread; the gateway thread sends it within about a second.

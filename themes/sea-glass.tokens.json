@@ -1,0 +1,23 @@
+{
+  "$description": "Pale aqua washing into soft leaf green.",
+  "$extensions": {
+    "io.github.dcord": { "id": 5, "name": "Sea Glass", "group": "Colour blends", "mode": "light" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.3373, 0.7137, 0.6235 ], "hex": "#56b69f" }, "position": 0.0615 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.3882, 0.7373, 0.3804 ], "hex": "#63bc61" }, "position": 0.487 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.6196, 0.7922, 0.4039 ], "hex": "#9eca67" }, "position": 0.9307 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 180.0, "veil": 0.85 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.1608, 0.2157, 0.2118 ], "hex": "#293736" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.3333, 0.3961, 0.3961 ], "hex": "#556565" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.1216, 0.498, 0.3098 ], "hex": "#1f7f4f" } }
+  }
+}

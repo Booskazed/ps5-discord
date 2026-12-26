@@ -8,6 +8,8 @@
 #pragma clang diagnostic ignored "-Wmissing-field-initializers"
 
 #include "discord/sample.hpp"
+
+#include "discord/pictures.hpp"
 #include "discord/emoji.hpp"
 
 #include <algorithm>
@@ -88,6 +90,8 @@ Snapshot sample_snapshot()
         person("nova", "Nova", 10, Presence::online, "", "Raid Night"),
         person("zed", "Zed", 11, Presence::online),
     };
+    for (User &u : s.friends) // the others are only met on servers
+        u.is_friend = u.id == "mira" || u.id == "theo" || u.id == "kenji" || u.id == "jo" || u.id == "rin" || u.id == "zed";
     s.friends_online = 48;
     s.dm_by_user["theo"] = "dm-theo";
 
@@ -101,14 +105,32 @@ Snapshot sample_snapshot()
     s.voice.muted = false;
     s.voice.ping_ms = 42;
     s.voice.secure = true;
-    // Two console users: the one on screen, and a second one for Go Live over Bluetooth.
+    // Two console users for legacy Remote Play pairing.
+    s.voice.backend = "wireless";
+    s.voice.paired = true; // the default hardware encoder needs no pairing
+    s.voice.controller_available = true;
+    s.voice.usb_devices = {{0x1234, 0x5678, "USB headset", true, true, false, false, ""},
+                           {0x1234, 0x5679, "USB microphone", false, true, false, false, ""}};
+    s.prefs.usb_headset_vid = 0x1234;
+    s.prefs.usb_headset_pid = 0x5678;
     s.voice.replug = "replug"; // the tour shows the question before Go Live
-    s.voice.rp_users = {{"10000000", "Ana", true, false, true, "", 0}, {"10000001", "Guest", true, false, false, "", 0}};
+    s.overlay_state = "running";
+    s.overlay_relay = true;
+    s.prefs.overlay = true;
+    s.bt = {true, true, "idle", "", "TP-Link Bluetooth USB Adapter"};
+    s.bt.devices = {{"68:A5:93:00:00:01", "AirPods Pro", true}};
+    s.voice.rp_users = {{"10000000", "Ana", true, false, true, "", 0, false},
+                        {"10000001", "Guest", true, false, false, "", 0, false}};
     s.voice.since_ms = kNow - 42 * kMinute;
     s.voice.speaking = {"mira", "theo"};
     s.voice.mic_level = 0.55f;
+    s.prefs.noise_removal = s.prefs.has_noise_removal = true;
+    s.prefs.echo_removal = s.prefs.has_echo_removal = true;
+    s.voice.noise_removal_state = "on";
+    s.voice.echo_removal_state = "on";
     s.seats["raid"] = {{"me"}, {"mira"}, {"theo"}, {"kenji", true, false}, {"ana"}, {"jo", false, true},
                        {"sam"}, {"lily"}, {"rin"}, {"alex"}, {"nova"}, {"zed"}};
+    s.seats["lounge"] = {{"rin"}, {"zed"}, {"alex"}};
     for (VoiceSeat &seat : s.seats["raid"])
         seat.speaking = s.voice.speaking.count(seat.user_id) > 0;
     for (User &u : s.friends)
@@ -147,7 +169,12 @@ Snapshot sample_snapshot()
         {"clips", "clips", ChannelKind::text, "Post your best moments", 12, false},
         {"builds", "builds", ChannelKind::text, "Share your setups", 0, false},
     };
-    night.rooms = {raid, Room{"lounge", "nightshift", "Night Shift", "Lounge", 4, {"theo", "kenji", "sam"}, 3},
+    for (std::size_t i = 0; i < night.channels.size(); ++i)
+    {
+        constexpr std::int64_t kAgo[] = {2880, 20, 4, 120, 4320}; // minutes since the newest message
+        night.channels[i].last_ms = kNow - kAgo[i] * kMinute;
+    }
+    night.rooms = {raid, Room{"lounge", "nightshift", "Night Shift", "Lounge", 4, {"rin", "zed", "alex"}, 3},
                    Room{"afk", "nightshift", "Night Shift", "AFK", 5, {}, 0}};
     s.guilds = {night,
                 guild("speedrun", "Speedrun Lab", 1, 31, 204, 7),
@@ -157,13 +184,27 @@ Snapshot sample_snapshot()
                 guild("lofi", "Lo-fi Room", 5, 40, 530, 9)};
 
     s.mentions = {
-        {"m1", "gamenight", "mira", "@you in #game-night · Night Shift", "are you in for the raid?", kNow - 4 * kMinute, true},
-        {"m2", "clips", "theo", "@you in #clips · Night Shift", "check the clip I posted", kNow - 12 * kMinute, true},
-        {"m3", "gamenight", "kenji", "@you in #game-night · Night Shift", "can you bring the party code?", kNow - 35 * kMinute, true},
-        {"m4", "general", "ana", "@you in #general · Night Shift", "nice play earlier!", kNow - 60 * kMinute, false},
-        {"m5", "general", "jo", "@you in #general · Night Shift", "I'll be on in 10", kNow - 120 * kMinute, false},
+        {"m1", "gamenight", "mira", "@you in #game-night · Night Shift", kNow - 4 * kMinute, true},
+        {"m2", "clips", "theo", "@you in #clips · Night Shift", kNow - 12 * kMinute, true},
+        {"m3", "gamenight", "kenji", "@you in #game-night · Night Shift", kNow - 35 * kMinute, true},
+        {"m4", "general", "ana", "@you in #general · Night Shift", kNow - 60 * kMinute, false},
+        {"m5", "general", "jo", "@you in #general · Night Shift", kNow - 120 * kMinute, false},
     };
     s.mention_count = 3; // unread mentions, as the Mentions chip counts them
+    const char *said[] = {"are you in for the raid?", "check the clip I posted", "can you bring the party code?", "nice play earlier!",
+                          "I'll be on in 10"};
+    for (Mention &m : s.mentions)
+    {
+        m.message.id = m.message_id;
+        m.message.channel_id = m.channel_id;
+        m.message.author_id = m.author_id;
+        m.message.content = said[&m - s.mentions.data()];
+        m.message.time_ms = m.time_ms;
+        m.message.mentions_me = true;
+    }
+    s.mentions[1].message.attachments = {{"clip.png", "", "", "2.4 MB", true, 8}};
+    s.mentions[2].message.reply_author = "Starcraft";
+    s.mentions[2].message.reply_text = "I'll be on around nine, save me a spot";
 
     auto msg = [](const char *id, const char *channel, const char *author, const char *content, std::int64_t time,
                   bool mentions_me = false) {
@@ -236,6 +277,7 @@ Snapshot sample_snapshot()
             m.content = out;
         }
     }
+    share_pictures(s);
     return s;
 }
 
@@ -266,12 +308,14 @@ void apply_voice(Snapshot &s, const Request &r)
     case Request::Kind::voice_join:
     case Request::Kind::voice_call:
     case Request::Kind::voice_answer:
+        if (r.join_only && !call_in(s, r.channel_id))
+            return;
         if (s.voice.active())
             drop_me(s.voice.channel_id); // moving: out of the old room first
         drop_me(r.channel_id);            // and no second seat in the new one
-        if (r.kind == Request::Kind::voice_answer)
+        if (r.kind == Request::Kind::voice_answer || r.join_only)
             stop_ringing(r.channel_id);
-        if (r.kind == Request::Kind::voice_call)
+        else if (r.kind == Request::Kind::voice_call)
         {
             // A call rings the other person until they answer.
             std::string peer;
@@ -303,8 +347,10 @@ void apply_voice(Snapshot &s, const Request &r)
         s.voice = Voice{};
         break;
     case Request::Kind::voice_set:
-        s.voice.muted = r.mute;
-        s.voice.deafened = r.deaf;
+        if (r.content == "mute")
+            s.voice.muted = r.mute;
+        if (r.content == "deaf")
+            s.voice.deafened = r.deaf;
         break;
     case Request::Kind::voice_broadcast:
         s.voice.broadcast = r.on ? "live" : "off";
@@ -317,8 +363,18 @@ void apply_voice(Snapshot &s, const Request &r)
         break;
     }
     // Names and counts follow the seats, as the client resolves them.
+    for (Room &room : s.live_rooms)
+        if (room.guild_id.empty())
+        {
+            room.member_ids.clear();
+            for (const VoiceSeat &seat : s.seats[room.id])
+                room.member_ids.push_back(seat.user_id);
+            room.member_count = static_cast<int>(room.member_ids.size());
+        }
     s.voice.member_count = s.voice.active() ? static_cast<int>(s.seats[s.voice.channel_id].size()) : 0;
     s.voice.room_name.clear();
+    if (const Conversation *group = find_group(s, s.voice.channel_id))
+        s.voice.room_name = group->title;
     for (const Guild &g : s.guilds)
         for (const Room &room : g.rooms)
             if (room.id == s.voice.channel_id)
@@ -337,9 +393,67 @@ void apply_voice(Snapshot &s, const Request &r)
 
 void apply_sample(Snapshot &s, const Request &r)
 {
+    if (r.kind == Request::Kind::recheck_health)
+    {
+        s.health.running = true;
+        return;
+    }
+    if (r.kind == Request::Kind::welcome_seen)
+    {
+        if (r.value & 1)
+            s.welcome.clear();
+        if (r.value & 2)
+            s.welcome_check = false;
+        return;
+    }
     if (r.kind == Request::Kind::set_pref)
     {
         s.prefs.set(r.content, r.value);
+        if (r.content == "golive_method" && s.voice.broadcast != "live" && s.voice.broadcast != "starting")
+        {
+            s.voice.backend = s.prefs.golive_method == 1 ? "remote_play" : "wireless";
+            s.voice.paired = s.prefs.golive_method != 1 || !s.voice.rp_use.empty();
+        }
+        if (r.content == "overlay")
+            s.overlay_state = r.value ? "running" : "off";
+        return;
+    }
+    if (r.kind == Request::Kind::overlay_reload)
+    {
+        s.overlay_state = "running";
+        s.overlay_relay = true;
+        return;
+    }
+    if (r.kind == Request::Kind::bt) // ponytail: instant, no search wait
+    {
+        Bluetooth &b = s.bt;
+        if (r.content == "power")
+        {
+            b.enabled = b.on = r.on;
+            b.state = r.on ? "idle" : "off";
+            if (!r.on)
+            {
+                b.name.clear();
+                b.addr.clear();
+                b.route.clear();
+                b.mic.clear();
+                b.message.clear();
+                b.connecting_addr.clear();
+                b.airpods = false;
+                b.delay_ms = -1;
+            }
+        }
+        else if (r.content == "scan" && b.devices.size() < 2)
+            b.devices.push_back({"00:1B:66:00:00:02", "Headphones", false});
+        else if (r.content == "connect")
+            for (Bluetooth::Device &d : b.devices)
+                if (d.addr == r.user_id)
+                    d.paired = true, b.name = d.name, b.addr = d.addr, b.state = "connected",
+                    b.route = d.name == "AirPods Pro" ? "airpods" : "a2dp", b.delay_ms = 150;
+        if (r.content == "disconnect" || r.content == "forget")
+            b.name.clear(), b.addr.clear(), b.route.clear(), b.state = "idle";
+        if (r.content == "forget")
+            std::erase_if(b.devices, [&](const Bluetooth::Device &d) { return d.addr == r.user_id; });
         return;
     }
     if (r.kind == Request::Kind::sign_out || r.kind == Request::Kind::quit)
@@ -364,7 +478,7 @@ void apply_sample(Snapshot &s, const Request &r)
                 if (!u.paired && s.voice.rp_use == u.id)
                     s.voice.rp_use.clear();
             }
-        s.voice.paired = !s.voice.rp_use.empty();
+        s.voice.paired = s.prefs.golive_method != 1 || !s.voice.rp_use.empty();
         s.voice.pair_state = r.kind == Request::Kind::remoteplay_pair ? "paired" : "idle";
         for (const RemotePlayUser &u : s.voice.rp_users)
             if (u.id == s.voice.rp_use)
@@ -411,7 +525,29 @@ void sample_picture(Snapshot &s, const std::string &picture)
         const std::string tail = std::string("-") + step;
         return picture.size() >= tail.size() && picture.compare(picture.size() - tail.size(), tail.size(), tail) == 0;
     };
-    if (is("voice-incoming")) // Theo rings us, from the DM, while we are in no call
+    if (is("settings-headset-scanning"))
+        s.bt.state = "scanning";
+    else if (is("settings-headset-found"))
+        s.bt.state = "idle";
+    else if (is("settings-headset-connecting"))
+    {
+        s.bt.connecting_addr = s.bt.addr;
+        s.bt.addr.clear();
+        s.bt.name.clear();
+        s.bt.state = "connecting";
+    }
+    else if (is("settings-headset-dialog-connected"))
+    {
+        for (const auto &device : s.bt.devices)
+            if (device.addr == s.bt.connecting_addr) {
+                s.bt.addr = device.addr;
+                s.bt.name = device.name;
+                break;
+            }
+        s.bt.connecting_addr.clear();
+        s.bt.state = "connected";
+    }
+    else if (is("voice-incoming")) // Theo rings us, from the DM, while we are in no call
     {
         s.voice = Voice{};
         s.calls = {Call{"dm-theo", "theo", {"me"}}};

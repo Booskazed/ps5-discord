@@ -1,0 +1,24 @@
+{
+  "$description": "Black-light purple, pink and cyan underfoot.",
+  "$extensions": {
+    "io.github.dcord": { "id": 36, "name": "Arcade Carpet", "group": "Dcord", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.2275, 0.102, 0.549 ], "hex": "#3a1a8c" }, "position": 0.0 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.4196, 0.1216, 0.6196 ], "hex": "#6b1f9e" }, "position": 0.45 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.0588, 0.4353, 0.5412 ], "hex": "#0f6f8a" }, "position": 1.0 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 125, "veil": 0.66 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9647, 0.9333, 1.0 ], "hex": "#f6eeff" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.7098, 0.6471, 0.8392 ], "hex": "#b5a5d6" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 1.0, 0.3608, 0.7686 ], "hex": "#ff5cc4" } },
+    "online": { "$value": { "colorSpace": "srgb", "components": [ 0.3098, 0.8902, 0.8784 ], "hex": "#4fe3e0" } }
+  }
+}

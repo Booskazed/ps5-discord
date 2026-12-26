@@ -10,9 +10,11 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 version=1.0.0
-archive_sha256=f93643c04c843d56143b00951df1f8042ea7706ae9f19e4e9abf158e1ead77c5
+archive_sha256=8016bd0788c72fae93696c5dc08cea5aeb3b44c668d640988bed95a87bca586b
 manifest_sha256=f4b91f672be037fbac3f82494f1225deaf4c227a03f37ac3ffa56abb213b943f
-url="https://github.com/blackbearreloaded/ps5-opengl/releases/download/v$version/ps5-opengl-sdk-$version.tar.gz"
+# The original release (github.com/blackbearreloaded/ps5-opengl) is gone; this is our mirror of
+# the same SDK, repacked from a copy that matches manifest_sha256 below.
+url="https://github.com/abhi245y/dcord/releases/download/deps-ps5-opengl-$version/ps5-opengl-sdk-$version.tar.gz"
 
 cache="$root/.deps/ps5-opengl"
 archive="$cache/ps5-opengl-sdk-$version.tar.gz"
@@ -23,7 +25,13 @@ mkdir -p "$cache"
 if [[ ! -f $prefix/manifest.sha256 ]]; then
     if [[ ! -f $archive ]] || ! sha256sum --check --status <<<"$archive_sha256  $archive"; then
         printf '==> [opengl] Downloading ps5-opengl SDK %s\n' "$version" >&2
+        rm -f -- "$archive.part"
         curl -fL --retry 3 -o "$archive.part" "$url"
+        sha256sum --check --status <<<"$archive_sha256  $archive.part" || {
+            rm -f -- "$archive.part"
+            echo "ps5-opengl SDK archive checksum mismatch" >&2
+            exit 2
+        }
         mv -- "$archive.part" "$archive"
     fi
     sha256sum --check --status <<<"$archive_sha256  $archive" || {

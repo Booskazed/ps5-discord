@@ -1,0 +1,14 @@
+{
+  "$description": "Pure black, for the deepest contrast.",
+  "$extensions": {
+    "io.github.dcord": { "id": 4, "name": "Onyx", "group": "Solid", "mode": "dark" }
+  },
+  "role": {
+    "$type": "color",
+    "ground": { "$value": { "colorSpace": "srgb", "components": [ 0.0, 0.0, 0.0 ], "hex": "#000000" } },
+    "surface": { "$value": { "colorSpace": "srgb", "components": [ 0.0627, 0.0627, 0.0745 ], "hex": "#101013" } },
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.8314, 0.8353, 0.8471 ], "hex": "#d4d5d8" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.5059, 0.5098, 0.5412 ], "hex": "#81828a" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.3451, 0.3961, 0.949 ], "hex": "#5865f2" } }
+  }
+}

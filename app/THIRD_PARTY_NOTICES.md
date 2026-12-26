@@ -2,12 +2,12 @@
 
 ## Credits and acknowledgements
 
-ps5-discord's app is built on [ps5-homebrew-ui](https://github.com/BlackBearReloaded) (the kit:
+Dcord's app is built on [ps5-homebrew-ui](https://github.com/BlackBearReloaded) (the kit:
 `src/gfx`, `src/ui`, `src/core`, `src/audio`, `src/platform`, `src/runtime`, `src/app`, `host`,
 `tools`, `tooling`; GPL-3.0-or-later, BlackBearReloaded), with stb_image / stb_truetype under
 `src/third_party/stb`.
 
-ps5-discord's own code is AGPL-3.0-or-later (`LICENSE`). Files from the kit and the other
+Dcord's own code is AGPL-3.0-or-later (`LICENSE`). Files from the kit and the other
 projects named below keep their GPL-3.0-or-later headers (`LICENSE.GPL-3.0`); GPLv3
 section 13 lets them be combined with AGPL code, so the app as a whole is distributed
 under AGPL-3.0-or-later.
@@ -101,8 +101,8 @@ stored in this repository; its license texts ship inside the SDK archive.
 
 The application build uses LLVM/Clang/lld, zlib 1.3.2, and the public
 [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk). The bootstrapper
-downloads SDK v0.42 after verifying SHA-256
-`8cfbc7cd5811e719eb4f0c47eea668d3dc7b40bc8ab11c4a5031d40c23ec02da`.
+downloads SDK v0.50 after verifying SHA-256
+`2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2`.
 It downloads zlib 1.3.2 from the upstream source archive after verifying
 SHA-256 `bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16`
 and compiles its static archive locally. Both dependencies remain under ignored
@@ -175,5 +175,9 @@ tools only and are not part of the app.
 ## Script fallback fonts
 
 `assets/fonts/NotoSansMalayalam-Regular.ttf` and `NotoSans{Devanagari,Tamil,Kannada,Telugu,Bengali}-VF.ttf`
-are Noto fonts by Google (SIL Open Font License 1.1, `NotoSansIndic-LICENSE.txt`). Japanese, Chinese,
-Korean, Arabic and Thai text uses the console's own system fonts at run time; none are shipped.
+are Noto fonts by Google (SIL Open Font License 1.1, `NotoSansIndic-LICENSE.txt`). So are
+`assets/fonts/NotoSans{Arabic,Armenian,Ethiopic,Georgian,Gujarati,Gurmukhi,Hebrew,Khmer,Lao,Math,Oriya,Sinhala,Symbols,Symbols2,Thaana}-Regular.ttf`,
+cut to their Regular weight and, for the symbols, to the characters no other font has
+(`NotoSansScripts-LICENSE.txt`). `assets/fonts/Padauk-Regular.ttf` (Burmese) is by SIL International,
+unchanged (SIL Open Font License 1.1, `Padauk-LICENSE.txt`). Japanese, Chinese, Korean and Thai text uses
+the console's own system fonts at run time; none are shipped.

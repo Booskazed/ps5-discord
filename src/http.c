@@ -1,8 +1,10 @@
 #include "http.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "log.h"
 #include "props.h"
@@ -12,13 +14,43 @@
 #define API_BASE "/api/v9"
 #define HTTP_MAX_REPLY (16 << 20)
 
+// Overall monotonic transaction deadlines so slow trickling peers cannot hold
+// worker threads indefinitely under per-I/O timeouts. Large downloads renew an
+// idle deadline on progress, with a separate absolute cap.
+static int http_exchange_timeout_ms = 30000;
+static int http_download_small_timeout_ms = 60000;
+static int http_download_idle_timeout_ms = 60000;
+static int http_download_large_timeout_ms = 2 * 60 * 60 * 1000;
+
+// The Content-Length of the reply whose head ends at end, or -1 without one. The end of the
+// connection alone does not say that all of it came (GitHub's list ended after 78 of 88 KB).
+// Chunks were never asked for (HTTP/1.0) and are not read: such a reply is never whole.
+static long long promised(const char *head, const char *end)
+{
+    long long length = -1;
+    for (const char *p = strstr(head, "\r\n"); p && p + 4 < end; p = strstr(p, "\r\n")) {
+        p += 2;
+        if (strncasecmp(p, "Transfer-Encoding:", 18) == 0)
+            return LLONG_MAX;
+        if (strncasecmp(p, "Content-Length:", 15) == 0) {
+            char *stop;
+            const long long n = strtoll(p + 15, &stop, 10);
+            if (stop > p + 15 && n >= 0)
+                length = n;
+        }
+    }
+    return length;
+}
+
 // Sends head (and body) over a fresh TLS connection to host and reads the
-// whole reply (HTTP/1.0: no chunking, ends at close).
-static http_response exchange(const char *host, const char *head, size_t head_len, const char *body)
+// whole reply (HTTP/1.0: no chunking, ends at close). *cut: 1 when it ended early.
+static http_response exchange_once(const char *host, const char *head, size_t head_len, const char *body,
+                                   int *cut)
 {
     http_response res = {.status = -1};
+    const int64_t deadline = tls_now_ms() + http_exchange_timeout_ms;
     tls_conn c;
-    if (tls_connect(&c, host, "443") != 0) {
+    if (tls_connect_deadline(&c, host, "443", deadline) != 0) {
         tls_close(&c);
         return res;
     }
@@ -29,7 +61,12 @@ static http_response exchange(const char *host, const char *head, size_t head_le
 
     size_t len = 0, cap = 16384;
     char *buf = malloc(cap);
+    int failed = 0;
     for (int r; buf; len += (size_t)r) {
+        if (tls_now_ms() >= deadline) {
+            failed = 1;
+            break;
+        }
         if (cap - len < 4096) {
             char *p = cap < HTTP_MAX_REPLY ? realloc(buf, cap *= 2) : NULL; // no reply grows the core without end
             if (!p) {
@@ -40,16 +77,50 @@ static http_response exchange(const char *host, const char *head, size_t head_le
             }
             buf = p;
         }
-        if ((r = tls_read(&c, buf + len, cap - len - 1)) <= 0)
+        r = tls_read(&c, buf + len, cap - len - 1);
+        if (r < 0) {
+            failed = 1;
+            break;
+        }
+        if (r == 0)
             break;
     }
     tls_close(&c);
-    if (!buf)
+    if (!buf || failed) {
+        free(buf);
         return res;
+    }
     buf[len] = 0;
+    const char *end = strstr(buf, "\r\n\r\n");
+    const long long whole = end ? promised(buf, end + 4) : -1;
     res = http_parse_reply(buf, len);
     if (res.status < 0)
         LOG("http: bad response from %s", host);
+    else if (whole >= 0 && res.status != 204 && res.status != 304) { // those two have no body
+        if ((unsigned long long)whole < res.body_len)
+            res.body[res.body_len = (size_t)whole] = 0;
+        *cut = res.body_len < (unsigned long long)whole;
+        if (*cut)
+            LOG("http: reply from %s cut off, %zu of %lld bytes", host, res.body_len, whole);
+    }
+    return res;
+}
+
+// A GET whose reply was cut off is asked once more. Anything else may have done its work at
+// Discord already (a message sent twice would be worse), so its status stands.
+static http_response exchange(const char *host, const char *head, size_t head_len, const char *body)
+{
+    const int get = strncmp(head, "GET ", 4) == 0;
+    int cut = 0;
+    http_response res = exchange_once(host, head, head_len, body, &cut);
+    for (int again = 1; get && cut; again--) {
+        free(res.body);
+        res = (http_response){.status = -1};
+        if (!again)
+            break;
+        cut = 0;
+        res = exchange_once(host, head, head_len, body, &cut);
+    }
     return res;
 }
 
@@ -119,15 +190,20 @@ int http_split_url(const char *url, char host[256], char path[3072])
 
 // One GET: the head is read into buf, then the body goes to sink. 3xx: Location in loc.
 static int get_once(const char *host, const char *path, unsigned long long limit, http_sink sink, void *user,
-                    char *loc, size_t loc_cap)
+                    char *loc, size_t loc_cap, int64_t deadline, int idle_ms)
 {
+    if (tls_now_ms() >= deadline)
+        return -1;
     char head[4096]; // GitHub's redirect carries a signed query of about 1 KB
     int n = snprintf(head, sizeof head, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\n\r\n", path,
                      host, USER_AGENT);
     if (n <= 0 || (size_t)n >= sizeof head)
         return -1;
+    int64_t read_deadline = deadline;
+    if (idle_ms && tls_now_ms() + idle_ms < read_deadline)
+        read_deadline = tls_now_ms() + idle_ms;
     tls_conn c;
-    if (tls_connect(&c, host, "443") != 0 || tls_write_all(&c, head, (size_t)n) != 0) {
+    if (tls_connect_deadline(&c, host, "443", read_deadline) != 0 || tls_write_all(&c, head, (size_t)n) != 0) {
         tls_close(&c);
         return -1;
     }
@@ -136,56 +212,105 @@ static int get_once(const char *host, const char *path, unsigned long long limit
     char *end = NULL;
     int status = -1;
     unsigned long long got = 0;
-    for (int r; (r = tls_read(&c, buf + len, sizeof buf - 1 - len)) > 0;) {
+    long long whole = -1;
+    const char *failed = NULL; // the step, for the log
+    int said = -1;             // the server's status, for the log
+    const int64_t began = tls_now_ms();
+    for (;;) {
+        if (tls_now_ms() >= deadline) {
+            failed = "time limit", status = -1;
+            break;
+        }
+        int r = tls_read(&c, buf + len, sizeof buf - 1 - len);
+        if (r < 0) {
+            failed = c.timed_out ? "time limit" : "read", status = -1;
+            break;
+        }
+        if (r == 0)
+            break;
+        if (idle_ms) {
+            read_deadline = tls_now_ms() + idle_ms;
+            if (read_deadline > deadline) read_deadline = deadline;
+            tls_set_deadline(&c, read_deadline);
+        }
         len += (size_t)r;
         buf[len] = 0;
         if (!end) {
             if (!(end = strstr(buf, "\r\n\r\n"))) {
-                if (len == sizeof buf - 1)
+                if (len == sizeof buf - 1) {
+                    failed = "head too long";
                     break; // a head this long is no reply of ours
+                }
                 continue;
             }
             end += 4;
-            if (sscanf(buf, "HTTP/%*s %d", &status) != 1)
+            if (sscanf(buf, "HTTP/%*s %d", &status) != 1) {
+                failed = "no status";
                 break;
+            }
+            said = status;
             if (status >= 300 && status < 400) {
                 const char *l = strstr(buf, "\r\nLocation: ");
                 if (!l)
                     l = strstr(buf, "\r\nlocation: ");
                 size_t ln = l ? strcspn(l + 12, "\r\n") : 0;
                 if (!l || ln >= loc_cap)
-                    status = -1;
+                    failed = "redirect", status = -1;
                 else
                     snprintf(loc, loc_cap, "%.*s", (int)ln, l + 12);
                 break;
             }
-            if (status != 200)
+            if (status != 200) {
+                failed = "status";
                 break;
+            }
+            whole = promised(buf, end);
             size_t body = len - (size_t)(end - buf);
             memmove(buf, end, body);
             len = body;
         }
+        if (whole >= 0 && len > (unsigned long long)whole - got)
+            len = (size_t)((unsigned long long)whole - got);
         if ((got += len) > limit || (len && !sink(user, buf, len))) {
+            if (got > limit) // a sink may stop on purpose
+                failed = "size limit";
             status = -1;
             break;
         }
         len = 0;
+        if (whole >= 0 && got == (unsigned long long)whole)
+            break;
     }
     tls_close(&c);
+    if (!end && !failed)
+        failed = "no reply";
+    if (failed)
+        LOG("http: download from %s failed: %s (status %d, %llu of %lld bytes, %lld ms)", host, failed, said, got,
+            whole, // -1: not told
+            (long long)(tls_now_ms() - began));
+    if (end && status == 200 && whole >= 0 && got < (unsigned long long)whole) {
+        LOG("http: download from %s cut off, %llu of %lld bytes", host, got, whole);
+        return HTTP_CUT;
+    }
     return end ? status : -1;
 }
 
 int http_get_url(const char *url, int (*allowed)(const char *host), unsigned long long limit, http_sink sink,
                  void *user)
 {
+    const int64_t deadline = tls_now_ms() +
+                             (limit <= (2u << 20) ? http_download_small_timeout_ms : http_download_large_timeout_ms);
     char host[256] = "", path[3072], loc[3072];
     snprintf(loc, sizeof loc, "%s", url);
     for (int hops = 0; hops < 4; hops++) {
+        if (tls_now_ms() >= deadline)
+            return -1;
         if (http_split_url(loc, host, path) != 0 || !allowed(host)) {
             LOG("http: refused %s", host);
             return -1;
         }
-        int status = get_once(host, path, limit, sink, user, loc, sizeof loc);
+        int status = get_once(host, path, limit, sink, user, loc, sizeof loc, deadline,
+                              limit <= (2u << 20) ? 0 : http_download_idle_timeout_ms);
         if (status < 300 || status >= 400)
             return status;
     }

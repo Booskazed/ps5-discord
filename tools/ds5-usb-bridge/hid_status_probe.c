@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define LOG_PATH "/data/ps5-discord-probe/hidstatus.txt"
+#define LOG_PATH "/data/dcord/logs/hidstatus.log"
 
 static FILE *g_log;
 
@@ -53,7 +53,8 @@ static int find_dualsense(char *path, size_t cap)
 
 int main(void)
 {
-    mkdir("/data/ps5-discord-probe", 0755);
+    mkdir("/data/dcord", 0700);
+    mkdir("/data/dcord/logs", 0700);
     g_log = fopen(LOG_PATH, "w");
     char path[32];
     if (!find_dualsense(path, sizeof path)) {

@@ -8,6 +8,9 @@
 
 #include <algorithm>
 #include <cmath>
+#ifdef HUI_BOX_LOG
+#include <cstdio>
+#endif
 
 namespace hui::gfx
 {
@@ -83,21 +86,40 @@ void DrawList::polygon(const float *xy, int count, Color fill)
     triangulate(xy, count, index_scratch_);
     if (index_scratch_.empty())
         return;
-    const bool clipped = !clips_.empty();
-    const Rect clip = clipped ? clips_.back() : Rect{};
-    if (runs_.empty() || !runs_.back().mesh || !same_clip(runs_.back(), clipped, clip))
-    {
-        Run run;
-        run.first = static_cast<std::uint32_t>(mesh_.size());
-        run.mesh = true;
-        run.clipped = clipped;
-        run.clip = clip;
-        runs_.push_back(run);
-    }
+    begin_mesh();
     for (std::uint32_t index : index_scratch_)
         mesh_.push_back({apply_x(xy[2 * index]), apply_y(xy[2 * index + 1]), fill.r, fill.g, fill.b,
                          fill.a * opacity_});
     runs_.back().count += static_cast<std::uint32_t>(index_scratch_.size());
+}
+
+void DrawList::convex(const MeshVertex *corners, int count)
+{
+    if (count < 3)
+        return;
+    begin_mesh();
+    for (int i = 1; i + 1 < count; ++i)
+        for (int index : {0, i, i + 1})
+        {
+            const MeshVertex &v = corners[index];
+            mesh_.push_back({apply_x(v.x), apply_y(v.y), v.r, v.g, v.b, v.a * opacity_});
+        }
+    runs_.back().count += static_cast<std::uint32_t>(3 * (count - 2));
+}
+
+// The current run takes mesh vertices with the current clip; starts one if it does not.
+void DrawList::begin_mesh()
+{
+    const bool clipped = !clips_.empty();
+    const Rect clip = clipped ? clips_.back() : Rect{};
+    if (!runs_.empty() && runs_.back().mesh && same_clip(runs_.back(), clipped, clip))
+        return;
+    Run run;
+    run.first = static_cast<std::uint32_t>(mesh_.size());
+    run.mesh = true;
+    run.clipped = clipped;
+    run.clip = clip;
+    runs_.push_back(run);
 }
 
 Rect DrawList::apply(const Rect &r) const
@@ -110,6 +132,22 @@ void DrawList::set_color(float *out, Color c) const
     set4(out, c.r, c.g, c.b, c.a * opacity_);
 }
 
+#ifdef HUI_BOX_LOG
+void DrawList::log_box(char kind, const Rect &r, float alpha, float size, std::string_view text) const
+{
+    if (box_log == nullptr)
+        return;
+    const Rect t = apply(r), c = clips_.empty() ? Rect{0.0f, 0.0f, 1920.0f, 1080.0f} : clips_.back();
+    char line[200];
+    std::snprintf(line, sizeof(line), "%c\t%.1f\t%.1f\t%.1f\t%.1f\t%.2f\t%.1f\t%.1f\t%.1f\t%.1f\t%.1f\t", kind, t.x, t.y,
+                  t.x + t.w, t.y + t.h, alpha * opacity_, size * transform_.scale, c.x, c.y, c.x + c.w, c.y + c.h);
+    *box_log += line;
+    for (const char ch : text)
+        *box_log += ch == '\n' || ch == '\t' ? ' ' : ch;
+    *box_log += '\n';
+}
+#endif
+
 void DrawList::rounded_rect(const Rect &r, float radius, Color fill)
 {
     gradient_rect(r, radius, fill, fill);
@@ -117,6 +155,9 @@ void DrawList::rounded_rect(const Rect &r, float radius, Color fill)
 
 void DrawList::gradient_rect(const Rect &r, float radius, Color top, Color bottom)
 {
+#ifdef HUI_BOX_LOG
+    log_box('R', r, std::min(top.a, bottom.a), 0.0f, {});
+#endif
     Instance &i = append(0);
     const Rect t = apply(r);
     set4(i.rect, t.x, t.y, t.w, t.h);
@@ -275,6 +316,10 @@ float DrawList::text(const Font &font, std::uint32_t font_texture, std::string_v
 {
     glyph_scratch_.clear();
     const float width = font.layout(text, x, baseline, size, align, glyph_scratch_, tracking);
+#ifdef HUI_BOX_LOG
+    const float left = align == Align::left ? x : align == Align::center ? x - width * 0.5f : x - width;
+    log_box('T', {left, baseline - size * 0.72f, width, size * 0.92f}, color.a, size, text);
+#endif
     // A font handle names a slot the shader samples by itself: such glyphs
     // join the current run. Any other texture is bound per run, as images are.
     // A glyph from a fallback face brings that face's atlas and spread.

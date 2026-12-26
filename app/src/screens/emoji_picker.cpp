@@ -14,6 +14,7 @@
 #include "core/save_file.hpp"
 #include "discord/emoji.hpp"
 #include "screens/style.hpp"
+#include "core/i18n.hpp"
 
 namespace screens
 {
@@ -122,9 +123,9 @@ void EmojiPicker::build(const discord::Snapshot &s)
                 Item it;
                 it.id = st.id, it.name = st.name, it.format = st.format;
                 if (!st.available)
-                    it.usable = false, it.why = "Unavailable: the server lost its boost";
+                    it.usable = false, it.why = T("Unavailable: the server lost its boost");
                 else if (!nitro_ && !here)
-                    it.usable = false, it.why = "Another server's stickers need Nitro";
+                    it.usable = false, it.why = T("Another server's stickers need Nitro");
                 sec.items.push_back(it);
             }
         else
@@ -133,11 +134,11 @@ void EmojiPicker::build(const discord::Snapshot &s)
                 Item it;
                 it.id = e.id, it.name = e.name, it.animated = e.animated;
                 if (!e.available)
-                    it.usable = false, it.why = "Unavailable: the server lost its boost";
+                    it.usable = false, it.why = T("Unavailable: the server lost its boost");
                 else if (!nitro_ && e.animated)
-                    it.usable = false, it.why = "Animated emoji need Nitro";
+                    it.usable = false, it.why = T("Animated emoji need Nitro");
                 else if (!nitro_ && !here)
-                    it.usable = false, it.why = "Another server's emoji need Nitro";
+                    it.usable = false, it.why = T("Another server's emoji need Nitro");
                 sec.items.push_back(it);
             }
         if (sec.items.empty())
@@ -171,7 +172,7 @@ void EmojiPicker::build(const discord::Snapshot &s)
         if (s.sticker_packs.empty())
         {
             Section waiting; // Discord's packs are on their way
-            waiting.title = "Loading Discord's stickers…";
+            waiting.title = T("Loading Discord's stickers…");
             sections_.push_back(std::move(waiting));
         }
         for (Section &sec : locked)
@@ -180,7 +181,7 @@ void EmojiPicker::build(const discord::Snapshot &s)
     }
 
     Section recent;
-    recent.title = "Frequently used";
+    recent.title = T("Frequently used");
     recent.icon.text = "🕒";
     std::vector<std::string> keys = g_recent;
     if (keys.empty())
@@ -394,13 +395,13 @@ void EmojiPicker::draw(DrawList &list) const
 {
     if (sections_.empty())
         return;
-    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, Color::rgb(0x0d0e12, 0.7f));
+    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, kScrim.with_alpha(0.7f));
     list.shadow(kPanel, 28.0f, 50.0f, Color::rgb(0, 0.5f));
     list.rounded_rect(kPanel, 28.0f, kRaised);
     ui::text(list, ink_.fonts.display, title_, kPanel.x + 40.0f, kPanel.y + 66.0f, 40.0f, kText);
     if (stickers_allowed_) // the two tabs, Square between them
     {
-        const char *tabs[] = {"Emoji", "Stickers"};
+        const char *tabs[] = {T("Emoji"), T("Stickers")};
         float x = kPanel.x + kPanel.w - 40.0f;
         for (int i = 1; i >= 0; --i)
         {
@@ -416,7 +417,7 @@ void EmojiPicker::draw(DrawList &list) const
     }
 
     // The rail: a picture per category, the current one lit.
-    list.rounded_rect({kPanel.x, kPanel.y + 90.0f, kRailW, kPanel.h - 90.0f - kFootH}, 0.0f, Color::rgb(0x1b1e24));
+    list.rounded_rect({kPanel.x, kPanel.y + 90.0f, kRailW, kPanel.h - 90.0f - kFootH}, 0.0f, kPanelGround);
     const float rail_step = std::min(64.0f, (kPanel.h - 110.0f - kFootH) / static_cast<float>(sections_.size()));
     for (std::size_t i = 0; i < sections_.size(); ++i)
     {
@@ -469,12 +470,12 @@ void EmojiPicker::draw(DrawList &list) const
     // The footer: the focused one large, its name, and why not when it cannot be sent.
     const Rect foot{kPanel.x, kPanel.y + kPanel.h - kFootH, kPanel.w, kFootH};
     list.rounded_rect({foot.x + 24.0f, foot.y, foot.w - 48.0f, 2.0f}, 1.0f, kLine);
-    ui::Hint hints[4] = {{ui::Button::l1, "Category", ui::Button::r1}};
+    ui::Hint hints[4] = {{ui::Button::l1, T("Category"), ui::Button::r1}};
     int count = 1;
     if (stickers_allowed_)
-        hints[count++] = {ui::Button::square, on_stickers_ ? "Emoji" : "Stickers"};
-    hints[count++] = {ui::Button::cross, on_stickers_ ? "Send" : adds_ ? "Add" : "Pick"};
-    hints[count++] = {ui::Button::circle, adds_ ? "Done" : "Close"};
+        hints[count++] = {ui::Button::square, on_stickers_ ? T("Emoji") : T("Stickers")};
+    hints[count++] = {ui::Button::cross, on_stickers_ ? T("Send") : adds_ ? T("Add") : T("Pick")};
+    hints[count++] = {ui::Button::circle, adds_ ? T("Done") : T("Close")};
     ui::HintLayout layout;
     layout.size = 32.0f;
     layout.text_size = 22.0f;
@@ -494,7 +495,7 @@ void EmojiPicker::draw(DrawList &list) const
                  foot.cy() + (it.usable ? 10.0f : -6.0f), size, kText);
         if (!it.usable)
             ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, it.why, 22.0f, room), foot.x + 124.0f,
-                     foot.cy() + 28.0f, 22.0f, kDnd);
+                     foot.cy() + 28.0f, 22.0f, kDndInk);
     }
     ui::draw_hints(list, ink_.fonts, hint_glyphs(), hints, count, foot.x + foot.w - 40.0f, true, layout);
 }

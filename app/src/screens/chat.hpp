@@ -21,6 +21,15 @@ class Chat
   public:
     explicit Chat(const Ink &ink);
 
+    // The size of the text, the same in every chat (app_settings.hpp); setting it saves it.
+    static int text_level();
+    static bool text_level_stored(); // by the app itself, not the default
+    static void set_text_level(int level);
+
+    // Drop drafts and interaction state when the signed-in account changes.
+    // False while the native keyboard is closing; retry before using the new account.
+    bool reset_account();
+
     // guild_id empty: a DM channel.
     const std::string &channel() const
     {
@@ -30,8 +39,9 @@ class Chat
     {
         return guild_id_.empty();
     }
+    // message_id: the message to start at; empty (or not among those loaded) starts at the newest.
     void open(const discord::Snapshot &snapshot, const std::string &guild_id, const std::string &channel_id,
-              std::vector<discord::Request> &requests);
+              std::vector<discord::Request> &requests, const std::string &message_id = {});
     // Returns false when the screen asks to be left (Circle with nothing open).
     bool update(const discord::Snapshot &snapshot, const hui::InputFrame &input, float dt,
                 hui::ui::Feedback &feedback, std::vector<discord::Request> &requests);
@@ -118,6 +128,8 @@ class Chat
     int focus_ = -1;  // focused message index; -1 is the composer
     std::string focus_id_;        // the focused message last frame, and its index: a changed list
     int focus_at_ = -1;           // keeps the focus on it
+    std::string start_id_;        // the message to focus once the history is here
+    unsigned start_loads_ = 0;    // the channel's loads when it was opened
     std::string editing_id_;      // the own message the keyboard is rewriting
     std::string draft_before_edit_;
     bool delete_armed_ = false;   // Delete pressed once: the next press deletes

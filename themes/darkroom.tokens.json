@@ -1,0 +1,22 @@
+{
+  "$description": "A red safelight falling away into black.",
+  "$extensions": {
+    "io.github.dcord": { "id": 16, "name": "Darkroom", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.5843, 0.0353, 0.0353 ], "hex": "#950909" }, "position": 0.1617 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.0, 0.0, 0.0 ], "hex": "#000000" }, "position": 0.72 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 64.92, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9569, 0.9255, 0.9333 ], "hex": "#f4ecee" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.698, 0.6745, 0.6941 ], "hex": "#b2acb1" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 1.0, 0.4196, 0.3686 ], "hex": "#ff6b5e" } }
+  }
+}

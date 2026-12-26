@@ -14,6 +14,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "ds5_usb_pcm.h"
+#include "ds5_usb_owner.h"
+#include "ds5_usb_identity.h"
 
 #define FRAMES 16u
 #define MIC_PACKET 196u
@@ -29,6 +31,8 @@ static atomic_int rescue_fd = -1; // the device while its system drivers are det
 // a replug makes a new device with a new one. plug_unknown: the console would not say.
 static atomic_uint handed_plug;
 static atomic_int plug_unknown;
+static atomic_int handback_verified = 1;
+static ds5_usb_identity owned_identity;
 static atomic_flag running = ATOMIC_FLAG_INIT;
 static struct {
     ds5_usb_config config;
@@ -40,6 +44,7 @@ static struct {
     uint32_t lengths[SLOTS][FRAMES];
     int busy[SLOTS];
     int headphones, observed, muted, route_dirty, sent_headphones, sent_muted, applied, initial;
+    int headset_mic, observed_mic, notified_headphones;
     uint8_t previous_buttons;
     uint64_t jack_changed, last[SLOTS];
     unsigned mic_transfers, output_transfers, hid_reports, handoffs;
@@ -79,8 +84,66 @@ static void notify(const char *message)
 
 
 
+static int read_identity(int fd, const struct usb_device_descriptor *d, ds5_usb_identity *id)
+{
+    *id = (ds5_usb_identity){0};
+    ds5_usb_identity candidate = {0};
+    memcpy(candidate.vid, d->idVendor, 2);
+    memcpy(candidate.pid, d->idProduct, 2);
+    if (!d->iSerialNumber)
+        return -1;
+    struct usb_ctl_request request = {.ucr_data = candidate.serial};
+    request.ucr_request.bmRequestType = 0x80;
+    request.ucr_request.bRequest = 6;
+    USETW(request.ucr_request.wValue, 0x0300 | d->iSerialNumber);
+    USETW(request.ucr_request.wIndex, 0x0409);
+    USETW(request.ucr_request.wLength, 2);
+    if (ioctl(fd, USB_DO_REQUEST, &request) || request.ucr_actlen != 2 ||
+        !ds5_usb_identity_valid(&candidate))
+        return -1;
+    unsigned length = candidate.serial[0];
+    USETW(request.ucr_request.wLength, length);
+    if (ioctl(fd, USB_DO_REQUEST, &request) || request.ucr_actlen != length ||
+        candidate.serial[0] != length || !ds5_usb_identity_valid(&candidate))
+        return -1;
+    *id = candidate;
+    return 0;
+}
+
+#define IDENTITY_PATH DS5_USB_OWNER_DIR "/ds5-usb.identity"
+static int save_identity(void)
+{
+    FILE *f = fopen(IDENTITY_PATH ".tmp", "wb");
+    if (!f)
+        return -1;
+    int ok = fwrite(&owned_identity, sizeof owned_identity, 1, f) == 1;
+    if (fflush(f) || fsync(fileno(f)))
+        ok = 0;
+    if (fclose(f))
+        ok = 0;
+    if (ok && rename(IDENTITY_PATH ".tmp", IDENTITY_PATH) == 0)
+        return 0;
+    unlink(IDENTITY_PATH ".tmp");
+    return -1;
+}
+
+static int load_identity(ds5_usb_identity *id)
+{
+    *id = (ds5_usb_identity){0};
+    FILE *f = fopen(IDENTITY_PATH, "rb");
+    if (!f)
+        return -1;
+    int ok = fread(id, sizeof *id, 1, f) == 1 && fgetc(f) == EOF && !ferror(f) &&
+             ds5_usb_identity_valid(id);
+    if (fclose(f))
+        ok = 0;
+    if (!ok)
+        *id = (ds5_usb_identity){0};
+    return ok ? 0 : -1;
+}
+
 // quiet: a look from another thread, not the owner's (no log, no stop).
-static int scan(int quiet)
+static int scan(int quiet, const ds5_usb_identity *expected)
 {
     for (int bus = 0; bus < 8 && (quiet || !g_stop); bus++)
         for (int unit = 1; unit < 16 && (quiet || !g_stop); unit++) {
@@ -92,6 +155,14 @@ static int scan(int quiet)
             struct usb_device_descriptor d = {0};
             if (!ioctl(fd, USB_GET_DEVICE_DESC, &d) && UGETW(d.idVendor) == 0x054c &&
                 (UGETW(d.idProduct) == 0x0ce6 || UGETW(d.idProduct) == 0x0df2)) {
+                if (expected) {
+                    ds5_usb_identity candidate;
+                    if (read_identity(fd, &d, &candidate) ||
+                        !ds5_usb_identity_equal(expected, &candidate)) {
+                        close(fd);
+                        continue;
+                    }
+                }
                 if (!quiet)
                     log_line("selected %s VID:PID %04x:%04x", path, UGETW(d.idVendor), UGETW(d.idProduct));
                 return fd;
@@ -99,6 +170,23 @@ static int scan(int quiet)
             close(fd);
         }
     return -1;
+}
+
+// Prefer the saved pad, but an absent/swapped pad or failed EP0 serial read
+// must never prevent the legacy recovery attempt on the first matching pad.
+// allow_fallback = 0 while the handed-back pad may still be re-enumerating.
+static int scan_handback(int allow_fallback)
+{
+    int known = ds5_usb_identity_valid(&owned_identity);
+    int fd = scan(1, known ? &owned_identity : NULL);
+    if (fd < 0 && known && allow_fallback) {
+        log_line("saved controller identity unavailable; falling back to first matching controller");
+        owned_identity = (ds5_usb_identity){0};
+        if (unlink(IDENTITY_PATH) && errno != ENOENT)
+            log_line("could not remove stale controller identity errno %d", errno);
+        fd = scan(1, NULL);
+    }
+    return fd;
 }
 
 static int discover(int fd, struct ds5_mic_format formats[2], int *hid, uint8_t endpoints[2])
@@ -167,13 +255,33 @@ static int submit_route(int fd)
 {
     if (g.busy[HID_OUT] || !g.route_dirty)
         return 0;
-    ds5_usb_route_report(g.data[HID_OUT][0], &g.config, g.headphones, g.muted);
+    ds5_usb_route_report_mic(g.data[HID_OUT][0], &g.config, g.headphones, g.muted, g.headset_mic);
     g.sent_headphones = g.headphones;
     g.sent_muted = g.muted;
     g.route_dirty = 0;
-    log_line("route requested: %s mic %s (built-in mic forced)",
-             g.headphones ? "headphones" : "speaker", g.muted ? "muted" : "live");
+    log_line("route requested: %s mic %s (%s)", g.headphones ? "headphones" : "silent (no verified headset)",
+             g.muted ? "muted" : "live",
+             g.headset_mic ? "headset mic detected, built-in mic not forced" : "built-in mic forced");
     return submit(fd, HID_OUT);
+}
+
+static void complete_route(int initial)
+{
+    // The completed request predates a route change. Keep the pending state,
+    // counters and observers untouched until the replacement request completes.
+    if (g.route_dirty)
+        return;
+    g.applied = g.sent_headphones;
+    if (!initial && g.notified_headphones != g.sent_headphones) {
+        g.handoffs++;
+        notify(g.sent_headphones ? "DS5 audio moved to headphones."
+                                 : "DS5 headphones unplugged; playback silenced.");
+    }
+    g.notified_headphones = g.sent_headphones;
+    log_line("route applied: %s mic %s", g.sent_headphones ? "headphones" : "silent (no verified headset)",
+             g.sent_muted ? "muted" : "live");
+    if (g.callbacks.route)
+        g.callbacks.route(g.user, g.sent_headphones, g.sent_muted);
 }
 
 static void process_hid(void)
@@ -184,11 +292,13 @@ static void process_hid(void)
     if (g.callbacks.controller)
         g.callbacks.controller(g.user, &controller, g.data[HID_IN][0]);
     int hp = !!(g.data[HID_IN][0][54] & 1);
+    int hs = !!(g.data[HID_IN][0][54] & 2); // the plugged headset has a mic
     int muted = !!(g.data[HID_IN][0][54] & 4);
     uint8_t buttons = g.data[HID_IN][0][10];
     g.hid_reports++;
     if (g.initial) {
         g.headphones = g.observed = hp;
+        g.headset_mic = g.observed_mic = hs;
         g.muted = muted;
         g.previous_buttons = buttons;
         g.jack_changed = now_ms();
@@ -205,13 +315,26 @@ static void process_hid(void)
     if (g.config.stop_on_ps && (buttons & 1) && !(g.previous_buttons & 1))
         g_stop = 1;
     g.previous_buttons = buttons;
+    if (!hp && g.observed) {
+        g.headphones = 0;
+        g.applied = -1;
+        g.route_dirty = 1;
+    }
     if (hp != g.observed) {
         g.observed = hp;
         g.jack_changed = now_ms();
         log_line("jack observed: status %02x headphones %d", g.data[HID_IN][0][54], hp);
     }
-    if (g.observed != g.headphones && now_ms() - g.jack_changed >= 100) {
+    if (hs != g.observed_mic) {
+        g.observed_mic = hs;
+        g.jack_changed = now_ms();
+        log_line("headset mic observed: status %02x headset mic %d", g.data[HID_IN][0][54], hs);
+    }
+    if ((g.observed != g.headphones || g.observed_mic != g.headset_mic) &&
+        now_ms() - g.jack_changed >= 100) {
         g.headphones = g.observed;
+        g.headset_mic = g.observed_mic;
+        g.applied = -1;
         g.route_dirty = 1;
     }
 }
@@ -248,15 +371,17 @@ static int process_mic(unsigned slot)
 
 static int submit_output(int fd, unsigned slot)
 {
-    int headphones = g.applied >= 0 ? g.applied : g.headphones;
+    int headphones = ds5_usb_headphone_playback(g.config.audio_only, g.initial,
+                                               g.observed, g.headphones,
+                                               g.route_dirty || g.busy[HID_OUT] ? -1 : g.applied);
     int16_t stereo[2 * DS5_USB_OUTPUT_FRAMES] = {0};
     size_t supplied = g.callbacks.playback ? g.callbacks.playback(g.user, stereo, DS5_USB_OUTPUT_FRAMES) : 0;
     if (supplied > DS5_USB_OUTPUT_FRAMES)
         return -1;
     // Only declared frames may be used, even if a callback touched its whole buffer.
     memset(stereo + 2 * supplied, 0, (DS5_USB_OUTPUT_FRAMES - supplied) * 2 * sizeof *stereo);
-    g.silence_frames += DS5_USB_OUTPUT_FRAMES - supplied;
-    uint32_t gain = headphones ? g.config.headphone_gain_q15 : g.config.speaker_gain_q15;
+    g.silence_frames += headphones ? DS5_USB_OUTPUT_FRAMES - supplied : DS5_USB_OUTPUT_FRAMES;
+    uint32_t gain = g.config.headphone_gain_q15;
     for (unsigned f = 0; f < FRAMES; f++) {
         ds5_usb_output_packet(g.data[slot][f], stereo + f * 96, headphones, gain);
         for (unsigned s = 0; s < 48; s++)
@@ -269,8 +394,7 @@ static int submit_output(int fd, unsigned slot)
     }
     if (headphones)
         g.headphone_frames += FRAMES * 48;
-    else
-        g.speaker_frames += FRAMES * 48;
+
     return submit(fd, slot);
 }
 
@@ -295,9 +419,129 @@ static int complete_one(int fd, unsigned *slot)
     return 1;
 }
 
+// Handback status survives worker exit. Rename keeps API readers off partial writes.
+static int save_handback(int verified)
+{
+    const char *path = DS5_USB_OWNER_DIR "/" DS5_USB_HANDBACK;
+    const char *temporary = DS5_USB_OWNER_DIR "/" DS5_USB_HANDBACK ".tmp";
+    FILE *f = fopen(temporary, "w");
+    if (!f) {
+        log_line("could not open USB handback status errno %d", errno);
+        return -1;
+    }
+    int ok = fprintf(f, "%u %d %d\n", atomic_load(&handed_plug),
+                     atomic_load(&plug_unknown), verified) > 0;
+    if (fflush(f) || fsync(fileno(f)))
+        ok = 0;
+    if (fclose(f))
+        ok = 0;
+    if (ok && rename(temporary, path) == 0)
+        return 0;
+    unlink(temporary);
+    log_line("could not persist USB handback status errno %d", errno);
+    return -1;
+}
+
+// A successful reset request is insufficient: reopen and verify the system HID driver.
+static int verify_handback(void)
+{
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        usleep(100000);
+        // The owned pad drops off the bus while it re-enumerates; only the last
+        // attempts may settle for another matching pad.
+        int fd = scan_handback(attempt >= 15);
+        if (fd < 0)
+            continue;
+        struct ds5_mic_format formats[2];
+        uint8_t endpoints[2] = {0};
+        int hid = -1;
+        int verified = !discover(fd, formats, &hid, endpoints) &&
+                       !ioctl(fd, USB_IFACE_DRIVER_ACTIVE, &hid);
+        if (verified) {
+            uint32_t plugged = 0;
+            int unknown = ioctl(fd, USB_GET_PLUGTIME, &plugged) != 0;
+            atomic_store(&handed_plug, plugged ? plugged : 1);
+            atomic_store(&plug_unknown, unknown);
+        }
+        close(fd);
+        if (verified)
+            return 0;
+    }
+    return -1;
+}
+
+static int restore_controller(int fd, int hid, int saved_config)
+{
+#ifndef DS5_USB_RESTORE_CONFIG
+    (void)hid;
+    (void)saved_config;
+#endif
+    int rc = -1;
+#ifdef DS5_USB_RESTORE_CONFIG
+    /* Opt-in controller worker handback. FreeBSD 11 usb_generic.c's driver-detach
+     * path inhibits attachment until the next set-configuration event.
+     * Reapply only this device's saved index, then verify HID driver state.
+     * Verified with the USB worker on FW 13.00; retain the reset fallback.
+     * https://github.com/freebsd/freebsd-src/blob/releng/11.0/sys/dev/usb/usb_generic.c */
+    if (saved_config >= 0) {
+#if DS5_USB_RESTORE_CONFIG >= 2
+        /* Reapplying the current index can be a no-op in FreeBSD. A
+         * distinct unconfigured state forces an actual configuration
+         * transition. Only this already-owned controller is affected. */
+        int unconfigured = USB_UNCONFIG_INDEX;
+        int unconfig_rc = ioctl(fd, USB_SET_CONFIG, &unconfigured);
+        log_line("handback unconfigure rc %d errno %d", unconfig_rc,
+                 unconfig_rc ? errno : 0);
+        if (!unconfig_rc) {
+            for (int attempt = 0; attempt < 10; ++attempt) {
+                int current = -1;
+                if (!ioctl(fd, USB_GET_CONFIG, &current) && current == USB_UNCONFIG_INDEX) {
+                    log_line("handback unconfigured state confirmed");
+                    break;
+                }
+                usleep(100000);
+            }
+        }
+#endif
+        int reset_rc = ioctl(fd, USB_SET_CONFIG, &saved_config);
+        log_line("handback restore config index %d rc %d errno %d",
+                 saved_config, reset_rc, reset_rc ? errno : 0);
+        if (!reset_rc) {
+            for (int attempt = 0; attempt < 10; ++attempt) {
+                int iface = hid;
+                if (!ioctl(fd, USB_IFACE_DRIVER_ACTIVE, &iface)) {
+                    rc = 0;
+                    log_line("handback HID driver reattached; press PS to wake controller");
+                    break;
+                }
+                usleep(100000);
+            }
+        }
+        if (rc)
+            log_line("handback restore not verified; using re-enumeration fallback");
+    }
+#endif
+    for (int i = 0; i < 3 && rc; i++) {
+        int zero = 0;
+        if (i)
+            usleep(200000);
+        rc = ioctl(fd, USB_DEVICEENUMERATE, &zero);
+        log_line("re-enumerate rc %d errno %d", rc, rc ? errno : 0);
+    }
+    int verified = rc == 0 && verify_handback() == 0;
+    if (save_handback(verified))
+        verified = 0; // Keep the marker if the core cannot learn the worker's reset.
+    atomic_store(&handback_verified, verified);
+    log_line("handback verified=%d", verified);
+    return verified ? 0 : -1;
+}
+
 static int run_usb(void)
 {
     int fd = -1, result = 1, detached = 0, initialized = 0, hid = -1, detaching = 0;
+#ifdef DS5_USB_RESTORE_CONFIG
+    int saved_config = -1;
+#endif
     unsigned changed = 0, opened = 0;
     struct ds5_mic_format formats[2];
     struct usb_alt_interface old[2];
@@ -306,14 +550,34 @@ static int run_usb(void)
     log_line("gain: mic %02x headphones %02x speaker %02x, Q15 headphone/speaker %u/%u",
              g.config.mic_volume, g.config.headphone_volume, g.config.speaker_volume,
              g.config.headphone_gain_q15, g.config.speaker_gain_q15);
-    fd = scan(0);
+    fd = scan(0, NULL);
     if (fd < 0 || discover(fd, formats, &hid, hid_ep))
         goto cleanup;
+#ifdef DS5_USB_RESTORE_CONFIG
+    if (ioctl(fd, USB_GET_CONFIG, &saved_config) || saved_config < 0 || saved_config >= 255)
+        goto cleanup;
+#endif
     for (unsigned n = 0; n < 2; n++) {
         old[n] = (struct usb_alt_interface){.uai_interface_index = formats[n].interface_index};
         if (ioctl(fd, USB_GET_ALTINTERFACE, &old[n]))
             goto cleanup;
     }
+    struct usb_device_descriptor identity_desc = {0};
+    owned_identity = (ds5_usb_identity){0};
+    if (ioctl(fd, USB_GET_DEVICE_DESC, &identity_desc) ||
+        read_identity(fd, &identity_desc, &owned_identity)) {
+        owned_identity = (ds5_usb_identity){0};
+        log_line("controller serial unavailable; continuing USB takeover without identity");
+    }
+    // Save an unknown record too, so an older controller's identity cannot leak
+    // into this takeover. Identity improves matching but must never gate Go Live.
+    if (save_identity()) {
+        owned_identity = (ds5_usb_identity){0};
+        if (unlink(IDENTITY_PATH) && errno != ENOENT)
+            log_line("could not remove stale controller identity errno %d", errno);
+        log_line("cannot persist controller identity; continuing USB takeover without identity");
+    }
+    atomic_store(&handback_verified, 0);
     detaching = 1; // from here a failure may leave the pad detached (or find it so after a crash)
     if (formats[0].control_index != 255) {
         int parent = formats[0].control_index;
@@ -367,7 +631,7 @@ static int run_usb(void)
     }
     if (g.config.audio_only) {
         g.initial = 0;
-        g.applied = 1; // stereo: the console picks speaker or headphones
+        g.applied = -1; // No HID jack evidence: microphone only, playback stays silent.
     } else if (submit(fd, HID_IN))
         goto cleanup;
     uint64_t deadline = now_ms() + 1000;
@@ -392,11 +656,7 @@ static int run_usb(void)
         if (rc) {
             if (g.eps[HID_OUT].aFrames != 1 || g.lengths[HID_OUT][0] != 63)
                 goto cleanup;
-            g.applied = g.sent_headphones;
-            log_line("initial route applied: %s mic %s", g.applied ? "headphones" : "speaker",
-                     g.sent_muted ? "muted" : "live");
-            if (g.callbacks.route)
-                g.callbacks.route(g.user, g.applied, g.sent_muted);
+            complete_route(1);
         } else {
             usleep(1000);
         }
@@ -457,16 +717,7 @@ static int run_usb(void)
         } else {
             if (g.eps[HID_OUT].aFrames != 1 || g.lengths[HID_OUT][0] != 63)
                 goto cleanup;
-            if (g.applied != g.sent_headphones) {
-                g.handoffs++;
-                g.applied = g.sent_headphones;
-                notify(g.applied ? "DS5 audio moved to headphones."
-                                 : "DS5 audio moved to controller speaker.");
-            }
-            log_line("route applied: %s mic %s", g.sent_headphones ? "headphones" : "speaker",
-                     g.sent_muted ? "muted" : "live");
-            if (g.callbacks.route)
-                g.callbacks.route(g.user, g.sent_headphones, g.sent_muted);
+            complete_route(0);
         }
         if (submit_route(fd))
             goto cleanup;
@@ -478,7 +729,7 @@ static int run_usb(void)
         if (now_ms() - last_log >= 1000) {
             log_line("t=%us mic %u OUT %u HID %u route %s mute %d peak IN/OUT %u/%u silent-OUT %llu frames",
                 (unsigned)((now_ms() - start) / 1000), g.mic_transfers, g.output_transfers, g.hid_reports,
-                g.applied ? "headphones" : "speaker", g.muted, g.input_peak, g.output_peak,
+                g.applied == 1 ? "headphones" : "silent (no verified headset)", g.muted, g.input_peak, g.output_peak,
                 (unsigned long long)g.silence_frames);
             last_log = now_ms();
         }
@@ -526,14 +777,13 @@ cleanup:
             atomic_store(&handed_plug, plugged ? plugged : 1);
             atomic_store(&plug_unknown, 0); // it answered this time
         }
-        int rc = -1;
-        for (int i = 0; i < 3 && rc; i++) {
-            int zero = 0;
-            if (i)
-                usleep(200000);
-            rc = ioctl(fd, USB_DEVICEENUMERATE, &zero);
-            log_line("re-enumerate rc %d errno %d", rc, rc ? errno : 0);
-        }
+        int rc = restore_controller(fd, hid,
+#ifdef DS5_USB_RESTORE_CONFIG
+                                    saved_config
+#else
+                                    -1
+#endif
+        );
         if (rc)
             result = 2; // says replug below
     }
@@ -564,12 +814,27 @@ void ds5_usb_request_stop(void)
 
 int ds5_usb_replug_state(void)
 {
+    if (access(DS5_USB_OWNER_DIR "/" DS5_USB_TAKEN, F_OK) == 0)
+        return 2; // Incomplete handback or recovery, including a crashed worker.
+    FILE *f = fopen(DS5_USB_OWNER_DIR "/" DS5_USB_HANDBACK, "r");
+    if (f) {
+        unsigned plugged;
+        int unknown, verified;
+        if (fscanf(f, "%u %d %d", &plugged, &unknown, &verified) == 3) {
+            atomic_store(&handed_plug, plugged);
+            atomic_store(&plug_unknown, unknown || !verified);
+        }
+        fclose(f);
+    }
     if (atomic_load(&plug_unknown))
         return 2;
     const uint32_t handed = atomic_load(&handed_plug);
     if (!handed)
         return 0;
-    int fd = scan(1);
+    // Picker probes use a local identity; never race the USB owner's state.
+    ds5_usb_identity identity;
+    int known = load_identity(&identity) == 0;
+    int fd = scan(1, known ? &identity : NULL);
     if (fd < 0)
         return 0; // not on USB: Go Live will not take it
     uint32_t now = 0;
@@ -583,6 +848,15 @@ int ds5_usb_replug_state(void)
     return 0;
 }
 
+int ds5_usb_present(void)
+{
+    const int fd = scan(1, NULL);
+    if (fd < 0)
+        return 0;
+    close(fd);
+    return 1;
+}
+
 void ds5_usb_rescue(void)
 {
     int fd = atomic_exchange(&rescue_fd, -1);
@@ -590,6 +864,40 @@ void ds5_usb_rescue(void)
         int zero = 0;
         ioctl(fd, USB_DEVICEENUMERATE, &zero);
     }
+}
+
+int ds5_usb_handback_verified(void)
+{
+    return atomic_load(&handback_verified);
+}
+
+int ds5_usb_recover(void)
+{
+    if (atomic_flag_test_and_set(&running))
+        return DS5_USB_BUSY;
+    // scan(1) ignores a stop flag left by a previous session in this process.
+    atomic_store(&handback_verified, 0);
+    if (load_identity(&owned_identity))
+        log_line("USB recovery: identity unavailable; using first matching controller");
+    int fd = scan_handback(1);
+    int result = DS5_USB_ERROR;
+    if (fd >= 0) {
+        struct ds5_mic_format formats[2];
+        uint8_t endpoints[2] = {0};
+        int hid = -1, config = -1;
+        (void)discover(fd, formats, &hid, endpoints);
+        (void)ioctl(fd, USB_GET_CONFIG, &config);
+        log_line("recovering abandoned USB controller");
+        if (restore_controller(fd, hid, config) == 0)
+            result = DS5_USB_OK;
+        close(fd);
+    } else {
+        atomic_store(&plug_unknown, 1);
+        (void)save_handback(0);
+        log_line("USB recovery: controller unavailable; marker retained until recovery can verify it");
+    }
+    atomic_flag_clear(&running);
+    return result;
 }
 
 int ds5_usb_run(const ds5_usb_config *config, const ds5_usb_callbacks *callbacks,
@@ -607,11 +915,13 @@ int ds5_usb_run(const ds5_usb_config *config, const ds5_usb_callbacks *callbacks
         return DS5_USB_BUSY;
     memset(&g, 0, sizeof g);
     atomic_store(&g_stop, 0);
+    atomic_store(&handback_verified, 1); // No device touched yet.
     g.config = *config;
     if (callbacks)
         g.callbacks = *callbacks;
     g.user = user;
     g.applied = -1;
+    g.notified_headphones = -1;
     g.initial = 1;
     int result = run_usb();
     if (stats)
@@ -620,6 +930,8 @@ int ds5_usb_run(const ds5_usb_config *config, const ds5_usb_callbacks *callbacks
             .route_changes = g.handoffs, .playback_silence_frames = g.silence_frames,
             .input_full_scale_frames = g.clipped_input,
             .microphone_peak = g.input_peak, .playback_peak = g.output_peak};
+    memset(&g.callbacks, 0, sizeof g.callbacks);
+    g.user = NULL;
     atomic_flag_clear(&running);
     return result;
 }

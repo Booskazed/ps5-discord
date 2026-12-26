@@ -261,7 +261,13 @@ void Mixer::pull_voice(int frames)
             return;
         voice_primed_ = true;
     }
-    const std::size_t got = voice_->read(voice_buffer_.data(), static_cast<std::size_t>(frames));
+    std::size_t got = voice_->read(voice_buffer_.data(), static_cast<std::size_t>(frames));
+    // The core sends silence in pauses, so the buffer never empties by itself. Behind after a
+    // stall or by clock drift: leave out a silent piece per grain, unheard, down to 100 ms.
+    if (voice_->available() >= kVoiceKeep &&
+        std::all_of(voice_buffer_.begin(), voice_buffer_.begin() + static_cast<std::ptrdiff_t>(count),
+                    [](float sample) { return sample == 0.0f; }))
+        got = voice_->read(voice_buffer_.data(), static_cast<std::size_t>(frames));
     if (got < static_cast<std::size_t>(frames))
     {
         voice_primed_ = false; // run dry: silence until the buffer is back to 60 ms

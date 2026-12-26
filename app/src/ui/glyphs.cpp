@@ -133,6 +133,8 @@ float button_width(Button button, float size)
 void draw_button(gfx::DrawList &list, const Fonts &fonts, const GlyphStyle &style, Button button,
                  float x, float cy, float size)
 {
+    if (style.swap_confirm && (button == Button::cross || button == Button::circle))
+        button = button == Button::cross ? Button::circle : Button::cross;
     const float w = button_width(button, size);
     const float cx = x + w * 0.5f;
     switch (button)

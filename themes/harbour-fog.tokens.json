@@ -1,0 +1,22 @@
+{
+  "$description": "Dusky mauve drifting into slate blue.",
+  "$extensions": {
+    "io.github.dcord": { "id": 19, "name": "Harbour Fog", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.4, 0.3137, 0.4118 ], "hex": "#665069" }, "position": 0.1284 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.5686, 0.6392, 0.8196 ], "hex": "#91a3d1" }, "position": 0.8599 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 180.0, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.8431, 0.8784, 0.9647 ], "hex": "#d7e0f6" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.5922, 0.6275, 0.7255 ], "hex": "#97a0b9" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.6627, 0.7216, 0.9176 ], "hex": "#a9b8ea" } }
+  }
+}

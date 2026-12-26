@@ -3,6 +3,8 @@
 
 #include "discord/emoji.hpp"
 
+#include "../../../src/plain_letters.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <unordered_map>
@@ -112,7 +114,7 @@ std::size_t emoji_length(std::string_view s, std::size_t at)
     // A skin tone or a joined sequence the table lacks: the first part decides.
     if (emoji_index(s.substr(at, len)) >= 0 && (joined || seq.size() > len))
         return seq.size();
-    return first >= 0x1F000 && first <= 0x1FAFF ? seq.size() : 0;
+    return first >= 0x1F000 && first <= 0x1FAFF && plain_letter(first) == first ? seq.size() : 0;
 }
 
 std::string twemoji_url(std::string_view text)

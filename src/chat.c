@@ -2,6 +2,7 @@
 #include "json_num.h"
 #include "log.h"
 #include "notify.h"
+#include "plain_letters.h"
 #include "prefs.h"
 
 #include <pthread.h>
@@ -28,7 +29,18 @@ static cJSON *tree;
 static long tree_version;
 static time_t pruned; // when users was last cut down to the people still referenced
 static char *events[EVENT_RING];
+static long event_floor; // cursors before this belong to a previous account
 static long next_event; // sequence number of the next event
+
+#ifndef __PROSPERO__
+static void (*test_wait_hook)(void);
+void chat_test_set_wait_hook(void (*hook)(void))
+{
+    pthread_mutex_lock(&lock);
+    test_wait_hook = hook;
+    pthread_mutex_unlock(&lock);
+}
+#endif
 
 void chat_set_token(const char *t)
 {
@@ -37,20 +49,55 @@ void chat_set_token(const char *t)
     pthread_mutex_unlock(&lock);
 }
 
+static unsigned session, edits; // lock
+static char edits_chan[32];     // the open chat of the Control Center menu
+unsigned chat_session(void)
+{
+    pthread_mutex_lock(&lock);
+    const unsigned n = session;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+unsigned chat_edits(void)
+{
+    pthread_mutex_lock(&lock);
+    const unsigned n = edits;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
 void chat_reset(void)
 {
     pthread_mutex_lock(&lock);
+    session++;
     cJSON_Delete(tree);
     tree = NULL;
     token[0] = 0;
+    for (int i = 0; i < EVENT_RING; i++) {
+        free(events[i]);
+        events[i] = NULL;
+    }
+    event_floor = ++next_event; // invalidate even polls waiting at the old end
+    pthread_cond_broadcast(&event_ready);
     pthread_mutex_unlock(&lock);
 }
 
-void chat_token(char *out, size_t cap)
+unsigned chat_token(char *out, size_t cap)
 {
     pthread_mutex_lock(&lock); // chat_reset clears it from the main thread
     snprintf(out, cap, "%s", token);
+    const unsigned n = session;
     pthread_mutex_unlock(&lock);
+    return n;
+}
+
+int chat_premium_type(void)
+{
+    pthread_mutex_lock(&lock);
+    const cJSON *v = cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "me"), "premium_type");
+    const int premium = cJSON_IsNumber(v) && v->valuedouble == v->valueint ? v->valueint : -1;
+    pthread_mutex_unlock(&lock);
+    return premium;
 }
 
 static void copy(cJSON *dst, cJSON *src, const char *key)
@@ -187,6 +234,7 @@ static void set_string(cJSON *o, const char *key, const char *value)
 #define PERM_ADMINISTRATOR (1ull << 3)
 #define PERM_VIEW_CHANNEL (1ull << 10)
 #define PERM_SEND_MESSAGES (1ull << 11)
+#define PERM_CONNECT (1ull << 20)
 
 static uint64_t perm_bits(cJSON *o, const char *key)
 {
@@ -294,9 +342,10 @@ static void put_channel(cJSON *og, cJSON *c)
     copy(oc, c, "type");
     copy(oc, c, "position");
     copy(oc, c, "parent_id");
-    if (type == 2 || type == 13) // voice and stage
+    if (type == 2 || type == 13) { // voice and stage
+        cJSON_AddBoolToObject(oc, "can_connect", (perms & PERM_CONNECT) != 0);
         cJSON_AddItemToArray(cJSON_GetObjectItem(og, "rooms"), oc);
-    else if (type == 0 || type == 4 || type == 5) // text, category, announcement
+    } else if (type == 0 || type == 4 || type == 5) // text, category, announcement
     {
         copy(oc, c, "topic");
         copy(oc, c, "last_message_id");
@@ -346,6 +395,7 @@ static cJSON *guild_tree(cJSON *g, const char *me, cJSON *my_roles)
     copy(og, props ? props : g, "icon");
     copy(og, props ? props : g, "banner");
     copy(og, props ? props : g, "splash");
+    copy(og, props ? props : g, "owner_id");
     copy(og, g, "member_count");
     copy(og, props ? props : g, "default_message_notifications"); // 0 all messages, 1 mentions
     put_emojis(og, cJSON_GetObjectItem(g, "emojis") ? g : props, "emojis");
@@ -374,7 +424,7 @@ static cJSON *guild_tree(cJSON *g, const char *me, cJSON *my_roles)
     return og;
 }
 
-// GUILD_CREATE (joined or created a server) and GUILD_DELETE (left it).
+// GUILD_CREATE (joined or created a server, or opened a chat in one) and GUILD_DELETE (left it).
 static void guild_changed(cJSON *d, int created)
 {
     cJSON *guilds = cJSON_GetObjectItem(tree, "guilds"), *g;
@@ -396,13 +446,48 @@ static void guild_changed(cJSON *d, int created)
     cJSON_ArrayForEach(m, cJSON_GetObjectItem(d, "members"))
         if (me && str(cJSON_GetObjectItem(m, "user"), "id") && strcmp(str(cJSON_GetObjectItem(m, "user"), "id"), me) == 0)
             my_roles = cJSON_GetObjectItem(m, "roles");
-    cJSON_AddItemToArray(guilds, guild_tree(d, me, my_roles));
+    cJSON_InsertItemInArray(guilds, i, guild_tree(d, me, my_roles)); // the same place, or the end when new
 }
 
 static void put_notify(cJSON *e);
 
+// The account's own status, from READY's sessions and SESSIONS_REPLACE (lock): o, i, d, n or 0.
+static char own_status;
+
+static char status_letter(const char *s)
+{
+    if (!s)
+        return 0;
+    return !strcmp(s, "online") ? 'o' : !strcmp(s, "idle") ? 'i' : !strcmp(s, "dnd") ? 'd'
+         : !strcmp(s, "invisible") || !strcmp(s, "offline") ? 'n' : 0;
+}
+
+static void set_own_status(cJSON *sessions)
+{
+    static const char rank[] = "niod"; // without Discord's own "all" sum, the strongest one counts
+    char found = 0;
+    cJSON *s;
+    cJSON_ArrayForEach(s, sessions)
+    {
+        const char status = status_letter(str(s, "status")), *id = str(s, "session_id");
+        if (!status)
+            continue; // "unknown": a session that only follows the others, as Dcord's does
+        if (id && strcmp(id, "all") == 0) {
+            found = status;
+            break;
+        }
+        if (!found || strchr(rank, status) > strchr(rank, found))
+            found = status;
+    }
+    if (found)
+        own_status = found;
+    LOG("chat: %d sessions, own status %c", cJSON_GetArraySize(sessions), own_status ? own_status : '-');
+}
+
 static void load_ready(cJSON *d)
 {
+    own_status = 0;
+    set_own_status(cJSON_GetObjectItem(d, "sessions"));
     cJSON *t = cJSON_CreateObject(), *g, *c;
     tree = t; // remember_user and friends write here; the lock is held by the caller
     cJSON_AddItemToObject(t, "me", trim_user(cJSON_GetObjectItem(d, "user")));
@@ -437,6 +522,7 @@ static void load_ready(cJSON *d)
         copy(oc, c, "last_message_id");
         copy(oc, c, "recipient_ids");
         copy(oc, c, "name"); // group DMs only
+        copy(oc, c, "icon");
         cJSON_AddItemToArray(dms, oc);
     }
 
@@ -609,6 +695,13 @@ void chat_set_alert(void (*sink)(const char *context, const char *text, const ch
     alert_sink = sink;
 }
 
+static int (*private_now)(void);
+
+void chat_set_private(int (*check)(void))
+{
+    private_now = check;
+}
+
 // One user_guild_settings entry, by guild id ("@me" for DMs). Lock held.
 static void put_notify(cJSON *e)
 {
@@ -675,6 +768,17 @@ static int mentions_me(cJSON *d, const char *me)
     return 0;
 }
 
+// A new message from someone else that counts as a mention: it mentions us, or it is a DM (the
+// rule message_created counts mentions by). Lock held.
+static int msg_counts_as_mention(cJSON *d)
+{
+    const char *me = str(cJSON_GetObjectItem(tree, "me"), "id"), *author = str(cJSON_GetObjectItem(d, "author"), "id");
+    const int t = (int)json_int(d, "type", 0);
+    if (!me || !author || strcmp(me, author) == 0 || (t != 0 && t != 19))
+        return 0;
+    return !str(d, "guild_id") || mentions_me(d, me);
+}
+
 // What a new message is worth: 0 nothing, 1 a server message, 2 a mention, 3 a DM.
 // ponytail: a thread's parent channel is not looked up, so a muted channel's threads still alert.
 static int notify_kind(cJSON *d, const char *me)
@@ -707,12 +811,13 @@ static int notify_kind(cJSON *d, const char *me)
 }
 
 // Discord's markup as text: <@id> as @name, <@&id> as @role, <#id> as #channel, <:name:id> as :name:.
-static void plain_text(const char *in, cJSON *guild, char *out, size_t cap)
+// mentions: the message's own list, for people the account tree does not hold.
+static void plain_text(const char *in, cJSON *guild, cJSON *mentions, char *out, size_t cap)
 {
     size_t n = 0;
     while (in && *in && n + 1 < cap) {
         const char *end = *in == '<' ? strchr(in, '>') : NULL;
-        char tok[96], name[128] = "";
+        char tok[96], name[160] = ""; // a name has up to 32 letters of 4 bytes
         if (end && end - in - 1 < (long)sizeof tok) {
             memcpy(tok, in + 1, (size_t)(end - in - 1));
             tok[end - in - 1] = 0;
@@ -720,10 +825,19 @@ static void plain_text(const char *in, cJSON *guild, char *out, size_t cap)
             if (tok[0] == '@' && tok[1] == '&')
                 u = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(guild, "roles"), tok + 2));
             else if (tok[0] == '@') {
-                cJSON *who = cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), tok + (tok[1] == '!' ? 2 : 1));
+                const char *id = tok + (tok[1] == '!' ? 2 : 1);
+                cJSON *who = cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), id), *one;
+                if (!who)
+                    cJSON_ArrayForEach(one, mentions) // somebody new: the message itself has the name
+                        if (str(one, "id") && strcmp(str(one, "id"), id) == 0) who = one;
                 u = str(who, "global_name") ? str(who, "global_name") : str(who, "username");
-            } else if (tok[0] == '#')
+                if (!u && *id && strspn(id, "0123456789") == strlen(id))
+                    u = "unknown-user"; // as Discord shows it
+            } else if (tok[0] == '#') {
                 u = str(find_channel(tok + 1), "name");
+                if (!u && tok[1] && strspn(tok + 1, "0123456789") == strlen(tok + 1))
+                    u = "unknown"; // one they cannot see
+            }
             if (u)
                 snprintf(name, sizeof name, "%c%s", tok[0], u);
             else if (tok[0] == ':' || (tok[0] == 'a' && tok[1] == ':')) {
@@ -739,6 +853,14 @@ static void plain_text(const char *in, cJSON *guild, char *out, size_t cap)
         } else
             out[n++] = *in++;
     }
+    // R20-16: truncation at the bounded reader limit must keep complete UTF-8.
+    if (n) {
+        size_t start = n - 1;
+        while (start && ((unsigned char)out[start] & 0xc0) == 0x80) start--;
+        const unsigned char c = (unsigned char)out[start];
+        const size_t bytes = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+        if (n - start < bytes) n = start;
+    }
     out[n] = 0;
 }
 
@@ -749,7 +871,7 @@ static void alert_text(cJSON *d)
     const char *who = str(cJSON_GetObjectItem(d, "member"), "nick");
     if (!who)
         who = str(author, "global_name") ? str(author, "global_name") : str(author, "username");
-    plain_text(str(d, "content"), g, alert_body, sizeof alert_body);
+    plain_text(str(d, "content"), g, cJSON_GetObjectItem(d, "mentions"), alert_body, sizeof alert_body);
     if (!alert_body[0])
         snprintf(alert_body, sizeof alert_body, "%s",
                  cJSON_GetArraySize(cJSON_GetObjectItem(d, "sticker_items")) > 0 ? "sent a sticker"
@@ -760,6 +882,8 @@ static void alert_text(cJSON *d)
                  str(g, "name") ? str(g, "name") : "a server", str(c, "name") ? str(c, "name") : "");
     else
         snprintf(alert_title, sizeof alert_title, "%s", who ? who : "Someone");
+    plain_letters(alert_title, alert_title, sizeof alert_title); // the PS5 draws styled letters as squares
+    plain_letters(alert_body, alert_body, sizeof alert_body);
     if (str(author, "id") && str(author, "avatar"))
         snprintf(alert_icon, sizeof alert_icon, "https://cdn.discordapp.com/avatars/%s/%s.png?size=128",
                  str(author, "id"), str(author, "avatar"));
@@ -821,7 +945,7 @@ static void message_created(cJSON *d)
         cJSON_AddNumberToObject(r, "mentions", n + 1);
     }
     // For the app's banner (notify, quiet) and, sent after the lock, the PS5 alert.
-    const int kind = notify_kind(d, me), quiet = kind && notify_quiet_now();
+    const int kind = private_now && private_now() ? 0 : notify_kind(d, me), quiet = kind && notify_quiet_now();
     cJSON_AddNumberToObject(d, "notify", kind);
     cJSON_AddBoolToObject(d, "quiet", quiet);
     if (kind && !quiet && alert_sink)
@@ -837,20 +961,56 @@ static int dm_listed(const char *id)
     return 0;
 }
 
+static void (*msg_sink)(const char *type, cJSON *d, int mention);
+
+void chat_set_message_sink(void (*sink)(const char *type, cJSON *d, int mention))
+{
+    msg_sink = sink;
+}
+
 void chat_dispatch(const char *type, cJSON *d)
 {
+    if (strcmp(type, "MESSAGE_DELETE_BULK") == 0) { // the app and the overlay know single ones
+        cJSON *id;
+        cJSON_ArrayForEach(id, cJSON_GetObjectItem(d, "ids")) {
+            cJSON *one = cJSON_CreateObject();
+            cJSON_AddItemToObject(one, "id", cJSON_Duplicate(id, 1));
+            copy(one, d, "channel_id");
+            copy(one, d, "guild_id");
+            chat_dispatch("MESSAGE_DELETE", one);
+            cJSON_Delete(one);
+        }
+    }
     int changed = 1; // the tree changed (tree_version): not for typing, edits, reactions and the rest
+    int mention = 0; // a new message that counts as a mention (see message_created)
+    int new_session = 0;
     pthread_mutex_lock(&lock);
+    if ((strcmp(type, "MESSAGE_UPDATE") == 0 || strncmp(type, "MESSAGE_DELETE", 14) == 0) && str(d, "channel_id") &&
+        strcmp(str(d, "channel_id"), edits_chan) == 0)
+        edits++;
     if (strcmp(type, "READY") == 0)
     {
+        if (tree) { // a new session, not a resume: what was sent in between never comes
+            event_floor = ++next_event;
+            pthread_cond_broadcast(&event_ready);
+            new_session = 1;
+        }
         cJSON_Delete(tree);
         tree = NULL;
         load_ready(d);
+        cJSON *call;
+        cJSON_ArrayForEach(call, cJSON_GetObjectItem(d, "calls"))
+            call_changed(call, 0);
         tree_version = (long)time(NULL) << 16;
     }
     else if (!tree)
     {
         // Nothing to update before READY.
+    }
+    else if (strcmp(type, "SESSIONS_REPLACE") == 0)
+    {
+        set_own_status(d);
+        changed = 0;
     }
     else if (strcmp(type, "READY_SUPPLEMENTAL") == 0)
         load_supplemental(d);
@@ -892,6 +1052,7 @@ void chat_dispatch(const char *type, cJSON *d)
         copy(oc, d, "type");
         copy(oc, d, "last_message_id");
         copy(oc, d, "name"); // group DMs only
+        copy(oc, d, "icon");
         cJSON *ids = cJSON_AddArrayToObject(oc, "recipient_ids");
         cJSON_ArrayForEach(r, cJSON_GetObjectItem(d, "recipients"))
         {
@@ -905,8 +1066,10 @@ void chat_dispatch(const char *type, cJSON *d)
               strcmp(type + 8, "REACTION_ADD") == 0 || strcmp(type + 8, "REACTION_REMOVE") == 0))
     {
         changed = strcmp(type, "MESSAGE_CREATE") == 0; // a new last message, unread counts
-        if (changed)
+        if (changed) {
             message_created(d);
+            mention = msg_counts_as_mention(d);
+        }
         push_event(type, d);
     }
     else if (strcmp(type, "USER_GUILD_SETTINGS_UPDATE") == 0)
@@ -924,6 +1087,19 @@ void chat_dispatch(const char *type, cJSON *d)
         alert_title[0] = 0;
         alert_urgent = 0;
     }
+    if (msg_sink && strncmp(type, "MESSAGE_", 8) == 0 &&
+        (strcmp(type + 8, "CREATE") == 0 || strcmp(type + 8, "UPDATE") == 0 || strcmp(type + 8, "DELETE") == 0))
+        msg_sink(type, d, mention);
+    if (msg_sink && new_session)
+        msg_sink("READY", d, 0);
+}
+
+char chat_own_status(void)
+{
+    pthread_mutex_lock(&lock);
+    const char c = tree ? own_status : 0;
+    pthread_mutex_unlock(&lock);
+    return c;
 }
 
 int chat_me_id(char *out, size_t cap)
@@ -939,12 +1115,305 @@ int chat_me_id(char *out, size_t cap)
     return ok;
 }
 
+static cJSON *active_call(const char *channel_id)
+{
+    return cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "calls"), channel_id);
+}
+
 int chat_call_active(const char *channel_id)
 {
     pthread_mutex_lock(&lock);
-    int on = tree && cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "calls"), channel_id) != NULL;
+    int on = active_call(channel_id) != NULL;
     pthread_mutex_unlock(&lock);
     return on;
+}
+
+// Lock held. The name a person shows: their display name, else their username.
+static const char *display_name(const char *user_id)
+{
+    cJSON *u = user_id ? cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), user_id) : NULL;
+    return str(u, "global_name") ? str(u, "global_name") : str(u, "username") ? str(u, "username") : "Someone";
+}
+
+static int room_id(const char *s)
+{
+    return s && *s && *s != '0' && strlen(s) <= 20 && strspn(s, "0123456789") == strlen(s);
+}
+
+// Listing and dispatch use the same eligibility check under lock. Voice seats can
+// outlive CALL_DELETE. Only an entry in calls makes a group joinable.
+static int room_allowed(cJSON *guild, cJSON *channel, cJSON *seats, cJSON *call)
+{
+    const int type = (int)json_int(channel, "type", 0);
+    if (!guild) return type == 3 && call;
+    const char *gid = seats && seats->child ? str(seats->child, "guild_id") : NULL;
+    return (!gid || !strcmp(gid, str(guild, "id"))) && cJSON_IsTrue(cJSON_GetObjectItem(channel, "can_connect")) &&
+           (type == 2 || (type == 13 && seats && seats->child));
+}
+
+int chat_join_room(const char *guild, const char *channel, void (*join)(const char *, const char *))
+{
+    if (!room_id(channel) || (*guild && !room_id(guild))) return 0;
+    pthread_mutex_lock(&lock);
+    cJSON *g = *guild ? guild_of(guild) : NULL, *c;
+    cJSON *seats = cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "voice"), channel);
+    int active = 0;
+    cJSON_ArrayForEach(c, (*guild ? cJSON_GetObjectItem(g, "rooms") : cJSON_GetObjectItem(tree, "dms")))
+        if (str(c, "id") && !strcmp(str(c, "id"), channel)) {
+            active = room_allowed(g, c, seats, g ? NULL : active_call(channel));
+            break;
+        }
+    // Still under the lock: a CALL_DELETE is then handled before the check, or after the join is
+    // queued, where voice_check_live_join drops it.
+    if (active) join(*guild ? guild : NULL, channel);
+    pthread_mutex_unlock(&lock);
+    return active;
+}
+
+typedef struct {
+    cJSON *guild, *channel, *seats, *call;
+    const char *id;
+    uint64_t rank;
+    int ours, live;
+} room_ref;
+
+static int room_by_id(const void *a, const void *b)
+{
+    const room_ref *x = a, *y = b;
+    return strcmp(x->id, y->id);
+}
+
+static int room_compare(const char *a, const char *b)
+{
+    for (;;) {
+        int x = (unsigned char)*a++, y = (unsigned char)*b++;
+        if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
+        if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+        if (x != y || !x) return x - y;
+    }
+}
+
+static const char *room_title(cJSON *item, const char *fallback)
+{
+    const char *name = str(item, "name");
+    return name && *name ? name : fallback;
+}
+
+static int room_order(const void *a, const void *b)
+{
+    const room_ref *x = a, *y = b;
+    if (x->live != y->live) return y->live - x->live;
+    if (!x->live) {
+        int cmp = room_compare(room_title(x->guild, "Server"), room_title(y->guild, "Server"));
+        if (!cmp) cmp = strcmp(str(x->guild, "id"), str(y->guild, "id"));
+        if (!cmp) cmp = room_compare(room_title(x->channel, "Voice room"), room_title(y->channel, "Voice room"));
+        return cmp ? cmp : room_by_id(a, b);
+    }
+    if (x->ours != y->ours) return y->ours - x->ours;
+    if ((x->guild == NULL) != (y->guild == NULL)) return x->guild ? 1 : -1;
+    if (x->rank != y->rank) return x->rank > y->rank ? -1 : 1;
+    return room_by_id(a, b);
+}
+
+// Bound each name separately so a long first name cannot consume the whole line.
+static void room_name(char *dst, size_t cap, const char *name, size_t limit)
+{
+    char plain[128];
+    plain_letters(name, plain, sizeof plain);
+    name = plain;
+    size_t at = strlen(dst), n = strlen(name);
+    if (n > limit) n = limit;
+    while (n && ((unsigned char)name[n] & 0xc0) == 0x80) n--;
+    if (at + n + (at ? 2 : 0) < cap) snprintf(dst + at, cap - at, "%s%.*s", at ? ", " : "", (int)n, name);
+}
+
+int chat_room_page(const char *ours, const char *focus, int *offset, chat_room *out, int cap, int *total, int *live)
+{
+    *total = *live = 0;
+    pthread_mutex_lock(&lock);
+    cJSON *guilds = cJSON_GetObjectItem(tree, "guilds"), *dms = cJSON_GetObjectItem(tree, "dms"), *g, *c;
+    const char *me = str(cJSON_GetObjectItem(tree, "me"), "id");
+    // cJSON objects are linked lists. Index the channels once, then visit each
+    // voice bucket and active call once, even on accounts with thousands of rooms.
+    size_t size = cJSON_GetArraySize(dms);
+    cJSON_ArrayForEach(g, guilds) size += cJSON_GetArraySize(cJSON_GetObjectItem(g, "rooms"));
+    room_ref *list = size && size <= INT_MAX ? calloc(size, sizeof *list) : NULL;
+    if (!me || (size && !list) || *offset < 0 || cap <= 0) {
+        free(list);
+        pthread_mutex_unlock(&lock);
+        return -1;
+    }
+    int count = 0;
+    cJSON_ArrayForEach(g, guilds)
+        if (room_id(str(g, "id")))
+            cJSON_ArrayForEach(c, cJSON_GetObjectItem(g, "rooms"))
+                if (room_id(str(c, "id")))
+                    list[count++] = (room_ref){.guild = g, .channel = c, .id = str(c, "id")};
+    cJSON_ArrayForEach(c, dms)
+        if (json_int(c, "type", 0) == 3 && room_id(str(c, "id")))
+            list[count++] = (room_ref){.channel = c, .id = str(c, "id")};
+    if (count > 1) qsort(list, (size_t)count, sizeof *list, room_by_id);
+    for (int calls = 0; count && calls <= 1; calls++) {
+        cJSON *entry;
+        cJSON_ArrayForEach(entry, cJSON_GetObjectItem(tree, calls ? "calls" : "voice")) {
+            if (!room_id(entry->string)) continue;
+            room_ref key = {.id = entry->string};
+            room_ref *r = bsearch(&key, list, (size_t)count, sizeof *list, room_by_id);
+            if (!r) continue;
+            if (calls) r->call = entry;
+            else r->seats = entry;
+        }
+    }
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        room_ref *r = list + i;
+        if (!room_allowed(r->guild, r->channel, r->seats, r->call)) continue;
+        const char *msg = str(r->call, "message_id");
+        r->rank = r->guild ? (uint64_t)cJSON_GetArraySize(r->seats) : msg ? strtoull(msg, NULL, 10) : 0;
+        r->live = !r->guild || r->rank;
+        r->ours = !strcmp(r->id, ours);
+        *live += r->live;
+        list[n++] = *r;
+    }
+    if (n > 1) qsort(list, (size_t)n, sizeof *list, room_order);
+    *total = n;
+    int copied = 0;
+    // Reordering can move the selected channel outside the window (especially
+    // when joining pins it first). Keep three rows of overlap between pages.
+    const int step = cap > 3 ? cap - 3 : 1;
+    if (focus && *focus)
+        for (int i = 0; i < n; i++)
+            if (!strcmp(list[i].id, focus) && (i < *offset || i - *offset >= cap)) {
+                *offset = i < cap ? 0 : (1 + (i - cap) / step) * step;
+                break;
+            }
+    for (int i = *offset; i < n && copied < cap; i++) {
+        room_ref *r = list + i;
+        chat_room *row = out + copied++;
+        memset(row, 0, sizeof *row);
+        row->ours = r->ours;
+        const char *name = str(r->channel, "name");
+        if (r->guild) strcpy(row->guild, str(r->guild, "id"));
+        const char *icon = str(r->guild ? r->guild : r->channel, "icon");
+        snprintf(row->icon, sizeof row->icon, "%s", icon && strlen(icon) < sizeof row->icon ? icon : "");
+        row->owned = r->guild && str(r->guild, "owner_id") && !strcmp(str(r->guild, "owner_id"), me);
+        strcpy(row->chan, r->id);
+        room_name(row->server, sizeof row->server, r->guild ? room_title(r->guild, "Server") : "Group call", 63);
+        if (name && *name) room_name(row->name, sizeof row->name, name, 63);
+        cJSON *v;
+        if (!row->name[0])
+            cJSON_ArrayForEach(v, cJSON_GetObjectItem(r->channel, "recipient_ids"))
+                if (cJSON_IsString(v) && strcmp(v->valuestring, me))
+                    room_name(row->name, sizeof row->name, display_name(v->valuestring), 30);
+        if (!row->name[0]) {
+            row->unnamed = 1;
+            strcpy(row->name, r->guild ? "Voice room" : "Group call");
+        }
+        // The first three; you before the others.
+        cJSON_ArrayForEach(v, r->seats)
+            if (row->count++ < 3 && str(v, "user_id") && !strcmp(str(v, "user_id"), me)) {
+                row->you = 1;
+                room_name(row->names, sizeof row->names, "You", 30);
+            }
+        int seat = 0;
+        cJSON_ArrayForEach(v, r->seats)
+            if (seat++ < 3 && !(str(v, "user_id") && !strcmp(str(v, "user_id"), me)))
+                room_name(row->names, sizeof row->names, display_name(str(v, "user_id")), 30);
+        // CALL_CREATE may precede the caller's voice state. Zero is reserved for Other.
+        if (!r->guild && !row->count) row->count = 1;
+    }
+    free(list);
+    pthread_mutex_unlock(&lock);
+    return copied;
+}
+
+static void person_of(const char *id, chat_person *p) // under lock
+{
+    memset(p, 0, sizeof *p);
+    snprintf(p->id, sizeof p->id, "%s", id);
+    plain_letters(display_name(id), p->name, sizeof p->name);
+    const char *avatar = str(cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), id), "avatar");
+    snprintf(p->avatar, sizeof p->avatar, "%s", avatar ? avatar : "");
+}
+
+static int seated(const char *channel_id, const char *me, chat_person *out, int max) // under lock
+{
+    int n = 0;
+    cJSON *s;
+    cJSON_ArrayForEach(s, cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "voice"), channel_id))
+    {
+        const char *id = str(s, "user_id");
+        if (!id || (me && strcmp(id, me) == 0) || n >= max)
+            continue;
+        person_of(id, out + n);
+        out[n].muted = cJSON_IsTrue(cJSON_GetObjectItem(s, "self_mute")) || cJSON_IsTrue(cJSON_GetObjectItem(s, "mute"));
+        out[n].deaf = cJSON_IsTrue(cJSON_GetObjectItem(s, "self_deaf")) || cJSON_IsTrue(cJSON_GetObjectItem(s, "deaf"));
+        n++;
+    }
+    return n;
+}
+
+int chat_room_people(const char *channel_id, chat_person *out, int max)
+{
+    pthread_mutex_lock(&lock);
+    const int n = tree ? seated(channel_id, str(cJSON_GetObjectItem(tree, "me"), "id"), out, max) : 0;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+int chat_dm_friend(const char *channel_id, chat_person *out)
+{
+    int found = 0;
+    cJSON *c;
+    pthread_mutex_lock(&lock);
+    cJSON_ArrayForEach(c, cJSON_GetObjectItem(tree, "dms"))
+    {
+        const char *id = cJSON_GetStringValue(cJSON_GetArrayItem(cJSON_GetObjectItem(c, "recipient_ids"), 0));
+        if (id && json_int(c, "type", 0) == 1 && str(c, "id") && strcmp(str(c, "id"), channel_id) == 0) {
+            person_of(id, out);
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return found;
+}
+
+int chat_call_people(const char *channel_id, char *name, size_t name_cap, char server[64],
+                     chat_person *out, int max, chat_person *self)
+{
+    int n = 0;
+    name[0] = server[0] = 0;
+    memset(self, 0, sizeof *self);
+    pthread_mutex_lock(&lock);
+    if (!tree || !channel_id) {
+        pthread_mutex_unlock(&lock);
+        return 0;
+    }
+    cJSON *user = cJSON_GetObjectItem(tree, "me");
+    const char *me = str(user, "id");
+    if (me) { // READY can precede our own voice state.
+        snprintf(self->id, sizeof self->id, "%s", me);
+        plain_letters(display_name(me), self->name, sizeof self->name);
+        snprintf(self->avatar, sizeof self->avatar, "%s", str(user, "avatar") ? str(user, "avatar") : "");
+    }
+    cJSON *g, *c;
+    cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds"))
+        cJSON_ArrayForEach(c, cJSON_GetObjectItem(g, "rooms"))
+            if (str(c, "id") && strcmp(str(c, "id"), channel_id) == 0) {
+                room_name(name, name_cap, room_title(c, ""), name_cap - 1);
+                room_name(server, 64, room_title(g, ""), 63);
+            }
+    cJSON_ArrayForEach(c, cJSON_GetObjectItem(tree, "dms"))
+    {
+        if (!str(c, "id") || strcmp(str(c, "id"), channel_id) != 0)
+            continue;
+        cJSON *r = cJSON_GetArrayItem(cJSON_GetObjectItem(c, "recipient_ids"), 0);
+        room_name(name, name_cap, str(c, "name") ? str(c, "name") : display_name(cJSON_GetStringValue(r)), name_cap - 1);
+    }
+    n = seated(channel_id, me, out, max);
+    pthread_mutex_unlock(&lock);
+    return n;
 }
 
 static int listed(cJSON *array, const char *id)
@@ -1021,11 +1490,16 @@ char *chat_events_json(long since, int wait_ms)
             until.tv_sec++;
             until.tv_nsec -= 1000000000L;
         }
-        while (since == next_event)
+        while (since == next_event) {
+#ifndef __PROSPERO__
+            if (test_wait_hook) test_wait_hook();
+#endif
             if (pthread_cond_timedwait(&event_ready, &lock, &until) != 0)
                 break;
+        }
     }
     long first = next_event > EVENT_RING ? next_event - EVENT_RING : 0;
+    if (first < event_floor) first = event_floor;
     int gap = since < first; // the app missed events (suspended in a game): it reloads
     if (gap)
         since = first;
@@ -1042,4 +1516,470 @@ char *chat_events_json(long since, int wait_ms)
     }
     pthread_mutex_unlock(&lock);
     return out;
+}
+
+char *chat_message_json(const char *channel_id, const char *content, const char *nonce, const char *sticker,
+                        const char *reply_to)
+{
+    cJSON *out = cJSON_CreateObject();
+    cJSON_AddStringToObject(out, "mobile_network_type", "unknown");
+    cJSON_AddStringToObject(out, "content", content ? content : "");
+    if (nonce)
+        cJSON_AddStringToObject(out, "nonce", nonce);
+    cJSON_AddFalseToObject(out, "tts");
+    cJSON_AddNumberToObject(out, "flags", 0);
+    if (sticker)
+        cJSON_AddItemToArray(cJSON_AddArrayToObject(out, "sticker_ids"), cJSON_CreateString(sticker));
+    if (reply_to) {
+        cJSON *ref = cJSON_AddObjectToObject(out, "message_reference");
+        cJSON_AddStringToObject(ref, "channel_id", channel_id);
+        cJSON_AddStringToObject(ref, "message_id", reply_to);
+    }
+    char *json = cJSON_PrintUnformatted(out);
+    cJSON_Delete(out);
+    return json;
+}
+
+int chat_place_of(const char *channel_id, chat_place *out)
+{
+    memset(out, 0, sizeof *out);
+    int found = 0;
+    pthread_mutex_lock(&lock);
+    if (tree && channel_id) {
+        cJSON *g, *c;
+        cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds"))
+            for (int pass = 0; pass < 2 && !found; pass++)
+                cJSON_ArrayForEach(c, cJSON_GetObjectItem(g, pass ? "rooms" : "channels"))
+                    if (str(c, "id") && strcmp(str(c, "id"), channel_id) == 0 && !found) {
+                        snprintf(out->server, sizeof out->server, "%s", str(g, "name") ? str(g, "name") : "");
+                        snprintf(out->name, sizeof out->name, "%s", str(c, "name") ? str(c, "name") : "");
+                        out->voice = pass;
+                        found = 1;
+                    }
+        cJSON_ArrayForEach(c, cJSON_GetObjectItem(tree, "dms"))
+            if (!found && str(c, "id") && strcmp(str(c, "id"), channel_id) == 0) {
+                cJSON *ids = cJSON_GetObjectItem(c, "recipient_ids");
+                const char *first = cJSON_GetStringValue(cJSON_GetArrayItem(ids, 0));
+                plain_letters(str(c, "name") && *str(c, "name") ? str(c, "name") : display_name(first), out->name, sizeof out->name);
+                out->dm = 1;
+                if (cJSON_GetArraySize(ids) == 1 && first) {
+                    cJSON *u = cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), first);
+                    snprintf(out->user, sizeof out->user, "%s", first);
+                    snprintf(out->avatar, sizeof out->avatar, "%s", str(u, "avatar") ? str(u, "avatar") : "");
+                }
+                found = 1;
+            }
+    }
+    pthread_mutex_unlock(&lock);
+    return found;
+}
+
+// R20-17: tree already filters invisible channels. Page without serializing the tree.
+static int target_text(cJSON *c)
+{
+    const int type = (int)json_int(c, "type", 0);
+    return type == 0 || type == 5;
+}
+static int target_channel_id(cJSON *c)
+{
+    const char *id = str(c, "id");
+    return id && *id && strlen(id) < sizeof(((chat_target *)0)->chan) &&
+           strspn(id, "0123456789") == strlen(id);
+}
+static int id_newer(const char *x, const char *y)
+{
+    if (!x) x = "";
+    if (!y) y = "";
+    return strlen(x) != strlen(y) ? strlen(x) > strlen(y) : strcmp(x, y) > 0;
+}
+static int target_newer(cJSON *a, cJSON *b)
+{
+    return id_newer(str(a, "last_message_id"), str(b, "last_message_id"));
+}
+int chat_target_page(const char *context, const char *fallback, int offset,
+                     chat_target *out, int cap, int *total)
+{
+    *total = 0;
+    if (offset < 0 || cap <= 0) return 0;
+    pthread_mutex_lock(&lock);
+    cJSON *guild = NULL, *g, *c;
+    const char *contexts[2] = {context, fallback};
+    for (int i = 0; i < 2 && !guild; i++)
+        cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds"))
+            for (int pass = 0; pass < 2; pass++)
+                cJSON_ArrayForEach(c, cJSON_GetObjectItem(g, pass ? "rooms" : "channels"))
+                    if (contexts[i] && str(c, "id") && !strcmp(str(c, "id"), contexts[i])) guild = g;
+    // Only eight recent entries retained; no heap allocation or unbounded output.
+    cJSON *recent[8] = {0}, *owners[8] = {0};
+    int nr = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        cJSON *lists = pass ? cJSON_GetObjectItem(tree, "guilds") : NULL;
+        g = pass ? (lists ? lists->child : NULL) : NULL;
+        do {
+            cJSON_ArrayForEach(c, cJSON_GetObjectItem(pass ? g : tree, pass ? "channels" : "dms")) {
+                if (!target_channel_id(c) || (pass && (g == guild || !target_text(c) ||
+                    !cJSON_IsTrue(cJSON_GetObjectItem(c, "can_send"))))) continue;
+                if (pass && !str(c, "last_message_id")) continue;
+                int at = 0;
+                while (at < nr && !target_newer(c, recent[at])) at++;
+                if (at >= 8) continue;
+                if (nr < 8) nr++;
+                for (int j = nr - 1; j > at; j--) { recent[j] = recent[j-1]; owners[j] = owners[j-1]; }
+                recent[at] = c; owners[at] = pass ? g : NULL;
+            }
+            if (g) g = g->next;
+        } while (pass && g);
+    }
+    int n = 0, index = 0;
+    // Walk server channels, then the bounded recent list; copy only requested page.
+    for (int pass = 0; pass < 2; pass++) {
+        int r = 0;
+        c = pass ? (nr ? recent[0] : NULL) : cJSON_GetObjectItem(guild, "channels");
+        if (!pass) c = c ? c->child : NULL;
+        while (c) {
+            cJSON *owner = pass ? owners[r] : guild;
+            if (target_channel_id(c) && (pass || target_text(c))) {
+                if (index >= offset && n < cap) {
+                    chat_target *t = out + n++;
+                    snprintf(t->chan, sizeof t->chan, "%s", str(c, "id") ? str(c, "id") : "");
+                    const char *name = str(c, "name");
+                    if (!owner && (!name || !*name))
+                        name = display_name(cJSON_GetStringValue(cJSON_GetArrayItem(cJSON_GetObjectItem(c, "recipient_ids"), 0)));
+                    snprintf(t->title, sizeof t->title, "%s%s", owner ? "#" : "", name ? name : "Chat");
+                    t->readonly = owner && !cJSON_IsTrue(cJSON_GetObjectItem(c, "can_send"));
+                    snprintf(t->sub, sizeof t->sub, "%s%s", t->readonly ? "Read only - " : "", owner ? (str(owner, "name") ? str(owner, "name") : "Server") : "Direct message");
+                }
+                index++;
+            }
+            c = pass ? (++r < nr ? recent[r] : NULL) : c->next;
+        }
+    }
+    *total = index;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+// Unread as the app counts it (client.cpp read_of): something newer than the last one read.
+static int unread_chat(cJSON *c, int *mentions)
+{
+    cJSON *r = cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "reads"), str(c, "id") ? str(c, "id") : "");
+    *mentions = r ? (int)json_int(r, "mentions", 0) : 0;
+    return r && str(c, "last_message_id") && id_newer(str(c, "last_message_id"), str(r, "last_read"));
+}
+
+static cJSON *menu_row(const char *id, const char *name, const char *kind, const char *art, const char *icon)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "id", id ? id : "");
+    cJSON_AddStringToObject(o, "name", name ? name : "");
+    cJSON_AddStringToObject(o, "kind", kind);
+    cJSON_AddStringToObject(o, "art", art ? art : "");
+    cJSON_AddStringToObject(o, "icon", icon ? icon : "");
+    return o;
+}
+
+static void menu_unread(cJSON *o, int unread, int mentions)
+{
+    cJSON_AddBoolToObject(o, "unread", unread);
+    cJSON_AddNumberToObject(o, "mentions", mentions);
+}
+
+// A server's channel, or a direct chat (guild NULL).
+static cJSON *menu_chat(cJSON *guild, cJSON *c)
+{
+    char name[128] = "";
+    const char *title = str(c, "name");
+    cJSON *ids = cJSON_GetObjectItem(c, "recipient_ids"), *id, *o;
+    const char *friend = cJSON_GetStringValue(cJSON_GetArrayItem(ids, 0));
+    const int group = json_int(c, "type", 0) == 3;
+    if (!guild && (!title || !*title)) {
+        cJSON_ArrayForEach(id, ids)
+            if (cJSON_GetStringValue(id)) room_name(name, sizeof name, display_name(cJSON_GetStringValue(id)), 24);
+        title = *name ? name : "Direct message";
+    }
+    if (guild)
+        o = menu_row(str(c, "id"), title, "icons", str(guild, "id"), str(guild, "icon"));
+    else if (group)
+        o = menu_row(str(c, "id"), title, "channel-icons", str(c, "id"), str(c, "icon"));
+    else
+        o = menu_row(str(c, "id"), title, "avatars", friend,
+                     str(cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), friend ? friend : ""), "avatar"));
+    cJSON_AddStringToObject(o, "guild", guild && str(guild, "id") ? str(guild, "id") : "");
+    cJSON_AddStringToObject(o, "server", guild ? room_title(guild, "Server") : group ? "Group" : "");
+    cJSON_AddStringToObject(o, "user", !guild && !group && friend ? friend : "");
+    cJSON_AddBoolToObject(o, "can_send", !guild || cJSON_IsTrue(cJSON_GetObjectItem(c, "can_send")));
+    int mentions;
+    const int unread = unread_chat(c, &mentions);
+    menu_unread(o, unread, mentions);
+    return o;
+}
+
+typedef struct { cJSON *guild, *c; int waiting; } menu_ref;
+static int menu_ref_order(const void *a, const void *b)
+{
+    const menu_ref *x = a, *y = b;
+    if (x->waiting != y->waiting) return y->waiting - x->waiting;
+    return target_newer(x->c, y->c) ? -1 : target_newer(y->c, x->c) ? 1 : 0;
+}
+
+// Direct chats, and server channels that mention you. Returns how many messages wait for you:
+// the sum of the red numbers, and one for an unread chat without a number.
+#define MENU_RECENT 8 // and every unread one
+static int menu_recent(cJSON *out)
+{
+    size_t cap = (size_t)cJSON_GetArraySize(cJSON_GetObjectItem(tree, "dms")), n = 0;
+    cJSON *g, *c;
+    cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds")) cap += (size_t)cJSON_GetArraySize(cJSON_GetObjectItem(g, "channels"));
+    menu_ref *all = malloc((cap ? cap : 1) * sizeof *all);
+    if (!all) return 0;
+    int waiting = 0, mentions;
+    cJSON_ArrayForEach(c, cJSON_GetObjectItem(tree, "dms"))
+        if (target_channel_id(c) && str(c, "last_message_id")) {
+            all[n] = (menu_ref){NULL, c, unread_chat(c, &mentions)};
+            if (all[n++].waiting) waiting += mentions > 0 ? mentions : 1;
+        }
+    cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds"))
+        cJSON_ArrayForEach(c, cJSON_GetObjectItem(g, "channels"))
+            if (target_channel_id(c) && target_text(c) && (unread_chat(c, &mentions), mentions > 0)) {
+                all[n++] = (menu_ref){g, c, 1};
+                waiting += mentions;
+            }
+    qsort(all, n, sizeof *all, menu_ref_order);
+    for (size_t i = 0; out && i < n && (i < MENU_RECENT || all[i].waiting); i++)
+        cJSON_AddItemToArray(out, menu_chat(all[i].guild, all[i].c));
+    free(all);
+    return waiting;
+}
+
+int chat_menu_waiting(void)
+{
+    pthread_mutex_lock(&lock);
+    const int n = tree ? menu_recent(NULL) : 0;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+static int name_order(const void *a, const void *b) // rows: "rank", the higher first, then by name
+{
+    cJSON *x = *(cJSON *const *)a, *y = *(cJSON *const *)b;
+    const int64_t rx = json_int(x, "rank", 0), ry = json_int(y, "rank", 0);
+    if (rx != ry) return rx > ry ? -1 : 1;
+    const int cmp = room_compare(str(x, "name"), str(y, "name"));
+    return cmp ? cmp : strcmp(str(x, "id"), str(y, "id"));
+}
+
+static cJSON *sorted(cJSON *list, int (*order)(const void *, const void *))
+{
+    const int n = cJSON_GetArraySize(list);
+    cJSON **all = malloc((size_t)(n ? n : 1) * sizeof *all), *out = cJSON_CreateArray();
+    if (!all) {
+        cJSON_Delete(out);
+        return list;
+    }
+    for (int i = 0; i < n; i++) all[i] = cJSON_DetachItemFromArray(list, 0);
+    qsort(all, (size_t)n, sizeof *all, order);
+    for (int i = 0; i < n; i++) cJSON_AddItemToArray(out, all[i]);
+    free(all);
+    cJSON_Delete(list);
+    return out;
+}
+
+cJSON *chat_menu_chats(void)
+{
+    pthread_mutex_lock(&lock);
+    if (!tree) {
+        pthread_mutex_unlock(&lock);
+        return NULL;
+    }
+    cJSON *o = cJSON_CreateObject(), *list = cJSON_CreateArray(), *x, *c;
+    menu_recent(cJSON_AddArrayToObject(o, "recent"));
+    cJSON_ArrayForEach(x, cJSON_GetObjectItem(tree, "friends"))
+    {
+        const char *id = cJSON_GetStringValue(x), *dm = "";
+        if (!id) continue;
+        cJSON_ArrayForEach(c, cJSON_GetObjectItem(tree, "dms"))
+            if (json_int(c, "type", 0) == 1 && str(c, "id") &&
+                has_id(cJSON_GetObjectItem(c, "recipient_ids"), id)) dm = str(c, "id");
+        cJSON *p = cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "presence"), id);
+        const char *status = str(p, "status"), *game = str(p, "activity");
+        const int online = status && strcmp(status, "offline") != 0 && strcmp(status, "invisible") != 0;
+        cJSON *f = menu_row(id, display_name(id), "avatars", id,
+                            str(cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), id), "avatar"));
+        cJSON_AddStringToObject(f, "chat", dm); // "" until the first message
+        cJSON_AddStringToObject(f, "status", online ? status : "offline");
+        cJSON_AddStringToObject(f, "game", online && game ? game : "");
+        cJSON_AddNumberToObject(f, "rank", online);
+        cJSON_AddItemToArray(list, f);
+    }
+    cJSON_AddItemToObject(o, "friends", sorted(list, name_order));
+    list = cJSON_CreateArray();
+    const char *me = str(cJSON_GetObjectItem(tree, "me"), "id");
+    cJSON_ArrayForEach(x, cJSON_GetObjectItem(tree, "guilds"))
+    {
+        cJSON *notify = cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "notify"), str(x, "id") ? str(x, "id") : "");
+        int channels = 0, unread = 0, mentions = 0;
+        cJSON_ArrayForEach(c, cJSON_GetObjectItem(x, "channels"))
+        {
+            int m;
+            if (!target_channel_id(c) || !target_text(c)) continue;
+            channels++;
+            const int fresh = unread_chat(c, &m);
+            mentions += m;
+            // Muted channels do not light up their server, as in Discord.
+            unread |= fresh && !muted_now(override_of(notify, str(c, "id"))) && !muted_now(override_of(notify, str(c, "parent_id")));
+        }
+        if (!channels) continue;
+        cJSON *s = menu_row(str(x, "id"), room_title(x, "Server"), "icons", str(x, "id"), str(x, "icon"));
+        cJSON_AddNumberToObject(s, "channels", channels);
+        cJSON_AddNumberToObject(s, "rank", me && str(x, "owner_id") && strcmp(me, str(x, "owner_id")) == 0);
+        menu_unread(s, unread && !muted_now(notify), mentions);
+        cJSON_AddItemToArray(list, s);
+    }
+    cJSON_AddItemToObject(o, "servers", sorted(list, name_order));
+    pthread_mutex_unlock(&lock);
+    return o;
+}
+
+static int channel_order(const void *a, const void *b) // category, then place in it
+{
+    cJSON *x = *(cJSON *const *)a, *y = *(cJSON *const *)b;
+    const char *const keys[] = {"group", "place"};
+    for (int i = 0; i < 2; i++) {
+        const int64_t p = json_int(x, keys[i], 0), q = json_int(y, keys[i], 0);
+        if (p != q) return p < q ? -1 : 1;
+    }
+    return id_newer(str(x, "id"), str(y, "id")) - id_newer(str(y, "id"), str(x, "id")); // Discord's tie break: the older first
+}
+
+cJSON *chat_menu_channels(const char *guild_id)
+{
+    cJSON *list = cJSON_CreateArray(), *c, *k;
+    pthread_mutex_lock(&lock);
+    cJSON *guild = tree ? guild_of(guild_id) : NULL, *all = cJSON_GetObjectItem(guild, "channels");
+    cJSON_ArrayForEach(c, all)
+    {
+        if (!target_channel_id(c) || !target_text(c)) continue;
+        cJSON *o = menu_chat(guild, c), *category = NULL;
+        cJSON_ArrayForEach(k, all)
+            if (json_int(k, "type", 0) == 4 && str(k, "id") && str(c, "parent_id") && !strcmp(str(k, "id"), str(c, "parent_id")))
+                category = k;
+        cJSON_AddStringToObject(o, "category", category && str(category, "name") ? str(category, "name") : "");
+        cJSON_AddNumberToObject(o, "group", category ? (double)json_int(category, "position", 0) : -1);
+        cJSON_AddNumberToObject(o, "place", (double)json_int(c, "position", 0));
+        cJSON_AddItemToArray(list, o);
+    }
+    pthread_mutex_unlock(&lock);
+    return sorted(list, channel_order);
+}
+
+int chat_newest(const char *channel_id, char *out, size_t cap)
+{
+    int mentions, unread = 0;
+    out[0] = 0;
+    pthread_mutex_lock(&lock);
+    if (strcmp(edits_chan, channel_id) != 0) {
+        snprintf(edits_chan, sizeof edits_chan, "%s", channel_id);
+        edits++; // what changed while another one was watched is not known
+    }
+    cJSON *c = tree ? find_channel(channel_id) : NULL;
+    if (c) {
+        snprintf(out, cap, "%s", str(c, "last_message_id") ? str(c, "last_message_id") : "");
+        unread = unread_chat(c, &mentions) || mentions > 0;
+    }
+    pthread_mutex_unlock(&lock);
+    return unread;
+}
+
+// Without chat_newest's watch: the app loads many channels ahead.
+void chat_last_id(const char *channel_id, char *out, size_t cap)
+{
+    pthread_mutex_lock(&lock);
+    const char *last = tree ? str(find_channel(channel_id), "last_message_id") : NULL;
+    snprintf(out, cap, "%s", last ? last : "");
+    pthread_mutex_unlock(&lock);
+}
+
+const char *chat_later_id(const char *a, const char *b) { return id_newer(a, b) ? a : b ? b : ""; }
+
+int chat_read_upto(const char *channel_id, const char *message_id, char *out, size_t cap)
+{
+    pthread_mutex_lock(&lock);
+    cJSON *r = tree ? cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "reads"), channel_id) : NULL;
+    const char *read = r ? str(r, "last_read") : NULL;
+    const int newer = !r || id_newer(message_id, read);
+    snprintf(out, cap, "%s", newer ? message_id : read);
+    const int unread = newer || json_int(r, "mentions", 0) > 0;
+    pthread_mutex_unlock(&lock);
+    return unread;
+}
+
+// "2026-11-06T18:14:03.123000+00:00" as seconds since the epoch; 0 when it is not one.
+static time_t iso_time(const char *s)
+{
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    if (!s || sscanf(s, "%d-%d-%dT%d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) != 6)
+        return 0;
+    tm.tm_year -= 1900;
+    tm.tm_mon -= 1;
+    return timegm(&tm); // Discord's timestamps are UTC (an offset of +00:00)
+}
+
+int chat_msg_read(cJSON *m, chat_msg *out)
+{
+    memset(out, 0, sizeof *out);
+    const char *id = str(m, "id"), *channel = str(m, "channel_id"), *at = str(m, "timestamp");
+    cJSON *author = cJSON_GetObjectItem(m, "author");
+    const int type = (int)json_int(m, "type", 0);
+    if (!id || !channel || !str(author, "id") || (type != 0 && type != 19) || strlen(id) >= sizeof out->id ||
+        strlen(channel) >= sizeof out->channel || strlen(str(author, "id")) >= sizeof out->author)
+        return 0;
+    snprintf(out->id, sizeof out->id, "%s", id);
+    snprintf(out->channel, sizeof out->channel, "%s", channel);
+    snprintf(out->author, sizeof out->author, "%s", str(author, "id"));
+    const char *name = str(cJSON_GetObjectItem(m, "member"), "nick");
+    if (!name)
+        name = str(author, "global_name") ? str(author, "global_name") : str(author, "username");
+    plain_letters(name ? name : "Someone", out->name, sizeof out->name);
+    snprintf(out->avatar, sizeof out->avatar, "%s", str(author, "avatar") ? str(author, "avatar") : "");
+    out->at = iso_time(at);
+    pthread_mutex_lock(&lock);
+    if (tree) {
+        const char *guild = str(m, "guild_id");
+        char own[24] = "";
+        if (!guild) { // REST messages carry no server: the channel's tells
+            cJSON *g, *c;
+            cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds"))
+                for (int pass = 0; pass < 2; pass++) // text channels, then voice rooms (their own text chat)
+                    cJSON_ArrayForEach(c, cJSON_GetObjectItem(g, pass ? "rooms" : "channels"))
+                        if (str(c, "id") && strcmp(str(c, "id"), channel) == 0 && str(g, "id"))
+                            snprintf(own, sizeof own, "%s", str(g, "id"));
+            guild = own[0] ? own : NULL;
+            if (guild) // the checks below (roles, suppressed mentions) read it from the message
+                cJSON_AddStringToObject(m, "guild_id", guild);
+        }
+        const char *me = str(cJSON_GetObjectItem(tree, "me"), "id");
+        out->mine = me && strcmp(me, str(author, "id")) != 0 && mentions_me(m, me);
+        // Our own mention is the "@you" chip, not part of the text.
+        char *content = strdup(str(m, "content") ? str(m, "content") : "");
+        char tag[40];
+        for (int form = 0; content && out->mine && form < 2; form++) {
+            snprintf(tag, sizeof tag, form ? "<@!%s>" : "<@%s>", me);
+            for (char *at; (at = strstr(content, tag));) {
+                const size_t cut = strlen(tag) + (at[strlen(tag)] == ' '); // and the space after it
+                memmove(at, at + cut, strlen(at + cut) + 1);
+            }
+        }
+        plain_text(content, guild_of(guild), cJSON_GetObjectItem(m, "mentions"), out->text, sizeof out->text);
+        free(content);
+    } else
+        snprintf(out->text, sizeof out->text, "%s", str(m, "content") ? str(m, "content") : "");
+    pthread_mutex_unlock(&lock);
+    if (!out->text[0])
+        snprintf(out->text, sizeof out->text, "%s",
+                 cJSON_GetArraySize(cJSON_GetObjectItem(m, "sticker_items")) > 0 ? "Sticker"
+                 : cJSON_GetArraySize(cJSON_GetObjectItem(m, "attachments")) > 0 ? "Attachment"
+                 : cJSON_GetArraySize(cJSON_GetObjectItem(m, "embeds")) > 0 ? "Embed"
+                 : out->mine ? "Mention" : "Message");
+    return 1;
 }

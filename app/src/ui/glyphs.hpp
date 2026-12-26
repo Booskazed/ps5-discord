@@ -42,6 +42,7 @@ struct GlyphStyle
     gfx::Color label;         // the text beside a glyph in a hint row
     bool tinted_faces = true; // face symbols in their DualSense colours
     bool tinted_rims = false; // and a rim in the same colour round each face button
+    bool swap_confirm = false; // the player swapped Cross and Circle: draw the one to press
 
     static GlyphStyle dark();
     static GlyphStyle light();

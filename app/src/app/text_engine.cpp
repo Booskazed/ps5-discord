@@ -15,15 +15,23 @@ namespace hui::app
 void attach_text_engine(gfx::Shaper &shaper, gfx::Renderer &renderer, const std::string &fonts_dir,
                         std::initializer_list<gfx::Font *> fonts)
 {
-    // Shipped faces first (Latin extras, emoji, Indian scripts the console lacks), then the
-    // console's own fonts for Japanese, Chinese, Korean, Arabic and Thai. A native title
+    // Shipped faces first (Latin extras, emoji, and scripts the console lacks or, as Arabic
+    // without Urdu's letters, has in part), then the console's own fonts for Thai, Japanese,
+    // Chinese (it has unjoined Arabic letters too) and Korean. A native title
     // cannot list /preinst/common/font, so they are named (as seen over FTP on 13.00).
     const std::string shipped[] = {"NotoSans-Regular.ttf",        "NotoEmoji-Regular.ttf",
                                    "NotoSansMalayalam-Regular.ttf", "NotoSansDevanagari-VF.ttf",
                                    "NotoSansTamil-VF.ttf",          "NotoSansKannada-VF.ttf",
-                                   "NotoSansTelugu-VF.ttf",         "NotoSansBengali-VF.ttf"};
-    const char *system[] = {"SSTJpPro-Regular.otf", "DFHEI5-SONY.ttf", "YoonGothicProSIE760.otf",
-                            "SSTArabic-Roman.otf", "SSTThai-Roman.otf"};
+                                   "NotoSansTelugu-VF.ttf",         "NotoSansBengali-VF.ttf",
+                                   "NotoSansGujarati-Regular.ttf",  "NotoSansGurmukhi-Regular.ttf",
+                                   "NotoSansOriya-Regular.ttf",     "NotoSansSinhala-Regular.ttf",
+                                   "NotoSansArabic-Regular.ttf",    "NotoSansHebrew-Regular.ttf",
+                                   "NotoSansThaana-Regular.ttf",    "NotoSansArmenian-Regular.ttf",
+                                   "NotoSansGeorgian-Regular.ttf",  "NotoSansEthiopic-Regular.ttf",
+                                   "NotoSansKhmer-Regular.ttf",     "NotoSansLao-Regular.ttf",
+                                   "Padauk-Regular.ttf",            "NotoSansSymbols-Regular.ttf",
+                                   "NotoSansSymbols2-Regular.ttf",  "NotoSansMath-Regular.ttf"};
+    const char *system[] = {"SSTThai-Roman.otf", "SSTJpPro-Regular.otf", "DFHEI5-SONY.ttf", "YoonGothicProSIE760.otf"};
     std::vector<std::string> paths;
     for (const std::string &name : shipped)
         paths.push_back(fonts_dir + "/" + name);

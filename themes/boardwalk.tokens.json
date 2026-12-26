@@ -1,0 +1,24 @@
+{
+  "$description": "Sky, sea spray and dune grass on a bright day.",
+  "$extensions": {
+    "io.github.dcord": { "id": 11, "name": "Boardwalk", "group": "Colour blends", "mode": "light" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.6431, 0.7529, 0.9686 ], "hex": "#a4c0f7" }, "position": 0.0708 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.6627, 0.8941, 0.9098 ], "hex": "#a9e4e8" }, "position": 0.3494 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.6902, 0.8863, 0.7216 ], "hex": "#b0e2b8" }, "position": 0.6512 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.8118, 0.8745, 0.6353 ], "hex": "#cfdfa2" }, "position": 0.9623 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 179.52, "veil": 0.85 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.1412, 0.1882, 0.2863 ], "hex": "#243049" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.3137, 0.3647, 0.4824 ], "hex": "#505d7b" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.1451, 0.4353, 0.6118 ], "hex": "#256f9c" } }
+  }
+}

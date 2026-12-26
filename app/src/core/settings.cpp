@@ -31,6 +31,7 @@ std::string encode_settings(const Settings &settings)
     w.put(static_cast<std::uint8_t>(settings.resolution));
     w.put(static_cast<std::uint8_t>(settings.hint_size));
     w.put(static_cast<std::uint8_t>(settings.concept_index));
+    if (settings.golive_restart) w.put_bool(true); // optional trailing field in v1
     return w.data();
 }
 
@@ -51,6 +52,7 @@ bool decode_settings(std::string_view data, Settings *settings)
     s.resolution = std::clamp<int>(r.get<std::uint8_t>(), 0, Settings::kResolutionCount - 1);
     s.hint_size = std::clamp<int>(r.get<std::uint8_t>(), 0, 2);
     s.concept_index = r.get<std::uint8_t>();
+    if (!r.finished()) s.golive_restart = r.get_bool();
     if (!r.finished())
         return false;
     *settings = s;

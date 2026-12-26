@@ -1,0 +1,22 @@
+{
+  "$description": "Dark roast browns with a milky tan accent.",
+  "$extensions": {
+    "io.github.dcord": { "id": 25, "name": "Coffee House", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.5216, 0.4627, 0.3922 ], "hex": "#857664" }, "position": 0.1414 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.3569, 0.2667, 0.1294 ], "hex": "#5b4421" }, "position": 0.6035 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 69.98, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9529, 0.9412, 0.9333 ], "hex": "#f3f0ee" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.698, 0.6902, 0.6941 ], "hex": "#b2b0b1" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.8275, 0.6941, 0.5137 ], "hex": "#d3b183" } }
+  }
+}

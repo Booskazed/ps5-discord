@@ -21,7 +21,9 @@ http_response http_parse_reply(char *buf, size_t len);
 
 // GET an https URL, following up to 3 redirects to a host allowed(host) accepts, and hand
 // the body to sink in pieces (sink returns 0 to stop). Refuses a body over limit bytes.
-// Returns the final HTTP status, or -1 (transport, a refused redirect, the limit, sink).
+// Returns the final HTTP status, or -1 (transport, a refused redirect, the limit, sink), or
+// HTTP_CUT: the connection ended before all of Content-Length came (sink has a part of it).
+#define HTTP_CUT -2
 typedef int (*http_sink)(void *user, const void *data, size_t len);
 int http_get_url(const char *url, int (*allowed)(const char *host), unsigned long long limit, http_sink sink,
                  void *user);

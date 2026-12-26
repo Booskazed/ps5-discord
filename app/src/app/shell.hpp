@@ -58,6 +58,7 @@ class Shell
     }
     // True once after the settings changed: apply volumes, button swap, ...
     bool take_settings_changed();
+    bool close_requested() const { return context_.close_requested; }
 
     Telemetry &telemetry()
     {

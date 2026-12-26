@@ -7,6 +7,7 @@
 #include "gfx/font.hpp"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -125,6 +126,21 @@ struct Run
 // start new runs. The GL backend uploads once per draw.
 //
 // Angles are in radians, measured clockwise from 12 o'clock.
+#ifdef HUI_BOX_LOG
+// PC pictures only: every text and filled shape drawn, one line each, for tools/check-text-boxes.py.
+inline std::string *box_log = nullptr;
+// A text that did not fit: C is cut with an ellipsis, S is drawn smaller, at this size.
+inline void log_unfit(char kind, float size, std::string_view text)
+{
+    if (box_log == nullptr)
+        return;
+    *box_log += std::string(1, kind) + "\t0\t0\t0\t0\t1\t" + std::to_string(size) + "\t0\t0\t0\t0\t";
+    for (const char ch : text)
+        *box_log += ch == '\n' || ch == '\t' ? ' ' : ch;
+    *box_log += '\n';
+}
+#endif
+
 class DrawList
 {
   public:
@@ -171,6 +187,8 @@ class DrawList
     // Filled simple polygon (convex or concave) from interleaved x, y pairs.
     // Edges are not anti-aliased by the shader: keep polygons small or thin.
     void polygon(const float *xy, int count, Color fill);
+    // Filled convex shape with a colour of its own at each corner, blended across.
+    void convex(const MeshVertex *corners, int count);
 
     // ---- text ----
     // font_texture is the GL texture holding font's atlas. tracking adds
@@ -225,6 +243,9 @@ class DrawList
         return y * transform_.scale + transform_.dy;
     }
     void set_color(float *out, Color c) const;
+#ifdef HUI_BOX_LOG
+    void log_box(char kind, const Rect &r, float alpha, float size, std::string_view text) const;
+#endif
 
     std::vector<Instance> instances_;
     std::vector<Run> runs_;
@@ -234,6 +255,7 @@ class DrawList
     Transform transform_;
     float opacity_ = 1.0f;
     std::vector<GlyphQuad> glyph_scratch_;
+    void begin_mesh();
     std::vector<MeshVertex> mesh_;
     std::vector<std::uint32_t> index_scratch_;
 };

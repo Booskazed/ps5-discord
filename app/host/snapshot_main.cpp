@@ -10,6 +10,8 @@
 // HUI_STRIP=<from>,<to> it instead writes every frame of the switch between
 // two designs (for reviewing the transition).
 //
+// HUI_BOXES_ONLY=1 writes only the .boxes files, for tools/check-text-boxes.py.
+//
 // HUI_REEL=<dir> records instead of photographing: every third simulated frame
 // is piped to ffmpeg, which writes animated WebP clips into <dir>.
 //   HUI_REEL_SPLIT=1   one clip per tour picture (the Theme Lab: one per theme)
@@ -18,8 +20,10 @@
 
 #include "app/shell.hpp"
 #include "app/tour.hpp"
+#include "core/i18n.hpp"
 #include "core/save_file.hpp"
 #include "app/art.hpp"
+#include "../../src/themes.h"
 #include "app/text_engine.hpp"
 #include "discord/sample.hpp"
 #include "gfx/gl_program.hpp"
@@ -27,6 +31,7 @@
 #include "manifest.hpp"
 #include "ui/fonts.hpp"
 
+#include <cstring>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GL/glcorearb.h>
@@ -35,8 +40,11 @@
 #include "../third_party/stb/stb_image_write.h"
 
 #include <cstdio>
+#include <cassert>
 #include <cstdlib>
 #include <string>
+#include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace
@@ -66,6 +74,49 @@ bool open_context()
         eglCreateContext(display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, context_attributes);
     return context != EGL_NO_CONTEXT &&
            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+}
+
+// Two Hebrew words with a time between them: the second word is leftmost, the time reads as typed.
+bool words_run_from_the_right(const hui::gfx::Font &font)
+{
+    const auto wrong = [](int line) { return std::fprintf(stderr, "snapshot_main.cpp:%d\n", line) < 0; };
+    const auto quads = [&](const char *text) {
+        std::vector<hui::gfx::GlyphQuad> out;
+        font.layout(text, 0.0f, 0.0f, 30.0f, hui::gfx::Align::left, out);
+        return out;
+    };
+    const auto line = quads("אב 12:30 גד"), last = quads("ד"), first = quads("א"), time = quads("12:30");
+    if (line.size() != 9 || last.size() != 1 || first.size() != 1 || time.size() != 5)
+        return wrong(__LINE__);
+    for (std::size_t i = 0; i < time.size(); ++i)
+        if (line[2 + i].u0 != time[i].u0 || line[2 + i].v0 != time[i].v0)
+            return wrong(__LINE__);
+    // A time at the end is leftmost, a number at the start rightmost, and emoji keep their number.
+    const auto after = quads("אב 12:30"), before = quads("אב"), arabic = quads("١٢سلام"), alone = quads("سلام");
+    if (after.size() != 7 || after.front().u0 != time.front().u0 || after.back().u0 != before.back().u0 ||
+        arabic.size() != alone.size() + 2 || arabic.front().u0 != alone.front().u0)
+        return wrong(__LINE__);
+    const auto price = quads("سلام ١٢٫٣٤"), number = quads("١٢٫٣٤");
+    for (std::size_t i = 0; i < number.size(); ++i)
+        if (number.size() != 5 || price.size() < 5 || price[i].u0 != number[i].u0)
+            return wrong(__LINE__);
+    // The first letter decides which end a line starts at, and its emoji follow.
+    const std::vector<float> right = font.positions("אב \u2003 גד \u2003\u2003 x \u2003", 0x2003, 30.0f);
+    const std::vector<float> left = font.positions("x \u2003 אב \u2003 גד \u2003", 0x2003, 30.0f);
+    if (right.size() != 4 || !(right[0] > right[1] && right[1] > right[2] && right[2] > right[3]) || left.size() != 3 ||
+        !(left[0] < left[1] && left[1] < left[2]))
+        return wrong(__LINE__);
+    // Two chat lines: the English word sits inside, or at the left end, and keeps its own order.
+    const auto lobby = quads("אחי, תפתח lobby"), word = quads("lobby"), ranked = quads("یار ranked کیا؟"), kya = quads("کیا؟");
+    if (lobby.size() < 6 || lobby.front().u0 != word.front().u0 || lobby[4].u0 != word[4].u0 ||
+        ranked.size() < kya.size() || ranked.front().u0 != kya.front().u0)
+        return wrong(__LINE__);
+    // Wrapped lines run as their paragraph does.
+    const auto wrapped = font.wrap("אבגד lobby 9 אבגד", 30.0f, font.measure("lobby 9", 30.0f) + 1.0f);
+    if (wrapped.size() != 3 || !hui::gfx::reads_right_to_left(wrapped[1]))
+        return wrong(__LINE__);
+    return (line.front().u0 == last.front().u0 && line.front().v0 == last.front().v0 &&
+           line.back().u0 == first.front().u0 && line.back().v0 == first.front().v0) || wrong(__LINE__);
 }
 
 bool load_font(hui::gfx::Renderer &renderer, const std::string &path, hui::gfx::Font *font,
@@ -150,6 +201,8 @@ int main(int argc, char **argv)
                      argv[0]);
         return 2;
     }
+    if (const char *language = std::getenv("HUI_LANGUAGE")) // a value of src/languages.h
+        hui::i18n::set_choice(std::atoi(language));
     const std::string assets = argv[1];
     const std::string output = argv[2];
     const std::string only = argc > 3 && std::string(argv[3]) != "all" ? argv[3] : "";
@@ -185,11 +238,88 @@ int main(int argc, char **argv)
         return 1;
     hui::gfx::Shaper shaper;
     hui::app::attach_text_engine(shaper, renderer, assets + "/fonts", {&regular, &semibold, &display, &mono});
-    const hui::app::ArtSet art = hui::app::load_art(renderer, assets + "/art");
+    hui::app::ArtSet art = hui::app::load_art(renderer, assets + "/art");
     discord::Snapshot snapshot = discord::sample_snapshot();
-    const std::function<void(const discord::Request &)> submit = [&snapshot](const discord::Request &r) {
+    snapshot.health = discord::parse_health(R"({"running":false,"finished_ms":123,"checks":[
+        {"id":"console_user","status":"ok"},
+        {"id":"install","status":"ok"},
+        {"id":"clock","status":"ok"},
+        {"id":"network","status":"ok"},
+        {"id":"storage","status":"ok"}]})");
+    // Include the Updates row and its status in the About help snapshot.
+    snapshot.update.state = "none"; // Up to date; no check or download is requested.
+    int quit_requests = 0;
+    const std::function<void(const discord::Request &)> submit = [&snapshot, &quit_requests](const discord::Request &r) {
+        if (r.kind == discord::Request::Kind::quit) ++quit_requests;
+        if (r.kind == discord::Request::Kind::voice_person)
+        {
+            snapshot.people[r.user_id] = {r.value, r.mute};
+            snapshot.person_reply = r.person_seq;
+            return;
+        }
         discord::apply_sample(snapshot, r);
     };
+
+    const int per_frame = std::exchange(shaper.per_frame, 4096); // all of the check's letters at once
+    const bool in_order = words_run_from_the_right(regular);
+    shaper.per_frame = per_frame;
+    if (!in_order)
+    {
+        std::fprintf(stderr, "right-to-left text is laid out in the wrong order\n");
+        return 1;
+    }
+    // HUI_TEXT=<file.txt>: draw its lines ("label<tab>text") with the app's fonts and stop.
+    // HUI_TEXT_FONTS=<folder>: a copy of the console's own fonts, for the scripts that use them.
+    if (const char *text_path = std::getenv("HUI_TEXT"))
+    {
+        for (const char *name : {"SSTThai-Roman.otf", "SSTJpPro-Regular.otf", "DFHEI5-SONY.ttf", "YoonGothicProSIE760.otf"})
+        {
+            std::string data;
+            const char *folder = std::getenv("HUI_TEXT_FONTS");
+            if (folder != nullptr && hui::save::read_file(std::string(folder) + "/" + name, &data, 16u << 20))
+                shaper.add_face(std::move(data));
+        }
+        std::string lines;
+        if (!hui::save::read_file(text_path, &lines, 1u << 20))
+            return 1;
+        GLuint target = 0, storage = 0;
+        glGenFramebuffers(1, &target);
+        glGenRenderbuffers(1, &storage);
+        glBindRenderbuffer(GL_RENDERBUFFER, storage);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, storage);
+        shaper.per_frame = 4096;
+        for (int pass = 0; pass < 2; ++pass) // the first rasterises, the second draws
+        {
+            hui::gfx::DrawList list;
+            float y = 60.0f, x = 40.0f;
+            for (std::size_t at = 0; at < lines.size();)
+            {
+                const std::size_t end = std::min(lines.find('\n', at), lines.size());
+                const std::string line = lines.substr(at, end - at);
+                const std::size_t tab = line.find('\t');
+                hui::ui::text(list, fonts.regular, line.substr(0, tab), x, y, 18, hui::gfx::Color::rgb(0x9aa0b0));
+                if (tab != std::string::npos)
+                    hui::ui::text(list, fonts.regular, line.substr(tab + 1), x + 190.0f, y, 26, hui::gfx::Color::rgb(0xffffff));
+                at = end + 1;
+                if ((y += 44.0f) > 1050.0f)
+                    y = 60.0f, x += 950.0f;
+            }
+            renderer.begin();
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            shaper.upload(renderer.batch());
+            renderer.draw(list);
+            renderer.present(target, width, height, 1920.0f, 1080.0f);
+        }
+        std::vector<unsigned char> picture(static_cast<std::size_t>(width * height * 4));
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, picture.data());
+        for (std::size_t i = 3; i < picture.size(); i += 4)
+            picture[i] = 255;
+        stbi_flip_vertically_on_write(1);
+        return stbi_write_png((output + "/text.png").c_str(), width, height, 4, picture.data(), width * 4) != 0 ? 0 : 1;
+    }
 
     // HUI_ICON=<file.png>: draw the 512x512 launcher icon with the kit and stop.
     if (const char *icon_path = std::getenv("HUI_ICON"))
@@ -267,10 +397,39 @@ int main(int argc, char **argv)
     std::vector<unsigned char> pixels(static_cast<std::size_t>(width * height * 4));
     stbi_flip_vertically_on_write(1);
     bool ok = true;
+    // DCORD_THEME=<id> draws every picture in that theme; DCORD_PICTURES=a,b keeps only those.
+    const char *theme = std::getenv("DCORD_THEME");
+    if (theme)
+    {
+        snapshot.prefs.theme = std::atoi(theme);
+        snapshot.prefs_loaded = true; // the app wears it only once the settings are read
+    }
+    hui::app::Stock stock(assets + "/art");
+    for (int waited = 0; stock.follow(renderer, *theme_by_id(snapshot.prefs.theme), art); ++waited)
+    {
+        if (waited > 120000) // two minutes: no thread to be had
+        {
+            std::fprintf(stderr, "the stock pictures were never finished\n");
+            return 1;
+        }
+        usleep(1000);
+    }
+    const char *wanted = std::getenv("DCORD_PICTURES");
+    const std::string pictures = wanted ? "," + std::string(wanted) + "," : std::string();
     const auto render = [&](const std::string &name)
     {
+        if (!pictures.empty() && pictures.find("," + name + ",") == std::string::npos)
+            return;
+        std::string boxes;
+        hui::gfx::box_log = &boxes;
         shell.compose(renderer);
-            shaper.upload(renderer.batch());
+        hui::gfx::box_log = nullptr;
+        FILE *const file = std::fopen((output + "/" + name + ".boxes").c_str(), "w");
+        const bool wrote = file && std::fwrite(boxes.data(), 1, boxes.size(), file) == boxes.size();
+        ok = file && std::fclose(file) == 0 && wrote && ok;
+        shaper.upload(renderer.batch());
+        if (std::getenv("HUI_BOXES_ONLY") != nullptr) // for tools/check-text-boxes.py: no pictures
+            return;
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
@@ -299,7 +458,294 @@ int main(int argc, char **argv)
                 shaper.upload(renderer.batch());
             }
         };
+        const auto step = [&](hui::Direction nav, std::uint32_t pressed = 0) {
+            hui::InputFrame input;
+            input.connected = true;
+            input.nav = nav;
+            input.pressed = pressed;
+            shell.update(input, kDt);
+            settle();
+        };
+        // Focus the live group, then open its chat from Recent.
+        snapshot.voice = {};
+        snapshot.recent[0] = {"crew", "", "Night Crew", "New messages", "", snapshot.now_ms - 240000, 2, false,
+                              3, {"ana", "kenji", "mira"}};
+        snapshot.recent[3] = {"weekend", "", "Weekend Plans", "Sam: Saturday works", "", snapshot.now_ms - 720000,
+                              0, false, 3, {"jo", "sam"}};
+        --snapshot.unread_total; // the quiet group replaces an unread channel
+        snapshot.calls = {{"crew", "", {}}};
+        snapshot.seats["crew"] = {{"ana"}, {"kenji"}, {"mira"}};
+        snapshot.live_rooms.insert(snapshot.live_rooms.begin(),
+                                   {"crew", "", "", snapshot.recent[0].title, 0, {"ana", "kenji", "mira"}, 3});
+        snapshot.messages["crew"] = snapshot.messages.at("gamenight");
+        for (auto &message : discord::edit_messages(snapshot, "crew"))
+            message.channel_id = "crew";
+        settle();
+        render("00-home-group-calls");
+        step(hui::Direction::down);
+        step(hui::Direction::none, hui::action_bit(hui::Action::confirm));
+        render("00-chat-group-join");
+        step(hui::Direction::none, hui::action_bit(hui::Action::back));
+        step(hui::Direction::up);
+        snapshot = ready;
+        // "tight": as much text side by side as there can be, for tools/check-text-boxes.py.
+        snapshot.mention_count = 120;
+        snapshot.overlay_state = "stopped";
+        snapshot.bt.state = "connecting";
+        settle();
+        render("00-home-tight");
+        snapshot.voice.muted = true;
+        snapshot.voice.room_name = "Friday Night Raid Planning and Leftovers";
+        settle();
+        render("00-home-tight-call");
+        snapshot = ready;
+        // A server's page with nothing new, then with one card and as much text as there can be.
+        snapshot.voice = {};
+        snapshot.mentions.clear();
+        snapshot.seats.clear();
+        discord::Guild &server = snapshot.guilds[0];
+        server.unread = 0;
+        server.rooms = {server.rooms[2]};
+        while (server.channels.size() < 12)
+            server.channels.push_back(server.channels[server.channels.size() % 5]);
+        for (std::size_t i = 0; i < server.channels.size(); ++i)
+        {
+            discord::Channel &c = server.channels[i];
+            c.id += std::to_string(i);
+            c.unread = 0;
+            c.mentioned = c.has_unread = false;
+        }
+        for (int i = 0; i < 2; ++i)
+            step(hui::Direction::none, hui::action_bit(hui::Action::page_next));
+        step(hui::Direction::none, hui::action_bit(hui::Action::confirm));
+        render("00-server-quiet");
+        snapshot = ready;
+        // The latest messages: some channels only have what came in meanwhile, one names us.
+        for (int i = 0; i < 6; ++i)
+        {
+            discord::Message m = snapshot.messages["general"]->at(static_cast<std::size_t>(i));
+            m.id = "live" + std::to_string(i);
+            m.channel_id = i % 2 ? "clips" : "builds";
+            m.time_ms = snapshot.now_ms - (6 - i) * 40000;
+            discord::edit_list(snapshot.live["nightshift"]).push_back(m);
+        }
+        settle();
+        render("00-server-below");
+        step(hui::Direction::right);
+        step(hui::Direction::right);
+        render("00-server-live");
+        for (int i = 0; i < 9; ++i)
+            step(hui::Direction::down);
+        render("00-server-live-older");
+        step(hui::Direction::left);
+        snapshot.live.clear();
+        snapshot.messages.clear();
+        snapshot.mentions.clear();
+        settle();
+        render("00-server-empty");
+        snapshot = ready;
+        snapshot.voice.room_name = "Friday Night Raid Planning and Leftovers";
+        snapshot.guilds[0].name = "The Friday Night Raid Planning and Leftovers Society";
+        snapshot.voice.muted = true;
+        snapshot.mentions[0].message.content =
+            "are you in for the raid tonight? We still need two people for the second group, and "
+            "somebody has to bring the party code because the old one ran out yesterday evening";
+        settle();
+        render("00-server-tight");
+        // Back to its first room and channel: the page remembers them, and the tour starts there.
+        for (const hui::Direction d : {hui::Direction::up, hui::Direction::left, hui::Direction::left, hui::Direction::down, hui::Direction::left})
+            step(d);
+        step(hui::Direction::none, hui::action_bit(hui::Action::back));
+        // The mentions: one in a chat that is loaded, one with a picture, one with too much text, none.
+        snapshot = ready;
+        discord::Mention &known = snapshot.mentions[2];
+        known.message_id = known.message.id = "n1";
+        step(hui::Direction::none, hui::action_bit(hui::Action::page_next));
+        step(hui::Direction::down);
+        render("00-mentions-picture");
+        step(hui::Direction::down);
+        render("00-mentions-around");
+        known.message_id = known.message.id = "long";
+        for (int i = 0; i < 12; ++i)
+            known.message.content += " We still need two people for the second group, and somebody has to bring the party code.";
+        known.message.reply_text = known.message.content;
+        snapshot.guilds[0].name = "The Friday Night Raid Planning and Leftovers Society";
+        for (discord::Channel &c : snapshot.guilds[0].channels)
+            if (c.id == known.channel_id)
+                c.name = "raid-planning-and-everything-else";
+        settle();
+        render("00-mentions-tight");
+        snapshot.mentions.clear();
+        settle();
+        render("00-mentions-empty");
+        for (int i = 0; i < 3; ++i)
+            step(hui::Direction::none, hui::action_bit(hui::Action::page_prev));
+        snapshot = ready;
+
+        step(hui::Direction::none, hui::action_bit(hui::Action::menu));
+        for (int i = 0; i < 3; ++i) step(hui::Direction::down); // Go Live
+        step(hui::Direction::right);
+        for (int i = 0; i < 3; ++i) step(hui::Direction::down); // H.265
+        snapshot.prefs.golive_method = 0;
+        for (const char *state : {"refused", "testing"})
+        {
+            snapshot.voice.encoder_h265 = state;
+            settle();
+            render(std::string("00-settings-h265-") + state);
+        }
+        snapshot = ready;
+        snapshot.prefs.golive_method = 1;
+        auto &voice = snapshot.voice;
+        voice = {};
+        auto &dummy = voice.rp_dummy;
+        dummy.loaded = true;
+        const auto capture_setup = [&](const char *state) {
+            settle();
+            render(std::string("00-golive-setup-") + state);
+        };
+        const auto cross = [&] { step(hui::Direction::none, hui::action_bit(hui::Action::confirm)); };
+        step(hui::Direction::down);
+        capture_setup("settings");
+        cross();
+        capture_setup("create");
+        voice.rp_users = {{"00000200", "Dcord_live_dummy", false, false, false, "", 0, false}};
+        capture_setup("wrong-name");
+        voice.rp_users.clear();
+        voice.encoder_failed = true;
+        snapshot.activation = discord::Activation::restore_failed;
+        capture_setup("restore-failed");
+        voice.encoder_failed = false;
+        snapshot.activation = discord::Activation::idle;
+        dummy.exists = true;
+        dummy.id = "00000200";
+        capture_setup("activate");
+        voice.state = discord::VoiceState::connected;
+        capture_setup("in-call");
+        voice.state = discord::VoiceState::idle;
+        settle();
+        cross();
+        capture_setup("confirm");
+        snapshot.activation = discord::Activation::running;
+        capture_setup("activating");
+        snapshot.activation = discord::Activation::failed;
+        capture_setup("failed");
+        snapshot.activation = discord::Activation::idle;
+        dummy.activated = dummy.restart_needed = true;
+        capture_setup("restart");
+        dummy.restart_needed = false;
+        dummy.remote_play = "off";
+        snapshot.remoteplay_enabling = true;
+        capture_setup("remote-play-enabling");
+        snapshot.remoteplay_enabling = false;
+        capture_setup("remote-play");
+        dummy.remote_play = "on";
+        capture_setup("switch");
+        dummy.in_front = true;
+        capture_setup("pair");
+        voice.pair_state = "pairing";
+        capture_setup("pairing");
+        voice.pair_state = "error";
+        voice.pair_error = "The console did not answer.";
+        capture_setup("pair-failed");
+        voice.pair_state = "paired";
+        voice.rp_use = dummy.id;
+        dummy.paired = true;
+        capture_setup("switch-back");
+        dummy.in_front = false;
+        settle(); // ready returns to the Go Live row
+        snapshot.prefs.golive_method = 0;
+        voice.encoder = "failed";
+        voice.encoder_failed = voice.encoder_present = true;
+        step(hui::Direction::up);
+        render("00-settings-h265-auto-remote-play");
+        snapshot = ready;
+        step(hui::Direction::none, hui::action_bit(hui::Action::back)); // sections
+        for (int i = 0; i < 6; ++i) step(hui::Direction::down); // About
+        step(hui::Direction::right);
+        step(hui::Direction::down); // Updates
+        step(hui::Direction::down); // System check
+        render("00-settings-about-system-check");
+        step(hui::Direction::none, hui::action_bit(hui::Action::confirm));
+        render("00-system-check-manual");
+        step(hui::Direction::none, hui::action_bit(hui::Action::back)); // same Settings row
+        step(hui::Direction::none, hui::action_bit(hui::Action::back)); // sections
+        step(hui::Direction::none, hui::action_bit(hui::Action::back)); // Home
         snapshot.connection = discord::Connection::signing_in;
+        snapshot.health.running = true;
+        snapshot.health.checks[3].status = discord::HealthStatus::running;
+        settle();
+        render("00-system-check-running");
+        snapshot.health = ready.health;
+        settle();
+        render("00-system-check-ok");
+        const discord::Snapshot before_golive = snapshot;
+        snapshot.prefs_loaded = true;
+        snapshot.prefs.golive_method = 0;
+        snapshot.voice.encoder_present = true;
+        hui::InputFrame to_end = idle;
+        to_end.nav = hui::Direction::down;
+        for (const char *encoder : {"", "testing", "stuck", "failed"})
+        {
+            snapshot.voice.encoder = encoder;
+            snapshot.voice.encoder_failed = !std::strcmp(encoder, "failed");
+            for (int press = 0; press < 12; ++press)
+                shell.update(to_end, kDt);
+            settle();
+            render(std::string("00-system-check-golive-") + (*encoder ? encoder : "untested"));
+        }
+        snapshot = before_golive;
+        snapshot.health.checks[4].status = discord::HealthStatus::warn;
+        snapshot.health.checks[4].detail = "Dcord can't save to its data folder, so sign-in won't be remembered.";
+        settle();
+        render("00-system-check-warning");
+        // Every voice and audio warning at once; overlay and headset show after 10 s.
+        const discord::Snapshot before_audio = snapshot;
+        snapshot.health = ready.health;
+        snapshot.health.checks.push_back({"voice", discord::HealthStatus::warn,
+                                          "Call audio could not start. Restart Dcord.", "restart"});
+        snapshot.prefs_loaded = true;
+        snapshot.audio_output_startup = discord::AudioOutputStartup::failed;
+        snapshot.prefs.golive_method = 0;
+        snapshot.voice.encoder = "failed";
+        snapshot.voice.encoder_present = true;
+        snapshot.voice.encoder_failed = true;
+        snapshot.voice.backend = "wireless";
+        snapshot.voice.rp_dummy = {};
+        snapshot.prefs.speaker = 3;
+        snapshot.voice.speaker = {3, "app", true};
+        snapshot.prefs.microphone = 1;
+        snapshot.overlay_state = "off";
+        snapshot.bt.state = "idle";
+        snapshot.bt.name.clear();
+        for (int frame = 0; frame < 11 * 60; ++frame)
+            shell.update(idle, kDt);
+        settle();
+        render("00-system-check-audio-warnings");
+        hui::InputFrame down = idle;
+        down.nav = hui::Direction::down;
+        for (int press = 0; press < 12; ++press)
+            shell.update(down, kDt);
+        settle();
+        render("00-system-check-audio-warnings-end");
+        snapshot = before_audio;
+        snapshot.health = ready.health;
+        snapshot.health.checks[3].status = discord::HealthStatus::block;
+        snapshot.health.checks[3].detail = "Can't reach Discord. Check your network or DNS blocker.";
+        settle();
+        render("00-system-check-network-block");
+        snapshot.health = discord::Health{}; // no core, no /api/health answer
+        snapshot.connection = discord::Connection::starting;
+        snapshot.core_error = "Port 9041 is used by another program. Restart the console.";
+        settle();
+        render("00-system-check-core-port-block");
+        snapshot.health = ready.health;
+        snapshot.connection = discord::Connection::signing_in;
+        snapshot.core_error.clear();
+        snapshot.status_message.clear();
+        settle();
+        hui::InputFrame proceed = idle;
+        proceed.pressed = hui::action_bit(hui::Action::confirm);
+        shell.update(proceed, kDt);
         snapshot.login_qr_size = 25;
         snapshot.login_qr.assign(25 * 25, '0');
         for (int i = 0; i < 25 * 25; ++i) // a stand-in pattern; the core sends the real code
@@ -318,9 +764,102 @@ int main(int argc, char **argv)
         settle();
         render("00-reconnecting");
         snapshot.connection = discord::Connection::starting;
-        snapshot.status_message = "Waiting for the ps5-discord core. Send its payload to elfldr (port 9021).";
+        snapshot.status_message = "Starting the Dcord core...";
+        settle();
+        render("00-starting-core");
+        snapshot.status_message = "Waiting for the Dcord core. Send its payload to elfldr (port 9021).";
         settle();
         render("00-waiting-core");
+        // A new install, from the first page to Home.
+        const auto press = [&](hui::Action action) { step(hui::Direction::none, hui::action_bit(action)); };
+        snapshot = ready;
+        ++snapshot.account; // another PS5 user than the one above
+        snapshot.prefs_loaded = true;
+        snapshot.welcome = "new";
+        snapshot.welcome_user = 1;
+        snapshot.welcome_check = true;
+        snapshot.prefs.overlay_menu = false;
+        snapshot.connection = discord::Connection::signing_in;
+        settle();
+        render("00-welcome-1-hello");
+        press(hui::Action::confirm);
+        render("00-welcome-2-check");
+        press(hui::Action::back);
+        press(hui::Action::confirm); // Circle went back to the first page
+        press(hui::Action::confirm);
+        render("00-welcome-3-sign-in");
+        assert(!snapshot.welcome_check);
+        snapshot.connection = discord::Connection::ready;
+        settle();
+        for (int i = 0; i < 5; ++i)
+            step(hui::Direction::right);
+        render("00-welcome-4-theme");
+        press(hui::Action::back); // Skip
+        render("00-welcome-5-menus");
+        step(hui::Direction::up);
+        step(hui::Direction::right);
+        press(hui::Action::confirm);
+        assert(snapshot.prefs.overlay_menu);
+        render("00-welcome-5-menus-both");
+        step(hui::Direction::down);
+        press(hui::Action::confirm);
+        assert(snapshot.welcome.empty());
+        render("00-welcome-6-start");
+        step(hui::Direction::up); // Chat audio to headphones: its setting, and back
+        press(hui::Action::confirm);
+        render("00-welcome-6-start-setting");
+        press(hui::Action::back);
+        render("00-welcome-6-start-card");
+        step(hui::Direction::down);
+        press(hui::Action::confirm);
+        // An update: the check over the signed-in app, then what is new.
+        snapshot = ready;
+        snapshot.account += 2;
+        snapshot.prefs_loaded = true;
+        snapshot.welcome = "upgrade";
+        snapshot.welcome_user = 2;
+        snapshot.welcome_check = true;
+        settle();
+        render("00-update-1-check");
+        press(hui::Action::confirm);
+        render("00-update-2-news");
+        step(hui::Direction::down);
+        press(hui::Action::confirm);
+        render("00-update-3-menus");
+        press(hui::Action::confirm); // Done: back to the list
+        step(hui::Direction::down);
+        step(hui::Direction::down);
+        step(hui::Direction::down);
+        step(hui::Direction::right);
+        render("00-update-6-news-buttons");
+        press(hui::Action::confirm);
+        render("00-update-7-notes");
+        for (int i = 0; i < 20; ++i)
+            step(hui::Direction::down);
+        settle();
+        render("00-update-8-notes-end");
+        press(hui::Action::back);
+        step(hui::Direction::up);
+        render("00-update-4-news-mentions");
+        press(hui::Action::confirm);
+        render("00-update-5-mentions");
+        assert(snapshot.welcome.empty() && !snapshot.welcome_check);
+        press(hui::Action::page_next); // back to the first tab
+        snapshot = ready;
+        settle();
+        snapshot = ready;
+        snapshot.reinstall_needed = true;
+        settle();
+        render("00-reinstall-needed");
+        const int before_quit = quit_requests;
+        hui::InputFrame blocked = idle;
+        blocked.pressed = hui::action_bit(hui::Action::back);
+        shell.update(blocked, kDt);
+        assert(quit_requests == before_quit);
+        blocked.pressed = hui::action_bit(hui::Action::confirm);
+        shell.update(blocked, kDt);
+        shell.update(blocked, kDt); // duplicate press must not enqueue duplicate quits
+        assert(quit_requests == before_quit + 1);
         snapshot = ready;
     }
 
@@ -419,6 +958,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "no design named '%s'\n", only.c_str());
         return 2;
     }
+    bool settings_dropdown_captured = false;
     long frames = 0;
     while (!tour.finished() && frames < 60 * 60 * 60)
     {
@@ -439,12 +979,102 @@ int main(int argc, char **argv)
         {
             discord::sample_picture(snapshot, tour.capture()); // states only the input cannot reach
             render(tour.capture());
+            if (tour.capture() == "01-Dcord-voice-room")
+            {
+                const auto before_golive = snapshot;
+                const auto step = [&](hui::Direction nav, std::uint32_t pressed = 0) {
+                    hui::InputFrame input;
+                    input.connected = true;
+                    input.nav = nav;
+                    input.pressed = pressed;
+                    shell.update(input, kDt);
+                };
+                const auto confirm = hui::action_bit(hui::Action::confirm);
+                const auto back = hui::action_bit(hui::Action::back);
+                step(hui::Direction::up);
+                step(hui::Direction::up); // a speaker in the top row
+                render("01-Dcord-voice-faces");
+                step(hui::Direction::none, confirm);
+                step(hui::Direction::left);
+                step(hui::Direction::left);
+                render("01-Dcord-voice-person-80");
+                step(hui::Direction::down);
+                step(hui::Direction::none, confirm);
+                step(hui::Direction::none, back);
+                render("01-Dcord-voice-person-muted");
+                auto &seats = snapshot.seats[snapshot.voice.channel_id];
+                for (const char *name : {"Kai", "Noor", "Leo", "Bea", "Arun", "Max", "Sora"})
+                {
+                    discord::User user;
+                    user.id = user.name = name;
+                    user.art = static_cast<int>(seats.size() % 12);
+                    snapshot.friends.push_back(user);
+                    seats.push_back({user.id});
+                }
+                snapshot.voice.member_count = static_cast<int>(seats.size());
+                for (int i = 0; i < 3; ++i) step(hui::Direction::down);
+                render("01-Dcord-voice-19-scrolled");
+                step(hui::Direction::none, back);
+                snapshot = before_golive;
+                snapshot.voice.backend = "wireless";
+                snapshot.voice.rp_dummy = {};
+                for (int press = 0; press < 3; ++press) step(hui::Direction::right);
+                snapshot.prefs.golive_method = 1;
+                step(hui::Direction::none, confirm);
+                render("01-Dcord-golive-setup");
+                step(hui::Direction::none, back);
+                for (int press = 0; press < 3; ++press) step(hui::Direction::left);
+                snapshot = before_golive;
+            }
+            if (tour.capture() == "01-Dcord-voice-audio" || tour.capture() == "01-Dcord-dm-actions" ||
+                tour.capture() == "01-Dcord-chat-channels-dock")
+            {
+                const auto before = snapshot;
+                const bool chat = tour.capture() == "01-Dcord-dm-actions";
+                const auto step = [&](hui::Direction nav, std::uint32_t pressed = 0) {
+                    hui::InputFrame input;
+                    input.connected = true;
+                    input.nav = nav;
+                    input.pressed = pressed;
+                    shell.update(input, kDt);
+                };
+                const auto confirm = hui::action_bit(hui::Action::confirm);
+                snapshot.voice.muted = snapshot.voice.deafened = true;
+                if (chat) // the message as mine: Delete, asked once more
+                {
+                    for (auto &[channel, list] : snapshot.messages)
+                        for (auto &message : discord::edit_messages(snapshot, channel))
+                            message.author_id = snapshot.me.id;
+                    for (int i = 0; i < 3; ++i) step(hui::Direction::down);
+                    step(hui::Direction::none, confirm);
+                }
+                else
+                {
+                    snapshot.voice.broadcast = "live";
+                    snapshot.bt.name = "WH-1000XM5 Wireless Noise Cancelling";
+                    snapshot.prefs.speaker = snapshot.prefs.microphone = 3;
+                }
+                render(tour.capture() + "-tight");
+                snapshot = before;
+                if (chat) // out of the menu and in again, as the tour left it
+                {
+                    step(hui::Direction::none, hui::action_bit(hui::Action::back));
+                    step(hui::Direction::none, confirm);
+                }
+            }
+            if (tour.capture() == "01-Dcord-settings-overlay-dropdown")
+                settings_dropdown_captured = true;
             tour.capture_done();
         }
         else
         {
             shell.rehearse(); // as on the console, every frame is drawn
         }
+    }
+    if ((only.empty() || only == "Dcord") && !settings_dropdown_captured)
+    {
+        std::fprintf(stderr, "tour missed 01-Dcord-settings-overlay-dropdown.png\n");
+        ok = false;
     }
     std::fprintf(stderr, "tour: %ld frames simulated\n", frames);
     return ok ? 0 : 1;

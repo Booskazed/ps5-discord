@@ -1,0 +1,14 @@
+{
+  "$description": "Plain off-white with a blue-violet accent.",
+  "$extensions": {
+    "io.github.dcord": { "id": 1, "name": "Light", "group": "Solid", "mode": "light" }
+  },
+  "role": {
+    "$type": "color",
+    "ground": { "$value": { "colorSpace": "srgb", "components": [ 0.9529, 0.9529, 0.9569 ], "hex": "#f3f3f4" } },
+    "surface": { "$value": { "colorSpace": "srgb", "components": [ 1.0, 1.0, 1.0 ], "hex": "#ffffff" } },
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.1804, 0.1804, 0.2039 ], "hex": "#2e2e34" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.4235, 0.4275, 0.4627 ], "hex": "#6c6d76" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.3451, 0.3961, 0.949 ], "hex": "#5865f2" } }
+  }
+}

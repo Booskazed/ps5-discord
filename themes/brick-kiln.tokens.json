@@ -1,0 +1,22 @@
+{
+  "$description": "Smouldering brick brown with a terracotta glow.",
+  "$extensions": {
+    "io.github.dcord": { "id": 18, "name": "Brick Kiln", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.5373, 0.3216, 0.251 ], "hex": "#895240" }, "position": 0.1461 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.5608, 0.2627, 0.2627 ], "hex": "#8f4343" }, "position": 0.7462 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 170.82, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9529, 0.9333, 0.9333 ], "hex": "#f3eeee" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.698, 0.6824, 0.6941 ], "hex": "#b2aeb1" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.9098, 0.5137, 0.3725 ], "hex": "#e8835f" } }
+  }
+}

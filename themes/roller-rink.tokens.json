@@ -1,0 +1,23 @@
+{
+  "$description": "Teal, purple and magenta under dimmed disco lights.",
+  "$extensions": {
+    "io.github.dcord": { "id": 22, "name": "Roller Rink", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.0039, 0.6588, 0.6196 ], "hex": "#01a89e" }, "position": 0.0 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.4902, 0.3765, 0.7294 ], "hex": "#7d60ba" }, "position": 0.5 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.7059, 0.2196, 0.5961 ], "hex": "#b43898" }, "position": 1.0 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 180.0, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9255, 0.9529, 0.9569 ], "hex": "#ecf3f4" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.6706, 0.702, 0.7176 ], "hex": "#abb3b7" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.9333, 0.3843, 0.8 ], "hex": "#ee62cc" } }
+  }
+}

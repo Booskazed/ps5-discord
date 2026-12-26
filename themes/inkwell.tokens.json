@@ -1,0 +1,22 @@
+{
+  "$description": "Indigo ink sinking to near black.",
+  "$extensions": {
+    "io.github.dcord": { "id": 17, "name": "Inkwell", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.3255, 0.2824, 0.7922 ], "hex": "#5348ca" }, "position": 0.1121 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.0784, 0.0275, 0.1882 ], "hex": "#140730" }, "position": 0.6192 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 48.17, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.8471, 0.8471, 0.9686 ], "hex": "#d8d8f7" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.6, 0.6, 0.7255 ], "hex": "#9999b9" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.5412, 0.502, 1.0 ], "hex": "#8a80ff" } }
+  }
+}

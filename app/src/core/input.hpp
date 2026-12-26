@@ -137,7 +137,10 @@ class InputTracker
 
     void set_settings(const InputSettings &settings)
     {
+        const bool swapped = settings.swap_confirm != settings_.swap_confirm;
         settings_ = settings;
+        if (swapped && held_) // the button that changed it is still down: not a new press of the other action
+            held_ = map_buttons(last_, settings_.swap_confirm);
     }
     const InputSettings &settings() const
     {

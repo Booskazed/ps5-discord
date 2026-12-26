@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace discord
@@ -15,6 +16,7 @@ struct Request
     {
         browser_login, // open Discord and import its session on-console
         browser_cancel,
+        qr_restart,
         open_channel, // load history and subscribe to the guild
         load_older,   // the next page of history above what is loaded
         send,         // post content to channel_id, or a sticker (sticker_id) on its own
@@ -24,20 +26,28 @@ struct Request
         edit,         // replace message_id's content (the account's own message)
         remove,       // delete message_id (the account's own message)
         load_sticker_packs, // Discord's own sticker packs, for the picker (Snapshot::sticker_packs)
+        remoteplay_activate, // activate the managed local user (no arguments)
+        remoteplay_enable, // turn on Remote Play for the activated user after restart
         remoteplay_pair, // pair Go Live's Remote Play for console user user_id ("" on screen): content = the PIN or ""
         remoteplay_unpair, // forget user_id's pairing
         remoteplay_use, // Go Live runs as console user user_id
+        relay_pick, // enable in-game voice: content = output or input; core commits the preference
+        overlay_reload, // restart the system UI and load the in-game overlay again
+        bt, // the headset: content = power (on), scan, connect or forget (user_id = the address), disconnect
         voice_join,   // join a server voice channel: guild_id, channel_id
-        voice_call,   // join a DM's call, ringing the other side: channel_id
+        voice_call,   // join or start a DM call: channel_id, join_only
         voice_answer, // join a DM's call that rings us: channel_id
         voice_decline,// stop ringing us in channel_id
         voice_leave,  // leave whatever we are in
-        voice_set,    // self mute and deafen: mute, deaf
+        voice_set,    // self mute and deafen: content = the one to change ("mute" or "deaf"), its value there
+        voice_person, // local playback: user_id, value (0..200 percent), mute
         voice_output, // the call's audio while the app is on screen: tv, or the USB controller
         voice_broadcast, // Go Live on or off: on
+        welcome_seen, // user_id: the console user; value: 1 the welcome or "What's new", 2 this version's system check
         set_pref,     // a console-side setting (Prefs): content = its key, value
         sign_out,     // end the session with Discord and forget it on the console
         quit,         // stop the core (no alerts or calls) and close the app
+        recheck_health, // rerun system checks; console-side, independent of account
         reconnect,    // Retry now: the core ends its wait before the next attempt
         update_check, // ask the core to look for a new version: on = from Settings (force)
         update_start, // download and unpack the offered version
@@ -45,15 +55,16 @@ struct Request
         update_restore, // the previous version back: as update_apply
     };
     Kind kind = Kind::open_channel;
+    unsigned account = 0; // generation of the screen snapshot that created this request
     std::string guild_id; // empty for a DM
     std::string channel_id;
     std::string content;
     std::string reply_to; // message id this answers, or empty
     std::string message_id;
     std::string emoji;    // a Unicode emoji, for react
-    std::string user_id;  // for open_dm
+    std::string user_id;  // open_dm, voice_person
     std::string nonce;    // set by the client for send: matches the gateway's echo
-    bool mute = false;    // voice_set
+    bool mute = false;    // voice_set, voice_person
     bool deaf = false;    // voice_set
     bool tv = false;      // voice_output
     bool on = false;      // voice_broadcast
@@ -61,7 +72,9 @@ struct Request
     std::string sticker_id;   // send: a sticker instead of text
     std::string sticker_name;
     int sticker_format = 1;
-    int value = 0;        // set_pref
+    int value = 0;        // set_pref, voice_person
+    std::uint64_t person_seq = 0; // voice_person: match a local edit to its reply
+    bool join_only = false; // voice_call from Live rooms must never start a call
 };
 
 } // namespace discord

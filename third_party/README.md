@@ -1,8 +1,16 @@
 # Vendored code
 
-Remote Play client for the core (a loopback session to the console's own Remote Play
-server: controller input now, game capture for Go Live later). Each folder keeps its
-upstream license file.
+These are the core's retained dependencies. Remote Play Go Live is parked.
+The core still compiles its Chiaki client, nanopb, Jerasure and GF-Complete sources.
+Do not remove them without changing the build. Active Go Live uses the separate
+hardware capture helper in `capture/`, not a Remote Play client session.
+
+BlueV and libsbc support Bluetooth headsets. The app's generic USB headset driver
+is in `src/usb_headset.cpp`. TV / Controller uses the overlay's SceShellUI relay.
+
+Each folder keeps its upstream license files and source notices.
+These trees have already been trimmed; upstream documentation and examples are
+not required to build. Preserve LICENSE, COPYING, NOTICE and attribution files.
 
 | Folder | Upstream | Commit | License |
 | --- | --- | --- | --- |
@@ -36,6 +44,128 @@ Only `lib/` is kept, without the files that need FFmpeg, OpenSSL, curl or JSON-C
 - `gen/takion.pb.{c,h}`: generated from `lib/protobuf/takion.proto` with nanopb's
   generator, committed so builds need no protoc.
 
+## DPDFNet (noise removal)
+
+`src/nn/net8.c` and the files `make deps` puts into `.deps/voice-model` are Ceva's
+[DPDFNet](https://github.com/ceva-ip/DPDFNet), Apache-2.0: `onnx/dpdfnet8_48khz_hr.onnx` of
+[Ceva-IP/DPDFNet](https://huggingface.co/Ceva-IP/DPDFNet) at `dd6818d0`, SHA-256
+`7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631`.
+Changed: `tools/voice-model/gen.py` turned the network into C with fixed sizes and put its
+weights in another order. The numbers are the same, and nothing was trained again. `src/nn/kernels.h`,
+`src/nn/run.h` and `src/nn/d8.c` are ours, under the same licence (`src/nn/LICENSE`).
+
+## LocalVQE (echo removal)
+
+`daf_frontend.*` and `native_engine.*` in `src/nn/echo` are from
+[LocalVQE](https://github.com/localai-org/LocalVQE) at `cf5bac96`, Apache-2.0 (`src/nn/LICENSE`).
+`echo.bin` is its `localvqe-v1.4-aec-200K-f32.gguf` from
+[Hugging Face](https://huggingface.co/LocalAI-io/LocalVQE), SHA-256
+`b6e43138588a83bfe903ab5e143b4020b91c1e1629f5a575ac5855ff0003c731`, put into a flat file by
+`tools/voice-model/echo.py`. The numbers are the same, and nothing was trained again.
+Its authors trained it on Microsoft's [DNS Challenge](https://github.com/microsoft/DNS-Challenge) (CC BY 4.0)
+and [AEC Challenge](https://github.com/microsoft/AEC-Challenge).
+Changed:
+
+- `daf_frontend.cpp`: no ggml, FFT tables made once, the first alignment is off (the filter is long enough).
+- `native_engine.cpp`: no ggml and no debug output, the convolution is written for AVX2.
+
+`localvqe_model.h` and `localvqe_graph.h` (they stand in for its own headers), `aec.cpp` and
+`echo48.cpp` are ours, under the same licence.
+
+## BlueV (Bluetooth headset)
+
+The Bluetooth stack for a headset on a USB Bluetooth adapter: HCI over the console's
+ugen driver, Realtek firmware upload, pairing, L2CAP, SDP, A2DP (SBC) and AVRCP volume.
+Our code on top of it is in `src/bt/` and `src/headset.h`.
+
+| Folder | Upstream | Commit | License |
+| --- | --- | --- | --- |
+| `bluev/` | [0xZ3n0x/BlueV](https://github.com/0xZ3n0x/BlueV) `src/core`, `src/platform` | `10916873` (0.4.0) | GPL-3.0-or-later (`bluev/LICENSE`) |
+| `bluev/third_party/sbc/` | [libsbc](https://git.kernel.org/pub/scm/bluetooth/sbc.git) (`sbc/` only, vendored from BlueV `10916873`) | BlueV `10916873` (ABI `SBC_1.3`; `sbc.c` SHA-256 `42d16642f3eebf51f7f9e84a03f62a1d722c03414ed3265ba183bdaa0d9dccc4`, `sbc.h` SHA-256 `ab2e351d97ee25d7836902465ef1e5589c7bc07988e5c2bdc484ac1ffee754ab`; unmodified locally) | LGPL-2.1-or-later (`bluev/third_party/sbc/COPYING.LIB`) |
+
+GPL-3.0-or-later code may be combined with AGPL-3.0 code (GPLv3 section 13); the parts
+keep their own license. BlueV's README says its Bluetooth and A2DP logic follows what an
+investigation of an earlier closed-source program (ghost-toothAPI) showed.
+
+Left out: `service/`, `app/`, the web page, the home screen entry, the settings file,
+`process_identity` (it rewrote the process's authid to find a second copy) and BlueV's
+`Radio`. Changed:
+
+- `core/bluetooth/bt_stack_events.cpp`, `bt_stack.hpp`: validate HCI event headers,
+  declared lengths, per-event minimum sizes and inquiry/completion record counts;
+  pass inquiry payload length to its parser and bound Role Discovery reply reads.
+  Accept Command Complete events without return parameters; guard ACL headers
+  before reading them and compare packet lengths without signedness mismatches
+  (R5-3). Cap `maxFrame()` by the local send buffer and handle tiny ACL sizes (R5-4).
+- `core/bluetooth/bt_stack_controller.cpp`: require a complete Read Buffer Size
+  reply before reading ACL sizes/credits; otherwise use safe defaults (R5-3).
+- `core/audio/a2dp_streamer.cpp`: cap media MTU and SBC frame count by the actual
+  packet buffer as well as peer/controller limits; reject zero frame sizes (R5-4).
+- `core/audio/a2dp_params.cpp`: intersect peer bitpool ranges with SBC's valid
+  range (2..250 for 8 subbands, 2..128 for 4); reject empty ranges (R5-4).
+- `core/bluetooth/bt_stack_sco.cpp` (new), `bt_stack.hpp`, `bt_stack_events.cpp`: the
+  voice link (Setup Synchronous Connection, Synchronous Connection Complete) for
+  hands-free.
+- `core/bluetooth/bt_stack_l2cap.cpp`, `bt_stack.hpp`: three inbound PSMs (RFCOMM too)
+  and eight channels.
+- `core/bluetooth/sdp_server.cpp`: a hands-free audio gateway record (HFP 1.8, RFCOMM
+  channel 1, wideband speech). Local security patch: bound all DataElement
+  lengths and header-plus-length advances by the remaining input, preventing
+  integer wrap and endless walks on malformed SDP requests (R0-6).
+- `platform/ps5/ugen_device.{cpp,hpp}`, `core/hfp/iso.hpp` (new): the adapter's
+  isochronous endpoints (interface 1, alternate setting 1, chosen before the transfer
+  table exists) for the voice link.
+
+- `core/bluetooth/bt_stack.cpp`, `bt_stack_events.cpp`, `bt_stack_l2cap.cpp`,
+  `bt_stack_link.cpp`, `usb_hci_transport.cpp`: avoid recursive polling from event
+  handlers, bound USB pump passes, require encrypted links for channels, and close
+  the USB device when adapter bring-up fails (R5-5, R5-6, R12-4).
+
+FFmpeg's AAC decoder (the AirPods' AAC-ELD microphone, LGPL-2.1-or-later) is not
+vendored: `make ffmpeg` builds FFmpeg 7.1.1 from its release tarball
+(`tools/ffmpeg/build.sh`). AAC-ELD is covered by patents; the decoder is FFmpeg's own.
+
+## ShellUI loader (`overlay/vendor/shellui-loader/`)
+
+Injects the overlay worker into `SceShellUI` over ptrace. Combined with AGPL-3.0-or-later
+code in `overlay/src/` under GPLv3 section 13; the loader files keep their upstream
+GPL-3.0-or-later licence. Full patch log: `overlay/vendor/shellui-loader/SOURCES.md`.
+
+| Folder | Upstream | Commit | License |
+| --- | --- | --- | --- |
+| `overlay/vendor/shellui-loader/` | [erickdavestech/ps5-dualsense-overlay](https://github.com/erickdavestech/ps5-dualsense-overlay) | `e1de419707860a8da01d3604b0b5632771159756` | GPL-3.0-or-later (`overlay/vendor/shellui-loader/COPYING`) |
+| `overlay/vendor/shellui-loader/` | [ps5-payload-dev/shsrv](https://github.com/ps5-payload-dev/shsrv) | `6f320637d56d344a0e7797753099e33238bbf146` | GPL-3.0-or-later (`overlay/vendor/shellui-loader/COPYING`) |
+
+Local changes:
+- `pt.c`/`pt.h`: attempt both credential restores with readback; track dirty register state;
+  bound remote syscalls (20 s budget, abort-flag polling) and provide bounded cleanup calls
+  (`pt_close_cleanup`, `pt_munmap_cleanup`).
+- `remote_call.cpp`: target the stopped thread's LWP id, clear TF/DF/NT/RF/AC in RFLAGS,
+  restore both FP and general registers, and report `registers_restored`.
+- `payload_args.inc`, `payload_resources.h`, `stable_elfldr_bridge.c`,
+  `stable_shellui_injector.cpp`: keep `SceShellUI` stopped if register restoration is not
+  confirmed, and unwind descriptors/mappings in reverse order on failure.
+
+## stb (`app/src/third_party/stb/`, `app/third_party/stb/`)
+
+Single-header image, font and OGG Vorbis decoders (and host-only tools), vendored from
+[nothings/stb](https://github.com/nothings/stb). See `app/src/third_party/stb/UPSTREAM`
+and `app/third_party/stb/UPSTREAM`.
+
+| File | Upstream | Revision / SHA-256 | License |
+| --- | --- | --- | --- |
+| `app/src/third_party/stb/stb_image.h` | [nothings/stb](https://github.com/nothings/stb) (`master`) | v2.30, SHA-256 `594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3` (fetched 2026-10-13) | Public Domain / MIT (`app/src/third_party/stb/LICENSE`) |
+| `app/src/third_party/stb/stb_truetype.h` | [nothings/stb](https://github.com/nothings/stb) | `2c980bb59875b0d32144a71867fbdebb2f77cd20` (v1.26, SHA-256 `ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab`) | Public Domain / MIT (`app/src/third_party/stb/LICENSE`) |
+| `app/src/third_party/stb/stb_vorbis.inc` | [nothings/stb](https://github.com/nothings/stb) | `2c980bb59875b0d32144a71867fbdebb2f77cd20` | Public Domain / MIT (`app/src/third_party/stb/LICENSE`) |
+| `app/third_party/stb/stb_{truetype,image_write}.h` (host-only) | [nothings/stb](https://github.com/nothings/stb) | `2c980bb59875b0d32144a71867fbdebb2f77cd20` | Public Domain / MIT (inline header notice) |
+
+Local wrapper configuration (headers themselves are unmodified):
+- `app/src/third_party/stb/image.c`: enables `STBI_ONLY_JPEG`, `STBI_ONLY_PNG`,
+  `STBI_ONLY_GIF`, `STBI_NO_STDIO`, `STBI_NO_LINEAR`, `STBI_NO_HDR`, and caps dimensions at
+  `STBI_MAX_DIMENSIONS 4096`.
+- `app/src/third_party/stb/vorbis.c`: enables `STB_VORBIS_NO_STDIO` and
+  `STB_VORBIS_NO_PUSHDATA_API`.
+
 ## Twemoji 15.1.0 (graphics)
 
 `app/assets/art/emoji.png` packs Twemoji's 72x72 pictures (https://github.com/jdecked/twemoji,
@@ -45,14 +175,19 @@ emoji-test.txt 15.1; `app/src/discord/emoji_table.inc` lists them. Both come fro
 licensed under CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Other emoji
 (skin tones) load from the same Twemoji release on the CDN at run time.
 
-## ThorVG 1.1.3
+## ThorVG 1.1.3 and RapidJSON
 
-`app/src/third_party/thorvg` holds the part of ThorVG (https://github.com/thorvg/thorvg, tag
-v1.1.3, MIT, see its LICENSE there) the app needs to draw Lottie stickers: the CPU renderer,
-the Lottie and raw loaders, rapidjson, and `config.h` as meson writes it for
+| Folder | Upstream | Commit / Version | License |
+| --- | --- | --- | --- |
+| `app/src/third_party/thorvg/` | [thorvg/thorvg](https://github.com/thorvg/thorvg) | tag `v1.1.3` | MIT (`app/src/third_party/thorvg/LICENSE`) |
+| `app/src/third_party/thorvg/rapidjson/` | [Tencent/rapidjson](https://github.com/Tencent/rapidjson) (bundled by ThorVG) | `1.1.0` (as shipped in ThorVG `v1.1.3`) | MIT (`app/src/third_party/thorvg/rapidjson/LICENSE`) |
+
+`app/src/third_party/thorvg` holds the part of ThorVG the app needs to draw Lottie stickers:
+the CPU renderer, the Lottie and raw loaders, RapidJSON, and `config.h` as meson writes it for
 `-Dengines=cpu -Dloaders=lottie -Dthreads=false -Dsimd=false -Dextra=`. The files sit in
 one folder. Patches, each marked `ps5-discord` in the code:
-- `rapidjson/rapidjson.h` includes `../tvgCommon.h` (the files sit one folder up).
-- `tvgInitializer.cpp` leaves out its global `operator new`/`delete`; the app's runtime has them.
-- `tvgRender.cpp` keeps its scratch paths `static`, not `thread_local` (the SDK lacks
+- `rapidjson/rapidjson.h:39` includes `../tvgCommon.h` (the files sit one folder up);
+  `RAPIDJSON_ASSERT` is a no-op as in ThorVG's copy (`rapidjson/rapidjson.h:437`).
+- `tvgInitializer.cpp:141` leaves out its global `operator new`/`delete`; the app's runtime has them.
+- `tvgRender.cpp:99` keeps its scratch paths `static`, not `thread_local` (the SDK lacks
   `__cxa_thread_atexit`); stickers render on one thread.

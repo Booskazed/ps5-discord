@@ -20,16 +20,21 @@ static inline void ds5_usb_output_packet(uint8_t packet[384], const int16_t ster
                                         int headphones, uint32_t gain_q15)
 {
     memset(packet, 0, 384);
+    // Never encode call audio for the built-in speaker, regardless of configured gain.
+    if (!headphones)
+        return;
     for (unsigned s = 0; s < 48; s++) {
-        int left = stereo[2 * s], right = stereo[2 * s + 1];
-        if (headphones) {
-            ds5_put_le(packet + s * 8, (uint16_t)ds5_usb_gain(left, gain_q15), 2);
-            ds5_put_le(packet + s * 8 + 2, (uint16_t)ds5_usb_gain(right, gain_q15), 2);
-        } else {
-            int mono = (left + right) / 2;
-            ds5_put_le(packet + s * 8 + 2, (uint16_t)ds5_usb_gain(mono, gain_q15), 2);
-        }
+        ds5_put_le(packet + s * 8, (uint16_t)ds5_usb_gain(stereo[2 * s], gain_q15), 2);
+        ds5_put_le(packet + s * 8 + 2, (uint16_t)ds5_usb_gain(stereo[2 * s + 1], gain_q15), 2);
     }
+}
+
+// Stop on the first unplug observation; resume only after debounce and route completion.
+// Audio-only mode leaves HID with the console, so jack state cannot be verified.
+static inline int ds5_usb_headphone_playback(int audio_only, int initial, int observed,
+                                            int headphones, int applied)
+{
+    return !audio_only && !initial && observed && headphones && applied == 1;
 }
 
 static inline int ds5_usb_parse_controller(const uint8_t *report, size_t size,
@@ -56,17 +61,19 @@ static inline int ds5_usb_parse_controller(const uint8_t *report, size_t size,
     return 1;
 }
 
-static inline void ds5_usb_route_report(uint8_t report[63], const ds5_usb_config *config,
-                                       int headphones, int muted)
+// headset_mic: the jack reports a headset with a mic (status byte bit 1). Audio flags (byte 8):
+// bit 0 forces the built-in mic, bit 1 the headset's; with neither set, a plugged headset wins.
+static inline void ds5_usb_route_report_mic(uint8_t report[63], const ds5_usb_config *config,
+                                           int headphones, int muted, int headset_mic)
 {
     memset(report, 0, 63);
     report[0] = 2;
     report[1] = 0xf0;
     report[2] = 0x83;
     report[5] = headphones ? config->headphone_volume : 0;
-    report[6] = headphones ? 0 : config->speaker_volume;
+    report[6] = 0; // Speaker must stay muted, including during jack transitions.
     report[7] = config->mic_volume;
-    report[8] = (headphones ? 0 : 0x30) | 1;
+    report[8] = headset_mic ? 0 : 1; // Always headphone output; preserve mic selection.
     report[9] = muted ? 1 : 0;
     report[10] = muted ? 0x10 : 0;
     report[38] = config->speaker_pre_gain;
@@ -82,5 +89,11 @@ static inline void ds5_usb_route_report(uint8_t report[63], const ds5_usb_config
         report[46] = 0xc8;        // teal: green and blue
         report[47] = 0xb4;
     }
+}
+
+static inline void ds5_usb_route_report(uint8_t report[63], const ds5_usb_config *config,
+                                       int headphones, int muted)
+{
+    ds5_usb_route_report_mic(report, config, headphones, muted, 0); // built-in mic, as before
 }
 #endif

@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include "core/i18n.hpp"
 
 namespace hui::ui
 {
@@ -30,8 +31,8 @@ struct InputPromptStyle : ComponentStyle
     float title_size = 34.0f;
     // ---- look ----
     bool buttons = true; // a Cancel / Done row under the keys
-    std::string done_label = "Done";
-    std::string cancel_label = "Cancel";
+    std::string done_label = T("Done");
+    std::string cancel_label = T("Cancel");
     bool frosted = true; // the blurred screen behind (needs canvas.glass), else solid
     float frost = 0.6f;  // how much surface colour covers the frost
     float scrim = 0.55f; // opacity of the veil over the screen
@@ -46,7 +47,7 @@ struct InputPromptStyle : ComponentStyle
     bool allow_empty = false; // Done accepts an empty text
     bool trim = true;         // spaces at the end are removed on Done
     bool auto_capital = true; // shift is armed while the text is empty
-    std::string empty_error = "Type something first";
+    std::string empty_error = T("Type something first");
 };
 
 // The overlay most screens want when they need a line of text: a title, a

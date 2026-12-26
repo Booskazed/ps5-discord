@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "core/i18n.hpp"
 
 namespace hui::ui
 {
@@ -198,7 +199,7 @@ class Select
 
     std::vector<SelectOption> options_;
     std::string label_;
-    std::string placeholder_ = "Choose";
+    std::string placeholder_ = T("Choose");
     gfx::Rect bounds_{0.0f, 0.0f, 420.0f, 90.0f};
     gfx::Rect limits_{48.0f, 48.0f, gfx::kVirtualWidth - 96.0f, gfx::kVirtualHeight - 96.0f};
     int index_ = -1;

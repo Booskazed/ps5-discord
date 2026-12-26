@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include "core/i18n.hpp"
 
 namespace hui::ui
 {
@@ -27,7 +28,7 @@ void Dialog::set_content(DialogContent content)
 {
     content_ = std::move(content);
     if (content_.buttons.empty())
-        content_.buttons.push_back({"OK", ButtonKind::primary, false});
+        content_.buttons.push_back({T("OK"), ButtonKind::primary, false});
     if (content_.buttons.size() > static_cast<std::size_t>(kMaxButtons))
         content_.buttons.resize(static_cast<std::size_t>(kMaxButtons));
     focus_ = std::clamp(focus_, 0, count() - 1);

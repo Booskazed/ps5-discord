@@ -1,0 +1,14 @@
+{
+  "$description": "Soft mid-grey, gentler than full dark.",
+  "$extensions": {
+    "io.github.dcord": { "id": 2, "name": "Ash", "group": "Solid", "mode": "dark" }
+  },
+  "role": {
+    "$type": "color",
+    "ground": { "$value": { "colorSpace": "srgb", "components": [ 0.1961, 0.2, 0.2235 ], "hex": "#323339" } },
+    "surface": { "$value": { "colorSpace": "srgb", "components": [ 0.2431, 0.2471, 0.2824 ], "hex": "#3e3f48" } },
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9725, 0.9725, 0.9765 ], "hex": "#f8f8f9" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.6706, 0.6745, 0.698 ], "hex": "#abacb2" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.4745, 0.5137, 0.9608 ], "hex": "#7983f5" } }
+  }
+}

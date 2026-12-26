@@ -1,0 +1,25 @@
+{
+  "$description": "Midnight blue with faint bands of aurora green.",
+  "$extensions": {
+    "io.github.dcord": { "id": 24, "name": "Polar Sky", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.0235, 0.1255, 0.3255 ], "hex": "#062053" }, "position": 0.1039 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.098, 0.1216, 0.7333 ], "hex": "#191fbb" }, "position": 0.2687 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.0745, 0.5725, 0.6039 ], "hex": "#13929a" }, "position": 0.4831 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.1294, 0.5216, 0.451 ], "hex": "#218573" }, "position": 0.6498 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.0196, 0.102, 0.5059 ], "hex": "#051a81" }, "position": 0.925 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 239.16, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.8392, 0.8667, 0.9647 ], "hex": "#d6ddf6" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.5922, 0.6157, 0.7255 ], "hex": "#979db9" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.2078, 0.7882, 0.651 ], "hex": "#35c9a6" } }
+  }
+}

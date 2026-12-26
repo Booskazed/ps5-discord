@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #include "voice_proto.h"
 
 #include <string.h>
@@ -54,12 +55,12 @@ size_t voice_gcm_seal(const uint8_t key[32], uint32_t counter, const uint8_t *pk
     return len + GCM_TAG + GCM_COUNTER;
 }
 
-size_t voice_gcm_open(const uint8_t key[32], const uint8_t *pkt, size_t len, uint8_t *out, size_t cap)
+static size_t gcm_open(const uint8_t key[32], const uint8_t *pkt, size_t len, uint8_t *out, size_t cap, int rtcp)
 {
     if (len < GCM_TAG + GCM_COUNTER)
         return 0;
     const size_t plain_len = len - GCM_TAG - GCM_COUNTER;
-    const size_t hlen = voice_rtp_header_len(pkt, plain_len);
+    const size_t hlen = rtcp ? (plain_len >= 8 ? 8 : 0) : voice_rtp_header_len(pkt, plain_len);
     if (!hlen || cap < plain_len)
         return 0;
     const uint8_t *tail = pkt + len - GCM_COUNTER;
@@ -76,6 +77,155 @@ size_t voice_gcm_open(const uint8_t key[32], const uint8_t *pkt, size_t len, uin
         return 0;
     memcpy(out, pkt, hlen);
     return plain_len;
+}
+
+size_t voice_gcm_open(const uint8_t key[32], const uint8_t *pkt, size_t len, uint8_t *out, size_t cap)
+{
+    return gcm_open(key, pkt, len, out, cap, 0);
+}
+
+size_t voice_gcm_open_rtcp(const uint8_t key[32], const uint8_t *pkt, size_t len, uint8_t *out, size_t cap)
+{
+    return gcm_open(key, pkt, len, out, cap, 1);
+}
+
+static uint32_t be32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+// RFC 3550 SR/RR report blocks, RFC 4585 generic NACK, PLI and FIR (RFC 5104), and REMB
+// (draft-alvestrand-rmcat-remb) about `ssrc`.
+int rtcp_parse(const uint8_t *p, size_t len, uint32_t ssrc, rtcp_stats *st)
+{
+    size_t n_nacks;
+    return rtcp_parse_nacks(p, len, ssrc, st, NULL, 0, &n_nacks);
+}
+
+int rtcp_parse_nacks(const uint8_t *p, size_t len, uint32_t ssrc, rtcp_stats *st,
+                     uint16_t *nacks, size_t cap, size_t *n_nacks)
+{
+    rtcp_stats next = *st;
+    rtcp_stats *result = st;
+    st = &next;
+    uint16_t pending_nacks[RTCP_NACK_MAX];
+    uint16_t *output = nacks;
+    size_t used = 0;
+    *n_nacks = 0;
+    if (!nacks)
+        cap = 0;
+    if (cap > RTCP_NACK_MAX)
+        cap = RTCP_NACK_MAX;
+    nacks = pending_nacks;
+    while (len >= 4) {
+        if ((p[0] >> 6) != 2)
+            return -1;
+        const unsigned count = p[0] & 0x1f, pt = p[1];
+        const size_t n = 4 * ((size_t)(p[2] << 8 | p[3]) + 1);
+        if (n > len)
+            return -1;
+        size_t end = n;
+        if (p[0] & 0x20) { // padding belongs to the last compound member, never to its FCI
+            if (n != len || !p[n - 1] || p[n - 1] > n - 4)
+                return -1;
+            end -= p[n - 1];
+        }
+        if (pt == 205 && count == 1 && (end < 12 || (end - 12) % 4))
+            return -1;
+        if ((pt == 200 || pt == 201) && end < (pt == 200 ? 28u : 8u) + 24u * count)
+            return -1;
+        if (pt == 200 || pt == 201) { // SR: 20 bytes of sender info before the blocks
+            size_t at = pt == 200 ? 28 : 8;
+            for (unsigned i = 0; i < count && at + 24 <= end; i++, at += 24) {
+                const uint8_t *b = p + at;
+                if (be32(b) != ssrc)
+                    continue;
+                st->reports++;
+                if (b[4] > st->max_fraction)
+                    st->max_fraction = b[4];
+                int32_t lost = (int32_t)((uint32_t)b[5] << 16 | (uint32_t)b[6] << 8 | b[7]);
+                st->cumulative = lost & 0x800000 ? lost - 0x1000000 : lost;
+                if (be32(b + 12) > st->max_jitter)
+                    st->max_jitter = be32(b + 12);
+            }
+        } else if (pt == 205 && count == 1 && end >= 12 && be32(p + 8) == ssrc) {
+            for (size_t at = 12; at + 4 <= end; at += 4) { // PID, then a bitmask of the 16 after it
+                const uint16_t pid = (uint16_t)(p[at] << 8 | p[at + 1]);
+                const unsigned blp = (unsigned)(p[at + 2] << 8 | p[at + 3]);
+                st->nack_packets++;
+                if (used < cap)
+                    nacks[used++] = pid;
+                for (unsigned bit = 0; bit < 16; bit++) {
+                    if (!(blp & (1u << bit)))
+                        continue;
+                    st->nack_packets++;
+                    if (used < cap)
+                        nacks[used++] = (uint16_t)(pid + bit + 1);
+                }
+            }
+        } else if (pt == 206 && end >= 12) {
+            if (count == 1 && be32(p + 8) == ssrc)
+                st->pli++;
+            else if (count == 4)
+                for (size_t at = 12; at + 8 <= end; at += 8)
+                    st->fir += be32(p + at) == ssrc;
+            else if (count == 15 && end >= 16 && !memcmp(p + 12, "REMB", 4)) {
+                if (end < 20) return -1;
+                const uint8_t *r = p + 16; // number of SSRCs, then 6-bit exponent, 18-bit mantissa
+                if (end < 20u + 4u * r[0]) return -1;
+                uint32_t mantissa = ((uint32_t)(r[1] & 3) << 16) | (uint32_t)r[2] << 8 | r[3];
+                unsigned exponent = r[1] >> 2;
+                uint32_t bps = !mantissa ? 0 : exponent >= 32 || mantissa > (UINT32_MAX >> exponent)
+                                                ? UINT32_MAX : mantissa << exponent;
+                for (unsigned i = 0; i < r[0]; ++i)
+                    if (be32(p + 20 + 4 * i) == ssrc) st->remb_bps = bps;
+            }
+        }
+        p += n;
+        len -= n;
+    }
+    if (len)
+        return -1;
+    *result = next;
+    if (used) memcpy(output, pending_nacks, used * sizeof *output);
+    *n_nacks = used;
+    return 0;
+}
+
+int voice_rtx_store(voice_rtx_cache *cache, uint16_t seq, uint32_t ts, int marker,
+                     const uint8_t *payload, size_t len)
+{
+    voice_rtx_packet *p = &cache->packets[seq % VOICE_RTX_PACKETS];
+    if (!len || len > sizeof p->payload)
+        return 0;
+    memcpy(p->payload, payload, len);
+    p->len = (uint16_t)len;
+    p->seq = seq;
+    p->ts = ts;
+    p->marker = marker != 0;
+    p->last_rtx_ms = -1;
+    return 1;
+}
+
+voice_rtx_packet *voice_rtx_find(voice_rtx_cache *cache, uint16_t seq)
+{
+    voice_rtx_packet *p = &cache->packets[seq % VOICE_RTX_PACKETS];
+    return p->len && p->seq == seq ? p : NULL;
+}
+
+size_t voice_rtx_build(const voice_rtx_packet *packet, uint8_t pt, uint32_t ssrc, uint16_t seq,
+                       uint8_t *out, size_t cap)
+{
+    if (!packet->len || packet->len > sizeof packet->payload || cap < 14u + packet->len)
+        return 0;
+    out[0] = 0x80;
+    out[1] = (uint8_t)((pt & 0x7f) | (packet->marker ? 0x80 : 0));
+    out[2] = seq >> 8, out[3] = seq;
+    out[4] = packet->ts >> 24, out[5] = packet->ts >> 16, out[6] = packet->ts >> 8, out[7] = packet->ts;
+    out[8] = ssrc >> 24, out[9] = ssrc >> 16, out[10] = ssrc >> 8, out[11] = ssrc;
+    out[12] = packet->seq >> 8, out[13] = packet->seq;
+    memcpy(out + 14, packet->payload, packet->len);
+    return 14u + packet->len;
 }
 
 size_t voice_ip_discovery_request(uint8_t out[74], uint32_t ssrc)
@@ -229,6 +379,46 @@ void h264_packetize(const uint8_t *au, size_t n, size_t mtu,
                 memcpy(frag + 2, nal + off, chunk);
                 off += chunk;
                 emit(user, frag, chunk + 2, last_nal && off == nlen);
+            }
+        }
+        nal = next;
+    }
+}
+
+void h265_packetize(const uint8_t *au, size_t n, size_t mtu,
+                    void (*emit)(void *user, const uint8_t *payload, size_t len, int marker), void *user)
+{
+    if (!au || !emit || mtu < 3)
+        return;
+    if (mtu > 1500)
+        mtu = 1500;
+    size_t pos = 0, len;
+    const uint8_t *nal = h264_next_nal(au, n, &pos, &len);
+    uint8_t frag[1500 + 3];
+    while (nal) {
+        const size_t nlen = len;
+        const uint8_t *next;
+        // Invalid short NALs cannot be sent and must not steal the last marker.
+        do {
+            next = h264_next_nal(au, n, &pos, &len);
+        } while (next && len < 2);
+        if (nlen >= 2) {
+            if (nlen <= mtu) {
+                emit(user, nal, nlen, next == NULL);
+            } else {
+                frag[0] = (uint8_t)((nal[0] & 0x81) | (49 << 1));
+                frag[1] = nal[1]; // preserve LayerId and TID
+                for (size_t off = 2; off < nlen;) {
+                    size_t chunk = nlen - off > mtu ? mtu : nlen - off;
+                    // RFC 7798 forbids S and E in the same FU, even just above mtu.
+                    if (off == 2 && chunk == nlen - off)
+                        chunk--;
+                    frag[2] = (uint8_t)((off == 2 ? 0x80 : 0) |
+                        (off + chunk == nlen ? 0x40 : 0) | ((nal[0] >> 1) & 0x3f));
+                    memcpy(frag + 3, nal + off, chunk);
+                    off += chunk;
+                    emit(user, frag, chunk + 3, next == NULL && off == nlen);
+                }
             }
         }
         nal = next;

@@ -1,134 +1,348 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Controller audio (controller_voice.h). A supervisor checks five times a second
-// whether the controller should be the call's audio and starts or stops the USB
-// runtime (tools/ds5-usb-bridge/ds5_usb.c, audio only: the console keeps the buttons,
-// the headphone jack and the mute button) to match.
+// Core manages call lifetime and saved preference; supervised worker owns USB.
 #include "controller_voice.h"
-
-#include <pthread.h>
-#include <stdio.h>
-#include <unistd.h>
-
-#include "log.h"
+#include "app_path.h"
+#include "prefs.h"
 #include "voice.h"
 #include "voice_audio.h"
 
-static volatile int tv = 1;
-static volatile int on, missing;
+#include <stdatomic.h>
 
-void cv_set_tv(int pick)
+static atomic_int paused, suppressed, owned, state, plugged;
+enum { OFF, STARTING, ON, MISSING, STOPPING, ERROR };
+#ifdef __PROSPERO__
+static int worker_busy(void);
+#endif
+
+void cv_set_tv(int tv)
 {
-    tv = pick;
+    (void)prefs_set("controller_audio", !tv);
 }
 
 int cv_tv(void)
 {
-    return tv;
+    return !cv_usb_audio_enabled() || !prefs_get("controller_audio");
+}
+
+int cv_holds_controller(void)
+{
+    if (!cv_usb_audio_enabled()) return 0;
+#ifdef __PROSPERO__
+    return owned || worker_busy();
+#else
+    return owned;
+#endif
+}
+
+int cv_available(void)
+{
+    return cv_usb_audio_enabled() && (plugged || vau_usb_connected() || vau_remote_play_reserved());
+}
+
+void cv_pause(int on)
+{
+    paused = on;
+    vau_usb_pause(on);
+}
+
+void cv_stop(void)
+{
+    suppressed = 1;
 }
 
 const char *cv_state(void)
 {
-    return on ? "on" : missing ? "missing" : "off";
+    if (!cv_usb_audio_enabled()) return "off";
+    if (vau_remote_play_reserved())
+        return "remote_play";
+    if (vau_usb_connected())
+        return "on";
+    static const char *const names[] = {"off", "starting", "on", "missing", "stopping", "error"};
+    return names[atomic_load(&state)];
 }
 
 #ifndef __PROSPERO__
 void cv_init(void)
 {
 }
+int cv_shutdown(unsigned timeout_ms)
+{
+    (void)timeout_ms;
+    return 0;
+}
 #else
-
 #include "ds5_usb.h"
+#include "ds5_usb_owner.h"
+#include "log.h"
 
-static volatile int usb_done = 1;
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
-static void usb_log(void *user, const char *message)
+#define WORKER_LOCK "/data/dcord/vpad-probe.lock"
+#define WORKER_MAX_BYTES (16u * 1024u * 1024u)
+
+static atomic_int shutdown_requested;
+static pthread_t supervisor;
+static pthread_mutex_t supervisor_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int supervisor_started, supervisor_exited;
+
+static uint64_t milliseconds(void)
 {
-    (void)user;
-    LOG("controller audio: %s", message);
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
-static void usb_mic(void *user, const int16_t *mono, size_t frames, int muted)
+static int worker_busy(void)
 {
-    (void)user;
-    (void)muted;
-    vau_ext_mic(mono, frames);
+    // Includes handback/recovery after the worker's PCM socket has closed.
+    if (ds5_usb_owner_busy(DS5_USB_OWNER_DIR))
+        return 1;
+    int fd = open(WORKER_LOCK, O_RDWR);
+    if (fd < 0)
+        return errno == ENOENT ? 0 : 1;
+    int busy = flock(fd, LOCK_EX | LOCK_NB) != 0;
+    close(fd);
+    return busy;
 }
 
-static size_t usb_playback(void *user, int16_t *stereo, size_t frames)
+enum { LAUNCH_OK = 0, LAUNCH_PARTIAL = -1, LAUNCH_UNSENT = -2 };
+
+static int launch_worker(void)
 {
-    (void)user;
-    return vau_ext_playback(stereo, frames);
+    if (atomic_load(&shutdown_requested))
+        return LAUNCH_UNSENT;
+    int worker_fd = open(app_asset("controller-audio.elf"), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (worker_fd < 0) {
+        LOG("controller audio: worker asset unavailable (%d)", errno);
+        return LAUNCH_UNSENT;
+    }
+    struct stat info;
+    if (fstat(worker_fd, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
+        (uint64_t)info.st_size > WORKER_MAX_BYTES) {
+        close(worker_fd);
+        LOG("controller audio: invalid worker asset size");
+        return LAUNCH_UNSENT;
+    }
+    FILE *file = fdopen(worker_fd, "rb");
+    if (!file) {
+        close(worker_fd);
+        return LAUNCH_UNSENT;
+    }
+    int fd = socket(AF_INET, SOCK_STREAM, 0), result = LAUNCH_UNSENT;
+    if (fd < 0)
+        goto done;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0)
+        goto done;
+    struct sockaddr_in to = {.sin_len = sizeof to, .sin_family = AF_INET, .sin_port = htons(9021)};
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int rc = connect(fd, (struct sockaddr *)&to, sizeof to);
+    if (rc != 0 && errno != EINPROGRESS)
+        goto done;
+    uint64_t now = milliseconds();
+    if (!now)
+        goto done;
+    uint64_t deadline = now + 3000u;
+    size_t total = 0;
+    unsigned char bytes[4096];
+    while (!atomic_load(&shutdown_requested) && !vau_usb_blocked() && !atomic_load(&paused) &&
+           !atomic_load(&suppressed) && (now = milliseconds()) && now < deadline) {
+        struct pollfd wait = {.fd = fd, .events = POLLOUT};
+        rc = poll(&wait, 1, 50);
+        if (rc < 0 && errno == EINTR)
+            continue;
+        if (rc <= 0)
+            continue;
+        if (wait.revents & (POLLERR | POLLHUP | POLLNVAL))
+            goto done;
+        int error = 0;
+        socklen_t len = sizeof error;
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) != 0 || error)
+            goto done;
+        size_t n = fread(bytes, 1, sizeof bytes, file);
+        if (!n) {
+            if (!ferror(file) && total == (size_t)info.st_size)
+                result = 0;
+            break;
+        }
+        if (n > WORKER_MAX_BYTES - total || total + n > (size_t)info.st_size)
+            goto done;
+        for (size_t sent = 0; sent < n;) {
+            // Positive short writes also consume the deadline; check every send.
+            now = milliseconds();
+            if (!now || now >= deadline || atomic_load(&shutdown_requested) || vau_usb_blocked() ||
+                atomic_load(&paused) || atomic_load(&suppressed))
+                goto done;
+            ssize_t count = send(fd, bytes + sent, n - sent, MSG_NOSIGNAL);
+            if (count > 0) {
+                result = LAUNCH_PARTIAL; // A delayed worker may exist after any bytes escape.
+                sent += (size_t)count;
+                total += (size_t)count;
+            } else if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+                if (!milliseconds() || milliseconds() >= deadline || atomic_load(&shutdown_requested) || vau_usb_blocked() || atomic_load(&paused) || atomic_load(&suppressed))
+                    goto done;
+                usleep(1000);
+            } else
+                goto done;
+        }
+    }
+done:
+    if (fd >= 0)
+        close(fd);
+    fclose(file);
+    LOG("controller audio: worker launch %s", result == 0 ? "sent" : "failed");
+    return result;
 }
 
-static void *usb_main(void *arg)
+static void *supervise(void *unused)
 {
-    (void)arg;
-    ds5_usb_config config;
-    ds5_usb_default_config(&config);
-    config.duration_ms = 0;       // until the supervisor stops it
-    config.audio_only = 1;
-    config.notifications = 0;     // the app shows the state
-    config.headphone_gain_q15 = 32768; // the console sets the volume
-    const ds5_usb_callbacks callbacks = {.log = usb_log, .microphone = usb_mic, .playback = usb_playback};
-    ds5_usb_stats stats = {0};
-    int r = ds5_usb_run(&config, &callbacks, NULL, &stats);
-    if (stats.microphone_frames || r == DS5_USB_OK)
-        LOG("controller audio: released (%d): mic %llu frames, played %llu", r,
-            (unsigned long long)stats.microphone_frames, (unsigned long long)stats.playback_frames);
-    usb_done = 1;
-    return NULL;
-}
-
-static void *supervise(void *arg)
-{
-    (void)arg;
-    pthread_t usb;
-    int running = 0;
-    unsigned retry = 0; // ticks to wait after the controller was not found
+    (void)unused;
+    int stopping = 0, seen_owner = 0;
+    uint64_t started = 0, retry = 0, presence_at = 0;
     for (;;) {
         usleep(200000);
-        int want = voice_wanted() && (!tv || !vau_app_connected());
-        if (running && usb_done) { // ended by itself: unplugged, or never found
-            pthread_join(usb, NULL);
-            running = on = 0;
-            vau_ext_set(0);
-            missing = 1;
-            retry = 150; // 30 s: most controllers are on Bluetooth
+        int shutting_down = atomic_load(&shutdown_requested);
+        if (shutting_down && !owned)
+            break;
+        int call = shutting_down ? 0 : voice_wanted();
+        if (!call && !shutting_down)
+            suppressed = 0;
+        int want = cv_worker_wanted(call, prefs_loaded() && vau_controller_wanted(), owned,
+            shutting_down || paused || suppressed || vau_usb_blocked());
+        uint64_t now = milliseconds();
+        // Share cable presence with the pickers; never probe from a UI/feed thread.
+        if (!shutting_down && now >= presence_at && !owned && !vau_usb_connected() && !vau_remote_play_reserved() && !worker_busy()) {
+            plugged = ds5_usb_present();
+            presence_at = now + 1000u;
         }
-        if (want && !running && (retry == 0 || --retry == 0)) {
-            usb_done = 0;
-            vau_ext_set(1);
-            running = pthread_create(&usb, NULL, usb_main, NULL) == 0;
-            if (!running) {
-                vau_ext_set(0);
-                usb_done = 1;
+        if (owned) {
+            if (vau_usb_connected())
+                seen_owner = 1;
+            if (!want && !stopping) {
+                stopping = 1;
+                state = STOPPING;
+                vau_usb_release();
             }
-            on = running;
-            missing = 0;
-        } else if (!want && running) {
-            ds5_usb_request_stop();
-            pthread_join(usb, NULL);
-            running = on = 0;
-            vau_ext_set(0);
+            if (stopping) {
+                if (vau_usb_connected())
+                    vau_usb_release();
+                if ((seen_owner || now - started >= 4000u) && !worker_busy()) {
+                    owned = 0;
+                    stopping = seen_owner = 0;
+                    state = OFF;
+                    if (retry < now + 1000u)
+                        retry = now + 1000u;
+                }
+            } else if (vau_usb_connected())
+                state = ON;
+            else if ((seen_owner || now - started >= 10000u) && !worker_busy()) {
+                owned = 0;
+                seen_owner = 0;
+                state = ERROR;
+                retry = now + 10000u;
+            }
+            continue;
         }
-        if (!want)
-            missing = 0, retry = 0;
+        if (!want) {
+            state = OFF;
+            continue;
+        }
+        if (vau_usb_connected()) {
+            state = ON;
+            continue;
+        }
+        if (now < retry || worker_busy())
+            continue;
+        if (!plugged) {
+            state = MISSING;
+            retry = now + 2000u;
+            continue;
+        }
+        if (atomic_load(&shutdown_requested))
+            continue;
+        state = STARTING;
+        owned = 1;
+        started = now;
+        int launch_result = launch_worker();
+        if (launch_result != LAUNCH_OK) {
+            state = ERROR;
+            if (launch_result == LAUNCH_UNSENT) {
+                // No bytes reached elfldr: there can be no late worker to wait for.
+                owned = 0;
+                stopping = 0;
+            } else
+                stopping = 1;
+            retry = now + 10000u;
+        }
     }
+    pthread_mutex_lock(&supervisor_mutex);
+    supervisor_exited = 1;
+    pthread_mutex_unlock(&supervisor_mutex);
     return NULL;
 }
 
 void cv_init(void)
 {
-    // ponytail: parked (2026-10-28). Audio-only takeover stops the console's buttons
-    // until a replug and the speaker stays silent without our route report; revisit
-    // with the full takeover that worked through Remote Play.
-    if (1)
-        return;
-    pthread_t t;
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    if (pthread_create(&t, &attr, supervise, NULL) != 0)
-        LOG("controller audio: supervisor did not start");
+    // parked: enable cv_usb_audio_enabled() to start the USB supervisor again.
+    if (!cv_usb_audio_enabled()) return;
+    pthread_mutex_lock(&supervisor_mutex);
+    if (!supervisor_started && !atomic_load(&shutdown_requested)) {
+        if (pthread_create(&supervisor, NULL, supervise, NULL) != 0) {
+            state = ERROR;
+            LOG("controller audio: supervisor failed to start");
+        } else
+            supervisor_started = 1;
+    }
+    pthread_mutex_unlock(&supervisor_mutex);
+}
+
+int cv_shutdown(unsigned timeout_ms)
+{
+    // Terminal admission stop: cv_init cannot restart this supervisor.
+    atomic_store(&shutdown_requested, 1);
+    atomic_store(&suppressed, 1);
+    pthread_mutex_lock(&supervisor_mutex);
+    if (!supervisor_started) {
+        pthread_mutex_unlock(&supervisor_mutex);
+        return 0;
+    }
+    if (timeout_ms > 30000u)
+        timeout_ms = 30000u;
+    uint64_t now = milliseconds();
+    if (!now) {
+        pthread_mutex_unlock(&supervisor_mutex);
+        return -1;
+    }
+    uint64_t deadline = now + timeout_ms;
+    // Monotonic polling avoids wall-clock jumps and platform-specific condition
+    // clock attributes. The supervisor holds this mutex only for its exit ack.
+    while (supervisor_started && !supervisor_exited) {
+        pthread_mutex_unlock(&supervisor_mutex);
+        now = milliseconds();
+        if (!now || now >= deadline) {
+            LOG("controller audio: supervisor shutdown not acknowledged");
+            return -1;
+        }
+        uint64_t remaining = deadline - now;
+        usleep((useconds_t)(remaining < 10u ? remaining : 10u) * 1000u);
+        pthread_mutex_lock(&supervisor_mutex);
+    }
+    int rc = supervisor_started ? pthread_join(supervisor, NULL) : 0;
+    if (!rc)
+        supervisor_started = 0;
+    pthread_mutex_unlock(&supervisor_mutex);
+    return rc ? -1 : 0;
 }
 #endif

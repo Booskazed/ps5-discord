@@ -97,6 +97,10 @@ class ScrollArea
     {
         return y_.value;
     }
+    float target_y() const // where it glides to
+    {
+        return y_.target;
+    }
     // How far each axis can scroll (0 when the content fits).
     float max_x() const;
     float max_y() const;

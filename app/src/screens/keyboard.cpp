@@ -15,6 +15,7 @@
 
 #include "screens/style.hpp"
 #include "ui/glyphs.hpp"
+#include "core/i18n.hpp"
 
 namespace screens
 {
@@ -43,8 +44,8 @@ struct Wide
     const char *label;
     float units;
 };
-const Wide kBottom[] = {{"Shift", 1.5f}, {"@", 1.0f}, {"!", 1.0f}, {"Emoji", 1.5f},
-                        {"Space", 2.0f}, {"Erase", 1.5f}, {"Done", 1.5f}};
+const Wide kBottom[] = {{TN("Shift"), 1.5f}, {"@", 1.0f}, {"!", 1.0f}, {TN("Emoji"), 1.5f},
+                        {TN("Space"), 2.0f}, {TN("Erase"), 1.5f}, {TN("Done"), 1.5f}};
 constexpr int kBottomCount = 7;
 constexpr int kEmojiKey = 3, kEraseKey = 5;
 constexpr int kRowCount = kKeyRows + 1;
@@ -298,7 +299,7 @@ Keyboard::Result Keyboard::update(const hui::InputFrame &input, float dt, hui::u
 
 void Keyboard::draw(DrawList &list) const
 {
-    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, Color::rgb(0x0d0e12, 0.62f));
+    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, kScrim.with_alpha(0.62f));
     const Rect panel{0, kPanelY, 1920, 1080 - kPanelY};
     list.shadow(panel, 0.0f, 40.0f, Color::rgb(0, 0.5f));
     list.rounded_rect(panel, 0.0f, kGround);
@@ -323,15 +324,20 @@ void Keyboard::draw(DrawList &list) const
     float caret_x = field.x + 24.0f;
     for (const std::string &line : lines)
     {
-        caret_x = field.x + 24.0f +
-                  draw_marked(list, ink_, ink_.fonts.regular, line, field.x + 24.0f, ly, 27.0f, kText, emojis, next);
+        const float width =
+            draw_marked(list, ink_, ink_.fonts.regular, line, field.x + 24.0f, ly, 27.0f, kText, emojis, next);
+        // A right-to-left line grows at its left end, or after the left-to-right words standing there.
+        const std::size_t words = hui::gfx::last_words(line);
+        caret_x = field.x + (!hui::gfx::reads_right_to_left(line) ? 24.0f + width
+                             : words == line.size()               ? 18.0f
+                                                                  : 24.0f + ink_.fonts.regular.measure(line.substr(words), 27.0f));
         ly += 34.0f;
     }
     if (text_.empty())
-        ui::text(list, ink_.fonts.regular, "Type with Cross. Square erases, Triangle adds a space.", field.x + 24.0f,
+        ui::text(list, ink_.fonts.regular, T("Type with Cross. Square erases, Triangle adds a space."), field.x + 24.0f,
                  field.y + 52.0f, 25.0f, kFaint);
     if (std::fmod(blink_, 1.0f) < 0.6f)
-        list.rounded_rect({caret_x + 2.0f, ly - 34.0f - 26.0f, 3.0f, 32.0f}, 1.5f, kCoral);
+        list.rounded_rect({caret_x + 2.0f, ly - 34.0f - 26.0f, 3.0f, 32.0f}, 1.5f, kAccent);
 
     for (int row = 0; row < kRowCount; ++row)
         for (int col = 0; col < columns(row); ++col)
@@ -340,21 +346,21 @@ void Keyboard::draw(DrawList &list) const
             const bool hot = row == row_ && col == col_;
             const bool send = row == kKeyRows && col == kBottomCount - 1;
             const bool shift_on = row == kKeyRows && col == 0 && shift_;
-            list.rounded_rect(r, 12.0f, send ? kCoral : shift_on ? kRaisedHigh : kRaised);
-            const std::string label = row < kKeyRows ? shifted(kRows[row][col], shift_) : kBottom[col].label;
+            list.rounded_rect(r, 12.0f, send ? kAccent : shift_on ? kRaisedHigh : kRaised);
+            const std::string label = row < kKeyRows ? shifted(kRows[row][col], shift_) : std::string(T(kBottom[col].label));
             ui::text(list, row < kKeyRows ? ink_.fonts.regular : ink_.fonts.semibold, label, r.cx(), r.cy() + 10.0f,
-                     row < kKeyRows ? 30.0f : 25.0f, send ? kOnCoral : kText, gfx::Align::center);
+                     row < kKeyRows ? 30.0f : 25.0f, send ? kOnAccent : kText, gfx::Align::center);
             if (hot)
                 focus_outline(list, r, 12.0f, 1.0f);
         }
 
-    const ui::Hint hints[] = {{ui::Button::cross, "Type"},
-                              {ui::Button::square, "Erase"},
-                              {ui::Button::triangle, "Space"},
-                              {ui::Button::l1, "Shift"},
-                              {ui::Button::r1, "Emoji"},
-                              {ui::Button::r2, "Done"},
-                              {ui::Button::circle, "Close"}};
+    const ui::Hint hints[] = {{ui::Button::cross, T("Type")},
+                              {ui::Button::square, T("Erase")},
+                              {ui::Button::triangle, T("Space")},
+                              {ui::Button::l1, T("Shift")},
+                              {ui::Button::r1, T("Emoji")},
+                              {ui::Button::r2, T("Done")},
+                              {ui::Button::circle, T("Close")}};
     ui::HintLayout layout;
     layout.size = 30.0f;
     layout.text_size = 22.0f;

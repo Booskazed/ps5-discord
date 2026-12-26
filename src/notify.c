@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "languages.h"
 #include "log.h"
 #include "prefs.h"
 
@@ -21,6 +22,8 @@ static int local_hour(void);
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static char latest_title[160], latest_body[200], latest_icon[160];
+static char tv_notice[200], call_audio_notice[200];
+static pthread_once_t pacer_once = PTHREAD_ONCE_INIT;
 static int waiting; // messages since the last alert
 static time_t next_ok;
 
@@ -29,12 +32,23 @@ static void *pacer(void *arg)
     (void)arg;
     pthread_mutex_lock(&lock);
     for (;;) {
-        while (!waiting)
+        while (!waiting && !tv_notice[0] && !call_audio_notice[0])
             pthread_cond_wait(&wake, &lock);
         time_t now = time(NULL);
         if (now < next_ok) {
             struct timespec until = {.tv_sec = next_ok};
             pthread_cond_timedwait(&wake, &lock, &until);
+            continue;
+        }
+        if (call_audio_notice[0] || tv_notice[0]) {
+            char *notice = call_audio_notice[0] ? call_audio_notice : tv_notice;
+            char body[200];
+            snprintf(body, sizeof body, "%s", notice);
+            notice[0] = 0;
+            next_ok = now + GAP_SECONDS;
+            pthread_mutex_unlock(&lock);
+            notify_system("Dcord", body, NULL);
+            pthread_mutex_lock(&lock);
             continue;
         }
         char title[200], body[200], icon[160];
@@ -63,13 +77,35 @@ static void start_pacer(void)
 
 void notify_message(const char *context, const char *text, const char *icon)
 {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, start_pacer);
+    pthread_once(&pacer_once, start_pacer);
     pthread_mutex_lock(&lock);
     snprintf(latest_title, sizeof latest_title, "%s", context);
     snprintf(latest_body, sizeof latest_body, "%s", text);
     snprintf(latest_icon, sizeof latest_icon, "%s", icon ? icon : "");
     waiting++;
+    pthread_cond_signal(&wake);
+    pthread_mutex_unlock(&lock);
+}
+
+// Separate from chat bursts: never counted as a new message.
+void notify_tv(int muted, const char *device)
+{
+    pthread_once(&pacer_once, start_pacer);
+    pthread_mutex_lock(&lock);
+    if (muted)
+        snprintf(tv_notice, sizeof tv_notice, "TV sound muted.\nCurrent source: %s", device);
+    else
+        snprintf(tv_notice, sizeof tv_notice, "TV sound unmuted.");
+    pthread_cond_signal(&wake);
+    pthread_mutex_unlock(&lock);
+}
+
+void notify_call_audio(const char *text)
+{
+    pthread_once(&pacer_once, start_pacer);
+    pthread_mutex_lock(&lock);
+    snprintf(call_audio_notice, sizeof call_audio_notice, "%s",
+             text && *text ? text : "Overlay not loaded. Load it to hear calls in games.");
     pthread_cond_signal(&wake);
     pthread_mutex_unlock(&lock);
 }
@@ -89,7 +125,7 @@ int notify_quiet_now(void)
 
 #include <cJSON.h>
 
-#include "rp_pair.h"
+#include "console_user.h"
 
 typedef struct {
     char reserved[45];
@@ -98,6 +134,15 @@ typedef struct {
 
 int sceKernelSendNotificationRequest(int, notify_request *, size_t, int);
 int sceSystemServiceParamGetInt(int, int *);
+
+int console_language(void)
+{
+    const int choice = prefs_get("language");
+    if (choice != LANGUAGE_AUTOMATIC)
+        return choice;
+    int sce = -1; // system parameter 1: the language in the console's settings
+    return sceSystemServiceParamGetInt(1, &sce) == 0 ? language_of_console(sce) : LANGUAGE_ENGLISH;
+}
 
 static int local_hour(void)
 {
@@ -141,7 +186,11 @@ static _Atomic int32_t owner = -1;
 
 void notify_set_owner(int32_t user)
 {
+    pthread_mutex_lock(&lock);
+    if (user != owner)
+        waiting = 0; // a message held back for the last account is not the next one's to see
     owner = user;
+    pthread_mutex_unlock(&lock);
 }
 
 static void load_notification(void)
@@ -162,9 +211,9 @@ void notify_system(const char *context, const char *text, const char *icon)
     snprintf(b, sizeof b, "%s", text);
     cut(t, 120);
     cut(b, 160);
-    const int32_t user = rp_foreground();
-    if (user < 0 || user != owner)
-        return; // the account's console user is not on screen: nobody else sees their messages
+    const int32_t user = owner;
+    if (user < 0 || user != console_effective_user())
+        return; // another real user is active: nobody else sees this account's messages
     if (!send_json) {
         debug_toast(t, b);
         return;
@@ -172,7 +221,7 @@ void notify_system(const char *context, const char *text, const char *icon)
     cJSON *o = cJSON_CreateObject(), *raw = cJSON_AddObjectToObject(o, "rawData");
     cJSON_AddStringToObject(raw, "viewTemplateType", "InteractiveToastTemplateB");
     cJSON_AddStringToObject(raw, "channelType", "ServiceFeedback");
-    cJSON_AddStringToObject(raw, "bundleName", "Discord");
+    cJSON_AddStringToObject(raw, "bundleName", "Dcord");
     cJSON_AddStringToObject(raw, "useCaseId", "IDC");
     cJSON_AddStringToObject(raw, "toastOverwriteType", "No");
     cJSON_AddTrueToObject(raw, "isImmediate");
@@ -219,8 +268,14 @@ static int local_hour(void)
     return tm.tm_hour;
 }
 
+int console_language(void) // no console here to follow
+{
+    const int choice = prefs_get("language");
+    return choice != LANGUAGE_AUTOMATIC ? choice : LANGUAGE_ENGLISH;
+}
+
 void notify_system(const char *context, const char *text, const char *icon)
 {
-    LOG("notify: %s | %s | %s", context, text, icon ? icon : "-");
+    LOG("notify: %s | %s | %.*s", context, text, icon ? (int)strcspn(icon, "?#") : 1, icon ? icon : "-");
 }
 #endif

@@ -3,10 +3,11 @@
 // a download, a swap, and going back to the previous version when asked.
 //
 // The work folder sits beside the app folder (same filesystem, so renames are atomic) and
-// holds a one-line journal: "staged V F", "swapping V F", "done V F" or "restoring V F",
+// holds a one-line journal: "staged V F", "swapping V F", "done V F", "restoring V F" or "restored V F",
 // F the version before V. A core of any version reads it at start and carries on. After a
 // swap, previous/ keeps F until the next download: Settings can put it back.
 #include "update.h"
+#include "update_guard.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -27,6 +28,7 @@
 #include "http.h"
 #include "log.h"
 #include "notify.h"
+#include "tls.h"
 #include "update_keys.h"
 #include "voice.h"
 #include "web.h"
@@ -35,6 +37,11 @@
 #define MAX_UNPACKED (1ull << 30)
 
 static char app_dir[256], work[256], bad_file[256], sandbox_dir[64] = "/mnt/sandbox";
+#ifdef __PROSPERO__
+static char legacy_bad_file[256] = "/data/ps5-discord/update-bad";
+#else
+static char legacy_bad_file[256];
+#endif
 static const char *registered[] = {"/user/appmeta/PPSA99072", "/user/app/PPSA99072/sce_sys"};
 // The keys a release must be signed by: the tests put their own in.
 static const unsigned char (*keys)[65] = update_keys;
@@ -42,6 +49,8 @@ static int key_count = (int)(sizeof update_keys / sizeof *update_keys);
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
+static unsigned restore_failures;
+#define RESTORE_RETRIES 3u
 static struct {
     const char *state; // none checking available downloading unpacking ready applying restoring failed
     char version[64], installed[64], error[96];
@@ -50,11 +59,12 @@ static struct {
     char *notes;
     uint64_t done, total;
     int want_check, force, want_start, want_apply, want_restore;
+    int rollback_ready;   // 0 until /data/ps5-discord rollback snapshot is verified complete (R11-25)
     time_t checked;
     // The release found: its manifest, checked, and where its zip is.
     update_manifest manifest;
     char zip_url[1024];
-} u = {.state = "none"};
+} u = {.state = "none", .rollback_ready = 1};
 
 static void set_state(const char *state, const char *error)
 {
@@ -111,11 +121,19 @@ static int journal_write(const char *state, const char *version, const char *ext
     return ok && rename(tmp, path) == 0 && sync_dir(work) == 0 ? 0 : -1;
 }
 
+// 0: valid journal; 1: confirmed absent; -1: unreadable or malformed, preserve backups.
 static int journal_read(char state[16], char version[64], char extra[64])
 {
     char path[300], line[160];
     snprintf(path, sizeof path, "%s/journal", work);
-    if (read_line(path, line, sizeof line) != 0 || sscanf(line, "%15s %63s %63s", state, version, extra) != 3)
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return errno == ENOENT ? 1 : -1;
+    int ok = fgets(line, sizeof line, f) != NULL;
+    if (ferror(f)) ok = 0;
+    if (fclose(f) != 0) ok = 0;
+    char trailing;
+    if (!ok || !strchr(line, '\n') || sscanf(line, "%15s %63s %63s %c", state, version, extra, &trailing) != 3)
         return -1;
     return 0;
 }
@@ -183,8 +201,10 @@ static int copy_file(const char *from, const char *to)
     char *buf = malloc(1 << 20); // not on the stack: a thread's is small on the console
     ssize_t n = buf ? 0 : -1;
     while (buf && out >= 0 && (n = read(in, buf, 1 << 20)) > 0)
-        if (write(out, buf, (size_t)n) != n)
+        if (write(out, buf, (size_t)n) != n) {
             n = -1;
+            break;
+        }
     free(buf);
     int ok = in >= 0 && out >= 0 && n == 0 && fsync(out) == 0;
     if (in >= 0)
@@ -194,13 +214,14 @@ static int copy_file(const char *from, const char *to)
     return ok ? 0 : -1;
 }
 
-// The console keeps its own copies of an app's sce_sys files: refresh the ones it has.
+// Keep the registered title as evidence for the reinstall check; refresh only assets.
 static void refresh_registered(void)
 {
     char src[300];
     snprintf(src, sizeof src, "%s/sce_sys", app_dir);
     DIR *d = opendir(src);
-    for (struct dirent *e; d && (e = readdir(d));)
+    for (struct dirent *e; d && (e = readdir(d));) {
+        if (strcmp(e->d_name, "param.json") == 0) continue;
         for (size_t i = 0; i < sizeof registered / sizeof *registered; i++) {
             char from[600], to[600];
             struct stat st;
@@ -212,6 +233,7 @@ static void refresh_registered(void)
                 (copy_file(from, tmp) != 0 || rename(tmp, to) != 0))
                 unlink(tmp);
         }
+    }
     if (d)
         closedir(d);
 }
@@ -242,18 +264,43 @@ static int entries(const char *dir, char ***out)
     if (!d)
         return -1;
     char **list = NULL;
-    int n = 0;
-    for (struct dirent *e; (e = readdir(d));) {
+    int n = 0, failed = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *e = readdir(d);
+        if (!e) {
+            failed = errno != 0;
+            break;
+        }
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
             continue;
         char **more = realloc(list, sizeof *list * (size_t)(n + 1));
-        if (!more)
+        if (!more) {
+            failed = 1;
             break;
+        }
         list = more;
-        list[n++] = strdup(e->d_name);
+        if (!(list[n] = strdup(e->d_name))) {
+            failed = 1;
+            break;
+        }
+        n++;
     }
-    closedir(d);
-    qsort(list, (size_t)n, sizeof *list, by_rank);
+    int error = errno;
+    if (closedir(d) != 0) {
+        failed = 1;
+        error = errno;
+    }
+    if (failed) {
+        for (int i = 0; i < n; i++)
+            free(list[i]);
+        free(list);
+        *out = NULL;
+        errno = error;
+        return -1;
+    }
+    if (n > 1)
+        qsort(list, (size_t)n, sizeof *list, by_rank);
     *out = list;
     return n;
 }
@@ -271,6 +318,36 @@ static int exists(const char *path)
     return lstat(path, &st) == 0;
 }
 
+static int is_reg(const char *path)
+{
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// Keep a backup of a regular file without removing 'from' first, so atomic rename-over
+// never leaves a power-cut gap where eboot.bin or version.txt is absent.
+static int backup_file(const char *from, const char *to)
+{
+    if (link(from, to) == 0)
+        return 0;
+    char tmp[620];
+    snprintf(tmp, sizeof tmp, "%s.tmp", to);
+    struct stat st;
+    if (stat(from, &st) != 0 || copy_file(from, tmp) != 0 || chmod(tmp, st.st_mode & 0777) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    int fd = open(tmp, O_RDONLY);
+    int ok = fd >= 0 && fsync(fd) == 0;
+    if (fd >= 0 && close(fd) != 0)
+        ok = 0;
+    if (!ok || rename(tmp, to) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
 // Moves the staged entries in; the replaced ones go to previous/, and the names that had
 // none are listed in "added" (a restore moves those out). Undone on any failure. finish:
 // a swap cut short, carried on (an entry is either still staged or in place).
@@ -281,42 +358,87 @@ static int swap_in(int finish)
     snprintf(previous, sizeof previous, "%s/previous", work);
     snprintf(added, sizeof added, "%s/added", work);
     mkdir(previous, 0777);
-    char **list;
-    int n = entries(staged, &list), done = 0, r = n >= 0 ? 0 : -1;
+    char **list = NULL;
+    int n = entries(staged, &list), done = 0, moved = 0, r = n >= 0 ? 0 : -1;
     if (n < 0 && finish && errno == ENOENT) // the swap ended before the journal said so
         n = 0, r = 0, list = NULL;
-    FILE *add = r == 0 ? fopen(added, "a") : NULL;
+    FILE *add = (r == 0 && n > 0) ? fopen(added, "a") : NULL;
+    if (r == 0 && n > 0 && !add)
+        r = -1;
+    // Publish previous/ and the log before their contents can be needed on reboot.
+    if (r == 0 && n > 0 && sync_dir(work) != 0)
+        r = -1;
     for (; r == 0 && done < n; done++) {
         char from[600], to[600], keep[600];
         snprintf(from, sizeof from, "%s/%s", staged, list[done]);
         snprintf(to, sizeof to, "%s/%s", app_dir, list[done]);
         snprintf(keep, sizeof keep, "%s/%s", previous, list[done]);
-        if (exists(to) && !exists(keep)) {
-            if (rename(to, keep) != 0)
+        int made_keep = 0;
+        const int had_to = exists(to);
+        const int had_keep = exists(keep);
+        const int atomic_reg = had_to && is_reg(from) && is_reg(to);
+        if (had_to && !had_keep) {
+            if (atomic_reg) {
+                if (backup_file(to, keep) != 0 || sync_dir(previous) != 0)
+                    r = -1;
+                else
+                    made_keep = 1;
+            } else if (rename(to, keep) != 0) {
                 r = -1;
-        } else if (!exists(to) && !exists(keep) && add) {
-            fprintf(add, "%s\n", list[done]);
+            } else {
+                made_keep = 1;
+            }
+        } else if (!had_to && !had_keep) {
+            if (fprintf(add, "%s\n", list[done]) <= 0 || fflush(add) != 0 || fsync(fileno(add)) != 0 ||
+                sync_dir(work) != 0)
+                r = -1;
         }
-        if (r == 0 && rename(from, to) != 0) {
-            if (exists(keep) && !exists(to))
-                rename(keep, to);
+        if (r == 0) {
+            if (rename(from, to) != 0) {
+                r = -1;
+                if (made_keep) {
+                    if (atomic_reg)
+                        unlink(keep);
+                    else if (exists(keep) && !exists(to) && rename(keep, to) != 0)
+                        r = -2;
+                }
+            } else {
+                moved = done + 1;
+            }
+        }
+        if (r == 0 && (sync_dir(app_dir) != 0 || sync_dir(previous) != 0 || sync_dir(staged) != 0)) {
+            LOG("update: fsync after %s failed", list[done]);
             r = -1;
         }
-        if (r == 0 && (sync_dir(app_dir) != 0 || sync_dir(previous) != 0))
-            LOG("update: fsync after %s failed", list[done]);
     }
-    if (add)
-        fclose(add);
-    if (r != 0 && !finish) // back as it was: each moved entry to staged/, its old one back
-        for (int i = done - 2; i >= 0; i--) {
+    if (add && fclose(add) != 0 && r != -2)
+        r = -1;
+    if (r != 0 && !finish) { // back as it was: each moved entry to staged/, its old one back
+        for (int i = moved - 1; i >= 0; i--) {
             char from[600], to[600], keep[600];
             snprintf(from, sizeof from, "%s/%s", staged, list[i]);
             snprintf(to, sizeof to, "%s/%s", app_dir, list[i]);
             snprintf(keep, sizeof keep, "%s/%s", previous, list[i]);
-            rename(to, from);
-            if (exists(keep))
-                rename(keep, to);
+            if (exists(keep) && is_reg(keep) && is_reg(to)) {
+                if (backup_file(to, from) != 0 || sync_dir(staged) != 0 || rename(keep, to) != 0)
+                    r = -2;
+            } else {
+                // Startup replays staged entries forward. Make the new entry durable
+                // there before consuming the old backup, including on an interrupted undo.
+                if (rename(to, from) != 0 || sync_dir(staged) != 0 ||
+                    (exists(keep) && rename(keep, to) != 0))
+                    r = -2;
+            }
+            if (sync_dir(app_dir) != 0 || sync_dir(previous) != 0)
+                r = -2;
+            if (r == -2)
+                break;
         }
+        if (sync_dir(app_dir) != 0 || sync_dir(previous) != 0 || sync_dir(staged) != 0)
+            r = -2;
+        // Keep added even after an undo: replaying its names is harmless, and an
+        // incomplete undo still needs them for crash recovery.
+    }
     if (r != 0)
         LOG("update: swap failed at %s (%s)", done && done <= n ? list[done - 1] : "?", strerror(errno));
     if (n > 0)
@@ -324,9 +446,18 @@ static int swap_in(int finish)
     return r;
 }
 
+static int app_running(void);
+
 // previous/ back in place; what the new version added goes out. Carried on if cut short.
 static int restore(void)
 {
+    int guard = update_guard_open(app_dir, LOCK_EX | LOCK_NB);
+    // Only a lock the app holds stops us; if this filesystem can't lock, carry on unguarded.
+    if (guard < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) return -1;
+    if (app_running()) {
+        if (guard >= 0) close(guard);
+        return -1;
+    }
     char previous[300], added[300], discard[300];
     snprintf(previous, sizeof previous, "%s/previous", work);
     snprintf(added, sizeof added, "%s/added", work);
@@ -351,12 +482,18 @@ static int restore(void)
         snprintf(from, sizeof from, "%s/%s", previous, list[i]);
         snprintf(to, sizeof to, "%s/%s", app_dir, list[i]);
         snprintf(out, sizeof out, "%s/%s.new", discard, list[i]);
-        if ((exists(to) && rename(to, out) != 0) || rename(from, to) != 0)
+        if (exists(to) && is_reg(from) && is_reg(to)) {
+            if (backup_file(from, out) != 0 || rename(out, to) != 0)
+                r = -1;
+        } else if ((exists(to) && rename(to, out) != 0) || rename(from, to) != 0) {
             r = -1;
+        }
     }
     if (n > 0)
         free_entries(list, n);
-    sync_dir(app_dir);
+    if (sync_dir(app_dir) != 0) // not durable: keep the journal and backup for a retry
+        r = -1;
+    if (guard >= 0) close(guard);
     return n < 0 ? -1 : r;
 }
 
@@ -414,6 +551,11 @@ static int fetch(const char *url, unsigned long long limit, buffer *b)
 {
     memset(b, 0, sizeof *b);
     int status = http_get_url(url, github_host, limit, to_buffer, b);
+    if (status == HTTP_CUT) { // the connection ended early: once more, at once
+        free(b->data);
+        memset(b, 0, sizeof *b);
+        status = http_get_url(url, github_host, limit, to_buffer, b);
+    }
     if (status != 200 || !b->data) {
         free(b->data);
         b->data = NULL;
@@ -499,6 +641,11 @@ static int try_release(cJSON *rel, const char *installed, int force, char *why, 
     why[0] = 0;
     char *notes = notes_of(cJSON_GetStringValue(cJSON_GetObjectItem(rel, "body")));
     pthread_mutex_lock(&lock);
+    if (u.want_start) { // Update was pressed meanwhile: that one is downloaded
+        pthread_mutex_unlock(&lock);
+        free(notes);
+        return -1;
+    }
     u.manifest = m;
     snprintf(u.zip_url, sizeof u.zip_url, "%s", zip);
     snprintf(u.version, sizeof u.version, "%s", m.version);
@@ -513,29 +660,59 @@ static int try_release(cJSON *rel, const char *installed, int force, char *why, 
     return 0;
 }
 
+static int recovery_pending(void)
+{
+    char state[16], version[64], from[64];
+    if (journal_read(state, version, from) == 0)
+        return !strcmp(state, "swapping") || !strcmp(state, "restoring");
+    char path[300];
+    struct stat st;
+    snprintf(path, sizeof path, "%s/journal", work);
+    errno = 0;
+    return lstat(path, &st) == 0 || (errno != ENOENT && errno != EPERM);
+}
+
 // A check never takes away what is there: an offer or a staged update stays when GitHub
-// cannot be reached, and why goes to check_error.
-static void check(int force)
+// cannot be reached, and why goes to check_error. 1 when GitHub gave no answer to use.
+static int check(int force)
 {
     char installed[64], why[96] = "", staged[64] = "";
     installed_version(installed, sizeof installed);
+    const int recovery = recovery_pending(); // that failure stays until the backup is dealt with
     pthread_mutex_lock(&lock);
     const char *keep = strcmp(u.state, "available") == 0 || strcmp(u.state, "ready") == 0 ? u.state : "none";
     if (strcmp(keep, "ready") == 0)
         snprintf(staged, sizeof staged, "%s", u.version);
-    if (strcmp(keep, "none") == 0)
+    if (strcmp(keep, "none") == 0 && !u.want_start) {
         u.state = "checking";
+        if (!recovery)
+            u.error[0] = 0; // of an earlier download: it would hide what this check finds
+    }
     pthread_mutex_unlock(&lock);
     cJSON *rels = NULL, *pick = NULL;
+    size_t bytes = 0;
+    const int64_t began = tls_now_ms();
     if (!update_version_ok(installed)) {
         snprintf(why, sizeof why, "No installed version to update");
     } else {
-        buffer list;
-        int status = fetch(RELEASES, 2u << 20, &list);
-        rels = status == 200 ? cJSON_Parse(list.data) : NULL;
-        free(list.data);
-        if (!cJSON_IsArray(rels))
+        int status = 0;
+        // GitHub sends some lists without a Content-Length, and cuts some of those off: only
+        // the text that ends too early tells. Asked again at once it is whole.
+        for (int tries = 0; tries < 2 && !cJSON_IsArray(rels); tries++) {
+            cJSON_Delete(rels);
+            buffer list;
+            status = fetch(RELEASES, 2u << 20, &list);
+            rels = status == 200 ? cJSON_Parse(list.data) : NULL;
+            free(list.data);
+            bytes = list.len;
+            if (!cJSON_IsArray(rels))
+                LOG("update: no list of releases: status %d, %zu bytes", status, bytes);
+            if (status != 200)
+                break;
+        }
+        if (!cJSON_IsArray(rels)) {
             snprintf(why, sizeof why, status == 403 || status == 429 ? "GitHub is busy; try later" : "Could not reach GitHub");
+        }
     }
     // The newest only, prereleases only for a prerelease: if it fails, that is the news.
     cJSON *r, *all = cJSON_IsArray(rels) ? rels : NULL;
@@ -550,23 +727,32 @@ static void check(int force)
             best = tag + 1, pick = r;
     }
     int found = -1;
-    if (pick && !(staged[0] && update_version_cmp(best, staged) <= 0))
+    if (pick && !recovery && !(staged[0] && update_version_cmp(best, staged) <= 0))
         found = try_release(pick, installed, force, why, sizeof why);
     if (found == 0 && staged[0]) { // a newer one than the staged update: that goes
         LOG("update: %s replaces the staged %s", best, staged);
         remove_tree(work);
     }
+    if (!why[0]) // also when a retry got through
+        LOG("update: check: ok, installed %s, newer %s (%zu bytes, %lld ms)", installed, best ? best : "none", bytes,
+            (long long)(tls_now_ms() - began));
     cJSON_Delete(rels);
     pthread_mutex_lock(&lock);
     snprintf(u.installed, sizeof u.installed, "%s", installed);
     snprintf(u.check_error, sizeof u.check_error, "%s", why);
     if (!why[0])
         u.checked = time(NULL);
-    if (found != 0) // a list without a newer release ends an offer; a staged update stays
+    if (found != 0 && !u.want_start) { // a list without a newer release ends an offer; a staged update stays
         u.state = why[0] || strcmp(keep, "ready") == 0 ? keep : "none";
+        if (strcmp(u.state, "none") == 0) {
+            memset(&u.manifest, 0, sizeof u.manifest);
+            u.zip_url[0] = 0;
+        }
+    }
     pthread_mutex_unlock(&lock);
     if (why[0])
         LOG("update: check: %s", why);
+    return strcmp(why, "Could not reach GitHub") == 0 || strcmp(why, "GitHub is busy; try later") == 0;
 }
 
 // ---- Download and stage ----
@@ -595,6 +781,8 @@ static void unpacked(uint64_t done, uint64_t total)
 
 static int stage(void)
 {
+    if (recovery_pending())
+        return set_state("failed", "Update recovery required; backup kept"), -1;
     update_manifest m;
     char url[1024], installed[64], path[300], staged[300], why[96] = "";
     pthread_mutex_lock(&lock);
@@ -631,20 +819,35 @@ static int stage(void)
     char from[600], to[600], v[64] = "";
     ok = mkdir(staged, 0777) == 0 && update_unzip(path, staged, MAX_UNPACKED, unpacked, why, sizeof why) == 0;
     unlink(path);
-    const char *need[] = {"eboot.bin", "sce_sys/param.json", "assets/ps5-discord.elf"};
-    for (int i = 0; ok && i < 3; i++) {
+    const char *need[] = {"eboot.bin", "sce_sys/param.json"};
+    for (int i = 0; ok && i < 2; i++) {
         snprintf(to, sizeof to, "%s/%s", staged, need[i]);
         if (!exists(to))
             ok = 0, snprintf(why, sizeof why, "release lacks %s", need[i]);
+    }
+    snprintf(to, sizeof to, "%s/assets/dcord.elf", staged);
+    if (ok && !exists(to)) {
+        snprintf(to, sizeof to, "%s/assets/ps5-discord.elf", staged);
+        if (!exists(to))
+            ok = 0, snprintf(why, sizeof why, "release lacks a core payload");
     }
     snprintf(to, sizeof to, "%s/version.txt", staged);
     if (ok && (read_line(to, v, sizeof v) != 0 || strcmp(v, m.version) != 0))
         ok = 0, snprintf(why, sizeof why, "release is not %s", m.version);
     // The installed core, for an app whose new core will not start (client.cpp start_core).
-    snprintf(from, sizeof from, "%s/assets/ps5-discord.elf", app_dir);
-    snprintf(to, sizeof to, "%s/assets/ps5-discord.prev.elf", staged);
+    snprintf(from, sizeof from, "%s/assets/dcord.elf", app_dir);
+    if (!exists(from))
+        snprintf(from, sizeof from, "%s/assets/ps5-discord.elf", app_dir);
+    snprintf(to, sizeof to, "%s/assets/dcord.prev.elf", staged);
     if (ok && exists(from) && copy_file(from, to) != 0)
         ok = 0, snprintf(why, sizeof why, "cannot keep the old core");
+    // An older target app needs its fallback under the legacy name as well.
+    snprintf(to, sizeof to, "%s/assets/ps5-discord.elf", staged);
+    if (ok && exists(from) && exists(to)) {
+        snprintf(to, sizeof to, "%s/assets/ps5-discord.prev.elf", staged);
+        if (copy_file(from, to) != 0)
+            ok = 0, snprintf(why, sizeof why, "cannot keep the old core");
+    }
     if (ok && (open_modes(staged, 0) != 0 || open_modes(staged, 1) != 0))
         ok = 0, snprintf(why, sizeof why, "cannot set file modes");
     // The zip's hash, so a restore by any core can mark this zip bad.
@@ -713,8 +916,11 @@ static void apply(void)
     snprintf(staged, sizeof staged, "%s/staged", work);
     if (open_modes(staged, 1) != 0 || journal_write("swapping", version, from) != 0)
         return set_state("failed", "Staged files are not ready");
-    if (swap_in(0) != 0) {
-        journal_write("staged", version, from);
+    int swapped = swap_in(0);
+    if (swapped != 0) {
+        // An incomplete undo must retain "swapping" for startup recovery.
+        if (swapped == -1)
+            journal_write("staged", version, from);
         return set_state("failed", "Could not replace the app's files; nothing changed");
     }
     journal_write("done", version, from);
@@ -722,30 +928,83 @@ static void apply(void)
     pthread_mutex_lock(&lock);
     snprintf(u.previous, sizeof u.previous, "%s", strcmp(from, "-") ? from : "");
     snprintf(u.installed, sizeof u.installed, "%s", version);
+    memset(&u.manifest, 0, sizeof u.manifest);
+    u.zip_url[0] = 0;
     pthread_mutex_unlock(&lock);
     set_state("none", NULL);
     LOG("update: %s in place", version);
     char text[128];
-    snprintf(text, sizeof text, "Discord updated to %s. Open it again.", version);
-    notify_system("Discord", text, NULL);
+    snprintf(text, sizeof text, "Dcord updated to %s. Open it again.", version);
+    notify_system("Dcord", text, NULL);
+}
+
+static void append_bad(const char *path, const char *sha_hex, const char *version, int require_parent_dir)
+{
+    if (!path || !path[0])
+        return;
+    char parent[256] = "";
+    const char *slash = strrchr(path, '/');
+    if (slash && slash != path) {
+        size_t len = (size_t)(slash - path);
+        if (len < sizeof parent) {
+            memcpy(parent, path, len);
+            parent[len] = 0;
+        }
+    }
+    if (require_parent_dir) {
+        struct stat st;
+        if (!parent[0] || lstat(parent, &st) != 0 || !S_ISDIR(st.st_mode))
+            return;
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0644);
+    if (fd < 0)
+        return;
+    FILE *f = fdopen(fd, "a");
+    if (!f) {
+        close(fd);
+        return;
+    }
+    if (fprintf(f, "%s %s\n", sha_hex, version) > 0 && fflush(f) == 0)
+        fsync(fd);
+    fclose(f);
+    if (parent[0])
+        sync_dir(parent);
 }
 
 // The zip of a version put back, not its number, is kept off the launch check: a fixed one
-// may come under a new tag.
+// may come under a new tag. Also mirror to the legacy rollback data directory when present
+// so rolling back to an older core does not re-offer the rejected release.
 static void mark_bad(const char *version)
 {
     char sha_hex[80] = "", path[300];
     snprintf(path, sizeof path, "%s/sha256", work);
-    FILE *f = read_line(path, sha_hex, sizeof sha_hex) == 0 && strlen(sha_hex) == 64 ? fopen(bad_file, "a") : NULL;
-    if (f) {
-        fprintf(f, "%s %s\n", sha_hex, version);
-        fclose(f);
-    }
+    if (read_line(path, sha_hex, sizeof sha_hex) != 0 || strlen(sha_hex) != 64)
+        return;
+    append_bad(bad_file, sha_hex, version, 0);
+    if (legacy_bad_file[0] && strcmp(legacy_bad_file, bad_file) != 0)
+        append_bad(legacy_bad_file, sha_hex, version, 1);
+}
+
+static int finish_restore(const char *version, const char *from)
+{
+    if (journal_write("restored", version, from) != 0)
+        return -1;
+    char path[300];
+    snprintf(path, sizeof path, "%s/journal", work);
+    if (unlink(path) != 0 || sync_dir(work) != 0)
+        return -1;
+    remove_tree(work);
+    return 0;
 }
 
 // Settings' Restore: previous/ back in place once the app has closed.
 static void go_back(void)
 {
+    pthread_mutex_lock(&lock);
+    int ready = u.rollback_ready;
+    pthread_mutex_unlock(&lock);
+    if (!ready)
+        return set_state("none", "Rollback snapshot is not ready yet");
     char state[16], version[64], from[64];
     if (journal_read(state, version, from) != 0 || strcmp(state, "done") != 0)
         return set_state("none", "No previous version to roll back to");
@@ -758,23 +1017,28 @@ static void go_back(void)
     }
     if (r != 0)
         return set_state("none", "The app is still open");
-    journal_write("restoring", version, from);
+    if (journal_write("restoring", version, from) != 0)
+        return set_state("failed", "Could not save rollback journal");
+    restore_failures = 0;
     if (restore() != 0) {
         LOG("update: restore of the previous version failed");
         return set_state("failed", "Rollback failed: install a release by FTP");
     }
     refresh_registered();
     mark_bad(version);
-    remove_tree(work);
+    if (finish_restore(version, from) != 0)
+        return set_state("failed", "Rollback finished; backup cleanup failed");
     pthread_mutex_lock(&lock);
     u.previous[0] = 0;
     snprintf(u.installed, sizeof u.installed, "%s", from);
+    memset(&u.manifest, 0, sizeof u.manifest);
+    u.zip_url[0] = 0;
     pthread_mutex_unlock(&lock);
     set_state("none", NULL);
     LOG("update: back to %s from %s", from, version);
     char text[128];
-    snprintf(text, sizeof text, "Discord rolled back to %s. Open it again.", from);
-    notify_system("Discord", text, NULL);
+    snprintf(text, sizeof text, "Dcord rolled back to %s. Open it again.", from);
+    notify_system("Dcord", text, NULL);
 }
 
 // What the journal says previous/ holds, if it still matches the installed version.
@@ -794,21 +1058,94 @@ static void load_previous(void)
     pthread_mutex_unlock(&lock);
 }
 
+static int recover_restore(void)
+{
+    char state[16], version[64], from[64], installed[64];
+    if (journal_read(state, version, from) != 0 || strcmp(state, "restoring") != 0)
+        return 0;
+    if (restore_failures >= RESTORE_RETRIES)
+        return 0;
+    if (app_running()) {
+        if (!restore_failures) set_state("restoring", NULL);
+        return 1;
+    }
+    sleep(3); // Let the console finish with the app's files, as in wait_closed.
+    if (app_running()) return 1;
+    installed_version(installed, sizeof installed);
+    // A partial restore may already have moved version.txt back to 'from'.
+    if (installed[0] && strcmp(installed, version) && strcmp(installed, from)) {
+        restore_failures = RESTORE_RETRIES;
+        set_state("failed", "Rollback stopped: another version was installed; backup kept");
+        return 0;
+    }
+    LOG("update: finishing going back from %s", version);
+    if (restore() != 0) {
+        restore_failures++;
+        set_state("failed", restore_failures >= RESTORE_RETRIES ?
+                  "Rollback failed after 3 attempts; backup kept; install a release by FTP" :
+                  "Rollback incomplete: keeping the backup and retrying");
+        return restore_failures < RESTORE_RETRIES;
+    }
+    refresh_registered();
+    mark_bad(version);
+    if (finish_restore(version, from) != 0) {
+        restore_failures = RESTORE_RETRIES;
+        set_state("failed", "Rollback finished; backup cleanup failed");
+        return 0;
+    }
+    restore_failures = 0;
+    pthread_mutex_lock(&lock);
+    u.previous[0] = 0;
+    snprintf(u.installed, sizeof u.installed, "%s", from);
+    memset(&u.manifest, 0, sizeof u.manifest);
+    u.zip_url[0] = 0;
+    pthread_mutex_unlock(&lock);
+    set_state("none", NULL);
+    return 0;
+}
+
+// Seconds until the next try after a check that did not reach GitHub, then no more: the
+// check at the app's start is how people hear of an update.
+static int retry_after[] = {15, 60, 300};
+#define RETRIES (sizeof retry_after / sizeof *retry_after)
+
 static void *run(void *unused)
 {
     (void)unused;
+    size_t tries = 0;
+    int asked = 0; // the force of the check that is tried again
+    int64_t retry_at = 0;
     // A stack of its own for the crash handler, so an overflow here is logged (main.c on_crash).
     stack_t alt = {.ss_sp = malloc(SIGSTKSZ * 4), .ss_size = SIGSTKSZ * 4};
     if (alt.ss_sp)
         sigaltstack(&alt, NULL);
     for (;;) {
+        int recovering = recover_restore();
         pthread_mutex_lock(&lock);
-        while (!u.want_check && !u.want_start && !u.want_apply && !u.want_restore)
-            pthread_cond_wait(&wake, &lock);
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_sec += 5;
+        // Poll pending recovery even when the launcher never sends another request.
+        while (recovering || (!u.want_check && !u.want_start && !u.want_apply && !u.want_restore))
+            if (pthread_cond_timedwait(&wake, &lock, &until) == ETIMEDOUT)
+                break;
+        if (recovering) {
+            pthread_mutex_unlock(&lock);
+            continue;
+        }
         int do_check = u.want_check, do_start = u.want_start, do_apply = u.want_apply, do_restore = u.want_restore;
         int force = u.force;
         u.want_check = u.want_start = u.want_apply = u.want_restore = u.force = 0;
         time_t since = time(NULL) - u.checked;
+        int again = 0;
+        if (do_start || do_apply || do_restore)
+            retry_at = 0; // a check that nobody asked for would wipe what comes of it
+        if (do_check && (force || since >= 3600)) // asked for: the tries begin again
+            tries = 0, asked = force;
+        else if (retry_at && tls_now_ms() >= retry_at &&
+                 strcmp(u.state, "ready") != 0 && // a staged update may be restarted into at any moment
+                 app_running()) // nobody would see it otherwise, and the next start asks itself
+            do_check = again = 1, force = asked;
         pthread_mutex_unlock(&lock);
         // The asked-for work first: a check then sees what it left.
         if (do_start)
@@ -817,8 +1154,8 @@ static void *run(void *unused)
             apply();
         if (do_restore)
             go_back();
-        if (do_check && (force || since >= 3600))
-            check(force);
+        if (do_check && (force || again || since >= 3600))
+            retry_at = check(force) && tries < RETRIES ? tls_now_ms() + retry_after[tries++] * 1000 : 0;
     }
     return NULL;
 }
@@ -830,19 +1167,19 @@ void update_init(const char *app, const char *work_dir, const char *bad)
     snprintf(app_dir, sizeof app_dir, "%s", app);
     snprintf(work, sizeof work, "%s", work_dir);
     snprintf(bad_file, sizeof bad_file, "%s", bad);
+    restore_failures = 0;
     char state[16], version[64], extra[64];
-    if (journal_read(state, version, extra) != 0) {
-        remove_tree(work); // a download a power cut ended
+    int journal = journal_read(state, version, extra);
+    if (journal > 0) {
+        remove_tree(work); // a download a power cut ended, with no rollback journal
+    } else if (journal < 0) {
+        LOG("update: unreadable or malformed journal; keeping %s for recovery", work);
+    } else if (strcmp(state, "restored") == 0) {
+        remove_tree(work); // Restore committed; only interrupted cleanup remains.
     } else if (strcmp(state, "swapping") == 0) {
         LOG("update: finishing the swap to %s", version);
         if (swap_in(1) == 0 && journal_write("done", version, extra) == 0)
             refresh_registered();
-    } else if (strcmp(state, "restoring") == 0) {
-        LOG("update: finishing going back from %s", version);
-        restore();
-        refresh_registered();
-        mark_bad(version);
-        remove_tree(work);
     } else if (strcmp(state, "staged") == 0) {
         pthread_mutex_lock(&lock);
         u.state = "ready";
@@ -862,6 +1199,13 @@ void update_init(const char *app, const char *work_dir, const char *bad)
     pthread_attr_destroy(&attr);
 }
 
+void update_set_rollback_ready(int ready)
+{
+    pthread_mutex_lock(&lock);
+    u.rollback_ready = ready ? 1 : 0;
+    pthread_mutex_unlock(&lock);
+}
+
 void update_check(int force)
 {
     pthread_mutex_lock(&lock);
@@ -877,22 +1221,53 @@ int update_start(char *why, size_t cap)
 {
     struct statvfs fs;
     const char *no = NULL;
+    uint64_t size = 0;
+    update_manifest manifest = {0};
+    const char *state = NULL;
+    char url[sizeof u.zip_url] = "";
     pthread_mutex_lock(&lock);
-    uint64_t size = u.manifest.size;
-    if ((strcmp(u.state, "available") != 0 && strcmp(u.state, "failed") != 0) || !size)
+    if ((strcmp(u.state, "available") != 0 && strcmp(u.state, "failed") != 0) ||
+        !u.manifest.size || !u.zip_url[0]) {
         no = "No update to start";
+    } else {
+        state = u.state;
+        size = u.manifest.size;
+        manifest = u.manifest;
+        snprintf(url, sizeof url, "%s", u.zip_url);
+    }
     pthread_mutex_unlock(&lock);
-    if (!no && statvfs(app_dir, &fs) == 0 && (uint64_t)fs.f_bavail * fs.f_frsize < 3 * size)
-        no = "Not enough free space";
+    if (!no && recovery_pending())
+        no = "Update recovery required; backup kept";
+    if (!no) {
+        if (size > UINT64_MAX / 3) {
+            no = "Not enough free space";
+        } else if (statvfs(app_dir, &fs) == 0) {
+            if (fs.f_frsize && (uint64_t)fs.f_bavail <= UINT64_MAX / fs.f_frsize &&
+                (uint64_t)fs.f_bavail * fs.f_frsize < 3 * size)
+                no = "Not enough free space";
+        }
+    }
     if (no) {
         snprintf(why, cap, "%s", no);
         return -1;
     }
     pthread_mutex_lock(&lock);
-    u.want_start = 1;
-    u.state = "downloading";
-    pthread_cond_signal(&wake);
+    if ((strcmp(u.state, "available") != 0 && strcmp(u.state, "failed") != 0) ||
+        !u.manifest.size || !u.zip_url[0] || strcmp(u.state, state) != 0 || u.manifest.size != size ||
+        strcmp(u.manifest.version, manifest.version) != 0 || strcmp(u.manifest.asset, manifest.asset) != 0 ||
+        strcmp(u.manifest.min_from, manifest.min_from) != 0 ||
+        memcmp(u.manifest.sha256, manifest.sha256, sizeof manifest.sha256) != 0 || strcmp(u.zip_url, url) != 0) {
+        no = "No update to start";
+    } else {
+        u.want_start = 1;
+        u.state = "downloading";
+        pthread_cond_signal(&wake);
+    }
     pthread_mutex_unlock(&lock);
+    if (no) {
+        snprintf(why, cap, "%s", no);
+        return -1;
+    }
     return 0;
 }
 
@@ -900,7 +1275,7 @@ int update_start(char *why, size_t cap)
 static int ask(int *want, const char *from, const char *state)
 {
     pthread_mutex_lock(&lock);
-    int ok = strcmp(u.state, from) == 0 && (want != &u.want_restore || u.previous[0]);
+    int ok = strcmp(u.state, from) == 0 && (want != &u.want_restore || (u.rollback_ready && u.previous[0]));
     if (ok) {
         *want = 1;
         u.state = state;
@@ -932,7 +1307,8 @@ cJSON *update_json(void)
     cJSON_AddNumberToObject(o, "total", (double)u.total);
     cJSON_AddStringToObject(o, "error", u.error);
     cJSON_AddStringToObject(o, "check_error", u.check_error);
-    cJSON_AddStringToObject(o, "previous", u.previous);
+    cJSON_AddStringToObject(o, "previous", u.rollback_ready ? u.previous : "");
+    cJSON_AddBoolToObject(o, "rollback_ready", u.rollback_ready);
     pthread_mutex_unlock(&lock);
     return o;
 }

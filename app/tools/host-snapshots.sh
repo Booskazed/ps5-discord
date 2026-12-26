@@ -49,7 +49,7 @@ for source in "${sources[@]}"; do
     else
         ninja_inputs=("$source" "$cxx")
         ninja_edge CXX "$object" "${compiler_cache[@]}" "$cxx" -std=c++20 -O2 -Wall -Wextra \
-            -DGL_GLEXT_PROTOTYPES=1 -I"$root/src" -I"$root/host" -isystem "$hb" -isystem "$webp/src" \
+            -DGL_GLEXT_PROTOTYPES=1 -DHUI_BOX_LOG=1 -I"$root/src" -I"$root/host" -isystem "$hb" -isystem "$webp/src" \
             -isystem "$root/.deps/src" -MD -MF "$object.d" -c "$source" -o "$object"
     fi
     objects+=("$object")
@@ -66,3 +66,5 @@ output=${1:-"$root/build/snapshots"}
 mkdir -p "$output"
 EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
     "$build/hui_snapshots" "$root/assets" "$output" "${@:2}"
+# Text that does not fit, in the language of HUI_LANGUAGE (1 to 9, src/languages.h).
+python3 "$root/tools/check-text-boxes.py" "$output" || true

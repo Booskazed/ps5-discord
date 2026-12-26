@@ -15,6 +15,7 @@
 
 #include <string>
 #include <vector>
+#include "core/i18n.hpp"
 
 namespace hui::ui
 {
@@ -52,10 +53,10 @@ struct CoachMarkStyle : ComponentStyle
     float hint_size = 30.0f;
     float hint_text = 20.0f;
     // ---- words and glyphs ----
-    std::string next_label = "Next";
-    std::string done_label = "Done";
-    std::string back_label = "Back";
-    std::string skip_label = "Skip";
+    std::string next_label = T("Next");
+    std::string done_label = T("Done");
+    std::string back_label = T("Back");
+    std::string skip_label = T("Skip");
     Button confirm_glyph = Button::cross;
     Button back_glyph = Button::circle;
     // ---- behaviour ----

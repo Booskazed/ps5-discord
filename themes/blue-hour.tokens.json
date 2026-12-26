@@ -1,0 +1,22 @@
+{
+  "$description": "Saturated dusk blue, just after sunset.",
+  "$extensions": {
+    "io.github.dcord": { "id": 26, "name": "Blue Hour", "group": "Colour blends", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.1725, 0.2471, 0.9059 ], "hex": "#2c3fe7" }, "position": 0.1118 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.149, 0.1137, 0.5137 ], "hex": "#261d83" }, "position": 0.6454 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 47.61, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.8392, 0.8588, 0.9686 ], "hex": "#d6dbf7" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.5882, 0.6078, 0.7255 ], "hex": "#969bb9" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.4667, 0.5216, 1.0 ], "hex": "#7785ff" } }
+  }
+}

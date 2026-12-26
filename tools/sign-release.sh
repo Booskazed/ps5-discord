@@ -16,11 +16,19 @@ zip=${2:-app/dist/PPSA99072.zip}
 min_from=${3:-0.0.0}
 key=${KEY:-$HOME/.ssh/ps5-discord-release-zukey}
 out=dist/release-v$version
-asset=ps5-discord-app-v$version.zip
+asset=dcord-app-v$version.zip
 
-if git rev-parse -q --verify "refs/tags/v$version" >/dev/null ||
-    git ls-remote --exit-code --tags origin "v$version" >/dev/null 2>&1; then
+if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
     echo "sign-release: tag v$version exists already: a new zip needs a new version" >&2
+    exit 1
+fi
+ls_remote_rc=0
+git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null || ls_remote_rc=$?
+if (( ls_remote_rc == 0 )); then
+    echo "sign-release: tag v$version exists already: a new zip needs a new version" >&2
+    exit 1
+elif (( ls_remote_rc != 2 )); then
+    echo "sign-release: could not check remote tag v$version (git ls-remote exited $ls_remote_rc)" >&2
     exit 1
 fi
 mkdir -p "$out"
@@ -52,9 +60,28 @@ with zipfile.ZipFile(path) as z:
         if (i.external_attr >> 16) & 0o777 != 0o777:
             sys.exit(f"sign-release: {n} is not 0777 (tools/zip-open-modes.py)")
         names.add(n)
-    for need in ("eboot.bin", "sce_sys/param.json", "assets/ps5-discord.elf", "version.txt"):
-        if "PPSA99072/" + need not in names:
-            sys.exit(f"sign-release: no {need}")
+    for need in ("eboot.bin", "sce_sys/param.json", "assets/dcord.elf", "assets/ps5-discord.elf", "version.txt",
+                 "LICENSE", "THIRD_PARTY_NOTICES.txt",
+                 "assets/dcord-overlay.elf", "assets/dcord-overlay-restart.elf", "assets/dcord-overlay.build",
+                 "assets/dcord-control-center.elf",
+                 "assets/dcord-capture.elf", "assets/dcord-capture-LICENSE.txt", "assets/capture-layouts.json",
+                 "assets/controller-audio.elf",
+                 "firmware/rtl8761bu_fw.bin", "firmware/LICENCE.rtlwifi_firmware.txt",
+                 "voice-model/weights.d8.bin", "voice-model/init.d8.bin", "voice-model/echo.bin",
+                 "voice-model/LICENSE"):
+        entry = "PPSA99072/" + need
+        if entry not in names or not z.getinfo(entry).file_size or z.getinfo(entry).is_dir():
+            sys.exit(f"sign-release: missing or empty {need}")
+    license_text = z.read("PPSA99072/LICENSE").decode("utf-8", errors="replace")
+    if "GNU AFFERO GENERAL PUBLIC LICENSE" not in license_text:
+        sys.exit("sign-release: LICENSE is not AGPL-3.0")
+    notices_text = z.read("PPSA99072/THIRD_PARTY_NOTICES.txt").decode("utf-8", errors="replace")
+    for component in ("chiaki-ng", "BlueV", "libsbc", "FFmpeg", "libdave", "shellui-loader", "ThorVG", "stb", "DPDFNet", "LocalVQE"):
+        if component not in notices_text:
+            sys.exit(f"sign-release: THIRD_PARTY_NOTICES.txt missing {component}")
+    # The compatibility entry is mandatory until released old updaters are retired.
+    if z.read("PPSA99072/assets/dcord.elf") != z.read("PPSA99072/assets/ps5-discord.elf"):
+        sys.exit("sign-release: legacy core copy differs from assets/dcord.elf")
     inside = z.read("PPSA99072/version.txt").decode().strip()
     if inside != version:
         sys.exit(f"sign-release: the zip is {inside}, not {version}")
@@ -99,5 +126,6 @@ rm "$out/update.txt.sig"
 (cd "$out" && sha256sum "$asset" update.txt update.sig > SHA256SUMS)
 
 echo "sign-release: $out ready. Publish with:"
-echo "  gh release create v$version --target <commit> --prerelease --title v$version --notes-file <notes> \\"
+case $version in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+echo "  gh release create v$version --target <commit> $kind --title v$version --notes-file <notes> \\"
 echo "    $out/$asset $out/update.txt $out/update.sig $out/SHA256SUMS"

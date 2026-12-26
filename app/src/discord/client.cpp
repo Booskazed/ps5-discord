@@ -2,42 +2,45 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "discord/client.hpp"
+#include "discord/golive_setup.hpp"
+#include "discord/login_error.hpp"
 #include "discord/emoji.hpp"
 #include "discord/stickers.hpp"
+#include "discord/pictures.hpp"
 #include "third_party/stb/stb_image.h"
 
 #include <arpa/inet.h>
 #include <csignal>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <utility>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
 #include "platform/ps5/sce_module.hpp"
 #include "platform/ps5/system.hpp"
 
-// A failed internal check is logged instead of aborting the app. The one seen
-// (json.hpp:8661, decimals read short) came from the libc's empty decimal
-// point, fixed by localeconv() in runtime_shims.c; this stays as a safety net.
-static void json_assert_failed(const char *what, int line)
-{
-    hui::sys::log("[CLIENT] json assert at json.hpp:%d: %s", line, what);
-}
-#define JSON_ASSERT(x) ((x) ? (void)0 : json_assert_failed(#x, __LINE__))
-#include "nlohmann/json.hpp"
+#include "discord/json_log.hpp"
 #include "discord/read_state.hpp"
+#include "../../../src/languages.h"
+#include "core/i18n.hpp"
 
 namespace discord
 {
@@ -48,13 +51,17 @@ namespace
 using json = nlohmann::json;
 
 constexpr std::int64_t kDiscordEpochMs = 1420070400000;
-constexpr int kAvatarArt = 12;
-constexpr int kSceneArt = 8;
 
 std::int64_t now_ms()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
         .count();
+}
+
+std::int64_t steady_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 std::uint64_t snowflake(const std::string &id)
@@ -75,15 +82,6 @@ std::int64_t snowflake_ms(const std::string &id)
     return v ? static_cast<std::int64_t>(v >> 22) + kDiscordEpochMs : 0;
 }
 
-// A stable placeholder scene per id.
-int art_for(const std::string &id, int count)
-{
-    std::uint32_t h = 2166136261u;
-    for (char c : id)
-        h = (h ^ static_cast<std::uint8_t>(c)) * 16777619u;
-    return static_cast<int>(h % static_cast<std::uint32_t>(count));
-}
-
 std::string text(const json &j, const char *key)
 {
     const auto it = j.find(key);
@@ -101,6 +99,24 @@ double num(const json &j, const char *key, double fallback)
 {
     const auto it = j.find(key);
     return it != j.end() && it->is_number() ? it->get<double>() : fallback;
+}
+
+// Clamps a double into [lo, hi] (defaulting to T's full range) before casting to T,
+// so out-of-range JSON numbers, infinities and NaN never trigger float-cast-overflow UB.
+template <typename T>
+T clamp_num(double v, T fallback, T lo = std::numeric_limits<T>::min(),
+            T hi = std::numeric_limits<T>::max())
+{
+    static_assert(std::is_integral_v<T>);
+    if (std::isnan(v))
+        return std::clamp(fallback, lo, hi);
+    // Guard the cast against T's full range (min is exact; max rounds up to 2^N for 64-bit T),
+    // then clamp to the caller's bounds as integers, so inexact custom bounds can't saturate early.
+    if (v <= static_cast<double>(std::numeric_limits<T>::min()))
+        return lo;
+    if (v >= static_cast<double>(std::numeric_limits<T>::max()))
+        return hi;
+    return std::clamp(static_cast<T>(v), lo, hi);
 }
 
 bool flag(const json &j, const char *key, bool fallback)
@@ -128,50 +144,169 @@ struct Reply
 {
     int status = -1;
     std::string body;
+    bool refused = false;
 };
 
+std::mutex g_failed_mutex;
+std::string g_failed_last;
+
+const char *errno_text(int err, char *buf, std::size_t cap)
+{
+    buf[0] = '\0';
+    auto pick = [&](auto rc) -> const char * {
+        if constexpr (std::is_same_v<decltype(rc), char *>)
+            return rc ? rc : buf;
+        else
+            return rc == 0 ? buf : "";
+    };
+    const char *msg = pick(strerror_r(err, buf, cap));
+    if (!msg || !msg[0])
+        std::snprintf(buf, cap, "errno %d", err);
+    return msg && msg[0] ? msg : buf;
+}
+
 // Logs a failed exchange once per distinct cause, so a dead core does not flood klog.
+// Called from the client, events and image HTTP worker threads.
 Reply failed(Reply reply, const char *stage, int fd = -1)
 {
-    static std::string last; // only the client thread calls this
-    const std::string cause = std::string(stage) + " " + std::strerror(errno);
-    if (cause != last)
-        hui::sys::log("[CLIENT] core %s", cause.c_str());
-    last = cause;
+    const int err = errno;
     if (fd >= 0)
         close(fd);
+    char errbuf[128];
+    const std::string cause = std::string(stage) + " " + errno_text(err, errbuf, sizeof errbuf);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(g_failed_mutex);
+        if (cause != g_failed_last)
+        {
+            g_failed_last = cause;
+            changed = true;
+        }
+    }
+    if (changed)
+        hui::sys::log("[CLIENT] core %s", cause.c_str());
     return reply;
 }
 
-std::atomic<bool> g_fallback{false}; // the previous version's core was sent
+constexpr std::size_t kCoreElfMax = 64u << 20;
+constexpr std::int64_t kCoreUploadTimeoutMs = 10000;
+constexpr std::int64_t kCoreStartCooldownMs = 20000;
 
-// The core ships inside the app: when nothing answers on its port, hand the
-// bundled payload to elfldr on this console. A core that finds the port taken
-// exits, so a retry while one is starting does no harm. The fourth send in a row with
-// no answer between is the previous version's core (if the update left one): the new
-// one does not run. A sign-out or a core replacement that starts one is no such row.
-static int sends = 0; // since a core last answered
-void start_core()
+bool read_bounded(FILE *f, std::size_t max_bytes, std::string &out)
 {
-    static auto last = std::chrono::steady_clock::time_point{};
-    const auto now = std::chrono::steady_clock::now();
-    if (last != decltype(last){} && now - last < std::chrono::seconds(20))
-        return;
-    last = now;
-    FILE *f = ++sends >= 4 ? std::fopen("/app0/assets/ps5-discord.prev.elf", "rb") : nullptr;
-    g_fallback = f != nullptr;
-    if (!f)
-        f = std::fopen("/app0/assets/ps5-discord.elf", "rb");
-    if (!f)
-        return; // a host build, or an app packaged without the core
-    std::string elf;
+    out.clear();
+    if (!f || max_bytes == 0)
+        return false;
     char buf[65536];
-    for (std::size_t r; (r = std::fread(buf, 1, sizeof buf, f)) > 0;)
-        elf.append(buf, r);
+    for (;;)
+    {
+        const std::size_t room = max_bytes - out.size();
+        const std::size_t want = room == 0 ? 1 : std::min(sizeof buf, room);
+        const std::size_t r = std::fread(buf, 1, want, f);
+        if (r == 0)
+            return !std::ferror(f) && !out.empty();
+        if (room == 0)
+        {
+            out.clear(); // file exceeds max_bytes
+            return false;
+        }
+        out.append(buf, r);
+    }
+}
+
+bool read_core_elf(const char *path, std::size_t max_bytes, std::string &out)
+{
+    FILE *f = std::fopen(path, "rb");
+    if (!f)
+        return false;
+    const bool ok = read_bounded(f, max_bytes, out);
     std::fclose(f);
+    if (!ok)
+        hui::sys::log("[CLIENT] core %s rejected (empty, unreadable, or over %zu MiB)", path, max_bytes >> 20);
+    return ok;
+}
+
+template <class Ops>
+std::size_t upload_core_bytes(const char *data, std::size_t size, std::int64_t deadline_ms, Ops &&ops)
+{
+    if (!data || size == 0 || ops.now_ms() >= deadline_ms)
+        return 0;
+    int err = 0;
+    const int conn = ops.connect_nb(err);
+    if (conn < 0)
+    {
+        if (err != EINPROGRESS && err != EWOULDBLOCK && err != EAGAIN)
+            return 0;
+        for (;;)
+        {
+            const std::int64_t remaining = deadline_ms - ops.now_ms();
+            if (remaining <= 0)
+                return 0;
+            short revents = 0;
+            err = 0;
+            const int ready = ops.poll_out(remaining, revents, err);
+            if (ready < 0)
+            {
+                if (err == EINTR)
+                    continue;
+                return 0;
+            }
+            if (ready == 0 || (revents & (POLLERR | POLLHUP | POLLNVAL)))
+                return 0;
+            if (ops.socket_error() != 0)
+                return 0;
+            break;
+        }
+    }
+    std::size_t sent = 0;
+    while (sent < size)
+    {
+        const std::int64_t remaining = deadline_ms - ops.now_ms();
+        if (remaining <= 0)
+            break;
+        short revents = 0;
+        err = 0;
+        const int ready = ops.poll_out(remaining, revents, err);
+        if (ready < 0)
+        {
+            if (err == EINTR)
+                continue;
+            break;
+        }
+        if (ready == 0 || (revents & (POLLERR | POLLHUP | POLLNVAL)))
+            break;
+        if (ops.now_ms() >= deadline_ms)
+            break;
+        err = 0;
+        const ssize_t w = ops.send_nb(data + sent, size - sent, err);
+        if (w > 0)
+            sent += static_cast<std::size_t>(w);
+        else if (w < 0 && (err == EAGAIN || err == EWOULDBLOCK || err == EINTR))
+            continue;
+        else
+            break;
+    }
+    return sent;
+}
+
+std::size_t upload_core_elf(const std::string &elf, std::int64_t deadline_ms)
+{
+    const std::int64_t initial_remaining = deadline_ms - steady_ms();
+    if (elf.empty() || initial_remaining <= 0)
+        return 0;
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
-        return;
+        return 0;
+    const int flags = fcntl(fd, F_GETFL, 0);
+    // Best effort: O_NONBLOCK from fcntl does not take on the console (2026-12-02, R19-2);
+    // the send timeout below bounds a blocking socket.
+    if (flags >= 0)
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    timeval tv{static_cast<decltype(timeval::tv_sec)>(initial_remaining / 1000),
+               static_cast<decltype(timeval::tv_usec)>((initial_remaining % 1000) * 1000)};
+    if (tv.tv_sec == 0 && tv.tv_usec == 0)
+        tv.tv_usec = 1000;
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     sockaddr_in to{};
 #ifndef __linux__
     to.sin_len = sizeof to;
@@ -179,13 +314,242 @@ void start_core()
     to.sin_family = AF_INET;
     to.sin_port = htons(9021); // elfldr
     to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    std::size_t sent = 0;
-    if (connect(fd, reinterpret_cast<sockaddr *>(&to), sizeof to) == 0)
-        for (ssize_t w; sent < elf.size() && (w = send(fd, elf.data() + sent, elf.size() - sent, 0)) > 0;)
-            sent += static_cast<std::size_t>(w);
+    struct PosixOps
+    {
+        int fd;
+        const sockaddr_in &to;
+        std::int64_t now_ms() const { return steady_ms(); }
+        int connect_nb(int &err) const
+        {
+            const int rc = connect(fd, reinterpret_cast<const sockaddr *>(&to), sizeof to);
+            err = rc < 0 ? errno : 0;
+            return rc;
+        }
+        int poll_out(std::int64_t remaining_ms, short &revents, int &err) const
+        {
+            pollfd pfd{fd, POLLOUT, 0};
+            const int wait_ms = static_cast<int>(std::min<std::int64_t>(remaining_ms, std::numeric_limits<int>::max()));
+            const int rc = poll(&pfd, 1, wait_ms);
+            revents = pfd.revents;
+            err = rc < 0 ? errno : 0;
+            return rc;
+        }
+        int socket_error() const
+        {
+            int err = 0;
+            socklen_t len = sizeof err;
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0)
+                return errno ? errno : EIO;
+            return err;
+        }
+        ssize_t send_nb(const char *p, std::size_t n, int &err) const
+        {
+            int send_flags = MSG_DONTWAIT;
+#ifdef MSG_NOSIGNAL
+            send_flags |= MSG_NOSIGNAL;
+#endif
+            const ssize_t w = send(fd, p, n, send_flags);
+            err = w < 0 ? errno : 0;
+            return w;
+        }
+    };
+    const std::size_t sent = upload_core_bytes(elf.data(), elf.size(), deadline_ms, PosixOps{fd, to});
     close(fd);
-    hui::sys::log("[CLIENT] core not answering: sent the %s core to elfldr (%zu of %zu bytes)",
-                  g_fallback ? "previous (fallback)" : "bundled", sent, elf.size());
+    return sent;
+}
+
+struct CoreCandidate
+{
+    const char *path;
+    bool fallback;
+};
+
+constexpr CoreCandidate kPrimaryCoreCandidates[] = {
+    {"/app0/assets/dcord.elf", false},
+    {"/app0/assets/ps5-discord.elf", false}, // an older package or partially swapped assets dir
+};
+constexpr CoreCandidate kFallbackCoreCandidates[] = {
+    {"/app0/assets/dcord.prev.elf", true},
+    // ponytail: a pre-Dcord fallback core runs without overlay or Go Live (it asks for the old
+    // asset names); it only has to get the user back in to update or roll back.
+    {"/app0/assets/ps5-discord.prev.elf", true}, // updaters through v0.6.0-alpha.2
+    {"/app0/assets/dcord.elf", false},
+    {"/app0/assets/ps5-discord.elf", false},
+};
+
+struct CoreLauncher
+{
+    int sends = 0; // consecutive sends since a compatible core last answered
+    std::size_t fallback_cursor = 0; // rotates among fallback/legacy/bundled candidates on failure
+    bool unconfirmed_candidate = false; // a complete upload has not produced compatible state
+    std::string error; // actual launcher failures only, consumed after startup completes
+    bool has_last_start = false;
+    std::int64_t last_start_ms = 0;
+    std::string pending_fallback_path; // a complete fallback upload awaiting a usable compatible state
+    std::string confirmed_fallback_path; // compatible fallback retained for this launch
+    std::string confirmed_fallback_version;
+
+    void reset() { *this = CoreLauncher{}; }
+    void note_core_answered() { sends = 0; }
+
+    bool observe_state(bool api_ok, const std::string &theirs, const std::string &bundled)
+    {
+        if (!pending_fallback_path.empty() && api_ok && !theirs.empty() && theirs != bundled)
+        {
+            confirmed_fallback_path = pending_fallback_path;
+            confirmed_fallback_version = theirs;
+        }
+        pending_fallback_path.clear();
+        if (api_ok)
+            unconfirmed_candidate = false;
+        if (!confirmed_fallback_path.empty() && (!api_ok || theirs != confirmed_fallback_version))
+        {
+            confirmed_fallback_path.clear();
+            confirmed_fallback_version.clear();
+        }
+        return !confirmed_fallback_path.empty() && api_ok && theirs == confirmed_fallback_version;
+    }
+
+    template <class Clock, class ReadElf, class Upload>
+    bool launch(std::int64_t budget_ms, Clock &&now_fn, ReadElf &&read_elf, Upload &&upload,
+                std::string *chosen_path = nullptr, bool *chosen_fallback = nullptr,
+                std::size_t *sent_bytes = nullptr, std::size_t *total_bytes = nullptr)
+    {
+        const std::int64_t start_now = now_fn();
+        if (has_last_start && start_now - last_start_ms < kCoreStartCooldownMs)
+            return false;
+        const std::int64_t budget_deadline = start_now + std::max<std::int64_t>(0, budget_ms);
+        if (budget_deadline <= start_now)
+            return false;
+        has_last_start = true;
+        last_start_ms = start_now;
+        const int attempt = ++sends;
+        std::string elf;
+        std::string path;
+        bool is_fallback = false;
+        bool loaded = false;
+
+        if (!confirmed_fallback_path.empty() && read_elf(confirmed_fallback_path.c_str(), kCoreElfMax, elf))
+        {
+            path = confirmed_fallback_path;
+            is_fallback = true;
+            loaded = true;
+        }
+        if (!loaded && (attempt >= 4 || !confirmed_fallback_path.empty()))
+        {
+            constexpr std::size_t kCount = sizeof kFallbackCoreCandidates / sizeof *kFallbackCoreCandidates;
+            for (std::size_t step = 0; step < kCount; ++step)
+            {
+                const std::size_t idx = (fallback_cursor + step) % kCount;
+                const CoreCandidate &c = kFallbackCoreCandidates[idx];
+                if (read_elf(c.path, kCoreElfMax, elf))
+                {
+                    path = c.path;
+                    is_fallback = c.fallback;
+                    fallback_cursor = (idx + 1) % kCount;
+                    loaded = true;
+                    break;
+                }
+            }
+        }
+        if (!loaded)
+        {
+            for (const CoreCandidate &c : kPrimaryCoreCandidates)
+            {
+                if (read_elf(c.path, kCoreElfMax, elf))
+                {
+                    path = c.path;
+                    is_fallback = false;
+                    loaded = true;
+                    break;
+                }
+            }
+        }
+        if (!loaded)
+        {
+            error = TN("Dcord core file is missing, unreadable, or too big. Reinstall Dcord.");
+            return false;
+        }
+
+        const std::int64_t upload_deadline = std::min(budget_deadline, now_fn() + kCoreUploadTimeoutMs);
+        const bool attempted = upload_deadline > now_fn();
+        const std::size_t sent = attempted ? upload(elf, upload_deadline) : 0;
+        const bool complete = !elf.empty() && sent == elf.size();
+        if (attempted)
+            error = complete ? "" : TN("Could not send the Dcord core to elfldr (port 9021). Check that the loader is running.");
+        if (complete)
+        {
+            unconfirmed_candidate = true;
+            pending_fallback_path = is_fallback ? path : std::string();
+        }
+        if (chosen_path)
+            *chosen_path = path;
+        if (chosen_fallback)
+            *chosen_fallback = is_fallback;
+        if (sent_bytes)
+            *sent_bytes = sent;
+        if (total_bytes)
+            *total_bytes = elf.size();
+        return sent == elf.size() && !elf.empty();
+    }
+};
+
+CoreLauncher g_core_launcher;
+
+// Own the pre-display probe and ELF reads; the client consumes launcher state only
+// after completion, so a stalled filesystem never holds up display startup.
+class CoreStartup
+{
+  public:
+    ~CoreStartup()
+    {
+        if (started_)
+            pthread_join(thread_, nullptr);
+    }
+    void start(void (*work)())
+    {
+        if (started_)
+            return;
+        work_ = work;
+        // Explicit stack: a payload thread's default can be 64 KiB, and the ELF read
+        // (read_bounded) alone keeps a 64 KiB buffer on it (console crash 2026-12-03).
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 1u << 20);
+        started_ = pthread_create(&thread_, &attr, [](void *arg) -> void * {
+            auto &self = *static_cast<CoreStartup *>(arg);
+            guarded("core startup", [&] { self.work_(); });
+            self.done_.store(true, std::memory_order_release);
+            return nullptr;
+        }, this) == 0;
+        pthread_attr_destroy(&attr);
+    }
+    bool pending() const { return started_ && !done_.load(std::memory_order_acquire); }
+
+  private:
+    pthread_t thread_{};
+    bool started_ = false;
+    std::atomic<bool> done_{false};
+    void (*work_)() = nullptr;
+};
+
+CoreStartup g_core_startup;
+
+// The core ships inside the app: when nothing answers on its port, hand the
+// bundled payload to elfldr on this console. A core that finds the port taken
+// exits, so a retry while one is starting does no harm. The fourth send in a row with
+// no answer between rotates through fallback and bundled candidates. Once a fallback
+// is confirmed compatible, keep using it for this launch, including retries after a
+// disconnect. An explicit update restarts the app.
+void start_core(std::int64_t budget_ms = kCoreUploadTimeoutMs)
+{
+    std::string chosen;
+    bool fallback = false;
+    std::size_t sent = 0, total = 0;
+    g_core_launcher.launch(budget_ms, steady_ms, read_core_elf, upload_core_elf, &chosen, &fallback, &sent, &total);
+    if (!chosen.empty())
+        hui::sys::log("[CLIENT] core not answering: sent %s (%s core) to elfldr (%zu of %zu bytes)",
+                      chosen.c_str(), fallback ? "previous (fallback)" : "bundled", sent, total);
 }
 
 // The version the app and its bundled core were built as (tools/build.sh); "" on the host.
@@ -213,13 +577,13 @@ std::atomic<bool> g_front{true}; // Client::set_front; every request tells the c
 constexpr std::size_t kReplyMax = 16u << 20, kChatMax = 256u << 20;
 
 Reply http(int port, const char *method, const std::string &path, const std::string &body = {},
-           std::size_t max = kReplyMax)
+           std::size_t max = kReplyMax, int timeout_ms = 8000)
 {
     Reply reply;
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
         return failed(reply, "socket");
-    timeval timeout{8, 0};
+    timeval timeout{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     sockaddr_in to{};
@@ -230,7 +594,10 @@ Reply http(int port, const char *method, const std::string &path, const std::str
     to.sin_port = htons(static_cast<std::uint16_t>(port));
     to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(fd, reinterpret_cast<sockaddr *>(&to), sizeof to) != 0)
+    {
+        reply.refused = errno == ECONNREFUSED;
         return failed(reply, "connect", fd);
+    }
     std::string request = std::string(method) + " " + path +
                           " HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
                           "X-Discord-Native: 1\r\nX-Core-Key: " + hui::ps5::core_key() +
@@ -257,6 +624,20 @@ Reply http(int port, const char *method, const std::string &path, const std::str
         return failed(reply, raw.empty() ? "recv (empty)" : "recv (no HTTP head)");
     reply.body = raw.substr(split + 4);
     return reply;
+}
+
+CoreConnection::Reply core_reply(const Reply &reply, const json &state)
+{
+    using CoreReply = CoreConnection::Reply;
+    if (state.is_object() && flag(state, "quitting", false))
+        return CoreReply::quitting;
+    if (reply.refused)
+        return CoreReply::refused;
+    if (reply.status < 0)
+        return CoreReply::failed;
+    if (reply.status == 200 && state.is_object() && !text(state, "state").empty())
+        return CoreReply::state;
+    return CoreReply::responding;
 }
 
 // ---- JSON to the model ---------------------------------------------------------
@@ -366,14 +747,27 @@ std::string readable(const std::string &content, const json &m, std::vector<Emoj
         i = close + 1;
     }
     // [text](https://...) reads as its text; "# ", "## ", "### " and "-# " open headings and small print.
-    for (std::size_t open = out.find('['); open != std::string::npos; open = out.find('[', open + 1))
+    // R20-3: the place of "](" is kept until it is passed: one search serves every "[" before it.
+    // ponytail: size guard for the erases; longer texts keep their links as written.
+    constexpr std::size_t kLinkScanMax = 16384;
+    std::size_t mid = 0, end = 0, newline = 0;
+    for (std::size_t open = out.size() <= kLinkScanMax ? out.find('[') : std::string::npos;
+         open != std::string::npos; open = out.find('[', open + 1))
     {
-        const std::size_t mid = out.find("](", open);
-        const std::size_t end = mid == std::string::npos ? mid : out.find(')', mid);
-        if (end == std::string::npos || out.find('\n', open) < mid || out.compare(mid + 2, 4, "http") != 0)
+        if (mid <= open)
+        {
+            mid = out.find("](", open);
+            end = mid == std::string::npos ? mid : out.find(')', mid);
+            if (end == std::string::npos)
+                break; // no link from here on
+            newline = std::string_view(out).substr(open, mid - open).rfind('\n');
+            newline = newline == std::string_view::npos ? 0 : open + newline; // the last one before "]("
+        }
+        if (newline > open || out.compare(mid + 2, 4, "http") != 0)
             continue;
         out.erase(mid, end + 1 - mid);
         out.erase(open, 1);
+        mid = 0; // places after this have moved
     }
     for (std::size_t line = 0; line < out.size();)
     {
@@ -431,70 +825,39 @@ std::string readable(const std::string &content, const json &m, std::vector<Emoj
     return out;
 }
 
-Message message_from(const json &m, const std::string &me_id)
+// Puts a text of ours in the message, in the language shown now. with: its {0}, or what follows it.
+static void say_notice(Message &m, const char *text, const std::string &with = {})
 {
-    Message out;
-    out.id = text(m, "id");
-    out.channel_id = text(m, "channel_id");
-    out.content = readable(text(m, "content"), m, &out.emojis);
-    out.time_ms = snowflake_ms(out.id);
-    // Messages without text of their own: say what they are.
-    const int type = static_cast<int>(num(m, "type", 0.0));
-    if (type == 7)
-        out.content = "joined the server. \xF0\x9F\x91\x8B";
-    else if (type == 6)
-        out.content = "pinned a message.";
-    else if (type >= 8 && type <= 11)
-        out.content = "boosted the server.";
-    else if (type == 3)
-        out.content = "started a call. \xF0\x9F\x93\x9E";
-    else if (type == 1 || type == 2)
-        out.content = type == 1 ? "added someone to the group." : "left the group.";
-    else if (type == 4 || type == 5)
-        out.content = "changed the name or icon.";
-    else if (type == 18)
-        out.content = "started a thread.";
-    if (m.contains("sticker_items") && m["sticker_items"].is_array())
-        for (const json &st : m["sticker_items"])
-            if (st.is_object() && !text(st, "id").empty())
-                out.stickers.push_back({text(st, "id"), text(st, "name"),
-                                        st.contains("format_type") && st["format_type"].is_number()
-                                            ? static_cast<int>(st["format_type"].get<double>())
-                                            : 1});
-    if (out.content.empty() && m.contains("embeds") && m["embeds"].is_array() && !m["embeds"].empty())
-    {
-        const std::string title = text(m["embeds"][0], "title");
-        out.content = title.empty() ? std::string("[Embed]") : "[Embed: " + title + "]";
-    }
-    // A forwarded message carries its text in a snapshot of the original.
-    if (out.content.empty() && m.contains("message_snapshots") && m["message_snapshots"].is_array() &&
-        !m["message_snapshots"].empty() && m["message_snapshots"][0].contains("message"))
-    {
-        const json &original = m["message_snapshots"][0]["message"];
-        const std::string text_of = readable(text(original, "content"), original);
-        out.content = "\xE2\x86\xAA Forwarded" + (text_of.empty() ? std::string() : ": " + text_of);
-    }
-    if (out.content.empty() && out.attachments.empty() && out.stickers.empty() &&
-        !(m.contains("attachments") && !m["attachments"].empty()))
-        out.content = type != 0 ? "[Discord notice]" : "[A message this app cannot show yet]";
-    if (m.contains("author") && m["author"].is_object())
-    {
-        out.author_id = text(m["author"], "id");
-        const User author = user_from(m["author"]);
-        out.author_name = author.name;
-        out.author_avatar_url = author.avatar_url;
-    }
-    out.edited = m.contains("edited_timestamp") && m["edited_timestamp"].is_string();
-    if (m.contains("mentions") && m["mentions"].is_array())
-        for (const json &u : m["mentions"])
-            out.mentions_me |= text(u, "id") == me_id && out.author_id != me_id;
-    if (m.contains("referenced_message") && m["referenced_message"].is_object())
-    {
-        const json &r = m["referenced_message"];
-        out.reply_text = readable(text(r, "content"), r);
-        if (r.contains("author") && r["author"].is_object())
-            out.reply_author = user_from(r["author"]).name;
-    }
+    m.content = Tf(text, {with});
+    if (std::strstr(text, "{0}") == nullptr)
+        m.content += with;
+    m.notice = text;
+    m.notice_with = with;
+}
+
+bool mentions_me(const json &m, const std::string &author_id, const std::string &me_id)
+{
+    return author_id != me_id && m.contains("mentions") && m["mentions"].is_array() &&
+           std::any_of(m["mentions"].begin(), m["mentions"].end(), [&](const json &u) { return text(u, "id") == me_id; });
+}
+
+// What came in for a channel while it was not loaded, taken out of the servers' lists.
+std::vector<Message> take_live(Snapshot &s, const std::string &channel_id)
+{
+    std::vector<Message> out;
+    const auto ours = [&](const Message &m) { return m.channel_id == channel_id; };
+    for (auto &[guild, list] : s.live)
+        if (std::any_of(list->begin(), list->end(), ours))
+        {
+            std::copy_if(list->begin(), list->end(), std::back_inserter(out), ours);
+            std::erase_if(edit_list(list), ours);
+        }
+    return out;
+}
+
+std::vector<Attachment> attachments_from(const json &m)
+{
+    std::vector<Attachment> out;
     if (m.contains("attachments") && m["attachments"].is_array())
         for (const json &a : m["attachments"])
         {
@@ -512,11 +875,11 @@ Message message_from(const json &m, const std::string &me_id)
                 // preview (sharp text in screenshots), a JPEG full-size copy (a tenth the bytes).
                 const std::string join = (att.url.find('?') == std::string::npos ? "?" : "&") + std::string("format=");
                 const double w = num(a, "width", 0.0), h = num(a, "height", 0.0);
-                if (w > 0 && h > 0)
+                if (std::isfinite(w) && std::isfinite(h) && w > 0 && h > 0)
                 {
                     const double scale = std::min({1.0, 1760.0 / w, 860.0 / h});
-                    att.full_url = att.url + join + "jpeg&width=" + std::to_string(static_cast<int>(w * scale)) +
-                                   "&height=" + std::to_string(static_cast<int>(h * scale));
+                    att.full_url = att.url + join + "jpeg&width=" + std::to_string(clamp_num(w * scale, 0)) +
+                                   "&height=" + std::to_string(clamp_num(h * scale, 0));
                 }
                 else
                     att.full_url = att.url + join + "jpeg&width=1760";
@@ -528,8 +891,73 @@ Message message_from(const json &m, const std::string &me_id)
                           size >= 1048576 ? size / 1048576 : size / 1024);
             att.size_text = sz;
             att.art = art_for(att.name, kSceneArt);
-            out.attachments.push_back(att);
+            out.push_back(att);
         }
+    return out;
+}
+
+Message message_from(const json &m, const std::string &me_id)
+{
+    Message out;
+    out.id = text(m, "id");
+    out.channel_id = text(m, "channel_id");
+    out.raw = text(m, "content");
+    out.content = readable(out.raw, m, &out.emojis);
+    out.time_ms = snowflake_ms(out.id);
+    // Messages without text of their own: say what they are.
+    const int type = clamp_num(num(m, "type", 0.0), 0);
+    if (type == 7)
+        say_notice(out, TN("joined the server. \xF0\x9F\x91\x8B"));
+    else if (type == 6)
+        say_notice(out, TN("pinned a message."));
+    else if (type >= 8 && type <= 11)
+        say_notice(out, TN("boosted the server."));
+    else if (type == 3)
+        say_notice(out, TN("started a call. \xF0\x9F\x93\x9E"));
+    else if (type == 1 || type == 2)
+        say_notice(out, type == 1 ? TN("added someone to the group.") : TN("left the group."));
+    else if (type == 4 || type == 5)
+        say_notice(out, TN("changed the name or icon."));
+    else if (type == 18)
+        say_notice(out, TN("started a thread."));
+    if (m.contains("sticker_items") && m["sticker_items"].is_array())
+        for (const json &st : m["sticker_items"])
+            if (st.is_object() && !text(st, "id").empty())
+                out.stickers.push_back({text(st, "id"), text(st, "name"),
+                                        clamp_num(num(st, "format_type", 1.0), 1)});
+    if (out.content.empty() && m.contains("embeds") && m["embeds"].is_array() && !m["embeds"].empty())
+    {
+        const std::string title = text(m["embeds"][0], "title");
+        say_notice(out, title.empty() ? TN("[Embed]") : TN("[Embed: {0}]"), title);
+    }
+    // A forwarded message carries its text in a snapshot of the original.
+    if (out.content.empty() && m.contains("message_snapshots") && m["message_snapshots"].is_array() &&
+        !m["message_snapshots"].empty() && m["message_snapshots"][0].contains("message"))
+    {
+        const json &original = m["message_snapshots"][0]["message"];
+        const std::string text_of = readable(text(original, "content"), original);
+        say_notice(out, TN("\xE2\x86\xAA Forwarded"), text_of.empty() ? std::string() : ": " + text_of);
+    }
+    if (out.content.empty() && out.attachments.empty() && out.stickers.empty() &&
+        !(m.contains("attachments") && !m["attachments"].empty()))
+        say_notice(out, type != 0 ? TN("[Discord notice]") : TN("[A message this app cannot show yet]"));
+    if (m.contains("author") && m["author"].is_object())
+    {
+        out.author_id = text(m["author"], "id");
+        const User author = user_from(m["author"]);
+        out.author_name = author.name;
+        out.author_avatar_url = author.avatar_url;
+    }
+    out.edited = m.contains("edited_timestamp") && m["edited_timestamp"].is_string();
+    out.mentions_me = mentions_me(m, out.author_id, me_id);
+    if (m.contains("referenced_message") && m["referenced_message"].is_object())
+    {
+        const json &r = m["referenced_message"];
+        out.reply_text = readable(text(r, "content"), r);
+        if (r.contains("author") && r["author"].is_object())
+            out.reply_author = user_from(r["author"]).name;
+    }
+    out.attachments = attachments_from(m);
     if (m.contains("reactions") && m["reactions"].is_array())
         for (const json &r : m["reactions"])
         {
@@ -539,12 +967,21 @@ Message message_from(const json &m, const std::string &me_id)
                 reaction.emoji_id = text(r["emoji"], "id");
                 reaction.emoji = reaction.emoji_id.empty() ? text(r["emoji"], "name") : ":" + text(r["emoji"], "name") + ":";
             }
-            reaction.count = static_cast<int>(num(r, "count", 0.0));
+            reaction.count = clamp_num(num(r, "count", 0.0), 0);
             reaction.me = flag(r, "me", false);
             if (reaction.count > 0 && !reaction.emoji.empty())
                 out.reactions.push_back(reaction);
         }
     return out;
+}
+
+bool person_audio(const json &j, PersonAudio &out)
+{
+    const double volume = num(j, "volume", -1);
+    if (volume < 0 || volume > 200 || std::floor(volume) != volume || !j.contains("muted") || !j["muted"].is_boolean())
+        return false;
+    out = {static_cast<int>(volume), j["muted"].get<bool>()};
+    return true;
 }
 
 VoiceState voice_state_of(const std::string &state)
@@ -563,7 +1000,7 @@ VoiceState voice_state_of(const std::string &state)
 }
 
 // The room's name, server and member count for the voice screens: a guild room
-// by its channel id, a DM call by the other person's name.
+// by its channel id, a DM call by the group or the other person's name.
 void resolve_voice(Snapshot &s)
 {
     Voice &v = s.voice;
@@ -588,6 +1025,8 @@ void resolve_voice(Snapshot &s)
                 v.room_name = r.name;
                 v.guild_name = g.name;
             }
+    if (const Conversation *group = find_group(s, v.channel_id))
+        v.room_name = group->title;
     if (v.room_name.empty())
         for (const auto &[user_id, channel] : s.dm_by_user)
             if (channel == v.channel_id)
@@ -618,7 +1057,7 @@ void apply_tree(Snapshot &s, const json &t)
     std::map<std::string, RoomRef> rooms;
     s.guilds.clear();
     s.live_rooms.clear();
-    std::vector<Conversation> unread;
+    std::vector<Conversation> recent;
     s.unread_total = 0;
     auto read_of = [&reads](const std::string &channel, const std::string &last_message) {
         std::pair<bool, int> out{false, 0};
@@ -644,8 +1083,7 @@ void apply_tree(Snapshot &s, const json &t)
                 guild.banner_url = "https://cdn.discordapp.com/banners/" + guild.id + "/" + banner + ".png?size=600";
             else if (const std::string splash = text(g, "splash"); !splash.empty())
                 guild.banner_url = "https://cdn.discordapp.com/splashes/" + guild.id + "/" + splash + ".png?size=640";
-            guild.art = art_for(guild.id, kSceneArt);
-            guild.members = static_cast<int>(num(g, "member_count", 0.0));
+            guild.members = clamp_num(num(g, "member_count", 0.0), 0);
             if (g.contains("emojis") && g["emojis"].is_array())
                 for (const json &e : g["emojis"])
                     if (e.is_object() && !text(e, "id").empty())
@@ -658,9 +1096,7 @@ void apply_tree(Snapshot &s, const json &t)
                     if (st.is_object() && !text(st, "id").empty())
                         guild.stickers.push_back(
                             {text(st, "id"), text(st, "name"),
-                             st.contains("format_type") && st["format_type"].is_number()
-                                 ? static_cast<int>(st["format_type"].get<double>())
-                                 : 1,
+                             clamp_num(num(st, "format_type", 1.0), 1),
                              !(st.contains("available") && st["available"].is_boolean()) ||
                                  st["available"].get<bool>()});
             {
@@ -679,12 +1115,12 @@ void apply_tree(Snapshot &s, const json &t)
                 // category by its position, channels by theirs within it.
                 std::map<std::string, std::pair<double, std::string>> categories;
                 for (const json &c : g["channels"])
-                    if (static_cast<int>(num(c, "type", 0.0)) == 4)
+                    if (clamp_num(num(c, "type", 0.0), 0) == 4)
                         categories[text(c, "id")] = {num(c, "position", 0.0), text(c, "name")};
                 std::vector<std::pair<std::pair<double, double>, Channel>> ordered;
                 for (const json &c : g["channels"])
                 {
-                    const int type = static_cast<int>(num(c, "type", 0.0));
+                    const int type = clamp_num(num(c, "type", 0.0), 0);
                     if (type == 4) // categories only group channels
                         continue;
                     Channel ch;
@@ -706,16 +1142,16 @@ void apply_tree(Snapshot &s, const json &t)
                     guild.unread += mentions;
                     if (has_unread || mentions > 0)
                     {
-                        ++s.unread_total;
                         Conversation conv;
+                        conv.type = type;
                         conv.channel_id = ch.id;
                         conv.guild_id = guild.id;
-                        conv.title = mentions > 0 ? "@you in #" + ch.name : "#" + ch.name;
+                        conv.title = mentions > 0 ? Tf("@you in {0}", {"#" + ch.name}) : "#" + ch.name;
                         conv.preview = guild.name;
                         conv.time_ms = snowflake_ms(last);
                         conv.unread = mentions;
                         conv.mention = mentions > 0;
-                        unread.push_back(conv);
+                        recent.push_back(std::move(conv));
                     }
                     ordered.emplace_back(std::make_pair(category_pos, num(c, "position", 0.0)), ch);
                 }
@@ -732,7 +1168,6 @@ void apply_tree(Snapshot &s, const json &t)
                     room.name = text(r, "name");
                     room.guild_id = guild.id;
                     room.guild_name = guild.name;
-                    room.art = art_for(room.id, kSceneArt);
                     rooms[room.id] = {guild.id, guild.name, room.name};
                     const auto states = voice.find(room.id);
                     if (states != voice.end() && states->is_array() && !states->empty())
@@ -771,7 +1206,7 @@ void apply_tree(Snapshot &s, const json &t)
                 u.presence = presence_of(text(*p, "status"));
                 u.activity = text(*p, "activity");
                 if (!u.activity.empty())
-                    u.activity = "Playing " + u.activity;
+                    u.activity = Tf("Playing {0}", {u.activity});
             }
             const auto room = in_room.find(id);
             if (room != in_room.end() && rooms.count(room->second))
@@ -793,48 +1228,43 @@ void apply_tree(Snapshot &s, const json &t)
         }
     }
 
-    // Direct messages: by recency, unread ones counted.
-    std::vector<Conversation> dms;
+    // Direct messages, including every group even when it has no messages.
     if (t.contains("dms") && t["dms"].is_array())
         for (const json &d : t["dms"])
         {
             Conversation conv;
             conv.channel_id = text(d, "id");
+            conv.type = clamp_num(num(d, "type", 1.0), 1);
             const std::string last = text(d, "last_message_id");
             conv.time_ms = snowflake_ms(last);
             std::string name = text(d, "name");
-            if (d.contains("recipient_ids") && d["recipient_ids"].is_array() && !d["recipient_ids"].empty())
+            if (d.contains("recipient_ids") && d["recipient_ids"].is_array())
+                for (const json &rid : d["recipient_ids"])
+                {
+                    if (!rid.is_string())
+                        continue;
+                    const std::string id = rid.get<std::string>();
+                    if (!id.empty() && id != s.me.id)
+                        conv.recipient_ids.push_back(id);
+                }
+            auto &ids = conv.recipient_ids;
+            std::sort(ids.begin(), ids.end());
+            ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+            if (name.empty())
+                for (const std::string &id : ids)
+                    if (users.count(id) && !users[id].name.empty())
+                        name += (name.empty() ? "" : ", ") + users[id].name;
+            conv.title = name.empty() ? std::string(T("Direct message")) : name;
+            if (conv.type == 1 && !ids.empty())
             {
-                conv.user_id = d["recipient_ids"][0].is_string() ? d["recipient_ids"][0].get<std::string>() : "";
-                if (name.empty())
-                    for (const json &rid : d["recipient_ids"])
-                        if (rid.is_string() && users.count(rid.get<std::string>()))
-                            name += (name.empty() ? "" : ", ") + users[rid.get<std::string>()].name;
-            }
-            conv.title = name.empty() ? std::string("Direct message") : name;
-            if (static_cast<int>(num(d, "type", 1.0)) == 1 && !conv.user_id.empty())
+                conv.user_id = ids.front();
                 s.dm_by_user[conv.user_id] = conv.channel_id;
+            }
             const auto [has_unread, mentions] = read_of(conv.channel_id, last);
             conv.unread = has_unread ? std::max(1, mentions) : 0;
-            conv.preview = has_unread ? "New messages" : "Direct message";
-            if (has_unread)
-                ++s.unread_total;
-            dms.push_back(conv);
+            conv.preview = has_unread ? T("New messages") : T("Direct message");
+            recent.push_back(std::move(conv));
         }
-
-    // Recent: unread channels and DMs first by time, then the latest DMs.
-    std::vector<Conversation> recent = unread;
-    for (const Conversation &d : dms)
-        if (d.unread > 0)
-            recent.push_back(d);
-    std::sort(recent.begin(), recent.end(), [](const auto &a, const auto &b) { return a.time_ms > b.time_ms; });
-    std::sort(dms.begin(), dms.end(), [](const auto &a, const auto &b) { return a.time_ms > b.time_ms; });
-    for (const Conversation &d : dms)
-        if (d.unread == 0 && recent.size() < 8)
-            recent.push_back(d);
-    if (recent.size() > 8)
-        recent.resize(8);
-    s.recent = recent;
 
     // Who is in each voice channel and DM call, for the voice screens.
     s.seats.clear();
@@ -852,6 +1282,7 @@ void apply_tree(Snapshot &s, const json &t)
         {
             Call call;
             call.channel_id = channel;
+            call.time_ms = snowflake_ms(text(c, "message_id"));
             for (const auto &[user_id, dm] : s.dm_by_user)
                 if (dm == channel)
                     call.peer_id = user_id;
@@ -861,6 +1292,43 @@ void apply_tree(Snapshot &s, const json &t)
                         call.ringing.push_back(id.get<std::string>());
             s.calls.push_back(call);
         }
+
+    // Unread first, then newest message. Keep the first eight and every remaining group.
+    auto waiting = [](const Conversation &c) { return !c.guild_id.empty() || c.unread > 0; };
+    std::stable_sort(recent.begin(), recent.end(), [&](const Conversation &a, const Conversation &b) {
+        return waiting(a) != waiting(b) ? waiting(a) : a.time_ms > b.time_ms;
+    });
+    s.recent.clear();
+    std::set<std::string> seen;
+    for (Conversation &c : recent)
+    {
+        if (c.channel_id.empty() || !seen.insert(c.channel_id).second)
+            continue;
+        if (waiting(c)) // only unread guild channels are candidates
+            ++s.unread_total;
+        if (s.recent.size() < 8 || c.type == 3)
+            s.recent.push_back(std::move(c));
+    }
+
+    // Calls precede the already sorted server rooms. Only voice seats are connected.
+    std::vector<Room> groups;
+    for (const Call &call : s.calls)
+        if (const Conversation *group = find_group(s, call.channel_id))
+        {
+            Room room;
+            room.id = call.channel_id;
+            room.name = group->title;
+            if (const auto seats = s.seats.find(room.id); seats != s.seats.end())
+                for (const VoiceSeat &seat : seats->second)
+                    room.member_ids.push_back(seat.user_id);
+            room.member_count = static_cast<int>(room.member_ids.size());
+            groups.push_back(std::move(room));
+        }
+    std::stable_sort(groups.begin(), groups.end(), [&](const Room &a, const Room &b) {
+        return call_in(s, a.id)->time_ms > call_in(s, b.id)->time_ms;
+    });
+    s.live_rooms.insert(s.live_rooms.begin(), groups.begin(), groups.end());
+    share_pictures(s);
     // The voice state itself comes from /api/voice (poll_voice); here only its names.
     resolve_voice(s);
 }
@@ -915,9 +1383,60 @@ void Client::start()
         hui::sys::log("[CLIENT] could not start its threads");
 }
 
+static bool account_owned(Request::Kind kind)
+{
+    using K = Request::Kind;
+    switch (kind)
+    {
+    case K::open_channel: case K::load_older: case K::send: case K::react: case K::open_dm:
+    case K::prefetch: case K::edit: case K::remove: case K::voice_join: case K::voice_call:
+    case K::voice_answer: case K::voice_decline: case K::voice_broadcast: case K::sign_out:
+    case K::voice_person:
+        return true;
+    default:
+        return false; // console-side work (headset, prefs, updates, quit) stays
+    }
+}
+
 void Client::submit(const Request &incoming)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (account_owned(incoming.kind) && incoming.account != account_)
+        return;
+    if (incoming.kind == Request::Kind::voice_person)
+    {
+        if (incoming.user_id.empty() || incoming.user_id == snapshot_.me.id)
+            return;
+        // Append the latest edit at the tail so replies stay in person_seq order across users.
+        std::erase_if(queue_, [&](const Request &r) {
+            return r.kind == incoming.kind && r.account == incoming.account && r.user_id == incoming.user_id;
+        });
+    }
+    if (incoming.kind == Request::Kind::remoteplay_activate)
+    {
+        if (snapshot_.activation == Activation::running)
+            return;
+        snapshot_.activation = Activation::running;
+        snapshot_.activation_error.clear();
+        publish();
+    }
+    if (incoming.kind == Request::Kind::remoteplay_enable)
+    {
+        if (snapshot_.remoteplay_enabling)
+            return;
+        snapshot_.remoteplay_enabling = true;
+        publish();
+    }
+    if (incoming.kind == Request::Kind::recheck_health)
+    {
+        // Coalesce console-side reruns; update_health prioritizes them after startup.
+        if (!health_recheck_)
+            queue_.push_back(incoming);
+        health_recheck_ = true;
+        snapshot_.health.running = true;
+        publish();
+        return;
+    }
     Request request = incoming;
     // Show a sent message at once; the gateway's echo (same nonce) replaces it.
     if (request.kind == Request::Kind::send)
@@ -931,12 +1450,16 @@ void Client::submit(const Request &incoming)
         m.nonce = request.nonce;
         m.channel_id = request.channel_id;
         m.author_id = snapshot_.me.id;
-        m.content = readable(request.content, json::object(), &m.emojis); // drawn as the echo will be
+        m.raw = request.content;
+        m.content = readable(m.raw, json::object(), &m.emojis); // drawn as the echo will be
         if (!request.sticker_id.empty())
             m.stickers.push_back({request.sticker_id, request.sticker_name, request.sticker_format});
         m.time_ms = now_ms();
         m.pending = true;
+        const bool first = snapshot_.messages.count(request.channel_id) == 0;
         std::vector<Message> &ms = edit_messages(snapshot_, request.channel_id);
+        if (first) // its news go into this list from now on: those from before belong there too
+            ms = take_live(snapshot_, request.channel_id);
         for (const Message &original : ms)
             if (!request.reply_to.empty() && original.id == request.reply_to)
             {
@@ -961,10 +1484,37 @@ bool Client::take(Snapshot &out)
     return true;
 }
 
+std::int32_t Client::console_user()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return snapshot_.console_user;
+}
+
+void Client::replace_snapshot(Snapshot &&next)
+{
+    // These belong to the console. A request can also arrive while poll_chat builds its copy.
+    next.health = std::move(snapshot_.health);
+    next.activation = snapshot_.activation;
+    next.activation_error = std::move(snapshot_.activation_error);
+    next.remoteplay_enabling = snapshot_.remoteplay_enabling;
+    snapshot_ = std::move(next);
+}
+
 void Client::publish()
 {
+    snapshot_.account = account_;
     snapshot_.now_ms = now_ms();
     ++version_;
+}
+
+std::int64_t Client::monotonic_ms() const
+{
+    return steady_clock_ ? steady_clock_() : steady_ms();
+}
+
+const std::string &Client::expected_version() const
+{
+    return bundled_version_override_.empty() ? bundled_version() : bundled_version_override_;
 }
 
 void Client::set_front(bool front)
@@ -1035,6 +1585,7 @@ void Client::fetch_images()
             }
         }
         const Reply reply = http(port_, "GET", "/api/image?url=" + query);
+        const std::string log_url = image.url.substr(0, image.url.find_first_of("?#"));
         const bool lottie = image.url.find("/stickers/") != std::string::npos && image.url.find(".json") != std::string::npos;
         const bool gif = image.url.find("/stickers/") != std::string::npos && image.url.find(".gif") != std::string::npos;
         if (reply.status == 200 && (lottie || gif))
@@ -1046,7 +1597,7 @@ void Client::fetch_images()
             if (lottie ? render_lottie(reply.body, still ? 96 : kStickerPixels, frames, still ? 1 : 48)
                        : decode_gif(reply.body, frames))
             {
-                hui::sys::log("[CLIENT] sticker %s: %d frames in %lld ms", image.url.c_str(), frames.frames,
+                hui::sys::log("[CLIENT] sticker %s: %d frames in %lld ms", log_url.c_str(), frames.frames,
                               static_cast<long long>(now_ms() - started));
                 image.w = frames.w, image.h = frames.h;
                 image.frames = frames.frames, image.columns = frames.columns, image.fps = frames.fps;
@@ -1066,8 +1617,8 @@ void Client::fetch_images()
                 image.w = image.h = 0;
         }
         if (image.rgba.empty()) // its stand-in shows until the app asks again (10 s on): say why
-            hui::sys::log("[CLIENT] image failed (%d, %zu bytes, starts %.8s): %s", reply.status, reply.body.size(),
-                          reply.body.c_str(), image.url.c_str());
+            hui::sys::log("[CLIENT] image failed (%d, %zu bytes): %s", reply.status, reply.body.size(),
+                          log_url.c_str());
         std::lock_guard<std::mutex> lock(mutex_);
         images_.push_back(std::move(image));
     }
@@ -1083,6 +1634,73 @@ void Client::run_images()
     }
 }
 
+void Client::poll_health(bool recheck)
+{
+    const Reply reply = http(port_, recheck ? "POST" : "GET", "/api/health");
+    last_health_ms_ = monotonic_ms();
+    health_polled_ = true;
+    std::lock_guard<std::mutex> lock(mutex_);
+    // A failed transport must not erase the last usable diagnostics. A malformed
+    // 200 is new diagnostic data: retain its rows and keep Continue disabled.
+    Health parsed = reply.status == 200 ? parse_health(reply.body) : Health{};
+    if (reply.status == 200)
+        snapshot_.health = parsed; // even malformed: its rows may explain something
+    // Only a readable answer resets the count; a failed rerun is retried after a second.
+    if (parsed.valid)
+        health_failures_ = 0;
+    else if (++health_failures_ < kHealthTries)
+        health_retry_post_ = health_retry_post_ || recheck;
+    else
+    {
+        health_retry_post_ = false;
+        // The core answers its state but cannot run its checks: something is wrong
+        // with it, so sign-in waits until a restart fixes it.
+        snapshot_.health = Health{};
+        snapshot_.health.valid = true;
+        snapshot_.health.checks.push_back(
+            {"checks", HealthStatus::block, TN("Dcord couldn't run its checks. Restart Dcord."), "restart"});
+    }
+    // A press during this HTTP request, or a rerun to retry, keeps the checks running.
+    if (health_recheck_ || health_retry_post_)
+        snapshot_.health.running = true;
+    publish();
+}
+
+void Client::update_health()
+{
+    // No core to ask yet, or it stopped answering its state: a silent core is the core
+    // row's problem, not failed checks. A queued rerun waits in health_recheck_.
+    if (g_core_startup.pending() || !core_connection_.has_state() || core_connection_.failures() > 0)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        health_failures_ = 0;
+        return;
+    }
+    bool recheck, due;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // A press goes at once; a failed rerun waits a second like any other poll.
+        const std::int64_t now = monotonic_ms();
+        recheck = health_recheck_ || (health_retry_post_ && now - last_health_ms_ >= 1000);
+        health_recheck_ = false;
+        if (recheck)
+        {
+            health_retry_post_ = false; // this POST is the rerun
+            std::erase_if(queue_, [](const Request &request) {
+                return request.kind == Request::Kind::recheck_health;
+            });
+        }
+        // Fast while a run is under way, then every 10 s until signed in. A missing
+        // endpoint stops the fast polls after kHealthTries.
+        const bool running = checks_running(snapshot_.health) && health_failures_ < kHealthTries;
+        due = !health_polled_ ||
+              ((running || snapshot_.connection != Connection::ready) &&
+               now - last_health_ms_ >= (running ? 1000 : 10000));
+    }
+    if (recheck || due)
+        poll_health(recheck);
+}
+
 void Client::run()
 {
     hui::sys::log("[CLIENT] start, core on 127.0.0.1:%d", port_);
@@ -1090,12 +1708,25 @@ void Client::run()
     while (!stop_)
     {
         guarded("client", [&] {
-            const std::int64_t now = now_ms();
-            if (now - last_state >= 1000)
+            const std::int64_t now = monotonic_ms();
+            if (now - last_state >= (core_connection_.fast(steady_ms()) ? 200 : 1000))
             {
                 poll_state();
                 last_state = now;
             }
+            // /api/voice also supplies Remote Play setup before System check and sign-in.
+            // Poll quickly in a call (the speaking window is ~300 ms) or during setup.
+            const Voice &voice = snapshot_.voice;
+            const std::string &bt = snapshot_.bt.state;
+            const std::string &ov = snapshot_.overlay_state;
+            const bool busy = voice.active() || voice.pair_state == "pairing" ||
+                              bt == "scanning" || bt == "connecting" || snapshot_.overlay_pick.result == "pending" ||
+                              ov == "starting" || ov == "reloading";
+            const std::int64_t voice_every = voice.state == VoiceState::connected ? 250 : busy ? 1000 : 4000;
+            if (core_connection_.has_state() &&
+                (!last_voice_ms_ || now - last_voice_ms_ >= voice_every))
+                poll_voice();
+            update_health();
             if (ready_)
             {
                 // ponytail: 3 s cadence, 1 s after an event; a 304 makes either cheap.
@@ -1104,13 +1735,6 @@ void Client::run()
                 if (now - last_mentions_ms_ >= 30000)
                     poll_mentions();
             }
-            // Quick while connected (the core's speaking window is ~300 ms, so rings follow it),
-            // quick while joining, slower otherwise.
-            const std::int64_t voice_every = snapshot_.voice.state == VoiceState::connected ? 250
-                                             : snapshot_.voice.active()                     ? 1000
-                                                                                            : 4000;
-            if (now - last_voice_ms_ >= voice_every)
-                poll_voice();
             for (;;)
             {
                 Request request;
@@ -1121,50 +1745,87 @@ void Client::run()
                     request = queue_.front();
                     queue_.pop_front();
                 }
+                const std::int64_t started = monotonic_ms();
                 handle(request);
+                if (monotonic_ms() - started > 1000) // another account may be signed in by now: ask first
+                    break;
             }
         });
-        usleep(250000);
+        usleep(core_connection_.fast(steady_ms()) ? 50000 : 250000);
     }
 }
 
 void Client::poll_state()
 {
-    const Reply reply = http(port_, "GET", "/api/state");
-    if (reply.status > 0 && reply.status != 200) // it is there, only busy or unhappy
+    if (g_core_startup.pending())
+        return;
+    // Client::start runs after main has finished its audio setup. The earlier
+    // ensure_core probe must not release the core's deferred TV unmute.
+    const Reply reply = http(port_, "GET", "/api/state?audio_ready=1");
+    const json state = json::parse(reply.body, nullptr, false);
+    const bool quitting = state.is_object() && flag(state, "quitting", false);
+    using CoreReply = CoreConnection::Reply;
+    const CoreReply kind = core_reply(reply, state);
+    const auto decision = core_connection_.observe(kind, monotonic_ms());
+    if (kind != CoreReply::responding)
+        foreign_replies_ = 0;
+    if (kind == CoreReply::responding && !core_connection_.quitting())
     {
         hui::sys::log("[CLIENT] /api/state answered %d", reply.status);
+        const std::string failure = login_failure(true, key_error_, reply.status, reply.body);
+        if (login_key_failure(failure))
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            snapshot_.core_error = failure;
+            publish();
+            foreign_replies_ = 0;
+            return;
+        }
+        // A busy core answers 503 and a bad app key 400; one cut-off reply is no proof
+        // either. Only a run of other answers means another program has the port.
+        if (reply.status == 503 || reply.status == 400)
+            foreign_replies_ = 0;
+        else if (++foreign_replies_ >= 5)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            snapshot_.connection = Connection::starting;
+            snapshot_.waiting_title.clear();
+            snapshot_.status_message = TN("Port 9041 is used by another program. Restart the console.");
+            snapshot_.core_error = snapshot_.status_message;
+            ready_ = false;
+            publish();
+        }
         return;
     }
-    // One slow or lost reply is not a dead core: three in a row are. The ELF goes out
-    // without the lock, which the UI thread needs every frame.
-    state_failures_ = reply.status == 200 ? 0 : state_failures_ + 1;
-    core_seen_ |= reply.status == 200;
-    if (reply.status == 200)
-        sends = 0;
-    if (state_failures_ >= 3 || (!core_seen_ && reply.status != 200)) // at launch: no need to wait
+    // A first connection needs no failure backoff. An established core keeps the
+    // three-poll grace period. Neither path launches until connect is refused.
+    if (decision.launch)
         start_core();
     std::unique_lock<std::mutex> lock(mutex_);
-    if (reply.status != 200)
+    if (!decision.accept_state)
     {
-        if (state_failures_ < 3 && snapshot_.connection != Connection::starting)
+        if (!quitting && decision.reconnecting && core_connection_.failures() < 3 &&
+            snapshot_.connection != Connection::starting)
             return;
-        // Before the first sign-in this is the launch; after it, a drop like any other.
-        // A core this app replaced, or the sign-out, going away is no drop.
-        const bool updating = replaced_core_ && now_ms() - replaced_ms_ < 60000;
-        snapshot_.connection = been_ready_ ? Connection::reconnecting : Connection::starting;
-        snapshot_.waiting_title = signing_out_ ? "Signing out…" : updating ? "Updating…" : "";
-        snapshot_.status_message = signing_out_ ? "Back to the QR code in a moment."
-                                   : updating    ? "Starting the new ps5-discord core."
-                                   : been_ready_ ? "Restarting the ps5-discord core."
-                                                 : "Starting the ps5-discord core...";
+        // No usable state yet means startup. A core this app replaced (or is retrying
+        // to replace), or the sign-out, going away is also no drop.
+        const bool updating = (replaced_core_ || replacing_core_) && monotonic_ms() - replaced_ms_ < 60000;
+        snapshot_.connection = decision.reconnecting && !signing_out_ && !updating ? Connection::reconnecting
+                                                                                      : Connection::starting;
+        snapshot_.waiting_title = signing_out_ ? T("Signing out…") : updating ? T("Updating…") : "";
+        snapshot_.status_message = signing_out_ ? T("Back to the QR code in a moment.")
+                                   : updating    ? T("Starting the new Dcord core.")
+                                   : been_ready_ ? T("Restarting the Dcord core.")
+                                                 : T("Starting the Dcord core...");
+        // Only a launcher failure explains a silent core; a relaunch in progress is no error.
+        snapshot_.core_error = g_core_launcher.error;
         ready_ = false;
         publish();
         return;
     }
-    const json state = json::parse(reply.body, nullptr, false);
-    if (state.is_discarded())
-        return;
+    snapshot_.core_error.clear();
+    g_core_launcher.error.clear();
+    snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     // A missing object is an older core (no update UI). Dev builds never look for an update
     // themselves; the launch check shows only an offer, never a failure.
     Update update;
@@ -1175,11 +1836,11 @@ void Client::poll_state()
         update.version = text(u, "version");
         update.installed = text(u, "installed");
         update.notes = text(u, "notes");
-        update.error = text(u, "error");
+        update.error = text(u, "error"); // English: compared to tell a new failure; T() where drawn
         update.check_error = text(u, "check_error");
         update.previous = text(u, "previous");
-        update.done = static_cast<std::int64_t>(num(u, "done", 0.0));
-        update.total = static_cast<std::int64_t>(num(u, "total", 0.0));
+        update.done = clamp_num<std::int64_t>(num(u, "done", 0.0), 0);
+        update.total = clamp_num<std::int64_t>(num(u, "total", 0.0), 0);
     }
     if (update.state != "available")
         start_error_.clear();
@@ -1190,10 +1851,14 @@ void Client::poll_state()
         snapshot_.update = update;
         publish();
     }
-    if (!update.state.empty() && !update_checked_)
+    const std::string &mine = expected_version();
+    const int api = clamp_num(num(state, "api_version", 0.0), 0);
+    const bool api_ok = api >= kApiVersionMin && api <= kApiVersionMax;
+    if (api_ok)
+        g_core_launcher.note_core_answered();
+    if (api_ok && !update.state.empty() && !update_checked_)
     {
         update_checked_ = true;
-        const std::string &mine = bundled_version();
         if (!mine.empty() && mine.find("-dev") == std::string::npos)
         {
             Request check;
@@ -1201,98 +1866,161 @@ void Client::poll_state()
             queue_.push_back(check); // under the lock; the client thread sends it this round
         }
     }
-    const int api = static_cast<int>(num(state, "api_version", 0.0));
-    const bool api_ok = api >= kApiVersionMin && api <= kApiVersionMax;
     // The core outlives the app, so after an update the old one is still running: stop it,
     // and the bundled one starts once it is gone. Not in the middle of a call unless the old
-    // core cannot serve this app at all; once per launch, so a mismatched build cannot loop.
+    // core cannot serve this app at all; latch only once a quit is accepted.
     const std::string theirs = text(state, "version");
+    // An attempted upload is not proof that its core started. Confirm only a usable,
+    // compatible state after a complete fallback send; HTTP errors cannot bless it.
+    const bool failed_candidate = !api_ok && g_core_launcher.unconfirmed_candidate;
+    const bool keep_fallback = g_core_launcher.observe_state(api_ok, theirs, mine);
     // The old one on its way out (Go Live gives the controller back first: up to 30 s).
-    if (replaced_core_ && theirs == replaced_version_ && now_ms() - replaced_ms_ < 60000)
+    if (!failed_candidate && !keep_fallback && replaced_core_ && theirs == replaced_version_ &&
+        monotonic_ms() - replaced_ms_ < 60000)
     {
-        core_seen_ = false;
+        core_connection_.restart();
         snapshot_.connection = Connection::starting;
-        snapshot_.waiting_title = "Updating…";
-        snapshot_.status_message = "Starting the new ps5-discord core.";
+        snapshot_.waiting_title = T("Updating…");
+        snapshot_.status_message = T("Starting the new Dcord core.");
         ready_ = false;
         publish();
         return;
     }
-    const bool other_core = !replaced_core_ && !bundled_version().empty() && theirs != bundled_version();
-    if (other_core && api_ok && !voice_known_)
+    // A failed launched candidate must release the port even after the original
+    // replacement was accepted, including candidates reporting the same version.
+    const bool other_core = failed_candidate ||
+                            (!replaced_core_ && !keep_fallback && !mine.empty() && theirs != mine);
+    if (replacing_core_ && replacement_candidate_ != theirs)
+        replacing_core_ = false;
+    if (replacing_core_ && monotonic_ms() - replaced_ms_ >= 60000)
+        replacement_abandoned_ = true;
+    if (other_core && !replacement_abandoned_ && api_ok && !voice_known_)
     {
         // Whether a call keeps the old core is not known yet: wait for /api/voice rather than
         // show Home on the old core and pull it away a second later.
         snapshot_.connection = Connection::starting;
-        snapshot_.waiting_title = "Updating…";
-        snapshot_.status_message = "Starting the new ps5-discord core.";
+        snapshot_.waiting_title = T("Updating…");
+        snapshot_.status_message = T("Starting the new Dcord core.");
         publish();
         return;
     }
-    if (other_core && (!api_ok || !snapshot_.voice.active()))
+    if (other_core && !replacement_abandoned_ && (!api_ok || !snapshot_.voice.active()))
     {
-        replaced_core_ = true;
-        replaced_version_ = theirs;
-        replaced_ms_ = now_ms();
-        core_seen_ = false; // its port going quiet is the cue to start ours at once
+        const std::int64_t now = monotonic_ms();
+        if (!replacing_core_)
+        {
+            replacing_core_ = true;
+            replacement_candidate_ = theirs;
+            replaced_ms_ = now;
+            replacement_retry_ms_ = now;
+            core_connection_.restart(); // enter startup once; retries must not renew fast polling
+        }
         snapshot_.connection = Connection::starting;
-        snapshot_.waiting_title = "Updating…";
-        snapshot_.status_message = "Starting the new ps5-discord core.";
+        snapshot_.waiting_title = T("Updating…");
+        snapshot_.status_message = T("Starting the new Dcord core.");
         ready_ = false;
         publish();
+        if (now < replacement_retry_ms_)
+            return;
+        replacement_retry_ms_ = now + 2000;
         lock.unlock();
         hui::sys::log("[CLIENT] the running core is %s, this app bundles %s: replacing it",
-                      theirs.empty() ? "an older one" : theirs.c_str(), bundled_version().c_str());
-        http(port_, "POST", "/api/quit");
-        return;
+                      theirs.empty() ? T("an older one") : theirs.c_str(), mine.c_str());
+        const Reply quit = http(port_, "POST", "/api/quit");
+        if (quit.status == 200 || quit.status == 202)
+        {
+            g_core_launcher.unconfirmed_candidate = false;
+            replaced_core_ = true;
+            replacing_core_ = false;
+            replaced_version_ = theirs;
+        }
+        else
+        {
+            replacement_abandoned_ = quit.status == 401 || quit.status == 403 || quit.status == 404 ||
+                                     monotonic_ms() - replaced_ms_ >= 60000;
+            hui::sys::log("[CLIENT] /api/quit answered %d", quit.status);
+            if (replacement_abandoned_)
+                lock.lock();
+        }
+        if (!replacement_abandoned_)
+            return;
+        // A refused or expired replacement falls through to normal API handling.
     }
+    // A call pauses retries, not the deadline for this candidate.
+    if (!other_core || replacement_abandoned_)
+        replacing_core_ = false;
     if (!api_ok)
     {
+        snapshot_.waiting_title.clear();
         snapshot_.connection = Connection::starting;
-        snapshot_.status_message = "This app needs core API " + std::to_string(kApiVersionMin) + "-" +
-                                   std::to_string(kApiVersionMax) + ", the running core has " +
-                                   std::to_string(api) + ". Update both to the same release.";
+        snapshot_.status_message = Tf("This app needs core API {0}, the running core has {1}. Update both to the same release.",
+                                      {std::to_string(kApiVersionMin) + "-" + std::to_string(kApiVersionMax), std::to_string(api)});
+        snapshot_.core_error = snapshot_.status_message;
         ready_ = false;
         publish();
         return;
     }
     const std::string s = text(state, "state");
+    const Connection before = snapshot_.connection;
+    // Unlike transient login states, this survives a suspended UI or a whole
+    // account round-trip back to the same Discord user between state polls.
+    const bool has_session = state.contains("session") && state["session"].is_number_unsigned();
+    const std::uint64_t session = has_session ? state["session"].get<std::uint64_t>() : 0;
+    const bool session_changed = has_session && (!core_session_known_ || session != core_session_);
+    if (has_session)
+    {
+        core_session_ = session;
+        core_session_known_ = true;
+    }
+    // Signed in before, signing in now: another console user's turn, or signed out. The
+    // last account's servers, chats and DMs go.
+    const bool signing_in = s == "login" || s == "scanned" || s == "browser";
+    if (session_changed || (before == Connection::ready && (signing_in || s == "starting")) ||
+        (before == Connection::reconnecting && signing_in))
+    {
+        replace_snapshot(Snapshot{});
+        events_next_ = -1;
+        banner_freshness_.reset();
+        chat_version_ = -1;
+        prefetched_ = false;
+        last_chat_ms_ = last_mentions_ms_ = 0;
+        last_voice_ms_ = 0;
+        been_ready_ = false;
+        open_ = Request{};
+        ++account_;
+        // Requests queued under the previous account must not run as the next one.
+        std::erase_if(queue_, [](const Request &r) { return account_owned(r.kind); });
+    }
+    // After account resets: user-bound resources must wait for the core's real owner.
+    const double console_user = num(state, "console_user", -1.0);
+    const double console_generation = num(state, "console_generation", 0.0);
+    snapshot_.console_user = console_user >= 0 && console_user <= std::numeric_limits<std::int32_t>::max() &&
+                                     std::floor(console_user) == console_user
+                                 ? static_cast<std::int32_t>(console_user) : -1;
+    snapshot_.console_generation = console_generation >= 0 && console_generation <= std::numeric_limits<std::uint32_t>::max() &&
+                                           std::floor(console_generation) == console_generation
+                                       ? static_cast<std::uint32_t>(console_generation) : 0;
+    snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
     if (s == "stopped") // Discord ended the session for good: say why, not a spinner
     {
         snapshot_.connection = Connection::starting;
-        snapshot_.status_message = text(state, "note").empty() ? "Discord closed the session. Quit and start the app again."
-                                                                : text(state, "note");
+        snapshot_.status_message = text(state, "note").empty() ? T("Discord closed the session. Quit and start the app again.")
+                                                                : hui::i18n::tr(text(state, "note"));
         ready_ = false;
         publish();
         return;
     }
-    const Connection before = snapshot_.connection;
     if (signing_out_ && s != "login" && s != "scanned" && s != "browser")
     {
         // The old core still ending its calls; the new one not at the QR yet.
         snapshot_.connection = Connection::starting;
-        snapshot_.waiting_title = "Signing out…";
-        snapshot_.status_message = "Back to the QR code in a moment.";
+        snapshot_.waiting_title = T("Signing out…");
+        snapshot_.status_message = T("Back to the QR code in a moment.");
         publish();
         return;
     }
     signing_out_ = false;
     snapshot_.waiting_title.clear();
-    // Signed in before, signing in now: another console user's turn, or signed out. The
-    // last account's servers, chats and DMs go.
-    const bool signing_in = s == "login" || s == "scanned" || s == "browser";
-    if ((before == Connection::ready && (signing_in || s == "starting")) ||
-        (before == Connection::reconnecting && signing_in))
-    {
-        snapshot_ = Snapshot{};
-        events_next_ = -1;
-        chat_version_ = -1;
-        prefetched_ = false;
-        last_voice_ms_ = 0;
-        been_ready_ = false;
-        open_ = Request{};
-        ++account_;
-    }
     if (s == "ready")
         snapshot_.connection = Connection::ready;
     else if (s == "login" || s == "scanned" || s == "browser")
@@ -1303,21 +2031,43 @@ void Client::poll_state()
         snapshot_.connection = Connection::reconnecting;
     else
         snapshot_.connection = Connection::connecting;
+    // Account transitions above can replace the entire snapshot.
+    snapshot_.reinstall_needed = flag(state, "reinstall_needed", false);
+    snapshot_.session_unsaved = flag(state, "session_unsaved", false);
     snapshot_.login_scanned = s == "scanned";
     snapshot_.login_browser = s == "browser";
     if (s == "browser" || s == "ready") browser_error_.clear();
     snapshot_.login_qr = text(state, "qr");
-    snapshot_.login_note = browser_error_.empty() ? text(state, "note") : browser_error_;
-    snapshot_.login_qr_size = static_cast<int>(num(state, "qr_size", 0.0));
+    key_error_ = text(state, "key_error");
+    const bool has_key = !hui::ps5::core_key().empty();
+    snapshot_.login_key_problem = s == "login" && snapshot_.login_qr.empty() &&
+                                  (!has_key || !key_error_.empty());
+    // A key error is stale once the key works (a QR arrived); other login errors stay.
+    if (!snapshot_.login_qr.empty() && has_key && key_error_.empty() &&
+        login_key_failure(browser_error_))
+        browser_error_.clear();
+    std::string login_note = browser_error_.empty() ? text(state, "note") : browser_error_;
+    if (snapshot_.login_key_problem)
+        login_note = !has_key ? login_failure(false, key_error_, 200, "")
+                              : "Core key: " + short_key_error(key_error_);
+    if (login_note != snapshot_.login_note && (snapshot_.login_key_problem || !browser_error_.empty()))
+        hui::sys::log("[CLIENT] login: %s", login_note.c_str());
+    if (snapshot_.login_key_problem || login_key_failure(browser_error_))
+        snapshot_.core_error = login_note;
+    snapshot_.login_note = std::move(login_note);
+    snapshot_.login_qr_size = clamp_num(num(state, "qr_size", 0.0), 0);
     snapshot_.status_message.clear();
-    snapshot_.reconnect_attempt = static_cast<int>(num(state, "attempt", 0.0));
+    snapshot_.reconnect_attempt = clamp_num(num(state, "attempt", 0.0), 0);
     if (snapshot_.connection == Connection::ready)
+    {
+        if (!been_ready_)
+            last_chat_ms_ = last_mentions_ms_ = 0; // first ready for this account
         been_ready_ = true;
+    }
     const bool was_ready = ready_;
     ready_ = snapshot_.connection == Connection::ready;
     if (ready_ && !was_ready)
     {
-        last_chat_ms_ = last_mentions_ms_ = 0; // fetch everything now
         chat_version_ = -1;
     }
     publish();
@@ -1325,13 +2075,34 @@ void Client::poll_state()
 
 void refresh_mentions(Snapshot &s);
 
+void Client::show_language(int choice)
+{
+    const int before = hui::i18n::language();
+    hui::i18n::set_choice(choice);
+    if (hui::i18n::language() != before)
+        chat_language_ = -1; // also when it changes back before the next poll: an event may have come in between
+}
+
 void Client::poll_chat()
 {
     chat_dirty_ = false; // before asking: an event during the request asks again
-    const long long held = chat_version_;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bool expired = false;
+        for (auto &[channel, list] : snapshot_.messages) // sends that never heard back
+            if (std::any_of(list->begin(), list->end(),
+                            [](const Message &m) { return m.pending && now_ms() - m.time_ms > 60000; }))
+                for (Message &m : edit_messages(snapshot_, channel))
+                    if (m.pending && now_ms() - m.time_ms > 60000)
+                        m.pending = false, m.failed = expired = true;
+        if (expired)
+            publish();
+    }
+    const int language = hui::i18n::language();
+    const long long held = language == chat_language_ ? chat_version_.load() : -1; // labels are translated as built
     const Reply reply = http(port_, "GET", held >= 0 ? "/api/chat?v=" + std::to_string(held) : "/api/chat", {},
                              kChatMax);
-    last_chat_ms_ = now_ms();
+    last_chat_ms_ = monotonic_ms();
     if (reply.status != 200) // 304: what the snapshot holds is current
         return;
     const json tree = json::parse(reply.body, nullptr, false);
@@ -1341,6 +2112,7 @@ void Client::poll_chat()
     // copy that is cheap because message lists are shared. Only this thread
     // changes the account part; submit() may add pending messages meanwhile.
     Snapshot next;
+    bool relabel = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         // Another account than the one on screen (a console user switch the state polls
@@ -1349,32 +2121,45 @@ void Client::poll_chat()
         if (!snapshot_.me.id.empty() && me != snapshot_.me.id)
         {
             Snapshot fresh;
+            fresh.core_error = snapshot_.core_error;
             fresh.connection = snapshot_.connection;
-            snapshot_ = std::move(fresh);
+            fresh.reinstall_needed = snapshot_.reinstall_needed;
+            fresh.console_user = snapshot_.console_user;
+            fresh.console_generation = snapshot_.console_generation;
+            replace_snapshot(std::move(fresh));
             prefetched_ = false;
             events_next_ = -1;
+            banner_freshness_.reset();
             last_voice_ms_ = 0;
             open_ = Request{};
             ++account_;
+            std::erase_if(queue_, [](const Request &r) { return account_owned(r.kind); });
         }
         next = snapshot_;
-        chat_version_ = static_cast<long long>(num(tree, "version", -1.0));
+        chat_version_ = clamp_num<long long>(num(tree, "version", -1.0), -1);
+        relabel = language != chat_language_;
+        if (relabel)
+            last_mentions_ms_ = 0; // their "@you in #…" is translated as built, too
+        chat_language_ = language;
     }
     apply_tree(next, tree);
-    refresh_mentions(next);
     std::lock_guard<std::mutex> lock(mutex_);
     // What the events thread changed meanwhile is newer than the copy: carry it over.
     next.messages = std::move(snapshot_.messages);
+    next.live = std::move(snapshot_.live);
+    next.mentions = std::move(snapshot_.mentions);
+    refresh_mentions(next);
     next.notices = std::move(snapshot_.notices);
     next.history_start = std::move(snapshot_.history_start);
     next.load_failed = std::move(snapshot_.load_failed);
-    snapshot_ = std::move(next);
-    for (auto &[channel, list] : snapshot_.messages) // sends that never heard back
-        if (std::any_of(list->begin(), list->end(),
-                        [](const Message &m) { return m.pending && now_ms() - m.time_ms > 60000; }))
-            for (Message &m : edit_messages(snapshot_, channel))
-                if (m.pending && now_ms() - m.time_ms > 60000)
-                    m.pending = false, m.failed = true;
+    replace_snapshot(std::move(next));
+    if (relabel) // "left the group.", "[Embed]"... in the chats already loaded
+        for (auto *lists : {&snapshot_.messages, &snapshot_.live})
+            for (auto &[key, list] : *lists)
+                if (std::any_of(list->begin(), list->end(), [](const Message &m) { return m.notice != nullptr; }))
+                    for (Message &m : edit_list(list))
+                        if (m.notice != nullptr)
+                            say_notice(m, m.notice, std::string(m.notice_with));
     if (!prefetched_)
     {
         // Warm the conversations people open first, so they show at once.
@@ -1385,6 +2170,7 @@ void Client::poll_chat()
             {
                 Request r;
                 r.kind = Request::Kind::prefetch;
+                r.account = account_;
                 r.channel_id = c.channel_id;
                 queue_.push_back(r);
                 ++queued;
@@ -1393,14 +2179,18 @@ void Client::poll_chat()
     publish();
 }
 
-// GET /api/voice. A core without the route (or not answering) is idle.
+// GET /api/voice. Keep the last observation until the core answers successfully.
 void Client::poll_voice()
 {
     const Reply reply = http(port_, "GET", "/api/voice");
-    last_voice_ms_ = now_ms();
-    const json v = reply.status == 200 ? json::parse(reply.body, nullptr, false) : json::object();
+    last_voice_ms_ = monotonic_ms();
+    if (reply.status != 200)
+        return;
+    const json v = json::parse(reply.body, nullptr, false);
+    if (!v.is_object() || !v.contains("state") || !v["state"].is_string())
+        return;
     std::lock_guard<std::mutex> lock(mutex_);
-    voice_known_ |= reply.status == 200;
+    voice_known_ = true;
     Voice &voice = snapshot_.voice;
     voice = Voice{};
     if (v.is_object())
@@ -1409,46 +2199,208 @@ void Client::poll_voice()
         voice.channel_id = text(v, "channel");
         voice.guild_id = text(v, "guild");
         voice.muted = flag(v, "mute", false);
+        voice.system_mute = flag(v, "system_mute", false);
         voice.deafened = flag(v, "deaf", false);
-        voice.ping_ms = static_cast<int>(num(v, "ping_ms", 0.0));
+        voice.ping_ms = clamp_num(num(v, "ping_ms", 0.0), 0);
         voice.secure = flag(v, "secure", false);
-        voice.since_ms = static_cast<std::int64_t>(num(v, "since_ms", 0.0));
-        voice.error = text(v, "error");
+        voice.since_ms = clamp_num<std::int64_t>(num(v, "since_ms", 0.0), 0);
+        voice.error = hui::i18n::tr(text(v, "error"));
         voice.controller = text(v, "controller");
+        voice.controller_available = flag(v, "controller_available", false);
         voice.output_tv = text(v, "output") != "controller";
+        voice.effective_owner = text(v, "effective_owner");
+        voice.echo_removal_state = text(v, "echo_removal_state");
+        voice.noise_removal_state = text(v, "noise_removal_state");
+        AudioRoute *routes[] = {&voice.speaker, &voice.microphone};
+        const char *route_names[] = {"speaker", "microphone"};
+        for (int i = 0; i < 2; ++i)
+            if (v.contains(route_names[i]) && v[route_names[i]].is_object())
+            {
+                const json &route = v[route_names[i]];
+                routes[i]->choice = clamp_num(num(route, "choice", 0.0), 0, 0, 4);
+                routes[i]->effective = text(route, "effective");
+                routes[i]->fallback = flag(route, "fallback", false);
+            }
+        if (v.contains("usb_devices") && v["usb_devices"].is_array())
+            for (const json &d : v["usb_devices"])
+                if (d.is_object())
+                    voice.usb_devices.push_back({clamp_num(num(d, "vid", 0.0), 0, 0, 65535),
+                                                 clamp_num(num(d, "pid", 0.0), 0, 0, 65535),
+                                                 text(d, "name"), flag(d, "play", false), flag(d, "record", false),
+                                                 flag(d, "ps5", false), flag(d, "active", false), text(d, "reason"),
+                                                 flag(d, "active_out", false), flag(d, "active_in", false)});
         if (v.contains("broadcast") && v["broadcast"].is_object())
         {
             voice.broadcast = text(v["broadcast"], "state");
-            voice.broadcast_error = text(v["broadcast"], "error");
+            voice.broadcast_error = hui::i18n::tr(text(v["broadcast"], "error"));
             voice.replug = text(v["broadcast"], "controller");
+            voice.backend = text(v["broadcast"], "backend");
+            voice.encoder = text(v["broadcast"], "encoder");
+            voice.encoder_h265 = text(v["broadcast"], "encoder_h265");
+            if (voice.encoder_h265 != "ok" && voice.encoder_h265 != "testing" &&
+                voice.encoder_h265 != "refused" && voice.encoder_h265 != "unknown" &&
+                voice.encoder_h265 != "stuck" && voice.encoder_h265 != "busy" &&
+                voice.encoder_h265 != "unavailable" && voice.encoder_h265 != "untested") voice.encoder_h265.clear();
+            voice.encoder_present = v["broadcast"].contains("encoder") && v["broadcast"]["encoder"].is_string();
+            voice.encoder_failed = flag(v["broadcast"], "encoder_failed", voice.encoder == "failed");
+            if (voice.encoder != "ok" && voice.encoder != "failed" && voice.encoder != "testing" &&
+                voice.encoder != "refused" && voice.encoder != "stuck") voice.encoder.clear();
             voice.paired = flag(v["broadcast"], "paired", false);
             voice.pair_state = text(v["broadcast"], "pair_state");
-            voice.pair_error = text(v["broadcast"], "pair_error");
+            voice.pair_error = hui::i18n::tr(text(v["broadcast"], "pair_error"));
             voice.pair_console = text(v["broadcast"], "pair_console");
             voice.pair_user = text(v["broadcast"], "pair_user");
-            voice.pair_since = static_cast<std::int64_t>(num(v["broadcast"], "pair_since", 0.0));
+            voice.pair_since = clamp_num<std::int64_t>(num(v["broadcast"], "pair_since", 0.0), 0);
             voice.rp_use = text(v["broadcast"], "use");
+            voice.broadcast_notice = text(v["broadcast"], "notice");
+            if (v["broadcast"].contains("dummy") && v["broadcast"]["dummy"].is_object())
+            {
+                const json &d = v["broadcast"]["dummy"];
+                voice.rp_dummy.exists = flag(d, "exists", false);
+                voice.rp_dummy.paired = flag(d, "paired", false);
+                voice.rp_dummy.in_use = flag(d, "in_use", false);
+                voice.rp_dummy.active = flag(d, "active", false);
+                voice.rp_dummy.id = text(d, "id");
+                voice.rp_dummy.restart_needed = flag(d, "restart_needed", false);
+                // A pending restart confirms the saved account before User Service reloads it.
+                voice.rp_dummy.activated = flag(d, "activated", false) || voice.rp_dummy.restart_needed;
+                voice.rp_dummy.in_front = flag(d, "in_front", false);
+                voice.rp_dummy.loaded = true;
+                // An older core doesn't report the switch: trust its pairing, as before.
+                const std::string remote = d.contains("remote_play") ? text(d, "remote_play") : "on";
+                if (remote == "on" || remote == "off")
+                    voice.rp_dummy.remote_play = remote;
+                // An old failure ends when the user is activated, gone or on screen.
+                const bool retryable = snapshot_.activation == Activation::failed ||
+                                       snapshot_.activation == Activation::error;
+                if (retryable && (voice.rp_dummy.activated || !voice.rp_dummy.exists || voice.rp_dummy.in_front))
+                {
+                    snapshot_.activation = Activation::idle;
+                    snapshot_.activation_error.clear();
+                }
+            }
             if (v["broadcast"].contains("users") && v["broadcast"]["users"].is_array())
                 for (const json &u : v["broadcast"]["users"])
                     if (u.is_object())
                         voice.rp_users.push_back({text(u, "id"), text(u, "name"), flag(u, "account", false),
                                                   flag(u, "paired", false), flag(u, "on_screen", false),
                                                   text(u, "console"),
-                                                  static_cast<std::int64_t>(num(u, "since", 0.0))});
+                                                  clamp_num<std::int64_t>(num(u, "since", 0.0), 0),
+                                                  flag(u, "dummy", false)});
         }
+        snapshot_.people.clear();
+        if (v.contains("people") && v["people"].is_object())
+            for (const auto &[id, item] : v["people"].items())
+            {
+                PersonAudio audio;
+                if (!id.empty() && id != snapshot_.me.id && person_audio(item, audio))
+                    snapshot_.people.emplace(id, audio);
+            }
+        snapshot_.prefs_loaded = flag(v, "prefs_loaded", false);
+        snapshot_.welcome = text(v, "welcome");
+        snapshot_.welcome_check = flag(v, "welcome_check", false);
+        snapshot_.welcome_user = clamp_num(num(v, "welcome_user", -1.0), -1, -1);
         if (v.contains("prefs") && v["prefs"].is_object())
         {
             const json &p = v["prefs"];
             Prefs &prefs = snapshot_.prefs;
-            prefs.golive_quality = std::clamp(static_cast<int>(num(p, "golive_quality", 0.0)), 0, 3);
-            prefs.mic_gain = std::clamp(static_cast<int>(num(p, "mic_gain", 5.0)), 0, 10);
-            prefs.call_volume = std::clamp(static_cast<int>(num(p, "call_volume", 5.0)), 0, 10);
+            prefs.user = clamp_num(num(p, "user", -2.0), -2, -2);
+            prefs.golive_quality = clamp_num(num(p, "golive_quality", 0.0), 0, 0, 3);
+            prefs.golive_method = clamp_num(num(p, "golive_method", 0.0), 0, 0, 1);
+            prefs.golive_h265 = clamp_num(num(p, "golive_h265", 0.0), 0, 0, 1);
+            prefs.golive_rp_hevc = clamp_num(num(p, "golive_rp_hevc", 1.0), 1, 0, 1);
+            prefs.golive_bitrate = clamp_num(num(p, "golive_bitrate", 0.0), 0, 0, 19);
+            prefs.mic_gain = clamp_num(num(p, "mic_gain", 5.0), 5, 0, 10);
+            prefs.mic_sensitivity = clamp_num(num(p, "mic_sensitivity", 5.0), 5, 0, 10);
+            prefs.call_volume = clamp_num(num(p, "call_volume", 5.0), 5, 0, 10);
+            prefs.headset_volume = clamp_num(num(p, "headset_volume", 10.0), 10, 0, 10);
+            prefs.voice_chat_audio = num(p, "voice_chat_audio", 0.0) != 0.0;
+            prefs.call_game_audio = clamp_num(num(p, "call_game_audio", 1.0), 1, 0, 2);
+            prefs.controller_audio = num(p, "controller_audio", 0.0) != 0.0;
+            prefs.has_echo_removal = p.contains("echo_removal");
+            prefs.echo_removal = num(p, "echo_removal", 0.0) != 0.0;
+            prefs.has_noise_removal = p.contains("noise_removal");
+            prefs.noise_removal = num(p, "noise_removal", 0.0) != 0.0;
+            prefs.cleaning_notice = num(p, "cleaning_notice", 1.0) != 0.0; // an older core cannot keep it
+            prefs.mute_tv = num(p, "mute_tv", 1.0) != 0.0;
+            prefs.speaker = clamp_num(num(p, "speaker", 0.0), 0, 0, 4);
+            prefs.microphone = clamp_num(num(p, "microphone", 0.0), 0, 0, 4);
+            prefs.usb_headset = clamp_num(num(p, "usb_headset", 0.0), 0, 0, 3);
+            prefs.usb_headset_vid = clamp_num(num(p, "usb_headset_vid", 0.0), 0, 0, 65535);
+            prefs.usb_headset_pid = clamp_num(num(p, "usb_headset_pid", 0.0), 0, 0, 65535);
+            prefs.usb_out_vid = clamp_num(num(p, "usb_out_vid", 0.0), 0, 0, 65535);
+            prefs.usb_out_pid = clamp_num(num(p, "usb_out_pid", 0.0), 0, 0, 65535);
+            prefs.usb_in_vid = clamp_num(num(p, "usb_in_vid", 0.0), 0, 0, 65535);
+            prefs.usb_in_pid = clamp_num(num(p, "usb_in_pid", 0.0), 0, 0, 65535);
             prefs.notify_dm = num(p, "notify_dm", 1.0) != 0.0;
-            prefs.notify_server = std::clamp(static_cast<int>(num(p, "notify_server", 1.0)), 0, 2);
+            prefs.notify_server = clamp_num(num(p, "notify_server", 1.0), 1, 0, 2);
             prefs.notify_system = num(p, "notify_system", 1.0) != 0.0;
             prefs.notify_live = num(p, "notify_live", 0.0) != 0.0;
-            prefs.quiet_hours = std::clamp(static_cast<int>(num(p, "quiet_hours", 0.0)), 0, 4);
+            prefs.quiet_hours = clamp_num(num(p, "quiet_hours", 0.0), 0, 0, 4);
             prefs.share_game = num(p, "share_game", 1.0) != 0.0;
+            prefs.bt_handsfree = num(p, "bt_handsfree", 0.0) != 0.0;
+            prefs.overlay = num(p, "overlay", 1.0) != 0.0;
+            prefs.overlay_load_on_start = num(p, "overlay_load_on_start", 1.0) != 0.0;
+            prefs.control_center = num(p, "control_center", 1.0) != 0.0;
+            prefs.overlay_glance = clamp_num(num(p, "overlay_glance", 1.0), 1, 0, 2);
+            prefs.overlay_pill_corner = clamp_num(num(p, "overlay_pill_corner", 1.0), 1, 0, 1);
+            prefs.overlay_card_corner = clamp_num(num(p, "overlay_card_corner", 1.0), 1, 0, 7);
+            prefs.overlay_pos = clamp_num(num(p, "overlay_pos", 0.0), 0, 0, 5);
+            prefs.has_overlay_menu = p.contains("overlay_menu");
+            prefs.overlay_menu = num(p, "overlay_menu", 1.0) != 0.0;
+            prefs.overlay_open = clamp_num(num(p, "overlay_open", 0.0), 0, 0, 1);
+            prefs.overlay_combo = clamp_num(num(p, "overlay_combo", 0.0), 0, 0, 1048575); // 20 bits: Touchpad is 0x40000
+            prefs.overlay_hold = clamp_num(num(p, "overlay_hold", 3.0), 3, 0, 12);
+            prefs.overlay_card_style = clamp_num(num(p, "overlay_card_style", 0.0), 0, 0, 2);
+            prefs.overlay_card_opacity = clamp_num(num(p, "overlay_card_opacity", 0.0), 0, 0, 4);
+            prefs.has_theme = p.contains("theme");
+            prefs.theme = clamp_num(num(p, "theme", 0.0), 0, 0, 255); // an id this build lacks shows the default
+            prefs.has_app_settings = p.contains("app_settings");
+            prefs.app_settings = clamp_num(num(p, "app_settings", 0.0), 0);
+            prefs.has_language = p.contains("language"); // a core from before the setting still runs a call
+            prefs.language = clamp_num(num(p, "language", 0.0), 0, 0, int(LANGUAGE_COUNT)) % LANGUAGE_COUNT; // unknown: 0
+            show_language(prefs.language);
+        }
+        snapshot_.overlay_state =
+            v.contains("overlay") && v["overlay"].is_object() ? text(v["overlay"], "state") : std::string();
+        snapshot_.overlay_relay = false;
+        snapshot_.overlay_pick = {};
+        if (v.contains("overlay") && v["overlay"].is_object())
+        {
+            const json &overlay = v["overlay"];
+            snapshot_.overlay_relay = flag(overlay, "relay", false);
+            if (overlay.contains("pick") && overlay["pick"].is_object())
+            {
+                const json &pick = overlay["pick"];
+                snapshot_.overlay_pick.seq = clamp_num<std::uint64_t>(num(pick, "seq", 0.0), 0);
+                snapshot_.overlay_pick.dir = text(pick, "dir");
+                snapshot_.overlay_pick.result = text(pick, "result");
+            }
+        }
+        Bluetooth &bt = snapshot_.bt;
+        bt = Bluetooth{};
+        if (v.contains("bt") && v["bt"].is_object())
+        {
+            const json &b = v["bt"];
+            bt.enabled = flag(b, "enabled", false);
+            bt.on = flag(b, "on", false);
+            bt.state = text(b, "state");
+            bt.message = text(b, "message"); // English: Settings compares it, and translates it to draw
+            bt.adapter = text(b, "adapter");
+            if (b.contains("headset") && b["headset"].is_object())
+            {
+                const json &h = b["headset"];
+                bt.name = text(h, "name");
+                bt.addr = text(h, "addr");
+                bt.route = text(h, "route");
+                bt.mic = text(h, "mic");
+                bt.airpods = flag(h, "airpods", false);
+                bt.delay_ms = clamp_num(num(h, "headset_delay_ms", -1.0), -1);
+            }
+            if (b.contains("devices") && b["devices"].is_array())
+                for (const json &d : b["devices"])
+                    if (d.is_object())
+                        bt.devices.push_back({text(d, "addr"), text(d, "name"), flag(d, "paired", false)});
         }
         if (v.contains("speaking") && v["speaking"].is_array())
             for (const json &id : v["speaking"])
@@ -1456,6 +2408,7 @@ void Client::poll_voice()
                     voice.speaking.insert(id.get<std::string>());
     }
     resolve_voice(snapshot_);
+    snapshot_.voice_seq = ++voice_seq_;
     publish();
 }
 
@@ -1470,11 +2423,30 @@ void Client::run_events()
     }
 }
 
+// A MESSAGE_UPDATE of m. Discord sends the same event for a link's preview: then the text may be
+// missing (null here), or empty as before. That is no edit, and what the message shows stays.
+static void edit_message(Message &m, const json &ev, const std::string &me_id)
+{
+    if (ev.contains("content") && ev["content"].is_string() && !(m.notice != nullptr && text(ev, "content").empty()))
+    {
+        m.emojis.clear();
+        m.raw = text(ev, "content");
+        m.content = readable(m.raw, ev, &m.emojis);
+        m.notice = nullptr;
+        m.edited |= !text(ev, "edited_timestamp").empty();
+    }
+    if (ev.contains("attachments") && ev["attachments"].is_array())
+        m.attachments = attachments_from(ev);
+    if (ev.contains("mentions") && ev["mentions"].is_array())
+        m.mentions_me = mentions_me(ev, m.author_id, me_id);
+}
+
 // One long poll: the core answers when an event lands, or after a few seconds.
 bool Client::poll_events()
 {
     const std::string wait = events_next_ < 0 ? "0" : "6"; // under the 8 s socket timeout
     const unsigned account = account_; // a batch asked for by the last account is not this one's
+    const std::int64_t poll_started_ms = monotonic_ms();
     const Reply reply =
         http(port_, "GET", "/api/events?since=" + std::to_string(std::max(0L, events_next_.load())) + "&wait=" + wait);
     if (reply.status != 200)
@@ -1482,9 +2454,16 @@ bool Client::poll_events()
     const json e = json::parse(reply.body, nullptr, false);
     if (e.is_discarded())
         return true;
-    if (account != account_) // the account was reset while this poll waited
+    const std::int64_t mono_ms = monotonic_ms();
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (account != account_) // the account was reset while this poll waited or parsed
         return true;
-    const long next = static_cast<long>(num(e, "next", 0.0));
+    // A buffered reply read after suspension cannot arm the next backlog batch.
+    const bool continuous = banner_freshness_.begin_poll(mono_ms) &&
+                            mono_ms - poll_started_ms < BannerFreshness::kFreshMs;
+    if (mono_ms - poll_started_ms >= BannerFreshness::kFreshMs)
+        banner_freshness_.have_poll = false;
+    const long next = clamp_num<long>(num(e, "next", 0.0), 0);
     if (events_next_ < 0) // first contact: start from now, history comes from /api/messages
     {
         events_next_ = next;
@@ -1495,12 +2474,19 @@ bool Client::poll_events()
     if (flag(e, "gap", false) || next < events_next_)
     {
         events_next_ = next;
-        std::lock_guard<std::mutex> lock(mutex_);
         hui::sys::log("[CLIENT] events missed: reloading the chats");
-        snapshot_.messages.clear();
+        for (auto it = snapshot_.messages.begin(); it != snapshot_.messages.end();)
+        {
+            // Discord does not have our own unsent ones: they stay, to be seen and copied.
+            std::vector<Message> &list = edit_list(it->second);
+            std::erase_if(list, [](const Message &m) { return !m.pending && !m.failed; });
+            it = list.empty() ? snapshot_.messages.erase(it) : std::next(it);
+        }
+        snapshot_.live.clear();
         snapshot_.history_start.clear();
         snapshot_.load_failed.clear();
-        last_chat_ms_ = 0;
+        last_chat_ms_ = last_mentions_ms_ = 0;
+        ++changes_;
         if (!open_.channel_id.empty())
         {
             Request reload = open_; // no read receipt: the chat may no longer be on screen
@@ -1513,9 +2499,13 @@ bool Client::poll_events()
     events_next_ = next;
     if (!e.contains("events") || e["events"].empty())
         return true;
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (account != account_)
-        return true;
+    // Record the newest receive per channel before emitting any notices. A resume
+    // batch updates ordering/history but cannot turn queued backlog into live banners.
+    std::unordered_map<std::string, const json *> newest_receives;
+    for (const json &ev : e["events"])
+        if (text(ev, "t") == "MESSAGE_CREATE" && num(ev, "notify", 0.0) > 0 &&
+            banner_freshness_.receive(text(ev, "channel_id"), text(ev, "id"), mono_ms))
+            newest_receives[text(ev, "channel_id")] = &ev;
     for (const json &ev : e["events"])
     {
         const std::string type = text(ev, "t");
@@ -1525,6 +2515,14 @@ bool Client::poll_events()
             chat_dirty_ = true;
             continue;
         }
+        changes_ += type == "MESSAGE_DELETE" || (type == "MESSAGE_UPDATE" && !text(ev, "edited_timestamp").empty());
+        if (type == "MESSAGE_DELETE" &&
+            std::erase_if(snapshot_.mentions, [&](const Mention &m) { return m.message_id == text(ev, "id"); }) > 0)
+            refresh_mentions(snapshot_);
+        if (type == "MESSAGE_UPDATE")
+            for (Mention &m : snapshot_.mentions)
+                if (m.message_id == text(ev, "id"))
+                    edit_message(m.message, ev, snapshot_.me.id);
         if (type == "MESSAGE_CREATE")
         {
             // The core says what a message is worth (Discord's mutes and levels, then the
@@ -1532,8 +2530,11 @@ bool Client::poll_events()
             // (the PS5's alert shows it), nor one older than a few seconds (a backlog).
             const Message m = message_from(ev, snapshot_.me.id);
             const std::string guild = text(ev, "guild_id");
-            const int kind = static_cast<int>(num(ev, "notify", 0.0));
-            if (kind > 0 && g_front && (m.time_ms == 0 || now_ms() - m.time_ms < 15000)) // else the PS5 alert
+            const int kind = clamp_num(num(ev, "notify", 0.0), 0);
+            const auto newest = newest_receives.find(channel);
+            const bool fresh = continuous && newest != newest_receives.end() && newest->second == &ev &&
+                               banner_freshness_.is_fresh(channel, m.id, monotonic_ms());
+            if (kind > 0 && g_front && fresh) // else the PS5 alert
             {
                 Notice n;
                 n.seq = ++notice_seq_;
@@ -1553,20 +2554,23 @@ bool Client::poll_events()
                                 n.place += " · #" + c.name;
                     }
                 n.text = !m.content.empty()       ? plain_text(m)
-                         : !m.stickers.empty()    ? "sent a sticker: " + m.stickers.front().name
-                         : !m.attachments.empty() ? "sent an attachment"
+                         : !m.stickers.empty()    ? Tf("sent a sticker: {0}", {m.stickers.front().name})
+                         : !m.attachments.empty() ? T("sent an attachment")
                                                   : plain_text(m);
                 snapshot_.notices.push_back(std::move(n));
                 if (snapshot_.notices.size() > 8)
                     snapshot_.notices.erase(snapshot_.notices.begin());
             }
         }
-        if (snapshot_.messages.find(channel) == snapshot_.messages.end())
+        const bool loaded = snapshot_.messages.count(channel) > 0;
+        const std::string guild_id = text(ev, "guild_id");
+        if (!loaded)
         {
             chat_dirty_ = true; // not open: its history loads when it is; refresh unread counts soon
-            continue;
+            if (guild_id.empty() && channel != open_.channel_id)
+                continue; // the opened one's page may be on its way already: kept until it is here
         }
-        std::vector<Message> &ms = edit_messages(snapshot_, channel);
+        std::vector<Message> &ms = loaded ? edit_messages(snapshot_, channel) : edit_list(snapshot_.live[guild_id]);
         if (type == "MESSAGE_CREATE")
         {
             Message m = message_from(ev, snapshot_.me.id);
@@ -1581,16 +2585,14 @@ bool Client::poll_events()
                 *pending = m;
             else if (std::none_of(ms.begin(), ms.end(), [&](const Message &x) { return x.id == m.id; }))
                 ms.push_back(m);
+            if (!loaded && ms.size() > kLiveMessages)
+                ms.erase(ms.begin());
         }
         else if (type == "MESSAGE_UPDATE")
         {
             for (Message &m : ms)
-                if (m.id == text(ev, "id") && ev.contains("content"))
-                {
-                    m.emojis.clear();
-                    m.content = readable(text(ev, "content"), ev, &m.emojis);
-                    m.edited = true;
-                }
+                if (m.id == text(ev, "id"))
+                    edit_message(m, ev, snapshot_.me.id);
         }
         else if (type == "MESSAGE_DELETE")
         {
@@ -1644,21 +2646,50 @@ void refresh_mentions(Snapshot &s)
 
 void Client::poll_mentions()
 {
+    std::int64_t asked = monotonic_ms();
+    last_mentions_ms_ = asked; // before the rest: missed events meanwhile ask again
+    const unsigned changes = changes_;
     const Reply reply = http(port_, "GET", "/api/mentions");
-    last_mentions_ms_ = now_ms();
     if (reply.status != 200)
         return;
     const json r = json::parse(reply.body, nullptr, false);
     if (r.is_discarded() || !r.contains("body") || !r["body"].is_array())
         return;
     std::lock_guard<std::mutex> lock(mutex_);
-    snapshot_.mentions.clear();
+    if (changes != changes_) // it may still list what was deleted or edited while it was on its way; the next one will not
+    {
+        last_mentions_ms_.compare_exchange_strong(asked, monotonic_ms() - 28000); // in 2 s, or at once if it was zeroed
+        return;
+    }
+    // Discord leaves out what a mention answers in this list: from the message itself where we have it
+    // (the chat's copy first, it is the newest), or as it was found before.
+    const std::vector<Mention> before = std::exchange(snapshot_.mentions, {});
+    const auto find_answer = [&](Message &m) {
+        const auto take = [&](const Message &x) {
+            if (x.id != m.id)
+                return false;
+            m.reply_author = x.reply_author;
+            m.reply_text = x.reply_text;
+            return true;
+        };
+        if (const auto it = snapshot_.messages.find(m.channel_id);
+            it != snapshot_.messages.end() && std::any_of(it->second->begin(), it->second->end(), take))
+            return;
+        for (const auto &[guild, list] : snapshot_.live)
+            if (std::any_of(list->begin(), list->end(), take))
+                return;
+        for (const Mention &x : before)
+            if (take(x.message))
+                return;
+    };
     for (const json &m : r["body"])
     {
         Mention mention;
         mention.message_id = text(m, "id");
         mention.channel_id = text(m, "channel_id");
-        mention.content = readable(text(m, "content"), m);
+        mention.message = message_from(m, snapshot_.me.id);
+        if (mention.message.reply_author.empty())
+            find_answer(mention.message);
         mention.time_ms = snowflake_ms(mention.message_id);
         if (m.contains("author") && m["author"].is_object())
         {
@@ -1670,10 +2701,10 @@ void Client::poll_mentions()
             for (const Channel &c : g.channels)
                 if (c.id == mention.channel_id)
                 {
-                    where = "@you in #" + c.name + " · " + g.name;
+                    where = T("@you in #") + c.name + " · " + g.name;
                     mention.unread = c.unread > 0;
                 }
-        mention.context = where.empty() ? std::string("@you") : where;
+        mention.context = where.empty() ? std::string(T("@you")) : where;
         snapshot_.mentions.push_back(mention);
     }
     refresh_mentions(snapshot_);
@@ -1684,16 +2715,28 @@ void Client::handle(const Request &request)
 {
     switch (request.kind)
     {
+    case Request::Kind::recheck_health:
+        update_health();
+        break;
     case Request::Kind::browser_login:
+    case Request::Kind::qr_restart:
     case Request::Kind::browser_cancel: {
         browser_error_.clear();
         const bool cancel = request.kind == Request::Kind::browser_cancel;
-        const Reply reply = http(port_, "POST", cancel ? "/api/browser-cancel" : "/api/browser-login", "{}");
-        if (reply.status == 409)
-            browser_error_ = "Browser login is not available right now. Try again in a moment.";
-        else if (reply.status != 200 && reply.status != 202)
-            browser_error_ = cancel ? "Could not cancel browser login. Try again."
-                                    : "Could not start browser login. Check elfldr, then try again.";
+        const bool restart = request.kind == Request::Kind::qr_restart;
+        const Reply reply = http(port_, "POST", restart ? "/api/qr-restart" :
+                                 cancel ? "/api/browser-cancel" : "/api/browser-login", "{}");
+        if (reply.status != 200 && reply.status != 202)
+        {
+            browser_error_ = login_failure(!hui::ps5::core_key().empty(), key_error_, reply.status, reply.body);
+            if (login_key_failure(browser_error_))
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                snapshot_.core_error = browser_error_;
+                publish();
+            }
+            hui::sys::log("[CLIENT] login: %s", browser_error_.c_str());
+        }
         poll_state();
         break;
     }
@@ -1708,7 +2751,7 @@ void Client::handle(const Request &request)
                 if (p.contains("stickers") && p["stickers"].is_array())
                     for (const json &st : p["stickers"])
                         pack.stickers.push_back({text(st, "id"), text(st, "name"),
-                                                 static_cast<int>(num(st, "format_type", 1.0))});
+                                                 clamp_num(num(st, "format_type", 1.0), 1)});
                 if (!pack.stickers.empty())
                     packs.push_back(std::move(pack));
             }
@@ -1723,19 +2766,28 @@ void Client::handle(const Request &request)
         std::string path = "/api/messages?channel=" + request.channel_id;
         if (!request.guild_id.empty())
             path += "&guild=" + request.guild_id;
+        if (request.kind == Request::Kind::prefetch)
+            path += "&prefetch=1";
         std::string oldest;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             const auto it = snapshot_.messages.find(request.channel_id);
-            if (request.kind == Request::Kind::load_older && it != snapshot_.messages.end() && !it->second->empty())
-                oldest = it->second->front().id;
+            if (request.kind == Request::Kind::load_older)
+            {
+                if (it == snapshot_.messages.end() || it->second->empty())
+                    return;
+                for (const Message &m : *it->second) // Discord does not know our unsent ones
+                    if (!m.pending && !m.failed)
+                    {
+                        oldest = m.id;
+                        break;
+                    }
+            }
         }
-        if (request.kind == Request::Kind::load_older)
-        {
-            if (oldest.empty())
-                return;
+        const bool older = !oldest.empty(); // nothing but unsent ones: the newest page
+        if (older)
             path += "&before=" + oldest;
-        }
+        const unsigned changes = changes_;
         if (request.kind == Request::Kind::open_channel)
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -1745,13 +2797,16 @@ void Client::handle(const Request &request)
         const json r = json::parse(reply.body, nullptr, false);
         if (reply.status != 200 || r.is_discarded() || !r.contains("body") || !r["body"].is_array())
         {
-            const int discord_status = r.is_discarded() ? 0 : static_cast<int>(num(r, "status", 0.0));
+            const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
             hui::sys::log("[CLIENT] history for %s failed (%d/%d)", request.channel_id.c_str(), reply.status,
                           discord_status);
             std::lock_guard<std::mutex> lock(mutex_);
+            if (!older && (request.kind == Request::Kind::open_channel || request.channel_id == open_.channel_id))
+                ++snapshot_.loads[request.channel_id]; // not for one that opening it still follows
             if (discord_status == 403)
                 snapshot_.no_access.insert(request.channel_id);
-            else if (request.kind == Request::Kind::open_channel)
+            else if (request.kind == Request::Kind::open_channel ||
+                     (request.kind == Request::Kind::prefetch && request.channel_id == open_.channel_id)) // its reload
                 snapshot_.load_failed.insert(request.channel_id);
             publish();
             return;
@@ -1769,25 +2824,58 @@ void Client::handle(const Request &request)
         {
             std::lock_guard<std::mutex> lock(mutex_);
             snapshot_.load_failed.erase(request.channel_id);
+            if (!older)
+                ++snapshot_.loads[request.channel_id];
+            if (changes == changes_) // nothing was edited meanwhile: the page is as new as it gets, also for the mentions
+                for (Mention &mention : snapshot_.mentions)
+                    for (const Message &m : page)
+                        if (m.id == mention.message_id)
+                            mention.message = m;
             if (page.size() < 50) // Discord's page size: a short page reached the start
                 snapshot_.history_start.insert(request.channel_id);
+            else if (!older)
+                snapshot_.history_start.erase(request.channel_id); // the newest page alone again
             std::vector<Message> &ms = edit_messages(snapshot_, request.channel_id);
-            if (request.kind == Request::Kind::load_older)
+            if (older)
                 ms.insert(ms.begin(), page.begin(), page.end());
             else
             {
                 // What arrived while the page was on its way (newer than its newest), and our
                 // own sends still pending, stay after it.
+                // One of ours that is new on the page went out, and its echo was missed. A message
+                // that was here before is another one with the same text.
+                std::set<std::string> taken; // one message on the page stands for one of ours
+                const auto same = [](const Message &a, const Message &b) {
+                    const auto words = [](const std::string &s) { // Discord drops the spaces around a text
+                        const std::size_t from = s.find_first_not_of(" \t\r\n");
+                        return from == std::string::npos ? "" : s.substr(from, s.find_last_not_of(" \t\r\n") - from + 1);
+                    };
+                    const auto sticker = [](const Message &m) { return m.stickers.empty() ? "" : m.stickers.front().id; };
+                    return words(a.raw) == words(b.raw) && sticker(a) == sticker(b);
+                };
+                const auto went_out = [&](const Message &m) {
+                    return std::any_of(page.begin(), page.end(), [&](const Message &p) {
+                        return p.author_id == m.author_id && same(p, m) && p.time_ms > m.time_ms - 60000 &&
+                               std::none_of(ms.begin(), ms.end(), [&](const Message &x) { return x.id == p.id; }) &&
+                               taken.insert(p.id).second;
+                    });
+                };
                 std::vector<Message> later;
                 for (const Message &m : ms)
-                    if (m.pending || newer_id(m.id, newest))
+                    if (m.pending || m.failed ? !went_out(m) : newer_id(m.id, newest))
+                        later.push_back(m);
+                for (const Message &m : take_live(snapshot_, request.channel_id)) // the same, of a channel not loaded until now
+                    if (newer_id(m.id, newest) &&
+                        std::none_of(later.begin(), later.end(), [&](const Message &x) { return x.id == m.id; }))
                         later.push_back(m);
                 ms = std::move(page);
                 ms.insert(ms.end(), later.begin(), later.end());
             }
             publish();
         }
-        // Opening a channel reads it.
+        // Opening a channel reads it, up to the core's id when a later message was deleted.
+        if (const std::string known = text(r, "newest"); newer_id(known, newest))
+            newest = known;
         if (request.kind == Request::Kind::open_channel && !newest.empty())
             http(port_, "POST", "/api/ack", json{{"channel", request.channel_id}, {"message", newest}}.dump());
         break;
@@ -1800,7 +2888,7 @@ void Client::handle(const Request &request)
             body["sticker"] = request.sticker_id;
         const Reply reply = http(port_, "POST", "/api/send", body.dump());
         const json r = json::parse(reply.body, nullptr, false);
-        const int discord_status = r.is_discarded() ? 0 : static_cast<int>(num(r, "status", 0.0));
+        const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
         // No answer in time (the core may be waiting out a rate limit): it may still go out,
         // and its echo replaces the row. Only a refusal is "not sent" now; a row that never
         // hears back is, after a minute (poll_chat).
@@ -1850,11 +2938,36 @@ void Client::handle(const Request &request)
         const Reply reply = http(port_, "POST", request.kind == Request::Kind::edit ? "/api/edit" : "/api/delete",
                                  body.dump());
         const json r = json::parse(reply.body, nullptr, false);
-        const int discord_status = r.is_discarded() ? 0 : static_cast<int>(num(r, "status", 0.0));
+        const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
         if (reply.status != 200 || discord_status < 200 || discord_status >= 300)
             hui::sys::log("[CLIENT] %s failed (%d/%d)", request.kind == Request::Kind::edit ? "edit" : "delete",
                           reply.status, discord_status);
         break; // the gateway's MESSAGE_UPDATE / MESSAGE_DELETE changes the list
+    }
+    case Request::Kind::voice_person: {
+        if (request.account != account_) // the chat poll can also switch accounts
+            break;
+        const json body = {{"user", request.user_id}, {"volume", request.value}, {"muted", request.mute}};
+        const Reply reply = http(port_, "POST", "/api/voice/person", body.dump());
+        const json result = json::parse(reply.body, nullptr, false);
+        PersonAudio audio;
+        std::lock_guard<std::mutex> lock(mutex_);
+        snapshot_.person_reply = request.person_seq;
+        if (reply.status == 200 && text(result, "user") == request.user_id && person_audio(result, audio))
+        {
+            if (audio.volume == 100 && !audio.muted)
+                snapshot_.people.erase(request.user_id);
+            else
+                snapshot_.people[request.user_id] = audio;
+        }
+        else
+        {
+            snapshot_.person_failed = request.person_seq;
+            snapshot_.person_failed_id = request.user_id;
+            last_voice_ms_ = 0; // refresh the saved value even if just the reply was lost
+        }
+        publish();
+        break;
     }
     case Request::Kind::voice_join:
     case Request::Kind::voice_call:
@@ -1875,14 +2988,21 @@ void Client::handle(const Request &request)
         case Request::Kind::voice_call:
         case Request::Kind::voice_answer:
         case Request::Kind::voice_decline:
+            // A chat refresh can overtake the queued press.
+            if (request.join_only && !call_in(snapshot_, request.channel_id))
+                return;
             path = request.kind == Request::Kind::voice_call     ? "/api/voice/call"
                    : request.kind == Request::Kind::voice_answer ? "/api/voice/answer"
                                                                  : "/api/voice/decline";
             body = {{"channel", request.channel_id}};
+            // No top-level channel on a join-only request: older cores must fail closed.
+            if (request.join_only)
+                body = {{"join_only", body}};
             break;
         case Request::Kind::voice_set:
             path = "/api/voice/set";
-            body = {{"mute", request.mute}, {"deaf", request.deaf}};
+            // Never the other one too: the screen may not show yet what was pressed just before.
+            body = request.content == "deaf" ? json{{"deaf", request.deaf}} : json{{"mute", request.mute}};
             break;
         case Request::Kind::voice_output:
             path = "/api/voice/output";
@@ -1901,6 +3021,49 @@ void Client::handle(const Request &request)
         last_voice_ms_ = 0; // the new state comes on the next poll
         break;
     }
+    case Request::Kind::remoteplay_activate: {
+        const Reply reply = http(port_, "POST", "/api/remoteplay/activate");
+        last_voice_ms_ = 0;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (reply.status == 202)
+        {
+            // Accepted means it is done and the PS5 needs a restart; the next poll says the same.
+            snapshot_.activation = Activation::idle;
+            snapshot_.activation_error.clear();
+            snapshot_.voice.rp_dummy.activated = snapshot_.voice.rp_dummy.restart_needed = true;
+        }
+        else
+        {
+            // Activation reports both rollback outcomes as plain-text 409s.
+            if (reply.status == 409 && reply.body.find("couldn't be restored") != std::string::npos)
+                snapshot_.activation = Activation::restore_failed;
+            else if (reply.status == 409 && reply.body.find("were restored") != std::string::npos)
+                snapshot_.activation = Activation::failed;
+            else
+                snapshot_.activation = Activation::error;
+            snapshot_.activation_error = reply.status == 409 && !reply.body.empty() ? reply.body
+                                         : reply.status <= 0 ? TN("Dcord core is not responding.")
+                                                             : TN("Dcord couldn't activate the user.");
+        }
+        publish();
+        break;
+    }
+    case Request::Kind::remoteplay_enable: {
+        // A poll may have changed the setup step while this request was queued.
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (setup_page(snapshot_) == SetupPage::remote_play && snapshot_.voice.rp_dummy.remote_play == "off" &&
+            !setup_lock(snapshot_.voice))
+        {
+            lock.unlock();
+            const Reply reply = http(port_, "POST", "/api/remoteplay/enable");
+            if (reply.status == 202)
+                poll_voice(); // Only the reported switch can advance the guide.
+            lock.lock();
+        }
+        snapshot_.remoteplay_enabling = false;
+        publish();
+        break;
+    }
     case Request::Kind::remoteplay_pair:
     case Request::Kind::remoteplay_unpair:
     case Request::Kind::remoteplay_use: {
@@ -1916,18 +3079,65 @@ void Client::handle(const Request &request)
         last_voice_ms_ = 0; // the pairing state comes on the next poll
         break;
     }
+    case Request::Kind::relay_pick: {
+        const Reply reply = http(port_, "POST", "/api/voice/relay_pick", json{{"dir", request.content}}.dump());
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++snapshot_.relay_pick_reply;
+            snapshot_.relay_pick_error = reply.status == 202 ? "" : T("Couldn’t load the overlay. Try again.");
+            publish();
+        }
+        last_voice_ms_ = 0;
+        break;
+    }
+    case Request::Kind::overlay_reload: {
+        const Reply reply = http(port_, "POST", "/api/overlay/reload");
+        if (reply.status != 202)
+            hui::sys::log("[CLIENT] /api/overlay/reload answered %d", reply.status);
+        last_voice_ms_ = 0;
+        break;
+    }
+    case Request::Kind::bt: {
+        const std::string path = "/api/bt/" + request.content;
+        const json body = request.content == "power" ? json{{"on", request.on}} : json{{"addr", request.user_id}};
+        const Reply reply = http(port_, "POST", path.c_str(), body.dump());
+        if (reply.status != 202)
+            hui::sys::log("[CLIENT] %s answered %d", path.c_str(), reply.status);
+        if (request.content == "connect")
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            snapshot_.bt_connect.seq = ++bt_connect_seq_;
+            snapshot_.bt_connect.addr = request.user_id;
+            snapshot_.bt_connect.accepted = reply.status == 202;
+            snapshot_.bt_connect.voice_seq = snapshot_.voice_seq;
+            publish();
+        }
+        last_voice_ms_ = 0;
+        break;
+    }
     case Request::Kind::set_pref: {
         {
             std::lock_guard<std::mutex> lock(mutex_); // shown at once, not at the next poll
-            snapshot_.prefs.set(request.content, request.value);
+            if (request.content != "golive_h265")
+                snapshot_.prefs.set(request.content, request.value);
+            show_language(snapshot_.prefs.language);
             publish();
         }
-        const Reply reply = http(port_, "POST", "/api/prefs", json{{request.content, request.value}}.dump());
+        json body{{request.content, request.value}};
+        if (!request.user_id.empty())
+            body["user"] = std::atoi(request.user_id.c_str());
+        const Reply reply = http(port_, "POST", "/api/prefs", body.dump());
         if (reply.status != 202)
             hui::sys::log("[CLIENT] /api/prefs answered %d", reply.status);
         last_voice_ms_ = 0;
         break;
     }
+    case Request::Kind::welcome_seen:
+        hui::sys::log("[CLIENT] /api/welcome answered %d", http(port_, "POST", "/api/welcome",
+            json{{"user", std::atoi(request.user_id.c_str())}, {"pages", (request.value & 1) != 0},
+                 {"check", (request.value & 2) != 0}}.dump()).status);
+        last_voice_ms_ = 0;
+        break;
     case Request::Kind::reconnect:
         hui::sys::log("[CLIENT] /api/reconnect answered %d", http(port_, "POST", "/api/reconnect").status);
         break;
@@ -1946,7 +3156,7 @@ void Client::handle(const Request &request)
         if (reply.status != 202) // in a call, low space...: the offer shows why
         {
             const json r = json::parse(reply.body, nullptr, false);
-            start_error_ = r.is_object() && !text(r, "error").empty() ? text(r, "error") : "The update did not start.";
+            start_error_ = r.is_object() && !text(r, "error").empty() ? text(r, "error") : TN("The update did not start.");
         }
         break;
     }
@@ -1955,7 +3165,8 @@ void Client::handle(const Request &request)
         const char *path = request.kind == Request::Kind::update_apply ? "/api/update/apply" : "/api/update/restore";
         const int status = http(port_, "POST", path).status;
         hui::sys::log("[CLIENT] %s answered %d", path, status);
-        quit_ = status == 200;
+        if (status == 200) // a second press is refused, and must not take the first one back
+            quit_ = true;
         break;
     }
     case Request::Kind::sign_out: {
@@ -1966,17 +3177,28 @@ void Client::handle(const Request &request)
         std::lock_guard<std::mutex> lock(mutex_);
         if (reply.status != 200)
         {
-            snapshot_.sign_out_error = "Could not reach Discord to sign out. You are still signed in; try again.";
+            if (reply.status == 502)
+                snapshot_.sign_out_error = T("Could not reach Discord to sign out. You are still signed in; try again.");
+            else if (reply.status <= 0)
+                snapshot_.sign_out_error = T("Dcord core is not responding. Try again.");
+            else
+                snapshot_.sign_out_error = T("Could not sign out. Try again.");
             publish();
             break;
         }
-        snapshot_ = Snapshot{};
-        snapshot_.waiting_title = "Signing out…";
-        snapshot_.status_message = "Back to the QR code in a moment.";
+        const bool reinstall = snapshot_.reinstall_needed;
+        replace_snapshot(Snapshot{});
+        last_voice_ms_ = 0;
+        ++account_;
+        snapshot_.reinstall_needed = reinstall;
+        snapshot_.waiting_title = T("Signing out…");
+        snapshot_.status_message = T("Back to the QR code in a moment.");
         ready_ = false;
         been_ready_ = false; // the core going away is the sign-out, not a drop
         signing_out_ = true;
+        core_connection_.restart();
         events_next_ = -1; // the new core counts its events from the start
+        banner_freshness_.reset();
         chat_version_ = -1;
         publish();
         break;
@@ -1999,8 +3221,15 @@ void Client::handle(const Request &request)
 
 void ensure_core()
 {
-    if (http(9041, "GET", "/api/state").status < 0)
-        start_core();
+    g_core_startup.start([] {
+        ensure_core_started(
+            [] {
+                const Reply reply = http(9041, "GET", "/api/state", {}, kReplyMax, 200);
+                return core_reply(reply, json::parse(reply.body, nullptr, false));
+            },
+            [](std::int64_t budget_ms) { start_core(budget_ms); }, [] { return steady_ms(); },
+            [](std::int64_t ms) { usleep(static_cast<useconds_t>(ms * 1000)); });
+    });
 }
 
 } // namespace discord

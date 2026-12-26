@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -14,8 +15,15 @@
 #include <string>
 #include <vector>
 
+#include "discord/health.hpp"
+
 namespace discord
 {
+
+inline float mic_display_level(float raw, int mic_gain)
+{
+    return std::clamp(raw * static_cast<float>(mic_gain) / 5.0f, 0.0f, 1.0f);
+}
 
 enum class Presence : std::uint8_t
 {
@@ -137,18 +145,8 @@ struct Conversation // a row in Recent conversations
     std::int64_t time_ms = 0;
     int unread = 0;
     bool mention = false;
-};
-
-struct Mention
-{
-    std::string message_id;
-    std::string channel_id;
-    std::string author_id;
-    std::string context; // "@you in #game-night · Night Shift"
-    std::string content;
-    std::int64_t time_ms = 0;
-    bool unread = true;
-    User author; // as the message carried it, for authors outside the friends list
+    int type = 0; // 1 = DM, 3 = group DM
+    std::vector<std::string> recipient_ids = {}; // other people, in stable avatar order
 };
 
 struct Attachment
@@ -189,6 +187,9 @@ struct Message
     std::string author_name; // as sent, for authors not in the friends list
     std::string author_avatar_url; // likewise: their picture, or Discord's default
     std::string content;
+    std::string raw; // as Discord has it, with links, mentions and formatting: what an edit starts from
+    const char *notice = nullptr; // content is this text of ours, translated, with
+    std::string notice_with;      // this in it
     std::int64_t time_ms = 0;
     bool mentions_me = false;
     bool edited = false;
@@ -201,6 +202,18 @@ struct Message
     std::vector<Reaction> reactions;
     std::vector<Emoji> emojis; // server emoji in content, in order
     std::vector<Sticker> stickers;
+};
+
+struct Mention
+{
+    std::string message_id;
+    std::string channel_id;
+    std::string author_id;
+    std::string context; // "@you in #game-night · Night Shift"
+    std::int64_t time_ms = 0;
+    bool unread = true;
+    User author; // as the message carried it, for authors outside the friends list
+    Message message = {}; // all of it: pictures, emoji, what it answers
 };
 
 // The text with each server emoji as :name: (previews, toasts), or as Discord's
@@ -246,6 +259,46 @@ struct RemotePlayUser
     bool on_screen = false; // the user signed in on screen
     std::string console;    // the paired console's name
     std::int64_t since = 0; // when it was paired, unix seconds
+    bool dummy = false;     // managed dcord-live-dummy local user
+};
+
+struct RemotePlayDummy
+{
+    bool exists = false;
+    bool activated = false; // has a non-zero NP account id
+    bool paired = false;
+    bool in_use = false;    // selected for Remote Play or currently live
+    bool active = false;    // dummy Remote Play session is live right now
+    std::string id;         // hex console uid, empty if missing
+    bool restart_needed = false;
+    bool in_front = false;  // the dummy is the user on screen
+    bool loaded = false;    // the core reported dummy status, even if the user is missing
+    std::string remote_play = {}; // "on", "off", or empty if unknown
+};
+
+enum class Activation
+{
+    idle,
+    running,        // queued or activating
+    restore_failed, // the previous settings could not be restored
+    failed,         // activation failed, previous settings restored
+    error,          // other refusal or transport failure
+};
+
+struct AudioRoute
+{
+    int choice = 0;
+    std::string effective = "app";
+    bool fallback = false;
+};
+
+struct UsbAudioDevice
+{
+    int vid = 0, pid = 0;
+    std::string name;
+    bool play = false, record = false, ps5 = false, active = false;
+    std::string reason;
+    bool active_out = false, active_in = false;
 };
 
 struct Voice
@@ -257,6 +310,7 @@ struct Voice
     std::string guild_name;
     int member_count = 0;
     bool muted = false;
+    bool system_mute = false;
     bool deafened = false;
     int ping_ms = 0;           // voice gateway heartbeat, 0 when unknown
     bool secure = false;       // the DAVE session is up
@@ -265,10 +319,21 @@ struct Voice
     std::set<std::string> speaking; // user ids heard lately, us included while we send
     float mic_level = 0.0f;    // our own mic, 0..1 (the console's meter; host: sample)
     std::string controller;       // the USB controller as the call's audio: "off", "on", "missing"
-    bool output_tv = true;        // the pick while the app is on screen: TV, or the controller
+    bool output_tv = true;        // legacy TV/controller route flag; saved pick is in prefs
+    std::string echo_removal_state;  // the same
+    std::string noise_removal_state; // on, paused, off (gave up for this call), empty: not working now
+    std::string effective_owner = "app"; // app, bluetooth, usb_headset, controller, remote_play
+    bool controller_available = false; // USB cable or active controller PCM path
+    AudioRoute speaker, microphone;
+    std::vector<UsbAudioDevice> usb_devices;
     std::string broadcast;        // Go Live: "off", "starting", "live", "error"
     std::string broadcast_error;  // why it stopped, when it did
     std::string replug;           // before Go Live: "ok", "replug" or "unknown" (bc_controller)
+    std::string encoder;          // encoder check display state; empty means not tested
+    std::string encoder_h265;     // firmware-scoped H.265 proof or last attempt
+    bool encoder_present = false; // older cores omit encoder diagnostics
+    bool encoder_failed = false;  // retained result while a manual retest runs
+    std::string backend;          // how Go Live runs (or would): "wireless" or "remote_play"
     bool paired = false;          // Go Live's Remote Play pairing with the console exists
     std::string pair_state;       // "idle", "pairing", "paired", "need_pin", "error"
     std::string pair_error;
@@ -277,6 +342,8 @@ struct Voice
     std::int64_t pair_since = 0;
     std::vector<RemotePlayUser> rp_users;
     std::string rp_use; // the user Go Live runs as, "" when nobody is paired
+    std::string broadcast_notice; // prompt while a dummy Remote Play session is live
+    RemotePlayDummy rp_dummy;
 
     bool active() const
     {
@@ -286,6 +353,13 @@ struct Voice
     {
         return active() && guild_id.empty();
     }
+};
+
+// Local playback, independent of the other person's own microphone.
+struct PersonAudio
+{
+    int volume = 100;
+    bool muted = false;
 };
 
 // Someone in a voice channel (or a DM call).
@@ -303,6 +377,7 @@ struct Call
     std::string channel_id; // the DM
     std::string peer_id;    // the other person in the DM, empty if unknown
     std::vector<std::string> ringing; // user ids the call still rings
+    std::int64_t time_ms = 0; // from the call message
 };
 
 enum class Connection : std::uint8_t
@@ -330,27 +405,134 @@ struct Notice
     bool quiet = false;    // in the quiet hours: no sound
 };
 
+// The Bluetooth headset on a USB adapter (/api/voice "bt"; src/headset.h).
+struct Bluetooth
+{
+    struct Device
+    {
+        std::string addr, name;
+        bool paired = false;
+    };
+    bool enabled = false; // Settings' switch
+    bool on = false;      // the adapter runs
+    std::string state;    // off idle scanning connecting connected; "" = no Bluetooth in this core
+    std::string message;  // for the user when it starts with a capital
+    std::string adapter;
+    std::string name, addr; // the connected headset, empty when none
+    std::string route;      // airpods (its own mic), a2dp, hands-free
+    std::string mic;        // off on failed mSBC CVSD
+    bool airpods = false;   // Apple's mic stream: Call mode's High quality
+    int delay_ms = -1;      // what the headset says it adds, -1 when it does not say
+    std::vector<Device> devices; // paired first, then found by the last search
+    std::string connecting_addr; // optional known target (host fixtures); live requests track it in Settings
+};
+
 // The settings kept by the core (its /api/voice "prefs"), so they outlast the app.
 struct Prefs
 {
+    int user = -1; // the console user they belong to; -1 between two users, -2 from a core that does not say
     int golive_quality = 0; // 0 720p30, 1 720p60, 2 1080p30, 3 1080p60
+    int golive_method = 0; // 0 automatic (default), 1 prefer Remote Play
+    int golive_h265 = 0; // experimental SDR HEVC, requires encoder proof
+    int golive_rp_hevc = 1; // Remote Play HEVC, on by default
+    int golive_bitrate = 0; // 0 recommended for the quality, n: n + 1 Mbit/s
     int mic_gain = 5;       // 0..10, 5 = as captured
+    int mic_sensitivity = 5; // 0..10, higher picks up quieter speech
     int call_volume = 5;    // 0..10, the voices heard: 5 = as received
+    int headset_volume = 10; // 0 = mute; 1..10 = (step - 10) * 4 dB
+    bool voice_chat_audio = false; // TV / Controller voices play as PS5 chat audio
+    int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
+    bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
+    bool echo_removal = false;      // takes the call's sound out of the microphone
+    bool has_echo_removal = false;  // an older core refuses the setting
+    bool noise_removal = false;     // takes noise out of the microphone
+    bool has_noise_removal = false; // an older core refuses the setting
+    bool cleaning_notice = true;    // this user has been told that the microphone is cleaned
+    bool mute_tv = true;   // TV silent while a Bluetooth or USB-audio headset has the game sound
+    int speaker = 0, microphone = 0; // Automatic, TV / Controller, USB controller, Bluetooth, USB audio
+    int usb_headset = 0; // Automatic, Always, Manual, Off
+    int usb_headset_vid = 0, usb_headset_pid = 0; // Settings Manual device
+    int usb_out_vid = 0, usb_out_pid = 0, usb_in_vid = 0, usb_in_pid = 0;
     bool notify_dm = true;
     int notify_server = 1;     // 0 off, 1 as set in Discord, 2 every message
     bool notify_system = true; // PS5 alerts while the app is not on screen
     bool notify_live = false;  // ... also while Go Live is on
     int quiet_hours = 0;       // 0 off, else a preset (screens/settings.cpp kQuiet)
     bool share_game = true;    // Discord shows the game in front on this console
+    bool bt_handsfree = false; // the headset's hands-free link for calls, even on AirPods
+    bool overlay = true;      // the in-game overlay (overlay/, in the system UI)
+    int overlay_glance = 1;    // its talking card: 0 off, 1 while someone talks, 2 always
+    int overlay_pos = 0;       // legacy position, retained for older overlays
+    int overlay_pill_corner = 1; // the live badge: 0 top middle, 1 bottom middle
+    int overlay_card_corner = 1; // the speaker card: the corners, the middle of the left, right, top, bottom
+    bool overlay_menu = true;  // the menu the overlay button opens; the rest of the overlay stays
+    bool has_overlay_menu = true; // false: an older core, which refuses the setting
+    int overlay_open = 0;      // 0 hold Options, 1 custom buttons
+    int overlay_combo = 0;     // ShellUI GamePadButtons mask
+    int overlay_hold = 3;      // opening gesture: 0.3 s + this many tenths
+    bool overlay_load_on_start = true; // not loaded when Discord starts: reload the home screen by itself
+    bool control_center = true; // the menu in the PS5's Control Center
+    int overlay_card_style = 0;   // Full, Compact, Avatar only
+    int overlay_card_opacity = 0; // 100%, 75%, 50%, 25%, None
+    int theme = 0; // src/themes.h id
+    bool has_theme = true;        // false: an older core, which refuses the setting
+    int app_settings = 0; // app_settings.hpp, only as the core has saved it; 0 none yet
+    bool has_app_settings = false; // false: an older core, which refuses the setting
+    int language = 0;             // src/languages.h: 0 follows the console
+    bool has_language = true;     // false: an older core, which refuses the setting
 
     void set(const std::string &key, int value) // a set_pref request, applied here
     {
         if (key == "golive_quality")
             golive_quality = value;
+        else if (key == "golive_method")
+            golive_method = value;
+        else if (key == "golive_h265")
+            golive_h265 = value;
+        else if (key == "golive_rp_hevc")
+            golive_rp_hevc = value;
+        else if (key == "golive_bitrate")
+            golive_bitrate = value;
         else if (key == "mic_gain")
             mic_gain = value;
+        else if (key == "mic_sensitivity")
+            mic_sensitivity = value;
         else if (key == "call_volume")
             call_volume = value;
+        else if (key == "headset_volume")
+            headset_volume = value;
+        else if (key == "voice_chat_audio")
+            voice_chat_audio = value != 0;
+        else if (key == "call_game_audio")
+            call_game_audio = value;
+        else if (key == "controller_audio")
+            controller_audio = value != 0;
+        else if (key == "echo_removal")
+            echo_removal = value != 0;
+        else if (key == "noise_removal")
+            noise_removal = value != 0;
+        else if (key == "cleaning_notice")
+            cleaning_notice = value != 0;
+        else if (key == "mute_tv")
+            mute_tv = value != 0;
+        else if (key == "speaker")
+            speaker = value;
+        else if (key == "microphone")
+            microphone = value;
+        else if (key == "usb_headset")
+            usb_headset = value;
+        else if (key == "usb_headset_vid")
+            usb_headset_vid = value;
+        else if (key == "usb_out_vid")
+            usb_out_vid = value;
+        else if (key == "usb_out_pid")
+            usb_out_pid = value;
+        else if (key == "usb_in_vid")
+            usb_in_vid = value;
+        else if (key == "usb_in_pid")
+            usb_in_pid = value;
+        else if (key == "usb_headset_pid")
+            usb_headset_pid = value;
         else if (key == "notify_dm")
             notify_dm = value != 0;
         else if (key == "notify_server")
@@ -363,6 +545,38 @@ struct Prefs
             quiet_hours = value;
         else if (key == "share_game")
             share_game = value != 0;
+        else if (key == "bt_handsfree")
+            bt_handsfree = value != 0;
+        else if (key == "overlay")
+            overlay = value != 0;
+        else if (key == "overlay_glance")
+            overlay_glance = value;
+        else if (key == "overlay_pill_corner")
+            overlay_pill_corner = value;
+        else if (key == "overlay_card_corner")
+            overlay_card_corner = value;
+        else if (key == "overlay_pos")
+            overlay_pos = value;
+        else if (key == "overlay_menu")
+            overlay_menu = value != 0;
+        else if (key == "overlay_open")
+            overlay_open = value;
+        else if (key == "overlay_combo")
+            overlay_combo = value;
+        else if (key == "overlay_hold")
+            overlay_hold = value;
+        else if (key == "overlay_load_on_start")
+            overlay_load_on_start = value != 0;
+        else if (key == "control_center")
+            control_center = value != 0;
+        else if (key == "overlay_card_style")
+            overlay_card_style = value;
+        else if (key == "overlay_card_opacity")
+            overlay_card_opacity = value;
+        else if (key == "theme")
+            theme = value;
+        else if (key == "language")
+            language = value;
     }
 };
 
@@ -377,15 +591,35 @@ struct Update
     bool operator==(const Update &) const = default;
 };
 
+enum class AudioOutputStartup : std::uint8_t
+{
+    unknown,
+    started,
+    failed,
+};
+
+inline constexpr std::size_t kLiveMessages = 50; // a server's, in Snapshot::live and on its page
+
 struct Snapshot
 {
+    unsigned account = 0; // client generation, changes whenever account data is reset
+    std::int32_t console_user = -1; // core's effective console owner; never the managed dummy
+    std::uint32_t console_generation = 0;
     Connection connection = Connection::starting;
+    Health health;
+    AudioOutputStartup audio_output_startup = AudioOutputStartup::unknown;
+    bool in_background = false; // the PS5 home screen is in front; not its menus, keyboard or our overlay
+    unsigned mic_input_failures = 0; // consecutive local capture failures, not core route failures
+    std::string core_error; // known launcher, core API or app-key failure; empty during normal progress
+    bool session_unsaved = false;
+    bool reinstall_needed = false; // registered title differs from the installed package
     std::string status_message; // why we are starting or reconnecting, for the user
     std::string waiting_title;  // the waiting card's title when it is not the connection's
     // While signing in: the core's login QR, row-major '1' = dark module.
     std::string login_qr;
     int login_qr_size = 0;
     bool login_scanned = false; // waiting for approval on the phone
+    bool login_key_problem = false;
     bool login_browser = false; // browser login/import attempt is active
     std::string login_note;     // why the last sign-in failed, from the core
     std::int64_t now_ms = 0; // for "12m ago"
@@ -400,17 +634,51 @@ struct Snapshot
     // Loaded history by channel id, oldest first (DM channels included). Shared,
     // copy on write: handing the UI a snapshot copies pointers, not every message.
     std::map<std::string, std::shared_ptr<std::vector<Message>>> messages;
+    // The newest messages (kLiveMessages) of each server from channels not in messages, by server id,
+    // oldest first: only what came in while the app ran. Shared like messages.
+    std::map<std::string, std::shared_ptr<std::vector<Message>>> live;
     std::set<std::string> no_access; // channels Discord refused to read (403)
     std::set<std::string> load_failed; // history that did not load (network, core); retried on open
     std::set<std::string> history_start; // channels loaded back to their first message
+    std::map<std::string, unsigned> loads; // how often a channel's newest page came, or did not load
     std::map<std::string, std::string> dm_by_user; // one-to-one DM channel by the other person's id
     bool nitro = false;          // the account has Nitro: any server's emoji, animated too
     std::vector<StickerPack> sticker_packs; // Discord's own, once asked for
     std::vector<Notice> notices; // the latest few, oldest first
     std::string sign_out_error;  // the last sign out failed, and why
     Prefs prefs;
+    // Who is in front: "new", "upgrade", or "" (seen it all, or an older core). Only once prefs_loaded.
+    std::string welcome;
+    int welcome_user = -1;      // the console user these two are about
+    bool welcome_check = false; // this version's system check is still to be shown
+    bool prefs_loaded = false; // the core has read this user's settings; until then prefs are defaults
     Update update;
     Voice voice;
+    Activation activation = Activation::idle;
+    std::string activation_error = {};
+    bool remoteplay_enabling = false;
+    Bluetooth bt;
+    struct BtConnectReply
+    {
+        std::uint64_t seq = 0;
+        std::string addr;
+        bool accepted = false;
+        std::uint64_t voice_seq = 0;
+    } bt_connect;
+    std::uint64_t voice_seq = 0;
+    std::map<std::string, PersonAudio> people; // saved overrides by Discord user id
+    std::uint64_t person_reply = 0;  // last completed voice_person, including failures
+    std::uint64_t person_failed = 0; // keep failures visible across later replies
+    std::string person_failed_id;
+    bool overlay_relay = false;
+    struct RelayPick
+    {
+        std::uint64_t seq = 0;
+        std::string dir, result; // output/input; pending/ok/failed; empty before first pick
+    } overlay_pick;
+    std::uint64_t relay_pick_reply = 0;
+    std::string relay_pick_error; // request could not reach the core
+    std::string overlay_state; // off starting running stopped reloading outdated; "" = an older core
     std::map<std::string, std::vector<VoiceSeat>> seats; // by channel id: rooms and DM calls
     std::vector<Call> calls;
     int friends_online = 0;
@@ -418,13 +686,33 @@ struct Snapshot
     int mention_count = 0; // unread mentions
 };
 
-const User *find_user(const Snapshot &snapshot, const std::string &id);
-// A channel's loaded history to change: a fresh copy, so snapshots already handed out stay as they were.
-inline std::vector<Message> &edit_messages(Snapshot &s, const std::string &channel_id)
+// Recent keeps every group DM, including those beyond the ordinary eight.
+inline const Conversation *find_group(const Snapshot &s, const std::string &channel)
 {
-    std::shared_ptr<std::vector<Message>> &slot = s.messages[channel_id];
+    for (const Conversation &c : s.recent)
+        if (c.type == 3 && c.channel_id == channel)
+            return &c;
+    return nullptr;
+}
+
+inline const Call *call_in(const Snapshot &s, const std::string &channel)
+{
+    for (const Call &call : s.calls)
+        if (call.channel_id == channel)
+            return &call;
+    return nullptr;
+}
+
+const User *find_user(const Snapshot &snapshot, const std::string &id);
+// A list to change (Snapshot::messages, Snapshot::live): a fresh copy, so snapshots already handed out stay as they were.
+inline std::vector<Message> &edit_list(std::shared_ptr<std::vector<Message>> &slot)
+{
     slot = slot ? std::make_shared<std::vector<Message>>(*slot) : std::make_shared<std::vector<Message>>();
     return *slot;
+}
+inline std::vector<Message> &edit_messages(Snapshot &s, const std::string &channel_id) // a channel's loaded history
+{
+    return edit_list(s.messages[channel_id]);
 }
 const Guild *find_guild(const Snapshot &snapshot, const std::string &id);
 // The DM call that rings us (we are in the ring's list), or nullptr.

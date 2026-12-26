@@ -7,12 +7,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __PROSPERO__
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#include <sys/user.h>
+#include <ps5/kernel.h>
+#endif
+
 #include <cJSON.h>
 
 #include "http.h"
 #include "log.h"
 
 #define APPMETA "/system_data/priv/appmeta" // the console's copy of each title's param file
+#define USER_APPMETA "/user/appmeta"
 #define OWN_TITLE "PPSA99072"
 
 static char *slurp(const char *path, size_t *len)
@@ -102,32 +110,310 @@ int playing_title_name(const char *dir, const char *title, char *name, size_t ca
     return r;
 }
 
+static int game_name(const char *title, char *name, size_t cap)
+{
+    if (playing_title_name(APPMETA, title, name, cap) == 0)
+        return 0;
+    return playing_title_name(USER_APPMETA, title, name, cap);
+}
+
+int playing_app_info_title(const void *raw, size_t len, int app_id, char title[16])
+{
+    const unsigned char *p = raw;
+    title[0] = 0;
+    // The first word identifies the app. Never report a suspended game from another app.
+    if (!p || len < 4 || app_id < 0 || le32(p) != (uint32_t)app_id)
+        return -1;
+    // Allow the title field to move between firmware versions.
+    for (size_t i = 4; len - i >= 10; i++) {
+        const char *s = (const char *)p + i;
+        if (s[9] || (memcmp(s, "PPSA", 4) && memcmp(s, "CUSA", 4) &&
+                     memcmp(s, "PPXA", 4) && memcmp(s, "CUSB", 4)))
+            continue;
+        if (strspn(s + 4, "0123456789") != 5)
+            continue;
+        if (!strcmp(s, OWN_TITLE))
+            return 1;
+        memcpy(title, s, 10);
+        return 0;
+    }
+    return -1;
+}
+
+int playing_focus_status(int app_id, const int status[4])
+{
+    if (app_id < 0 || !status || status[0] < 0)
+        return -1;
+    return status[0] == app_id;
+}
+
 #ifdef __PROSPERO__
 int sceSystemServiceGetAppIdOfRunningBigApp(void);
 int sceSystemServiceGetAppTitleId(int app_id, char *title_id);
+int sceKernelGetAppInfo(pid_t pid, void *raw);
+
+static int process_title(int app_id, char title[16])
+{
+    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t len = 0;
+    title[0] = 0;
+    if (sysctl(mib, 4, NULL, &len, NULL, 0) || !len)
+        return 0;
+    len += len / 4 + 4096; // processes may start between the two sysctl calls
+    unsigned char *buf = malloc(len);
+    if (!buf)
+        return 0;
+    int own = 0;
+    if (!sysctl(mib, 4, buf, &len, NULL, 0)) {
+        const size_t pid_off = offsetof(struct kinfo_proc, ki_pid);
+        for (size_t i = 0; len - i >= sizeof(int); ) {
+            int size;
+            pid_t pid;
+            memcpy(&size, buf + i, sizeof size);
+            if (size <= 0 || (size_t)size > len - i || (size_t)size < pid_off + sizeof pid)
+                break;
+            memcpy(&pid, buf + i + pid_off, sizeof pid);
+            i += (size_t)size;
+            uint64_t raw[32] = {0};
+            if (pid <= 0 || sceKernelGetAppInfo(pid, raw) != 0)
+                continue;
+            int result = playing_app_info_title(raw, sizeof raw, app_id, title);
+            if (result >= 0) {
+                own = result;
+                break;
+            }
+        }
+    }
+    free(buf);
+    return own;
+}
+
+static int (*focused_status)(int status[4]);
+
+static void resolve_focus(void)
+{
+    uint32_t handle;
+    if (kernel_dynlib_handle(-1, "libSceSystemService.sprx", &handle) != 0)
+        return;
+    // sceSystemServiceGetAppFocusedAppStatus writes four words on 14.00.
+    intptr_t addr = kernel_dynlib_resolve(-1, handle, "xjE7xLfrLUk");
+    if (addr > 0)
+        focused_status = (void *)addr;
+}
 #endif
+
+int playing_game_focused(void)
+{
+#ifdef __PROSPERO__
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, resolve_focus);
+    int status[4] = {-1};
+    if (focused_status && focused_status(status) == 0)
+        return playing_focus_status(sceSystemServiceGetAppIdOfRunningBigApp(), status);
+#endif
+    return -1;
+}
+
+int playing_title(char title[16])
+{
+    int own = 0;
+    title[0] = 0;
+#ifdef __PROSPERO__
+    int id = sceSystemServiceGetAppIdOfRunningBigApp();
+    if (id < 0)
+        return 0;
+    if (sceSystemServiceGetAppTitleId(id, title) != 0 || !title[0])
+        return process_title(id, title);
+    title[15] = 0;
+    own = strcmp(title, OWN_TITLE) == 0;
+    if (own || strncmp(title, "NPXS", 4) == 0)
+        title[0] = 0;
+#endif
+    return own;
+}
 
 void playing_now(char title[16], char *name, size_t cap)
 {
     name[0] = 0;
-    title[0] = 0;
+    playing_title(title);
 #ifdef __PROSPERO__
     static char last_title[16], last_name[128];
-    int id = sceSystemServiceGetAppIdOfRunningBigApp();
-    if (id < 0 || sceSystemServiceGetAppTitleId(id, title) != 0 || strcmp(title, OWN_TITLE) == 0 ||
-        strncmp(title, "NPXS", 4) == 0) {
-        title[0] = 0;
+    if (!title[0])
         return;
-    }
     if (strcmp(title, last_title) != 0) {
-        snprintf(last_title, sizeof last_title, "%s", title);
-        if (playing_title_name(APPMETA, title, last_name, sizeof last_name) != 0)
+        if (game_name(title, last_name, sizeof last_name) == 0) {
+            snprintf(last_title, sizeof last_title, "%s", title);
+        } else {
+            last_title[0] = 0;
             last_name[0] = 0; // no "Playing PPSA01325"
+        }
     }
     snprintf(name, cap, "%s", last_name);
 #else
     (void)cap;
 #endif
+}
+
+int playing_concept_id(const char *dir, const char *title, char out[16])
+{
+    char path[256];
+    size_t len;
+    snprintf(path, sizeof path, "%s/%s/param.json", dir, title);
+    char *buf = slurp(path, &len);
+    cJSON *j = buf ? cJSON_Parse(buf) : NULL;
+    cJSON *v = cJSON_GetObjectItem(j, "conceptId");
+    char id[32] = "";
+    if (cJSON_IsString(v))
+        snprintf(id, sizeof id, "%s", v->valuestring);
+    else if (cJSON_IsNumber(v) && v->valuedouble > 0 && v->valuedouble < 1e15)
+        snprintf(id, sizeof id, "%.0f", v->valuedouble);
+    size_t n = strlen(id);
+    int ok = n > 0 && n < 16 && strspn(id, "0123456789") == n;
+    memcpy(out, id, ok ? n + 1 : 1); // n < 16 when ok
+    if (!ok)
+        out[0] = 0;
+    cJSON_Delete(j);
+    free(buf);
+    return ok ? 0 : -1;
+}
+
+#define STORE_ROLE "\"role\":\"MASTER\",\"type\":\"IMAGE\",\"url\":\""
+#define STORE_IMAGES "https://image.api.playstation.com/"
+
+int playing_store_icon(const char *page, char *out, size_t cap)
+{
+    // ponytail: text search in the store page; it breaks if Sony changes the page, and the
+    // lookup then falls back to prosperopatches.
+    const char *p = page ? strstr(page, STORE_ROLE STORE_IMAGES) : NULL;
+    if (!p)
+        return -1;
+    p += strlen(STORE_ROLE);
+    size_t n = strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/._-");
+    if (p[n] != '"' || n <= strlen(STORE_IMAGES) || n >= cap)
+        return -1;
+    memcpy(out, p, n);
+    out[n] = 0;
+    return 0;
+}
+
+// ASCII case folding, ignoring trademark signs (also after cJSON decodes \u escapes).
+static unsigned char catalog_char(const unsigned char **p)
+{
+    while (strncmp((const char *)*p, "\xe2\x84\xa2", 3) == 0 ||
+           strncmp((const char *)*p, "\xc2\xae", 2) == 0)
+        *p += **p == 0xe2 ? 3 : 2;
+    unsigned char ch = **p;
+    if (ch)
+        (*p)++;
+    return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
+}
+
+static int catalog_name(const char *a, const char *b)
+{
+    if (!a || !b)
+        return 0;
+    const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;
+    unsigned char x, y;
+    do {
+        x = catalog_char(&p);
+    } while (x == ' ');
+    do {
+        y = catalog_char(&q);
+    } while (y == ' ');
+    while (x && x == y) {
+        x = catalog_char(&p);
+        y = catalog_char(&q);
+    }
+    while (x == ' ')
+        x = catalog_char(&p);
+    while (y == ' ')
+        y = catalog_char(&q);
+    return !x && !y;
+}
+
+static void catalog_object(playing_catalog *c)
+{
+    c->object[c->used] = 0;
+    cJSON *j = cJSON_Parse(c->object);
+    const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(j, "id"));
+    const char *hash = cJSON_GetStringValue(cJSON_GetObjectItem(j, "icon_hash"));
+    int match = catalog_name(c->name, cJSON_GetStringValue(cJSON_GetObjectItem(j, "name")));
+    cJSON *alias, *aliases = cJSON_GetObjectItem(j, "aliases");
+    if (cJSON_IsArray(aliases))
+        cJSON_ArrayForEach(alias, aliases)
+            match |= catalog_name(c->name, cJSON_GetStringValue(alias));
+    if (match && id && id[0] && strlen(id) < sizeof c->id && strspn(id, "0123456789") == strlen(id) &&
+        hash && strlen(hash) == 32 && strspn(hash, "0123456789abcdef") == 32) {
+        memcpy(c->id, id, strlen(id) + 1);
+        memcpy(c->hash, hash, sizeof c->hash);
+    }
+    cJSON_Delete(j);
+}
+
+int playing_catalog_feed(playing_catalog *c, const void *data, size_t len)
+{
+    const unsigned char *p = data;
+    for (size_t i = 0; i < len && !c->id[0]; i++) {
+        unsigned char ch = p[i];
+        if (!c->started) {
+            if (ch == ' ' || ch == '\r' || ch == '\n' || ch == '\t')
+                continue;
+            c->started = 1;
+            if (ch != '[')
+                return 0;
+            c->depth = 1;
+            continue;
+        }
+        if (!c->depth)
+            continue;
+        if (!c->string && ch == '{' && c->depth == 1) {
+            c->collecting = 1;
+            c->used = 0;
+            c->oversized = 0;
+        }
+        if (c->collecting && !c->oversized) {
+            if (c->used < sizeof c->object - 1)
+                c->object[c->used++] = (char)ch;
+            else
+                c->oversized = 1;
+        }
+        if (c->string) {
+            if (c->escape)
+                c->escape = 0;
+            else if (ch == '\\')
+                c->escape = 1;
+            else if (ch == '"')
+                c->string = 0;
+        } else if (ch == '"') {
+            c->string = 1;
+        } else if (ch == '{' || ch == '[') {
+            c->depth++;
+        } else if (ch == '}' || ch == ']') {
+            c->depth--;
+            if (c->collecting && c->depth == 1) {
+                if (!c->oversized)
+                    catalog_object(c);
+                c->collecting = 0;
+            }
+        }
+    }
+    return !c->id[0];
+}
+
+int playing_catalog_url(const playing_catalog *c, char *out, size_t cap)
+{
+    static const char prefix[] = "https://cdn.discordapp.com/app-icons/", suffix[] = ".png?size=512";
+    size_t n = strlen(c->id);
+    if (!n || sizeof prefix + n + 1 + 32 + sizeof suffix - 1 > cap)
+        return -1;
+    memcpy(out, prefix, sizeof prefix - 1);
+    size_t at = sizeof prefix - 1;
+    memcpy(out + at, c->id, n);
+    at += n;
+    out[at++] = '/';
+    memcpy(out + at, c->hash, 32);
+    memcpy(out + at + 32, suffix, sizeof suffix);
+    return 0;
 }
 
 int playing_icon_url(const char *lookup_json, char *out, size_t cap)
@@ -150,38 +436,95 @@ int playing_asset(const char *assets_json, char *out, size_t cap)
 }
 
 static pthread_mutex_t cover_lock = PTHREAD_MUTEX_INITIALIZER;
-static char cover_title[16], cover[512]; // cover_title set: looked up or being looked up
+// The last few titles' covers: a title in the table was looked up or is being looked up.
+#define COVERS 4
+static struct {
+    char title[16], cover[512];
+    unsigned used, gen; // gen: which lookup owns the entry (a stale one never writes)
+} covers[COVERS];
+static unsigned cover_clock;
 
 typedef struct {
     char title[16];
     char *token;
+    unsigned gen;
 } lookup;
+
+// Discord's proxy turns an image URL into an asset ("mp:external/..."). 0 when it did.
+static int to_asset(const char *icon, const char *token, char *asset, size_t cap)
+{
+    cJSON *urls = cJSON_CreateObject();
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(urls, "urls"), cJSON_CreateString(icon));
+    char *body = cJSON_PrintUnformatted(urls);
+    cJSON_Delete(urls);
+    http_response a = body ? http_post_json("/applications/" PLAYING_APP_ID "/external-assets", body, token)
+                           : (http_response){.status = -1};
+    int ok = a.status == 200 && playing_asset(a.body, asset, cap) == 0;
+    if (!ok) {
+        asset[0] = 0;
+        LOG("playing: no cover from Discord (%d)", a.status);
+    }
+    free(a.body);
+    free(body);
+    return ok ? 0 : -1;
+}
+
+static int catalog_allowed(const char *host)
+{
+    return strcmp(host, "discord.com") == 0;
+}
+
+static int catalog_sink(void *user, const void *data, size_t len)
+{
+    return playing_catalog_feed(user, data, len);
+}
 
 static void *look_up(void *arg)
 {
     lookup *l = arg;
-    char path[64], icon[400] = "", asset[512] = "";
-    // PS5 titles on prosperopatches, PS4 (CUSA) on orbispatches: the same API.
-    const char *host = strncmp(l->title, "CUSA", 4) == 0 ? "orbispatches.com" : "prosperopatches.com";
-    snprintf(path, sizeof path, "/api/lookup?titleid=%s", l->title);
-    http_response r = http_get(host, path);
-    if (r.status == 200 && playing_icon_url(r.body, icon, sizeof icon) == 0) {
-        cJSON *urls = cJSON_CreateObject();
-        cJSON_AddItemToArray(cJSON_AddArrayToObject(urls, "urls"), cJSON_CreateString(icon));
-        char *body = cJSON_PrintUnformatted(urls);
-        cJSON_Delete(urls);
-        http_response a = http_post_json("/applications/" PLAYING_APP_ID "/external-assets", body, l->token);
-        if (a.status != 200 || playing_asset(a.body, asset, sizeof asset) != 0)
-            LOG("playing: no cover from Discord (%d)", a.status);
-        free(a.body);
-        free(body);
-    } else {
-        LOG("playing: no cover for %s (%d)", l->title, r.status);
+    char path[64], icon[400] = "", asset[512] = "", concept[16];
+    // Discord's own game list first: Sony's hosts are blocked by DNS on most jailbroken consoles.
+    char name[128] = "";
+    if (!asset[0] && l->title[0] && game_name(l->title, name, sizeof name) == 0 && name[0]) {
+        playing_catalog *c = calloc(1, sizeof *c); // 64 KiB: not on this thread's stack
+        if (c) {
+            c->name = name;
+            // A matched sink deliberately stops http_get_url (which then returns -1).
+            int status = http_get_url("https://discord.com/api/v9/applications/detectable", catalog_allowed,
+                                      32ULL * 1024 * 1024, catalog_sink, c);
+            if (playing_catalog_url(c, icon, sizeof icon) == 0)
+                to_asset(icon, l->token, asset, sizeof asset);
+            else // started=0: the reply was not the list (an error page, a timeout)
+                LOG("playing: not in Discord catalog: %s (%d, started=%d)", name, status, c->started);
+            free(c);
+        }
     }
-    free(r.body);
+    // Then PS5 titles on prosperopatches, PS4 (CUSA) on orbispatches: the same API.
+    if (!asset[0]) {
+        const char *host = strncmp(l->title, "CUSA", 4) == 0 ? "orbispatches.com" : "prosperopatches.com";
+        snprintf(path, sizeof path, "/api/lookup?titleid=%s", l->title);
+        http_response r = http_get(host, path);
+        if (r.status == 200 && playing_icon_url(r.body, icon, sizeof icon) == 0)
+            to_asset(icon, l->token, asset, sizeof asset);
+        else
+            LOG("playing: no cover for %s (%d)", l->title, r.status);
+        free(r.body);
+    }
+    // Last Sony's own store: the console's param file names the game's store page (PS5).
+    if (!asset[0] && (playing_concept_id(APPMETA, l->title, concept) == 0 ||
+                      playing_concept_id(USER_APPMETA, l->title, concept) == 0)) {
+        snprintf(path, sizeof path, "/en-us/concept/%s", concept);
+        http_response s = http_get("store.playstation.com", path);
+        if (s.status == 200 && playing_store_icon(s.body, icon, sizeof icon) == 0)
+            to_asset(icon, l->token, asset, sizeof asset);
+        else
+            LOG("playing: no store icon for %s (%d)", l->title, s.status);
+        free(s.body);
+    }
     pthread_mutex_lock(&cover_lock);
-    if (strcmp(cover_title, l->title) == 0)
-        snprintf(cover, sizeof cover, "%s", asset);
+    for (int i = 0; i < COVERS; i++)
+        if (covers[i].gen == l->gen && strcmp(covers[i].title, l->title) == 0)
+            snprintf(covers[i].cover, sizeof covers[i].cover, "%s", asset);
     pthread_mutex_unlock(&cover_lock);
     free(l->token);
     free(l);
@@ -194,18 +537,30 @@ void playing_cover(const char *title, const char *token, char *out, size_t cap)
     if (!PLAYING_APP_ID[0] || !title[0])
         return;
     pthread_mutex_lock(&cover_lock);
-    int start = strcmp(cover_title, title) != 0;
-    if (start) { // ponytail: the last title only; a cache per title if people switch games a lot
-        snprintf(cover_title, sizeof cover_title, "%s", title);
-        cover[0] = 0;
-    } else {
-        snprintf(out, cap, "%s", cover);
+    int slot = -1, oldest = 0;
+    for (int i = 0; i < COVERS; i++) {
+        if (strcmp(covers[i].title, title) == 0)
+            slot = i;
+        if (covers[i].used < covers[oldest].used)
+            oldest = i;
     }
+    int start = slot < 0;
+    if (start) { // the least recently asked title makes room
+        slot = oldest;
+        snprintf(covers[slot].title, sizeof covers[slot].title, "%s", title);
+        covers[slot].cover[0] = 0;
+        covers[slot].gen = cover_clock + 1;
+    } else {
+        snprintf(out, cap, "%s", covers[slot].cover);
+    }
+    covers[slot].used = ++cover_clock;
+    unsigned gen = covers[slot].gen;
     pthread_mutex_unlock(&cover_lock);
     lookup *l = start ? malloc(sizeof *l) : NULL;
     if (!l)
         return;
     snprintf(l->title, sizeof l->title, "%s", title);
+    l->gen = gen;
     l->token = strdup(token);
     pthread_t t;
     if (!l->token || pthread_create(&t, NULL, look_up, l) != 0) {

@@ -281,12 +281,74 @@ done
 [[ ! -d $root/assets ]] || cp -a "$root/assets" "$app/assets"
 # spot5: the mDNS helper payload the app hands to elfldr while pairing.
 [[ ! -f $build/mdns-helper.elf ]] || cp "$build/mdns-helper.elf" "$app/assets/"
+# The in-game overlay service: rebuild current sources on direct app builds too.
+make -C "$root/../overlay" all PS5_PAYLOAD_SDK="$root/../.deps/ps5-payload-sdk"
+for overlay_file in dcord-overlay-service.elf dcord-overlay-restart.elf dcord-overlay.build; do
+    [[ -s $root/../overlay/build/$overlay_file ]] || {
+        echo "overlay artifact missing: $overlay_file; run make in overlay/ first" >&2
+        exit 1
+    }
+done
+mkdir -p "$app/assets"
+cp "$root/../overlay/build/dcord-overlay-service.elf" "$app/assets/dcord-overlay.elf"
+cp "$root/../overlay/build/dcord-overlay-restart.elf" "$app/assets/dcord-overlay-restart.elf"
+cp "$root/../overlay/build/dcord-overlay.build" "$app/assets/dcord-overlay.build"
+# The Control Center menu, from current sources too.
+make -C "$root/../control-center" all PS5_PAYLOAD_SDK="$root/../.deps/ps5-payload-sdk"
+[[ -s $root/../control-center/dist/dcord-control-center.elf ]] || {
+    echo "Control Center menu missing: run make in control-center/ first" >&2
+    exit 1
+}
+cp "$root/../control-center/dist/dcord-control-center.elf" "$app/assets/dcord-control-center.elf"
+# Build the helper from current sources on every packaging path, including direct app builds.
+# GPL-3.0-only: ship separately with its license, never linked into the core.
+make -C "$root/.." capture
+[[ -s $root/../capture/build/dcord-capture.elf && -s $root/../capture/LICENSE ]] || {
+    echo "capture helper or license missing; refusing an incomplete app" >&2
+    exit 1
+}
+mkdir -p "$app/assets"
+cp "$root/../capture/build/dcord-capture.elf" "$app/assets/dcord-capture.elf"
+cp "$root/../capture/LICENSE" "$app/assets/dcord-capture-LICENSE.txt"
+cp "$root/../capture/layouts.json" "$app/assets/capture-layouts.json"
 # The core payload, which the app starts when it is not running (build it first: make at the repo root).
-if [[ -f $root/../build/ps5-discord.elf ]]; then
-    cp "$root/../build/ps5-discord.elf" "$app/assets/"
+if [[ -s $root/../build/dcord.elf ]]; then
+    cp "$root/../build/dcord.elf" "$app/assets/dcord.elf"
+    # Released updaters require this entry; older apps can also start this core.
+    cp "$root/../build/dcord.elf" "$app/assets/ps5-discord.elf"
 else
-    echo "warning: ../build/ps5-discord.elf missing; the app will not start the core" >&2
+    [[ -z ${RELEASE:-} ]] || { echo "release: core missing or empty" >&2; exit 1; }
+    echo "warning: ../build/dcord.elf missing; the app will not start the core" >&2
 fi
+
+# Automatic controller audio uses the separately supervised USB/virtual-pad worker.
+make -C "$root/../tools/vpad-probe" service PS5_PAYLOAD_SDK="$root/../.deps/ps5-payload-sdk"
+if [[ ! -s $root/../tools/vpad-probe/controller-audio.elf ]]; then
+    echo "error: controller audio worker missing; refusing incomplete app" >&2
+    exit 1
+fi
+cp "$root/../tools/vpad-probe/controller-audio.elf" "$app/assets/controller-audio.elf"
+# A USB Bluetooth adapter's firmware for the headset (the core reads /app0/firmware), with
+# its licence (tools/deps.sh at the repo root fetches both).
+if [[ -s $root/../.deps/firmware/rtl8761bu_fw.bin && -s $root/../.deps/firmware/LICENCE.rtlwifi_firmware.txt ]]; then
+    mkdir -p "$app/firmware"
+    cp "$root/../.deps/firmware/rtl8761bu_fw.bin" "$root/../.deps/firmware/LICENCE.rtlwifi_firmware.txt" "$app/firmware/"
+else
+    [[ -z ${RELEASE:-} ]] || { echo "release: firmware or license missing or empty" >&2; exit 1; }
+    echo "warning: ../.deps/firmware missing (run make deps at the repo root); Realtek adapters will not start" >&2
+fi
+# Echo and noise removal: the networks' files (tools/deps.sh); without them the switches do nothing.
+mkdir -p "$app/voice-model"
+for f in .deps/voice-model/weights.d8.bin .deps/voice-model/init.d8.bin .deps/voice-model/echo.bin src/nn/LICENSE; do
+    if [[ -s $root/../$f ]]; then
+        cp "$root/../$f" "$app/voice-model/"
+    else
+        [[ -z ${RELEASE:-} ]] || { echo "release: $f missing or empty" >&2; exit 1; }
+        echo "warning: ../$f missing (run make deps at the repo root); echo or noise removal will not work" >&2
+    fi
+done
+# Root project licence and third-party notice bundle for all linked/shipped components.
+bash "$root/../tools/bundle-licenses.sh" "$root/.." "$app"
 # Directory listing returns nothing under /app0 on the console, so each
 # audio folder carries an index of its files (read by save::list_files).
 for dir in "$app/assets/audio/music" "$app"/assets/audio/sfx/*/; do

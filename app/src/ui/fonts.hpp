@@ -50,10 +50,19 @@ inline float text(gfx::DrawList &list, const FontRef &font, std::string_view val
 inline std::string upper(std::string_view value)
 {
     std::string result(value);
-    for (char &c : result)
+    for (std::size_t i = 0; i < result.size(); ++i)
     {
+        char &c = result[i];
         if (c >= 'a' && c <= 'z')
             c = static_cast<char>(c - 'a' + 'A');
+        // Latin-1 lower case letters (á, é, ñ, ü...) are U+00E0-U+00FE but U+00F7, encoded C3 A0-BE.
+        else if (static_cast<unsigned char>(c) == 0xC3 && i + 1 < result.size())
+        {
+            const auto next = static_cast<unsigned char>(result[i + 1]);
+            if (next >= 0xA0 && next <= 0xBE && next != 0xB7)
+                result[i + 1] = static_cast<char>(next - 0x20);
+            ++i;
+        }
     }
     return result;
 }

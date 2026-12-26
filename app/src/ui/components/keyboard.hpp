@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "core/i18n.hpp"
 
 namespace hui::ui
 {
@@ -109,8 +110,8 @@ struct KeyboardStyle : ComponentStyle
     bool panel = true;          // a themed panel behind the keys
     bool binding_glyphs = true; // a bound key shows its controller button
     bool wide_labels = true;    // wide keys show a word beside their symbol when it fits
-    std::string space_label = "Space";
-    std::string done_label = "Done";
+    std::string space_label = T("Space");
+    std::string done_label = T("Done");
     // ---- behaviour ----
     bool wrap = true;          // left / right leave through one edge and enter by the other
     bool column_memory = true; // up and down return to the column the player left

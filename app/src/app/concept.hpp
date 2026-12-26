@@ -63,6 +63,9 @@ struct ArtSet
 {
     std::vector<std::uint32_t> avatars; // square scenes behind an initial
     std::vector<std::uint32_t> scenes;  // wide scenes for rooms and servers
+    // Any theme but the default has one canvas instead, which screens draw pieces of
+    // (discord/pictures.hpp). small: half the size, for small circles; textures have no mipmaps.
+    std::uint32_t canvas = 0, canvas_small = 0;
     // The baked Unicode emoji (assets/art/emoji.png, discord/emoji.hpp), one cell each.
     std::uint32_t emoji = 0;
     int emoji_w = 0, emoji_h = 0;
@@ -83,8 +86,10 @@ struct ArtSet
     // with a title; poll() answers 0 while it is up (or none), 1 with the
     // typed text in out, 2 when it was cancelled.
     // ponytail: rides on ArtSet as the screens' one platform-services handle.
-    std::function<bool(const std::string &title)> keyboard_open;
+    std::function<bool(const std::string &title, const std::string &text)> keyboard_open;
     std::function<int(std::string &out)> keyboard_poll;
+    // Abort and discard native input; true only after the dialog is terminated.
+    std::function<bool()> keyboard_close;
 };
 
 struct Context
@@ -101,6 +106,7 @@ struct Context
     // applies the change (volumes, button swap, ...) and saves it.
     Settings &settings;
     bool settings_changed = false;
+    bool close_requested = false; // leave the app without stopping the core or call
 };
 
 // One frame of a design, back to front:

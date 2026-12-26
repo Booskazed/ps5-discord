@@ -15,7 +15,7 @@
   "conceptId": "99072",
   "contentBadgeType": 1,
   "contentId": "UP9000-PPSA99072_00-PS5DISCORD000000",
-  "contentVersion": "01.000.010",
+  "contentVersion": "01.000.090",
   "downloadDataSize": 256,
   "gameIntent": {
     "permittedIntents": [
@@ -31,7 +31,7 @@
   "localizedParameters": {
     "defaultLanguage": "en-US",
     "en-US": {
-      "titleName": "ps5-discord"
+      "titleName": "Dcord"
     }
   },
   "masterVersion": "01.00",

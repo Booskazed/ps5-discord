@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "screens/style.hpp"
+#include "core/i18n.hpp"
 
 namespace screens
 {
@@ -114,7 +115,6 @@ void UpdateDialog::draw(const discord::Snapshot &s, DrawList &list) const
     const Card c = card(s, idle_);
     if (c == Card::none)
         return;
-    const std::string version = u.version.empty() ? "the new version" : "Version " + u.version;
     std::string title, body;
     std::vector<ui::Hint> hints;
     float progress = -1.0f;
@@ -122,45 +122,46 @@ void UpdateDialog::draw(const discord::Snapshot &s, DrawList &list) const
     switch (c)
     {
     case Card::offer:
-        title = "A new version is available";
-        body = !u.error.empty()    ? u.error
-               : u.version.empty() ? "It downloads in the background; you restart to finish."
-                                   : "Version " + u.version + ". It downloads in the background; you restart to finish.";
-        hints = {{ui::Button::square, "What's new"}, {ui::Button::cross, "Update"}, {ui::Button::circle, "Later"}};
+        title = T("A new version is available");
+        body = !u.error.empty()    ? T(u.error)
+               : u.version.empty() ? T("It downloads in the background; you restart to finish.")
+                                   : Tf("Version {0}. It downloads in the background; you restart to finish.", {u.version});
+        hints = {{ui::Button::square, T("What's new")}, {ui::Button::cross, T("Update")}, {ui::Button::circle, T("Later")}};
         break;
     case Card::notes:
-        title = "What's new in " + (u.version.empty() ? std::string("this version") : u.version);
-        body = u.notes.empty() ? "No release notes." : trimmed(u.notes);
-        hints = {{ui::Button::cross, "Update"}, {ui::Button::circle, "Back"}};
+        title = u.version.empty() ? std::string(T("What's new")) : Tf("What's new in {0}", {u.version});
+        body = u.notes.empty() ? T("No release notes.") : trimmed(u.notes);
+        hints = {{ui::Button::cross, T("Update")}, {ui::Button::circle, T("Back")}};
         lines = 11;
         break;
     case Card::progress: {
         const bool unpacking = u.state == "unpacking";
-        title = unpacking ? "Unpacking" : "Downloading";
+        title = unpacking ? T("Unpacking") : T("Downloading");
         // Both report bytes: downloaded of the zip, then unpacked of the app's files.
         const bool known = u.total > 0 && !(started_ && u.state == "available");
         progress = known ? std::clamp(static_cast<float>(u.done) / static_cast<float>(u.total), 0.0f, 1.0f) : 0.0f;
-        body = known ? std::to_string(u.done >> 20) + " of " + std::to_string(u.total >> 20) + " MB" +
-                           (unpacking ? ". Then you restart to finish." : "")
-                     : "Starting...";
-        hints = {{ui::Button::circle, "Hide"}};
+        body = known ? Tf(unpacking ? TN("{0} of {1} MB. Then you restart to finish.") : TN("{0} of {1} MB"),
+                          {std::to_string(u.done >> 20), std::to_string(u.total >> 20)})
+                     : T("Starting...");
+        hints = {{ui::Button::circle, T("Hide")}};
         break;
     }
     case Card::ready:
-        title = "Restart to finish";
-        body = u.state == "applying" ? "Restarting..."
-                                     : version + " is ready. The app closes; open it again to use it.";
+        title = T("Restart to finish");
+        body = u.state == "applying" ? T("Restarting...")
+                                     : u.version.empty() ? T("The new version is ready. The app closes; open it again to use it.")
+                               : Tf("Version {0} is ready. The app closes; open it again to use it.", {u.version});
         if (u.state == "ready")
-            hints = {{ui::Button::cross, "Restart now"}, {ui::Button::circle, "Later"}};
+            hints = {{ui::Button::cross, T("Restart now")}, {ui::Button::circle, T("Later")}};
         break;
     default: // failed
-        title = "The update failed";
-        body = u.error.empty() ? "Something went wrong." : u.error;
-        hints = {{ui::Button::cross, "OK"}};
+        title = T("The update failed");
+        body = u.error.empty() ? std::string(T("Something went wrong.")) : T(u.error);
+        hints = {{ui::Button::cross, T("OK")}};
         break;
     }
     const float h = c == Card::notes ? 720.0f : 400.0f;
-    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, hui::gfx::Color::rgb(0x0d0e12, 0.78f));
+    list.rounded_rect({0, 0, 1920, 1080}, 0.0f, style::kScrim.with_alpha(0.78f));
     const Rect card{c == Card::notes ? 460.0f : 560.0f, (1080.0f - h) / 2, c == Card::notes ? 1000.0f : 800.0f, h};
     list.shadow(card, 28.0f, 50.0f, hui::gfx::Color::rgb(0, 0.5f));
     list.rounded_rect(card, 28.0f, style::kRaised);
@@ -171,7 +172,7 @@ void UpdateDialog::draw(const discord::Snapshot &s, DrawList &list) const
     {
         const Rect bar{card.x + 56.0f, y + 6.0f, card.w - 112.0f, 12.0f};
         list.rounded_rect(bar, 6.0f, style::kRaisedHigh);
-        list.rounded_rect({bar.x, bar.y, std::max(12.0f, bar.w * progress), bar.h}, 6.0f, style::kCoral);
+        list.rounded_rect({bar.x, bar.y, std::max(12.0f, bar.w * progress), bar.h}, 6.0f, style::kAccent);
         y += 56.0f;
     }
     ui::paragraph(list, ink_.fonts.regular, body, card.x + 58.0f, y, 26.0f, card.w - 116.0f, 36.0f, style::kDim, lines);

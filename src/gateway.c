@@ -13,6 +13,7 @@
 
 #include <cJSON.h>
 
+#include "account_status.h"
 #include "chat.h"
 #include "log.h"
 #include "playing.h"
@@ -46,12 +47,12 @@ typedef struct {
     int reconnect; // set by handlers: leave the read loop
     char game[128]; // the game Discord shows for this session ("" none)
     char cover[512]; // ... and its picture (playing_cover)
+    const char *status; // the status Discord has from us
+    int64_t presence_next; // monotonic ms: no picked status before it
     int64_t game_check; // monotonic ms of the next look at the console's game
+    char seen[128]; // the game in front, kept across reconnects for this account
+    int64_t since; // when it was first seen: Discord shows the time played
 } gateway;
-
-// READY: the user's linked PlayStation account already posts the game (Sony's own
-// integration), so this session sends none.
-static int sony_shows_game;
 
 // All socket I/O stays on the gateway thread (an mbedTLS context is not safe for a
 // concurrent read and write). Other threads leave requests here.
@@ -125,6 +126,8 @@ static void drop_session(gateway *g)
     g->seq = -1;
 }
 
+static void follow_status(const cJSON *settings);
+
 static void on_dispatch(gateway *g, const char *t, cJSON *d)
 {
     chat_dispatch(t, d);
@@ -138,28 +141,32 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
         voice_on_ready(d);
         snprintf(g->session_id, sizeof g->session_id, "%s", sid ? sid : "");
         snprintf(g->resume_url, sizeof g->resume_url, "%s", url ? url : "");
-        sony_shows_game = 0;
-        cJSON *acct;
-        cJSON_ArrayForEach(acct, cJSON_GetObjectItem(d, "connected_accounts"))
-            sony_shows_game |= strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(acct, "type")) ?: "", "playstation") == 0 &&
-                               cJSON_IsTrue(cJSON_GetObjectItem(acct, "show_activity"));
         g->game[0] = g->cover[0] = 0; // IDENTIFY sent no activities
         g->game_check = 0;
+        g->status = NULL;
+        follow_status(cJSON_GetObjectItem(d, "user_settings_proto")); // it may have changed while we were away
         status_user(name, cJSON_GetArraySize(cJSON_GetObjectItem(d, "guilds")),
                     cJSON_GetArraySize(cJSON_GetObjectItem(d, "private_channels")));
         status_state("ready");
         status_note(NULL);
         g->ready = 1;
         status_attempt(0);
-        LOG("gateway: READY as %s, %d guilds, %d DMs, resume via %s", name ? name : "?",
+        LOG("gateway: READY as %s, %d guilds, %d DMs, resume via %.*s", name ? name : "?",
             cJSON_GetArraySize(cJSON_GetObjectItem(d, "guilds")),
-            cJSON_GetArraySize(cJSON_GetObjectItem(d, "private_channels")), g->resume_url);
+            cJSON_GetArraySize(cJSON_GetObjectItem(d, "private_channels")),
+            (int)strcspn(g->resume_url, "?#"), g->resume_url);
     } else if (strcmp(t, "RESUMED") == 0) {
         status_state("ready");
         status_note(NULL);
         g->ready = 1;
         status_attempt(0);
         LOG("gateway: RESUMED");
+    } else if (strcmp(t, "USER_SETTINGS_PROTO_UPDATE") == 0) {
+        const cJSON *s = cJSON_GetObjectItem(d, "settings");
+        if (json_int(s, "type", 0) == 1) // the general ones; private, so never logged
+            follow_status(cJSON_GetObjectItem(s, "proto"));
+        status_event();
+        LOG("gateway: %s s=%lld", t, (long long)g->seq);
     } else if (strcmp(t, "VOICE_STATE_UPDATE") == 0) {
         LOG("gateway: VOICE_STATE_UPDATE %s mute=%d", cJSON_GetObjectItem(d, "guild_id") &&
             !cJSON_IsNull(cJSON_GetObjectItem(d, "guild_id")) ? "guild" : "call",
@@ -167,6 +174,10 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
         voice_on_state(d);
     } else if (strcmp(t, "VOICE_SERVER_UPDATE") == 0) {
         voice_on_server(d);
+    } else if (strcmp(t, "CALL_CREATE") == 0) {
+        voice_on_call(d);
+        status_event();
+        LOG("gateway: %s s=%lld", t, (long long)g->seq);
     } else if (strncmp(t, "STREAM_", 7) == 0) {
         LOG("gateway: %s", t);
         stream_on_dispatch(t, d);
@@ -349,7 +360,7 @@ static int send_voice_state(gateway *g, const voice_op4 *v)
     cJSON *d = cJSON_CreateObject();
     cJSON_AddItemToObject(d, "guild_id", v->guild[0] ? cJSON_CreateString(v->guild) : cJSON_CreateNull());
     cJSON_AddItemToObject(d, "channel_id", v->channel[0] ? cJSON_CreateString(v->channel) : cJSON_CreateNull());
-    cJSON_AddBoolToObject(d, "self_mute", v->mute);
+    cJSON_AddBoolToObject(d, "self_mute", v->mute || v->system_mute);
     cJSON_AddBoolToObject(d, "self_deaf", v->deaf);
     cJSON_AddFalseToObject(d, "self_video");
     cJSON_AddNumberToObject(d, "flags", 2);
@@ -358,38 +369,79 @@ static int send_voice_state(gateway *g, const voice_op4 *v)
 }
 
 // Discord's "Playing <game>": a look every 15 s, op 3 only on a change (Discord allows
-// about 5 presence updates a minute). A RESUME keeps the session's presence; READY starts none.
+// 5 presence updates per 20 s). A RESUME keeps the session's presence; READY starts none.
+// The status picked on the console; "unknown" keeps the one set elsewhere.
+static const char *_Atomic picked_status = "unknown";
+
+static account_status newest; // what the account was last seen with, also while nothing is picked
+static pthread_mutex_t picked_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Our own saves and Discord's events arrive in any order: an older one is no news. -1: not taken.
+static int take_status(const account_status *s, unsigned session, int ours)
+{
+    int r = -1;
+    pthread_mutex_lock(&picked_lock);
+    if (s->status && session == chat_session()) {
+        if (!s->version || s->version >= newest.version) {
+            // ponytail: one without a version counts as new; ask Discord again if they turn out to come late
+            newest.status = s->status;
+            if (s->version)
+                newest.version = s->version;
+        }
+        r = s->status == newest.status ? 0 : -1;
+        if (r == 0 && (ours || strcmp(picked_status, "unknown") != 0))
+            picked_status = s->status;
+    }
+    pthread_mutex_unlock(&picked_lock);
+    return r;
+}
+
+int gateway_set_status(const account_status *s, unsigned session)
+{
+    return take_status(s, session, 1);
+}
+
+// Another device chose a status for the account. A session that says one of its own would go on
+// saying it, so ours follows once it does; "unknown" is Discord's to fill in.
+static void follow_status(const cJSON *settings)
+{
+    const account_status s = account_status_read(cJSON_GetStringValue(settings));
+    take_status(&s, chat_session(), 0);
+}
+
 // The cover arrives a look or two after the name, and is sent then.
 static int send_game(gateway *g)
 {
-    static char seen[128];
-    static int64_t since; // when the game in front was first seen: Discord shows the time played
     int64_t now = now_ms();
-    if (now < g->game_check)
+    const char *status = picked_status;
+    if (!g->status)
+        g->status = "unknown"; // as IDENTIFY sent it
+    // A picked status does not wait for the next look, but Discord takes 5 updates in 20 s at most.
+    if (now < g->game_check && (status == g->status || now < g->presence_next))
         return 0;
     g->game_check = now + 15000;
     char title[16], name[128] = "", cover[512] = "";
-    if (prefs_get("share_game") && !sony_shows_game)
+    if (prefs_get("share_game"))
         playing_now(title, name, sizeof name);
     if (name[0])
         playing_cover(title, g->token, cover, sizeof cover);
-    if (strcmp(name, seen) != 0) {
-        snprintf(seen, sizeof seen, "%s", name);
-        since = (int64_t)time(NULL) * 1000;
+    if (strcmp(name, g->seen) != 0) {
+        snprintf(g->seen, sizeof g->seen, "%s", name);
+        g->since = (int64_t)time(NULL) * 1000;
     }
-    if (strcmp(name, g->game) == 0 && strcmp(cover, g->cover) == 0)
+    if (strcmp(name, g->game) == 0 && strcmp(cover, g->cover) == 0 && strcmp(status, g->status) == 0) {
+        g->status = status;
         return 0;
-    snprintf(g->game, sizeof g->game, "%s", name);
-    snprintf(g->cover, sizeof g->cover, "%s", cover);
+    }
     cJSON *d = cJSON_CreateObject();
-    cJSON_AddStringToObject(d, "status", "unknown"); // as IDENTIFY: the status set elsewhere stays
+    cJSON_AddStringToObject(d, "status", status);
     cJSON_AddNumberToObject(d, "since", 0);
     cJSON *acts = cJSON_AddArrayToObject(d, "activities");
     if (name[0]) {
         cJSON *a = cJSON_CreateObject();
         cJSON_AddNumberToObject(a, "type", 0);
         cJSON_AddStringToObject(a, "name", name);
-        cJSON_AddNumberToObject(cJSON_AddObjectToObject(a, "timestamps"), "start", (double)since);
+        cJSON_AddNumberToObject(cJSON_AddObjectToObject(a, "timestamps"), "start", (double)g->since);
         if (PLAYING_APP_ID[0]) // its icon when there is no cover
             cJSON_AddStringToObject(a, "application_id", PLAYING_APP_ID);
         if (cover[0]) {
@@ -400,8 +452,15 @@ static int send_game(gateway *g)
         cJSON_AddItemToArray(acts, a);
     }
     cJSON_AddFalseToObject(d, "afk");
-    LOG("gateway: playing %s", name[0] ? name : "nothing");
-    return send_json(g, op_msg(OP_PRESENCE, d));
+    LOG("gateway: playing %s, status %s", name[0] ? name : "nothing", status);
+    g->presence_next = now + 4000;
+    int r = send_json(g, op_msg(OP_PRESENCE, d));
+    if (r == 0) { // record what we sent only once it left; a failed send retries next poll
+        snprintf(g->game, sizeof g->game, "%s", name);
+        snprintf(g->cover, sizeof g->cover, "%s", cover);
+        g->status = status;
+    }
+    return r;
 }
 
 // Called on the gateway thread between reads.
@@ -411,22 +470,32 @@ static int send_pending(gateway *g)
     // resume is answered with 4003 and lost with the connection. It waits in its queue.
     if (!g->ready)
         return 0;
+    voice_check_live_join(chat_call_active);
     voice_op4 v;
     if (voice_take_request(&v)) {
         if (v.leave_first) { // otherwise a join of the channel Discord has us in brings no reply
-            voice_op4 leave = {.mute = v.mute, .deaf = v.deaf};
-            if (send_voice_state(g, &leave) != 0)
+            voice_op4 leave = {.mute = v.mute, .deaf = v.deaf, .system_mute = v.system_mute};
+            if (send_voice_state(g, &leave) != 0) {
+                voice_request_lost();
                 return -1;
+            }
         }
-        if (send_voice_state(g, &v) != 0)
+        if (send_voice_state(g, &v) != 0) {
+            voice_request_lost(); // a resumed session never hears of it otherwise
             return -1;
+        }
     }
     if (send_game(g) != 0)
         return -1;
     cJSON *op;
-    while ((op = stream_take_gateway()))
-        if (send_json(g, op) != 0) // Go Live ops 18, 22, 19
+    while ((op = stream_take_gateway())) {
+        cJSON *kept = cJSON_Duplicate(op, 1);
+        if (send_json(g, op) != 0) { // Go Live ops 18, 22, 19
+            stream_return_gateway(kept);
             return -1;
+        }
+        cJSON_Delete(kept);
+    }
     char guild[32];
     pthread_mutex_lock(&pending_lock);
     snprintf(guild, sizeof guild, "%s", pending_subscribe);
@@ -444,12 +513,15 @@ static int send_pending(gateway *g)
 
 // Why the gateway cannot be reached, for the app's connecting screen. A failed name
 // lookup almost always means the console's DNS is down (e.g. nanoDNS not started).
+static int diagnostic_cancel(void *ctx)
+{
+    (void)ctx;
+    return gateway_switching();
+}
+
 static void note_unreachable(void)
 {
-    struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *ai = NULL;
-    int dns_ok = getaddrinfo("gateway.discord.gg", "443", &hints, &ai) == 0;
-    if (ai)
-        freeaddrinfo(ai);
+    int dns_ok = tls_resolve("gateway.discord.gg", "443", tls_now_ms() + 1000, diagnostic_cancel, NULL) > 0;
     // Short: the app shows it on one line. No address at all is almost always no network.
     status_note(dns_ok ? "Can't reach Discord." : "No internet connection.");
 }
@@ -457,6 +529,10 @@ static void note_unreachable(void)
 int gateway_run(const char *token)
 {
     gateway g = {.token = token, .seq = -1};
+    pthread_mutex_lock(&picked_lock);
+    picked_status = "unknown"; // another account keeps its own
+    newest = (account_status){0};
+    pthread_mutex_unlock(&picked_lock);
     int backoff = 1, attempt = 0;
     for (;;) {
         int code = run_connection(&g);

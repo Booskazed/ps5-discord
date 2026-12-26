@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace hui::gfx
@@ -32,6 +33,11 @@ enum class Align : std::uint8_t
     center,
     right,
 };
+
+// True when a line starts in Hebrew, Arabic or another script written from the right.
+bool reads_right_to_left(std::string_view text);
+// Where the left-to-right words at the end of a right-to-left line start; its size when there are none.
+std::size_t last_words(std::string_view text);
 
 class Font
 {
@@ -90,10 +96,11 @@ class Font
     {
         fallbacks_.clear();
     }
-    // Shapes and draws what neither this face nor its fallbacks have.
+    // Shapes and draws what neither this face nor its fallbacks have. Again after it got another face.
     void set_shaper(Shaper *shaper)
     {
         shaper_ = shaper;
+        wrapped_.clear();
     }
 
     std::uint16_t atlas_width() const
@@ -108,6 +115,8 @@ class Font
     {
         return atlas_;
     }
+    // The x of every mark character in a line laid out from 0, in the order typed.
+    std::vector<float> positions(std::string_view text, std::uint32_t mark, float size) const;
     // True when this face or one of its fallbacks draws the code point.
     bool has_glyph(std::uint32_t codepoint) const;
 
@@ -131,8 +140,14 @@ class Font
     const font_format::Glyph *find(std::uint32_t codepoint) const;
     bool has_baked(std::uint32_t codepoint) const;
     // Lays out one line from pen x (quads null: measures only); returns the advance.
-    float walk(std::string_view text, float x, float y, float size, float tracking,
-               std::vector<GlyphQuad> *quads) const;
+    // marks takes each mark character's place in the text and its x.
+    using Mark = std::pair<const char *, float>;
+    float walk(std::string_view text, float x, float y, float size, float tracking, std::vector<GlyphQuad> *quads,
+               std::uint32_t mark = 0, std::vector<Mark> *marks = nullptr) const;
+    float walk_left_to_right(std::string_view text, float x, float y, float size, float tracking,
+                             std::vector<GlyphQuad> *quads, std::uint32_t mark, std::vector<Mark> *marks) const;
+    float walk_right_to_left(std::string_view text, float x, float y, float size, float tracking,
+                             std::vector<GlyphQuad> *quads, std::uint32_t mark, std::vector<Mark> *marks) const;
     float kern(std::uint32_t first, std::uint32_t second) const;
     // The glyph for *codepoint here or in a fallback; a face that has none
     // draws '?' (and *codepoint becomes '?'). glyph is null when even that is

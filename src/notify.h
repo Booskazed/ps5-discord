@@ -10,6 +10,13 @@ void notify_system(const char *context, const char *text, const char *icon);
 // For a message, paced: a burst becomes one "N new messages" notification with the
 // latest, at most one every couple of seconds.
 void notify_message(const char *context, const char *text, const char *icon);
+// TV sound muted for a headset (device = the headset) or back on; queued, the latest wins.
+void notify_tv(int muted, const char *device);
+// Missing overlay warning, paced separately from chat and TV mute notices.
+void notify_call_audio(const char *text);
+// The language to show (languages.h), never LANGUAGE_AUTOMATIC: the Language setting, else the
+// console's own. English when the console's is not one of ours or cannot be read.
+int console_language(void);
 int notify_quiet_now(void); // inside the quiet hours (prefs quiet_hours)
 // The console user whose Discord account runs: notifications go to them, and only while
 // they are the one on screen.

@@ -1,0 +1,9 @@
+# False positive: a test comparing two struct fields named "key".
+bd170bc9faa3d968b58e77e770ced46e125048fd:tests/capture_backend.c:generic-api-key:1145
+# False positive: a made-up picture name in a test, in a field named "key".
+7510a74311ae175d45ff370c11657834e6198502:tests/overlay_account.c:generic-api-key:654
+# The same line again, brought in by a merge commit.
+a6d5867c44ba7546624efdb5b6316d93c8bb589c:tests/overlay_account.c:generic-api-key:654
+# The same two lines again, brought in by the merges of #127 and #108 (seen when develop goes into main).
+b27fa680af4288b9b4fa5e0747f50f1c9dd73218:tests/capture_backend.c:generic-api-key:1156
+feacee85baa547a5134804c376f2768f54f4a714:tests/overlay_account.c:generic-api-key:677

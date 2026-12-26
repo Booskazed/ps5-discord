@@ -1,0 +1,14 @@
+{
+  "$description": "One green tube in a black room.",
+  "$extensions": {
+    "io.github.dcord": { "id": 34, "name": "Phosphor", "group": "Dcord", "mode": "dark" }
+  },
+  "role": {
+    "$type": "color",
+    "ground": { "$value": { "colorSpace": "srgb", "components": [ 0.0196, 0.0392, 0.0275 ], "hex": "#050a07" } },
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.7882, 0.9686, 0.8353 ], "hex": "#c9f7d5" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.498, 0.7216, 0.5765 ], "hex": "#7fb893" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.2353, 0.9412, 0.4784 ], "hex": "#3cf07a" } },
+    "online": { "$value": { "colorSpace": "srgb", "components": [ 0.5529, 1.0, 0.6902 ], "hex": "#8dffb0" } }
+  }
+}

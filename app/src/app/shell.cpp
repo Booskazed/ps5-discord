@@ -41,6 +41,8 @@ Settings Shell::load_settings(const std::string &data_root)
         const save::Decoded decoded = save::decode(save::Kind::settings, data);
         if (!decoded.ok || !decode_settings(decoded.payload, &settings))
             sys::log("[HUI] settings unreadable (%s), using defaults", decoded.error.c_str());
+        else
+            settings.stored = true;
     }
     return settings;
 }
@@ -86,6 +88,8 @@ void Shell::save_settings()
                            save::encode(save::Kind::settings, 1, encode_settings(settings_)));
     if (!error.empty())
         sys::log("[HUI] settings save failed: %s", error.c_str());
+    else
+        settings_.stored = true;
 }
 
 void Shell::show(std::size_t index, bool animate)
@@ -158,6 +162,7 @@ void Shell::update(const InputFrame &input, float dt)
         forwarded = InputFrame{};
         forwarded.connected = input.connected;
     }
+    const bool restart = settings_.golive_restart;
     concepts_[current_]->update(forwarded, dt, feedback_);
 
     if (context_.settings_changed)
@@ -165,6 +170,11 @@ void Shell::update(const InputFrame &input, float dt)
         context_.settings_changed = false;
         settings_changed_ = true;
         save_delay_ = 0.75f; // sliders change every frame: save once they rest
+    }
+    if (restart != settings_.golive_restart)
+    {
+        save_delay_ = 0; // the user may restart or close the app immediately
+        save_settings();
     }
     if (save_delay_ > 0.0f)
     {

@@ -1,0 +1,23 @@
+{
+  "$description": "Dcord in daylight: coral sun, pale blue sky.",
+  "$extensions": {
+    "io.github.dcord": { "id": 29, "name": "Daybreak", "group": "Dcord", "mode": "light" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 1.0, 0.6039, 0.4627 ], "hex": "#ff9a76" }, "position": 0.0 },
+      { "color": { "colorSpace": "srgb", "components": [ 1.0, 0.8431, 0.6902 ], "hex": "#ffd7b0" }, "position": 0.5 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.7255, 0.8314, 1.0 ], "hex": "#b9d4ff" }, "position": 1.0 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 150, "veil": 0.8 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.1686, 0.1373, 0.149 ], "hex": "#2b2326" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.4196, 0.3608, 0.3765 ], "hex": "#6b5c60" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.7843, 0.251, 0.1216 ], "hex": "#c8401f" } }
+  }
+}

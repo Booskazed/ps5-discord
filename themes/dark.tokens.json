@@ -1,0 +1,14 @@
+{
+  "$description": "Neutral near-black with a blue-violet accent.",
+  "$extensions": {
+    "io.github.dcord": { "id": 3, "name": "Dark", "group": "Solid", "mode": "dark" }
+  },
+  "role": {
+    "$type": "color",
+    "ground": { "$value": { "colorSpace": "srgb", "components": [ 0.102, 0.102, 0.1176 ], "hex": "#1a1a1e" } },
+    "surface": { "$value": { "colorSpace": "srgb", "components": [ 0.1412, 0.1412, 0.1608 ], "hex": "#242429" } },
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9373, 0.9373, 0.9451 ], "hex": "#efeff1" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.5882, 0.5922, 0.6196 ], "hex": "#96979e" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.3922, 0.4392, 0.9529 ], "hex": "#6470f3" } }
+  }
+}

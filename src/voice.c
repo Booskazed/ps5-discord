@@ -1,7 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #include "voice.h"
 #include "json_num.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -9,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -53,7 +57,9 @@ typedef struct {
     uint8_t ext_sender[512]; // op 25, sent once per call: a reset session needs it again
     size_t ext_sender_len;
     char users[MAX_USERS][IDS]; // who is in the call, for DAVE
-    int readds;                 // op 31 re-add requests in a row
+    int readds;                 // op 31 re-add requests in this epoch
+    unsigned dave_epoch;
+    int64_t dave_tid;            // latest accepted commit/welcome transition
     int n_users;
     char err[256];
 } vthread;
@@ -64,18 +70,89 @@ static char self_id[IDS];
 static char gw_session[64]; // this gateway session's id (READY): voice states of ours carry it
 static enum vstate state = V_IDLE;
 static char err_text[256];
+static unsigned call_serial; // Changes with call intent, never with a transport reconnect.
 static char want_guild[IDS], want_channel[IDS]; // the call asked for (or current)
 static char guild[IDS], channel[IDS];         // the call Discord confirmed (VOICE_STATE_UPDATE)
 static char session_id[64], token[128], endpoint[256];
-static int mute = 1, deaf = 0;
+static int mute = 1, deaf = 0, system_mute;
+// Only one active owner; retired owners are release jobs, never audio state.
+// Guarded by lock. sys_mu (voice_audio.c) serializes the drain and every mute IPC.
+typedef struct mute_owner {
+    int32_t user;
+    int acquired; // target alone is not an obligation; a mute switch must have been attempted
+    unsigned generation;
+    int64_t retry_at;
+    unsigned backoff;
+    struct mute_owner *next;
+} mute_owner;
+static mute_owner *console_owner, *releases;
+static unsigned console_generation, mute_revision;
+static int console_dirty, console_want;
+static pthread_cond_t console_changed = PTHREAD_COND_INITIALIZER;
+static pthread_t console_thread;
+// Quit keeps retrying owned releases, but a console mute service that never answers must
+// not keep the core alive forever: after this long it exits and logs the pending release.
+#define CONSOLE_STOP_MS 10000
+static int console_started, console_stopping, console_exited;
+static int64_t console_stop_ms;
+static unsigned console_wake;
+static _Thread_local int console_draining;
+
+// lock held. Sequence plus condition prevents notifications being lost during IPC.
+static void console_notify_locked(void)
+{
+    ++console_wake;
+    pthread_cond_signal(&console_changed);
+}
+
+// sys_mu and lock held: cancel every obsolete obligation for this user before
+// a new mute, or after unmute was confirmed. No IPC for that user is in flight.
+static void console_cancel_locked(int32_t user)
+{
+    mute_owner **p = &releases;
+    while (*p) {
+        mute_owner *job = *p;
+        if (job->user == user) {
+            *p = job->next;
+            free(job);
+        } else p = &job->next;
+    }
+}
+
+void voice_console_unmuted(int32_t user)
+{
+    pthread_mutex_lock(&lock);
+    console_cancel_locked(user);
+    if (console_owner && console_owner->user == user) console_owner->acquired = 0;
+    pthread_mutex_unlock(&lock);
+}
+
+static void console_retire_locked(void)
+{
+    if (console_owner) {
+        console_owner->next = releases;
+        releases = console_owner;
+        console_owner = NULL;
+    }
+    console_dirty = 0;
+    ++mute_revision;
+    console_notify_locked();
+}
 static int ping_ms, secure;
 static char refused[160];
 static int64_t joined_ms, since_ms;
 static int op4_due;
+static int leaving;      // we left and did not join since: answers to older joins may still come
+static int server_first; // token and endpoint came before the room they are for was confirmed
+static char checked[IDS]; // the DM call voice_check_live_join just found going on
+static int join_only; // from voice_join_live until Discord confirms it: op4 must not start a call
 static char listed[32]; // the channel Discord last said we are in (our VOICE_STATE_UPDATE); "" none
+static char prev_gw_session[64]; // previous run's gateway session id, for DM ghost calls arriving in CALL_CREATE
 static voice_op4 op4;
 static vthread *cur; // the connection that may report; NULL when none
 static vthread *att_owner; // the connection the audio engine serves (voice_audio.c)
+static int active_threads; // detached voice_main threads still running
+static pthread_cond_t threads_done = PTHREAD_COND_INITIALIZER;
 
 static int64_t mono_ms(void)
 {
@@ -115,6 +192,14 @@ int voice_wanted(void)
     return w;
 }
 
+unsigned voice_call_id(void)
+{
+    pthread_mutex_lock(&lock);
+    unsigned id = want_channel[0] ? call_serial : 0;
+    pthread_mutex_unlock(&lock);
+    return id;
+}
+
 int voice_current(char guild_id[32], char channel_id[32], char user_id[32], char session[64])
 {
     pthread_mutex_lock(&lock);
@@ -133,6 +218,10 @@ static void stop_locked(void)
 {
     if (cur) {
         cur->stop = 1;
+        if (att_owner == cur) { // the microphone too, not only once the thread's network call returns
+            att_owner = NULL;
+            vau_detach();
+        }
         cur = NULL;
     }
 }
@@ -148,6 +237,9 @@ static void set_state_locked(enum vstate s)
     if (s == V_IDLE || s == V_ERROR)
         secure = ping_ms = 0; // the next call starts without the last one's
     state = s;
+    vau_call_intent(state != V_IDLE && state != V_ERROR && want_channel[0] ? call_serial : 0);
+    if (s == V_IDLE || s == V_ERROR)
+        console_retire_locked();
 }
 
 // Lock held: sends a leave (op 4 with null channel) for the gateway to make.
@@ -155,6 +247,16 @@ static void queue_leave_locked(void)
 {
     op4 = (voice_op4){.mute = mute, .deaf = deaf};
     op4_due = 1;
+    join_only = 0;
+}
+
+// Lock held: a switch that did not happen leaves the old connection as far as it was.
+static void stay_locked(void)
+{
+    copy(want_guild, sizeof want_guild, guild);
+    copy(want_channel, sizeof want_channel, channel);
+    if (!cur) joined_ms = mono_ms(); // still waiting for its server: joining, with a new time limit
+    else if (state == V_JOINING) set_state_locked(att_owner == cur ? V_CONNECTED : V_CONNECTING);
 }
 
 // Lock held: starts the voice thread once the gateway has given us everything it needs.
@@ -168,50 +270,330 @@ static void maybe_start_locked(void)
 void voice_set_self(const char *user_id)
 {
     pthread_mutex_lock(&lock);
-    if (strcmp(self_id, user_id ? user_id : "") != 0)
+    if (strcmp(self_id, user_id ? user_id : "") != 0) {
         listed[0] = 0; // another account: where Discord listed the last one is not ours
+        prev_gw_session[0] = 0;
+    }
     copy(self_id, sizeof self_id, user_id);
     pthread_mutex_unlock(&lock);
 }
 
-void voice_join(const char *guild_id, const char *channel_id)
+static int64_t release_now(void)
+{
+#ifndef __PROSPERO__
+    extern int64_t voice_mute_test_now(void) __attribute__((weak));
+    if (voice_mute_test_now) return voice_mute_test_now();
+#endif
+    return mono_ms();
+}
+
+// Lock held: publish software mute before any console IPC can enable capture.
+static void flags_locked(void)
+{
+    vau_set_flags(mute, deaf);
+    if (want_channel[0]) {
+        int leave_first = op4_due && op4.leave_first;
+        op4 = (voice_op4){.mute = mute, .deaf = deaf, .leave_first = leave_first};
+        copy(op4.guild, sizeof op4.guild, want_guild);
+        copy(op4.channel, sizeof op4.channel, want_channel);
+        op4_due = 1;
+    }
+}
+
+// One serialized drain; synchronous leave waits for the holder. Reentrant test hooks
+// only queue intent, which this drain reconciles before clearing software mute.
+static void console_drain(int wait)
+{
+    if (console_draining || !vau_system_mute_begin(wait))
+        return;
+    console_draining = 1;
+    for (;;) {
+        pthread_mutex_lock(&lock);
+        mute_owner *job = console_dirty ? console_owner : releases;
+        int setting = console_dirty && console_owner;
+        if (!setting) {
+            // A new call for the same user inherits the mute; no old release may undo it.
+            mute_owner **p = &releases;
+            while (*p) {
+                if (!(*p)->acquired || (*p)->user < 0 || (console_owner && console_owner->user == (*p)->user)) {
+                    mute_owner *old = *p;
+                    *p = old->next;
+                    free(old);
+                } else if ((*p)->retry_at <= release_now())
+                    break;
+                else
+                    p = &(*p)->next;
+            }
+            job = *p;
+        }
+        if (!job) {
+            pthread_mutex_unlock(&lock);
+            break;
+        }
+        unsigned revision = mute_revision, generation = job->generation;
+        int wanted = setting ? console_want : 0;
+        int32_t user = job->user;
+        int publish = setting || !console_owner;
+        pthread_mutex_unlock(&lock);
+
+        if (setting) {
+            pthread_mutex_lock(&lock);
+            if (console_owner != job || mute_revision != revision) {
+                pthread_mutex_unlock(&lock);
+                continue;
+            }
+            if (user < 0) {
+                console_dirty = 0; // software mute stays; no user to release
+                pthread_mutex_unlock(&lock);
+                continue;
+            }
+            // An older app-owned mute transfers to the new call, even if no switch is needed.
+            for (mute_owner *old = releases; old; old = old->next)
+                if (old->user == user && old->acquired) job->acquired = 1;
+            console_cancel_locked(user); // new intent supersedes old releases, even backed-off ones
+            pthread_mutex_unlock(&lock);
+        }
+        int attempted;
+        int rc = vau_system_mute_set(user, wanted, publish, &attempted);
+        int32_t foreground = -1;
+        int same_user = !vau_system_mute_user(&foreground) && foreground == user;
+        pthread_mutex_lock(&lock);
+        if (setting) {
+            // The job may have retired during IPC; retain uncertain mute writes for release.
+            if (wanted && attempted) job->acquired = 1;
+            if (!wanted && (!rc || rc == VAU_MUTE_UNCONFIRMED)) job->acquired = 0;
+            if (console_owner == job && job->generation == generation && mute_revision == revision) {
+                console_dirty = 0;
+                // Console mute substitutes for software mute only with confirmed foreground readback.
+                mute = wanted && (rc != 0 || !same_user || !system_mute);
+                flags_locked();
+            }
+        } else {
+            if (!rc || rc == VAU_MUTE_UNCONFIRMED) {
+                // A successful unmute with failed readback may precede a new manual mute.
+                // Without provenance, another unmute could erase that newer intent.
+                console_cancel_locked(user); // a later manual mute cannot revive an older job
+            } else {
+                job->backoff = job->backoff ? job->backoff * 2 : 50;
+                if (job->backoff > 1000) job->backoff = 1000;
+                job->retry_at = release_now() + job->backoff;
+            }
+        }
+        pthread_mutex_unlock(&lock);
+    }
+    vau_system_mute_end();
+    console_draining = 0;
+}
+
+static void release_try(void)
 {
     pthread_mutex_lock(&lock);
+    console_notify_locked();
+    pthread_mutex_unlock(&lock);
+}
+
+// Independent of Discord connectivity/sign-in. Poll IPC never runs on engine_main.
+static void *console_main(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        pthread_mutex_lock(&lock);
+        if (console_stopping && ((!console_owner && !releases) || mono_ms() - console_stop_ms > CONSOLE_STOP_MS)) {
+            if (console_owner || releases)
+                LOG("voice: quitting with a console mic release still pending");
+            console_exited = 1;
+            pthread_mutex_unlock(&lock);
+            return NULL;
+        }
+        unsigned seen = console_wake;
+        pthread_mutex_unlock(&lock);
+        console_drain(0);
+        pthread_mutex_lock(&lock);
+        int stopping = console_stopping;
+        pthread_mutex_unlock(&lock);
+        if (!stopping) vau_system_mute_poll();
+        pthread_mutex_lock(&lock);
+        int64_t delay = 250, now = release_now();
+        for (mute_owner *job = releases; job; job = job->next)
+            if (job->retry_at - now < delay) delay = job->retry_at - now;
+        if (delay < 1) delay = 1;
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_nsec += delay * 1000000;
+        until.tv_sec += until.tv_nsec / 1000000000;
+        until.tv_nsec %= 1000000000;
+        if (seen == console_wake && !(console_stopping && !releases && !console_owner))
+            pthread_cond_timedwait(&console_changed, &lock, &until);
+        pthread_mutex_unlock(&lock);
+    }
+}
+
+void voice_mute_start(void)
+{
+    if (pthread_create(&console_thread, NULL, console_main, NULL) != 0) {
+        LOG("voice: console mute controller could not start");
+        exit(1); // no call may acquire a console mute without its release worker
+    }
+    console_started = 1;
+}
+
+void voice_mute_shutdown(void)
+{
+    pthread_mutex_lock(&lock);
+    console_stopping = 1;
+    console_stop_ms = mono_ms();
+    console_notify_locked();
+    pthread_mutex_unlock(&lock);
+    // Teardown has already returned the controller. Do not cancel an in-flight
+    // mute: when it returns, the worker records the write and releases its owner.
+    // Keep the process alive while releases retry (up to CONSOLE_STOP_MS), not exit muted by us.
+    voice_leave_deferred();
+    if (!console_started)
+        return;
+    // The worker checks its deadline between attempts; a mute IPC call that never returns
+    // would hold it forever, so quit waits a little longer than that and then moves on.
+    int exited = 0;
+    for (int64_t start = mono_ms(); !exited && mono_ms() - start < CONSOLE_STOP_MS + 2000; usleep(20000)) {
+        pthread_mutex_lock(&lock);
+        exited = console_exited;
+        pthread_mutex_unlock(&lock);
+    }
+    if (exited) {
+        pthread_join(console_thread, NULL);
+    } else {
+        LOG("voice: console mute call did not return; quitting without it");
+        pthread_detach(console_thread);
+    }
+}
+
+static void join(const char *guild_id, const char *channel_id, int only)
+{
+    // Bind the console target with the request, before a queued drain can run.
+    // Foreground lookup does not require the mute transaction lock; no mute switch here.
+    int32_t user = -1;
+    if (vau_system_mute_user(&user)) user = -1;
+    pthread_mutex_lock(&lock);
+    if (console_stopping) {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
     int here = (state == V_CONNECTING || state == V_SECURING || state == V_CONNECTED) &&
                strcmp(channel, channel_id) == 0;
     if (!here) { // already in it: nothing to send
+        mute = 1; // every call starts muted
+        console_retire_locked();
+        ++console_generation;
+        console_owner = calloc(1, sizeof *console_owner);
+        if (console_owner) {
+            console_owner->user = user;
+            console_owner->generation = console_generation;
+            console_dirty = console_want = 1;
+        }
+        vau_set_flags(mute, deaf);
         copy(want_guild, sizeof want_guild, guild_id);
+        if (strcmp(want_channel, channel_id) && ++call_serial == 0) ++call_serial;
         copy(want_channel, sizeof want_channel, channel_id);
+        prev_gw_session[0] = 0;
+        leaving = server_first = 0;
         op4 = (voice_op4){.mute = mute, .deaf = deaf, .leave_first = !cur && listed[0]};
         copy(op4.guild, sizeof op4.guild, guild_id);
         copy(op4.channel, sizeof op4.channel, channel_id);
         op4_due = 1;
+        join_only = only;
         err_text[0] = 0;
         joined_ms = mono_ms();
         set_state_locked(V_JOINING);
     }
     pthread_mutex_unlock(&lock);
+    if (here)
+        return;
+    release_try();
+}
+
+void voice_join(const char *guild_id, const char *channel_id)
+{
+    join(guild_id, channel_id, 0);
+}
+
+void voice_join_live(const char *guild_id, const char *channel_id)
+{
+    join(guild_id, channel_id, 1);
 }
 
 static char session_file[256]; // our last gateway session id, to spot our own ghost
 
+void voice_set_session_dir(const char *data_dir)
+{
+    pthread_mutex_lock(&lock);
+    if (data_dir && data_dir[0])
+        snprintf(session_file, sizeof session_file, "%s/voice_session", data_dir);
+    else
+        session_file[0] = 0;
+    pthread_mutex_unlock(&lock);
+}
+
 void voice_init(const char *data_dir)
 {
-    snprintf(session_file, sizeof session_file, "%s/voice_session", data_dir);
+    voice_set_session_dir(data_dir);
+    voice_mute_start();
     vau_init();
+}
+
+static int has_ghost_voice_state(cJSON *voice_states, const char *prev)
+{
+    cJSON *vs;
+    cJSON_ArrayForEach(vs, voice_states) {
+        const char *user = str(vs, "user_id"), *sid = str(vs, "session_id");
+        if (user && sid && strcmp(user, self_id) == 0 && strcmp(sid, prev) == 0)
+            return 1;
+    }
+    return 0;
 }
 
 // The guild where READY shows us in voice under session prev (our previous run), or NULL.
 static const char *ghost_guild(cJSON *ready, const char *prev)
 {
-    cJSON *g, *vs;
+    cJSON *g;
     cJSON_ArrayForEach(g, cJSON_GetObjectItem(ready, "guilds"))
-        cJSON_ArrayForEach(vs, cJSON_GetObjectItem(g, "voice_states")) {
-            const char *user = str(vs, "user_id"), *sid = str(vs, "session_id");
-            if (user && sid && strcmp(user, self_id) == 0 && strcmp(sid, prev) == 0)
-                return str(g, "id");
-        }
+        if (has_ghost_voice_state(cJSON_GetObjectItem(g, "voice_states"), prev))
+            return str(g, "id");
     return NULL;
+}
+
+static int ghost_dm_call(cJSON *ready, const char *prev)
+{
+    cJSON *call;
+    cJSON_ArrayForEach(call, cJSON_GetObjectItem(ready, "calls"))
+        if (has_ghost_voice_state(cJSON_GetObjectItem(call, "voice_states"), prev))
+            return 1;
+    return 0;
+}
+
+static void read_session_file(char prev[64])
+{
+    prev[0] = 0;
+    if (!session_file[0])
+        return;
+    int fd = open(session_file, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+    if (fd < 0)
+        return;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        size_t at = 0;
+        while (at + 1 < 64) {
+            ssize_t n = read(fd, prev + at, 63 - at);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            at += (size_t)n;
+        }
+        prev[at] = 0;
+        char *nl = strpbrk(prev, "\r\n");
+        if (nl)
+            *nl = 0;
+    }
+    close(fd);
 }
 
 // A fresh gateway session (READY): our old voice connection cannot be resumed. Rejoin
@@ -220,34 +602,51 @@ static const char *ghost_guild(cJSON *ready, const char *prev)
 // (the same account on a phone or PC) is left alone: Discord allows one call per account.
 void voice_on_ready(cJSON *ready)
 {
-    char prev[64] = "";
-    FILE *f = session_file[0] ? fopen(session_file, "r") : NULL;
-    if (f) {
-        if (!fgets(prev, sizeof prev, f))
-            prev[0] = 0;
-        fclose(f);
-    }
+    char prev[64];
+    read_session_file(prev);
     const char *sid = str(ready, "session_id");
+    FILE *f;
     if (sid && session_file[0] && (f = fopen(session_file, "w"))) {
         fputs(sid, f);
         fclose(f);
     }
     pthread_mutex_lock(&lock);
     const char *ghost = prev[0] ? ghost_guild(ready, prev) : NULL;
+    const int ghost_dm = (!ghost && prev[0]) ? ghost_dm_call(ready, prev) : 0;
     stop_locked();
     session_id[0] = token[0] = endpoint[0] = channel[0] = guild[0] = 0;
     copy(gw_session, sizeof gw_session, sid);
-    if (want_channel[0] || ghost) {
+    // Keep previous session id for DM CALL_CREATE events that arrive right after READY.
+    copy(prev_gw_session, sizeof prev_gw_session,
+         (!want_channel[0] && !ghost && !ghost_dm && prev[0] && (!sid || strcmp(prev, sid) != 0)) ? prev : NULL);
+    if (want_channel[0] || ghost || ghost_dm) {
         op4 = (voice_op4){.mute = mute, .deaf = deaf};
-        copy(op4.guild, sizeof op4.guild, want_channel[0] ? want_guild : ghost);
+        copy(op4.guild, sizeof op4.guild, want_channel[0] ? want_guild : ghost ? ghost : "");
         copy(op4.channel, sizeof op4.channel, want_channel);
         op4_due = 1;
+    } else {
+        op4_due = 0; // a leave the old session could not send: here it could end a call on another device
     }
     if (want_channel[0]) {
         joined_ms = mono_ms();
         set_state_locked(V_JOINING);
-    } else if (ghost)
+    } else if (ghost) {
         LOG("voice: leaving the call our previous run left behind");
+    } else if (ghost_dm) {
+        LOG("voice: leaving the DM call our previous run left behind");
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+void voice_on_call(cJSON *d)
+{
+    pthread_mutex_lock(&lock);
+    if (!want_channel[0] && prev_gw_session[0] &&
+        has_ghost_voice_state(cJSON_GetObjectItem(d, "voice_states"), prev_gw_session)) {
+        prev_gw_session[0] = 0;
+        queue_leave_locked();
+        LOG("voice: leaving the DM call our previous run left behind");
+    }
     pthread_mutex_unlock(&lock);
 }
 
@@ -258,11 +657,13 @@ void voice_refuse(const char *why)
     pthread_mutex_unlock(&lock);
 }
 
-void voice_leave(void)
+void voice_leave_deferred(void)
 {
     pthread_mutex_lock(&lock);
     stop_locked();
     queue_leave_locked();
+    leaving = 1;
+    prev_gw_session[0] = 0;
     want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
     session_id[0] = token[0] = endpoint[0] = 0;
     err_text[0] = 0;
@@ -270,26 +671,83 @@ void voice_leave(void)
     pthread_mutex_unlock(&lock);
 }
 
+int voice_wait_stopped(int timeout_ms)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += timeout_ms / 1000;
+    until.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&lock);
+    while (active_threads > 0) {
+        if (pthread_cond_timedwait(&threads_done, &lock, &until) != 0)
+            break;
+    }
+    int done = active_threads == 0;
+    pthread_mutex_unlock(&lock);
+    return done ? 0 : -1;
+}
+
+void voice_leave(void)
+{
+    voice_leave_deferred();
+    // Wait through polling/other IPC; failures remain with the independent retry worker.
+    console_drain(1);
+}
+
+void voice_account_reset(void)
+{
+    pthread_mutex_lock(&lock);
+    vau_call_intent(0);
+    prev_gw_session[0] = 0;
+    deaf = 0;
+    refused[0] = 0;
+    pthread_mutex_unlock(&lock);
+}
+
 int voice_set_flags(int m, int d)
 {
     pthread_mutex_lock(&lock);
-    int now_mute, now_deaf;
     int in_call = state != V_IDLE && state != V_ERROR;
+    unsigned generation = console_generation;
     if (in_call) {
-        if (m >= 0)
-            mute = m;
-        if (d >= 0)
-            deaf = d;
-        op4 = (voice_op4){.mute = mute, .deaf = deaf};
-        copy(op4.guild, sizeof op4.guild, want_guild);
-        copy(op4.channel, sizeof op4.channel, want_channel);
-        op4_due = 1;
+        if (m >= 0) {
+            mute = !!m; // close capture before a possibly slow or failed mute
+            console_want = !!m;
+            console_dirty = console_owner != NULL;
+            ++mute_revision;
+            console_notify_locked();
+        }
+        if (d >= 0) deaf = d;
+        flags_locked();
     }
-    now_mute = mute;
-    now_deaf = deaf;
     pthread_mutex_unlock(&lock);
-    vau_set_flags(now_mute, now_deaf);
+    release_try();
+    pthread_mutex_lock(&lock);
+    in_call = in_call && console_generation == generation && state != V_IDLE && state != V_ERROR;
+    pthread_mutex_unlock(&lock);
     return in_call ? 0 : -1;
+}
+
+void voice_set_system_mute(int muted)
+{
+    pthread_mutex_lock(&lock);
+    // Publish UI state before enabling capture; readers stay locked until both agree.
+    int changed = system_mute != muted;
+    system_mute = muted;
+    vau_apply_system_mute(muted);
+    if (changed) {
+        if (want_channel[0] && state != V_IDLE && state != V_ERROR && !op4_due) {
+            op4 = (voice_op4){.mute = mute, .deaf = deaf};
+            copy(op4.guild, sizeof op4.guild, want_guild);
+            copy(op4.channel, sizeof op4.channel, want_channel);
+            op4_due = 1;
+        }
+    }
+    pthread_mutex_unlock(&lock);
 }
 
 int voice_request_pending(void)
@@ -300,17 +758,34 @@ int voice_request_pending(void)
     return due;
 }
 
+// Lock held: op 4 may go out only if voice_check_live_join found its DM call going on.
+static int unchecked_locked(void)
+{
+    return op4_due && join_only && op4.channel[0] && !op4.guild[0];
+}
+
 int voice_take_request(voice_op4 *out)
 {
     pthread_mutex_lock(&lock);
-    int due = op4_due;
-    if (due)
+    // Queued since the check (a mute change): it stays due and is checked on the next pass.
+    int due = op4_due && !(unchecked_locked() && strcmp(op4.channel, checked));
+    checked[0] = 0;
+    if (due) {
         *out = op4;
+        out->system_mute = system_mute;
+    }
     if (due && state == V_JOINING)
         joined_ms = mono_ms(); // the join timeout counts from when Discord gets it, not from the queue
-    op4_due = 0;
+    if (due) op4_due = 0; // join_only stays: a mute change may queue the same join again before the answer
     pthread_mutex_unlock(&lock);
     return due;
+}
+
+void voice_request_lost(void)
+{
+    pthread_mutex_lock(&lock);
+    op4_due = 1; // op4 still holds it, or what replaced it
+    pthread_mutex_unlock(&lock);
 }
 
 void voice_on_state(cJSON *d)
@@ -328,10 +803,15 @@ void voice_on_state(cJSON *d)
     if (elsewhere)
         LOG("voice: this account joined voice on another device");
     copy(listed, sizeof listed, elsewhere ? NULL : cid);
-    if (!cid || elsewhere) { // we left (or were moved out by the server, or to another device)
+    if (cid && !elsewhere && leaving) {
+        // The answer to a join we have left again since: our leave is on its way.
+    } else if (!cid || elsewhere) { // we left (or were moved out by the server, or to another device)
         stop_locked();
         guild[0] = channel[0] = session_id[0] = token[0] = endpoint[0] = 0;
         if (state != V_JOINING && state != V_ERROR) { // a join we just sent stays pending
+            // A mute change still waiting would join the ended call again, and a leave would end the
+            // other device's call. After an older leave's answer our newer leave still has to go out.
+            if (elsewhere || op4.channel[0]) op4_due = 0;
             want_guild[0] = want_channel[0] = 0;
             set_state_locked(V_IDLE);
         }
@@ -339,19 +819,24 @@ void voice_on_state(cJSON *d)
         const char *gid = str(d, "guild_id");
         if (strcmp(channel, cid) != 0 || strcmp(session_id, sid ? sid : "") != 0) {
             stop_locked();
-            if (session_id[0]) // server details of the old call; on a first join Discord may
-                token[0] = endpoint[0] = 0; // send the server update first, and it is ours
+            if (session_id[0] && !server_first) // server details of the old call; Discord may send
+                token[0] = endpoint[0] = 0; // the new ones first, and then they are ours
+            server_first = 0;
             copy(session_id, sizeof session_id, sid);
             if (state != V_ERROR)
                 set_state_locked(V_JOINING);
         }
         copy(channel, sizeof channel, cid);
         copy(guild, sizeof guild, gid);
+        if (strcmp(want_channel, cid) == 0) join_only = 0; // in: from here on like any other call
+        else if (++call_serial == 0) ++call_serial;
         copy(want_channel, sizeof want_channel, cid);
         copy(want_guild, sizeof want_guild, gid);
         maybe_start_locked();
     }
+    vau_call_intent(state != V_IDLE && state != V_ERROR && want_channel[0] ? call_serial : 0);
     pthread_mutex_unlock(&lock);
+    release_try();
 }
 
 void voice_on_server(cJSON *d)
@@ -371,6 +856,7 @@ void voice_on_server(cJSON *d)
         copy(bare, sizeof bare, strncmp(ep, "wss://", 6) == 0 ? ep + 6 : ep);
         if (!cur || strcmp(token, tok ? tok : "") != 0 || strcmp(endpoint, bare) != 0) { // a re-send changes nothing
             stop_locked();
+            server_first = state == V_JOINING && strcmp(channel, want_channel) != 0;
             copy(token, sizeof token, tok);
             copy(endpoint, sizeof endpoint, bare);
             maybe_start_locked();
@@ -387,17 +873,47 @@ static void join_timeout_locked(void)
     if (state == V_JOINING && mono_ms() - joined_ms > JOIN_TIMEOUT_MS && cur && channel[0]) {
         // A switch Discord never confirmed: we are still in the old channel, so stay there.
         LOG("voice: the switch was not confirmed, staying in the call");
-        copy(want_guild, sizeof want_guild, guild);
-        copy(want_channel, sizeof want_channel, channel);
-        set_state_locked(V_CONNECTED);
+        stay_locked();
     } else if (state == V_JOINING && mono_ms() - joined_ms > JOIN_TIMEOUT_MS) {
         // Discord never confirmed the channel (not a voice room, or no permission).
         copy(err_text, sizeof err_text, "Discord did not confirm the voice channel.");
         stop_locked();
-        guild[0] = channel[0] = 0;
         queue_leave_locked();
+        want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
         set_state_locked(V_ERROR);
     }
+}
+
+// Gateway thread, just before op 4 goes out. Calls end on this thread too, so nothing can end one
+// between this check and the send. After a new session, READY has replaced the list of calls.
+void voice_check_live_join(int (*live)(const char *channel_id))
+{
+    char id[sizeof op4.channel];
+    pthread_mutex_lock(&lock);
+    copy(id, sizeof id, unchecked_locked() ? op4.channel : NULL);
+    pthread_mutex_unlock(&lock);
+    if (!id[0])
+        return;
+    const int on = live(id); // outside our lock: chat.c calls us with its own held
+    pthread_mutex_lock(&lock);
+    if (on)
+        copy(checked, sizeof checked, id);
+    else if (unchecked_locked() && !strcmp(op4.channel, id)) {
+        LOG("voice: the call ended before the join was sent");
+        op4_due = join_only = 0;
+        if (channel[0]) { // a switch: stay in the call we are in
+            stay_locked();
+            flags_locked(); // the join muted us
+        } else {
+            copy(err_text, sizeof err_text, "The call has ended.");
+            stop_locked();
+            queue_leave_locked();
+            want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
+            set_state_locked(V_ERROR);
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    release_try();
 }
 
 void voice_tick(void)
@@ -405,12 +921,13 @@ void voice_tick(void)
     pthread_mutex_lock(&lock);
     join_timeout_locked();
     pthread_mutex_unlock(&lock);
+    release_try();
 }
 
 char *voice_state_json(void)
 {
     char ids[8][VAU_ID];
-    int ns = vau_speaking(ids, 8); // before our lock: the engine never takes ours
+    int ns = vau_speaking(ids, 8); // before our lock: the engine reports UMM only with its mutex released
     pthread_mutex_lock(&lock);
     join_timeout_locked();
     cJSON *o = cJSON_CreateObject();
@@ -418,6 +935,7 @@ char *voice_state_json(void)
     cJSON_AddStringToObject(o, "channel", channel[0] ? channel : want_channel);
     cJSON_AddStringToObject(o, "guild", channel[0] ? guild : want_guild);
     cJSON_AddBoolToObject(o, "mute", mute);
+    cJSON_AddBoolToObject(o, "system_mute", system_mute);
     cJSON_AddBoolToObject(o, "deaf", deaf);
     cJSON_AddNumberToObject(o, "ping_ms", ping_ms);
     cJSON_AddBoolToObject(o, "secure", secure);
@@ -468,9 +986,9 @@ static void audio_dave(vthread *t, int detach)
     // before destroying it.
     if (att_owner == t && (detach || cur == t)) {
         if (detach) // keep the version: above 0 and not ready, the engine sends nothing in the clear
-            vau_dave_state(NULL, t->dave_version, 0);
+            vau_dave_state(NULL, t->dave_version, 0, t->dave_epoch);
         else
-            vau_dave_state(t->dave, t->dave_version, t->dave_ready);
+            vau_dave_state(t->dave, t->dave_version, t->dave_ready, t->dave_epoch);
     }
     pthread_mutex_unlock(&lock);
 }
@@ -524,7 +1042,7 @@ static int discover(vthread *t, char address[64], uint16_t *port)
 {
     uint8_t req[74], rep[74];
     voice_ip_discovery_request(req, t->ssrc);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 5 && !t->stop; i++) {
         if (send(t->udp, req, sizeof req, 0) != (ssize_t)sizeof req)
             return -1;
         ssize_t n = recv(t->udp, rep, sizeof rep, 0);
@@ -570,6 +1088,8 @@ static void dave_reset(vthread *t, int version)
     t->dave = NULL;
     t->dave_ready = 0;
     t->readds = 0; // a new group gets its own re-adds
+    t->dave_epoch++;
+    t->dave_tid = 0;
     dave_start(t, version);
     audio_dave(t, 0);
 }
@@ -596,7 +1116,6 @@ static void users_remove(vthread *t, const char *id)
 // Opcode 1 (READY): pick the mode, open UDP, discover our address, then select it.
 static int on_ready(vthread *t, cJSON *d)
 {
-    t->ready = 1;
     t->ssrc = (uint32_t)num(d, "ssrc");
     int chosen = 0;
     cJSON *m;
@@ -648,6 +1167,7 @@ static int on_session(vthread *t, cJSON *d)
     for (int i = 0; i < 32; i++)
         t->key[i] = (uint8_t)json_item_int(cJSON_GetArrayItem(k, i), 0);
     dave_start(t, (int)num(d, "dave_protocol_version"));
+    t->ready = 1; // not at READY: a resume brings neither the UDP socket nor the key
     attach_audio(t);
     LOG("voice: session up, DAVE version %d", t->dave_version);
     return send_key_package(t) == 0 ? 0 : -1; // Discord's clients send it at once, not only on op 24
@@ -739,11 +1259,37 @@ static void dave_proposals(vthread *t, const uint8_t *p, size_t n)
     if (out)
         daveFree(out);
     if (out_len) {
+        t->readds = 0;
+        t->dave_epoch++;
+        t->dave_tid = 0;
         t->dave_ready = 1;
         update_state(t);
     }
 }
 
+
+// Shared bounded re-add path for failed MLS messages and missing receive ratchets.
+static int dave_readd(vthread *t, int64_t tid)
+{
+    if (t->readds >= 3)
+        return 0;
+    t->readds++;
+    return send_json(t, voice_json_transition(31, tid));
+}
+
+static int recover_audio_keys(vthread *t)
+{
+    char user[VAU_ID];
+    uint32_t ssrc;
+    pthread_mutex_lock(&lock);
+    int got = att_owner == t && !t->stop && t->dave_ready && t->readds < 3 &&
+              vau_take_key_recovery(t->dave_epoch, user, &ssrc);
+    pthread_mutex_unlock(&lock);
+    if (!got)
+        return 0;
+    LOG("voice: DAVE missing key user %s ssrc %u, re-add %d/3", user, ssrc, t->readds + 1);
+    return dave_readd(t, t->dave_tid);
+}
 
 // Opcodes 29 (commit) and 30 (welcome): u16 transition id, then the MLS message.
 static void dave_commit_or_welcome(vthread *t, int op, const uint8_t *p, size_t n)
@@ -752,12 +1298,13 @@ static void dave_commit_or_welcome(vthread *t, int op, const uint8_t *p, size_t 
         return;
     int64_t tid = p[0] << 8 | p[1];
     const char *ids[MAX_USERS + 1];
-    int failed;
+    int failed, ignored = 0;
     if (op == 29) {
         vau_lock();
         DAVECommitResultHandle r = daveSessionProcessCommit(t->dave, p + 2, n - 2);
         vau_unlock();
         failed = !r || daveCommitResultIsFailed(r);
+        ignored = r && daveCommitResultIsIgnored(r);
         if (r)
             daveCommitResultDestroy(r);
     } else {
@@ -772,13 +1319,14 @@ static void dave_commit_or_welcome(vthread *t, int op, const uint8_t *p, size_t 
     LOG("voice: DAVE %s %s, transition %lld", op == 29 ? "commit" : "welcome", failed ? "failed" : "ok",
         (long long)tid);
     if (failed) { // ask for a re-add, a few times: a roster we cannot match fails every time
-        if (++t->readds <= 3)
-            send_json(t, voice_json_transition(31, tid));
-        else
-            LOG("voice: DAVE keeps failing, no more re-adds (nothing is sent until a group forms)");
+        dave_readd(t, tid);
         return;
     }
-    t->readds = 0;
+    if (!ignored) {
+        t->readds = 0;
+        t->dave_epoch++;
+        t->dave_tid = tid;
+    }
     int first = !t->dave_ready;
     t->dave_ready = 1;
     if (tid)
@@ -904,14 +1452,31 @@ static int run_session(vthread *t)
         return -1;
     t->hb_acked = 1;
     t->next_hb = 0;
+    const int64_t hello_by = mono_ms() + HELLO_TIMEOUT_MS;
     for (;;) {
         if (t->stop)
             return 0;
+        if (!t->next_hb && mono_ms() > hello_by) { // no heartbeat yet to notice a dead line
+            LOG("voice: the server said nothing, reconnecting");
+            return -1;
+        }
+        if (recover_audio_keys(t) != 0)
+            return -1;
         int speaking;
         uint32_t ssrc;
-        while (vau_take_speaking(&speaking, &ssrc))
+        uint64_t ticket;
+        for (;;) {
+            pthread_mutex_lock(&lock);
+            int got = att_owner == t && !t->stop && vau_take_speaking(&speaking, &ssrc, &ticket);
+            pthread_mutex_unlock(&lock);
+            if (!got)
+                break;
             if (send_json(t, voice_json_speaking(speaking, ssrc)) != 0)
                 return -1;
+            if (t->stop)
+                return 0;
+            vau_speaking_sent(ticket);
+        }
         int64_t now = mono_ms();
         if (t->next_hb && now >= t->next_hb) {
             if (!t->hb_acked) {
@@ -932,10 +1497,16 @@ static int run_session(vthread *t)
             t->ready = 0;
             return -1;
         }
-        int wait = vau_speaking_pending() ? 5 : 500;
+        // Keep PR #10's 20 ms idle wait as fallback if the wake pipe is unavailable.
+        int wait = vau_speaking_pending() ? 5 : 20;
         if (t->next_hb && t->next_hb - now < wait)
             wait = (int)(t->next_hb - now);
-        int m = ws_recv(&t->ws, wait);
+        pthread_mutex_lock(&lock);
+        int wake_fd = att_owner == t ? vau_speaking_fd() : -1;
+        pthread_mutex_unlock(&lock);
+        int m = ws_recv_wake(&t->ws, wait, wake_fd);
+        if (wake_fd >= 0)
+            vau_speaking_drain();
         if (m == 0)
             continue;
         if (m == WS_CLOSE)
@@ -952,14 +1523,21 @@ static int run_session(vthread *t)
     }
 }
 
+static int voice_cancelled(void *ctx)
+{
+    return ((const vthread *)ctx)->stop != 0;
+}
+
 static int connect_once(vthread *t)
 {
     char url[400];
     t->healthy = 0;
+    if (t->stop)
+        return 0;
     snprintf(url, sizeof url, "wss://%s%s", t->endpoint, VOICE_QUERY);
-    if (ws_open(&t->ws, url) != 0) {
+    if (ws_open_cancel(&t->ws, url, voice_cancelled, t) != 0) {
         tls_close(&t->ws.tls);
-        return VOICE_UNREACHABLE;
+        return t->stop ? 0 : VOICE_UNREACHABLE;
     }
     int code = run_session(t);
     audio_release(t);
@@ -990,7 +1568,21 @@ static void finish(vthread *t, enum vstate s, const char *msg, int rejoin)
         }
     }
     pthread_mutex_unlock(&lock);
+    release_try();
 }
+
+#ifndef __PROSPERO__
+// Exercise the actual terminal path without opening a transport.
+void voice_test_join_timeout(void)
+{
+    pthread_mutex_lock(&lock);
+    joined_ms = mono_ms() - JOIN_TIMEOUT_MS - 1;
+    join_timeout_locked();
+    pthread_mutex_unlock(&lock);
+}
+void voice_mute_test_drain(void) { console_drain(0); }
+void voice_mute_test_finish(void) { finish(NULL, V_ERROR, "test transport ended", 0); }
+#endif
 
 static _Atomic int retry_now; // voice_retry: the app's Retry now
 
@@ -1073,6 +1665,10 @@ static void *voice_main(void *arg)
     if (t->udp >= 0)
         close(t->udp);
     free(t);
+    pthread_mutex_lock(&lock);
+    if (--active_threads == 0)
+        pthread_cond_broadcast(&threads_done);
+    pthread_mutex_unlock(&lock);
     return NULL;
 }
 
@@ -1095,12 +1691,20 @@ static void start_locked(void)
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     pthread_attr_setstacksize(&attr, 512 * 1024);
     pthread_t th;
-    if (pthread_create(&th, &attr, voice_main, t) == 0) {
+    int (*create)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *) = pthread_create;
+#ifndef __PROSPERO__
+    extern int voice_test_thread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *)
+        __attribute__((weak));
+    if (voice_test_thread_create) create = voice_test_thread_create;
+#endif
+    if (create(&th, &attr, voice_main, t) == 0) {
+        active_threads++;
         cur = t;
         set_state_locked(V_CONNECTING);
     } else {
         free(t);
         copy(err_text, sizeof err_text, "Could not start the voice connection.");
+        want_guild[0] = want_channel[0] = 0;
         set_state_locked(V_ERROR);
     }
     pthread_attr_destroy(&attr);

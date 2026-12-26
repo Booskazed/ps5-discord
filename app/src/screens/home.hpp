@@ -31,6 +31,7 @@ struct HomeOpen
     std::string channel_id; // empty: the server's page, or the DM with user_id once it exists
     std::string user_id;
     bool join = false; // a live room: join its voice (channel_id, guild_id)
+    std::string message_id = {}; // the message to start at; empty: the newest
 };
 
 class Home
@@ -39,6 +40,7 @@ class Home
     explicit Home(const Ink &ink) : ink_(ink) {}
 
     void enter();
+    void show(HomeTab tab); // opens this tab, the focus in its page
     void update(const discord::Snapshot &snapshot, const hui::InputFrame &input, float dt,
                 hui::ui::Feedback &feedback);
     void draw(const discord::Snapshot &snapshot, DrawList &list) const;
@@ -80,6 +82,8 @@ class Home
     Rect item_rect(const discord::Snapshot &snapshot, int zone, int index) const;
     void move(const discord::Snapshot &snapshot, int dx, int dy, hui::ui::Feedback &feedback);
 
+    float time_ = 0.0f;       // the headset badge's spinner
+    float badge_open_ = 0.0f; // the headset badge: 0 round, 1 "Connecting headset…"
     void draw_header(const discord::Snapshot &snapshot, DrawList &list) const;
     void draw_friends(const discord::Snapshot &snapshot, DrawList &list) const;
     void draw_rooms(const discord::Snapshot &snapshot, DrawList &list) const;
@@ -96,13 +100,18 @@ class Home
     void update_tab(const discord::Snapshot &snapshot, const hui::InputFrame &input, float dt,
                     hui::ui::Feedback &feedback);
     void draw_tab(const discord::Snapshot &snapshot, DrawList &list) const;
+    void draw_mentions(const discord::Snapshot &snapshot, DrawList &list, const std::vector<TabItem> &items) const;
+    void draw_reading(const discord::Snapshot &snapshot, DrawList &list, const discord::Mention &mention) const;
     Rect tab_focus_rect(const discord::Snapshot &snapshot) const;
 
     const Ink &ink_;
     HomeTab tab_ = HomeTab::all;
     int zone_ = kRooms; // the live rooms row is the screen's dominant element
     std::array<int, kZones> index_{};
+    std::string room_id_;
+    std::string recent_id_; // follow the focused card across call and message updates
     std::array<hui::tween::Spring, kZones> scroll_{}; // horizontal offset per row
+    std::string mention_id_; // likewise: the list is made anew while it is read
     Glide focus_;
     bool placed_ = false;
     std::array<int, static_cast<int>(HomeTab::count)> tab_focus_{};

@@ -1,0 +1,45 @@
+# The Control Center menu on the host: its code with a stand-in for the PS5 (test), and every page
+# in a real browser (preview). The core's side of it runs in test.yml, the PS5 build in payload-build.yml.
+name: control-center-test
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: make -C control-center test
+
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Playwright and its browser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/pip" install playwright==1.63.0
+          "$RUNNER_TEMP/venv/bin/playwright" install --with-deps --only-shell chromium
+      - run: make -C control-center preview
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: control-center-preview
+          path: control-center/build/preview/*.png
+          if-no-files-found: warn

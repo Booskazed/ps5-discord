@@ -1,0 +1,23 @@
+{
+  "$description": "Wet slate and leaf green, one marigold light.",
+  "$extensions": {
+    "io.github.dcord": { "id": 30, "name": "Monsoon", "group": "Dcord", "mode": "dark" }
+  },
+  "page": {
+    "$type": "gradient",
+    "$value": [
+      { "color": { "colorSpace": "srgb", "components": [ 0.1843, 0.4196, 0.3843 ], "hex": "#2f6b62" }, "position": 0.0 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.1373, 0.2588, 0.2902 ], "hex": "#23424a" }, "position": 0.55 },
+      { "color": { "colorSpace": "srgb", "components": [ 0.0706, 0.1373, 0.1686 ], "hex": "#12232b" }, "position": 1.0 }
+    ],
+    "$extensions": {
+      "io.github.dcord": { "angle": 200, "veil": 0.58 }
+    }
+  },
+  "role": {
+    "$type": "color",
+    "text": { "$value": { "colorSpace": "srgb", "components": [ 0.9294, 0.9569, 0.9412 ], "hex": "#edf4f0" } },
+    "dim": { "$value": { "colorSpace": "srgb", "components": [ 0.6235, 0.702, 0.6706 ], "hex": "#9fb3ab" } },
+    "accent": { "$value": { "colorSpace": "srgb", "components": [ 0.949, 0.6627, 0.2314 ], "hex": "#f2a93b" } }
+  }
+}
