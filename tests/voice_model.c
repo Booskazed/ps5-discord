@@ -26,7 +26,7 @@ void log_printf(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr
 #undef nn8_step
 #undef echo48_step
 static atomic_uint slow_us; // extra time per frame
-static atomic_uint least_us; // no frame takes the network less
+static atomic_uint least_us; // every third frame takes the network that long
 static atomic_int bad;      // the numbers go wrong
 typedef struct echo48 echo48;
 echo48 *echo48_open(const char *);
@@ -39,11 +39,13 @@ static int64_t us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
 int test_nn8_step(const int16_t *a, int16_t *b)
 {
     static int half;
+    static unsigned frame;
     static int64_t began;
-    if (!half) began = us();
+    if (!half) began = us(), frame++;
     const int ok = nn8_step(a, b) && !bad;
     if ((half ^= 1) == 0 && slow_us) usleep(slow_us);
-    if (!half && us() - began < least_us) usleep((unsigned)(began + least_us - us()));
+    const int64_t left = half || frame % 3 ? 0 : began + (int64_t)least_us - us();
+    if (left > 0) usleep((unsigned)left);
     return ok;
 }
 int test_echo48_step(echo48 *e, const int16_t *a, const int16_t *call, int16_t *b)
@@ -196,28 +198,26 @@ int main(int argc, char **argv)
     for (int i = 0; i < DELAY; i++) { memcpy(f, in + 100 * F, sizeof f); voice_model_frame(f); for (int j = 0; j < F; j++) assert(!f[j]); pace(); }
 
 #ifndef NO_LIMITS // the checkers are slower than a PS5
-    // As a PS5 brings them and no faster than it is: frames a tick from a call, 18 ms for the noise model.
+    // As a PS5 brings them: frames a tick from a call, the call's sound once a tick, and some frames take the network longer.
     voice_model_update(0, -1);
     ready();
     voice_model_reset();
-    least_us = 18000;
+    least_us = 22000;
     next = ms();
-    int early = 0;
+    int same = 0;
     for (int i = 0, tick = 0; i < N; tick++) {
         pace();
-        for (int n = "12101201121012101201"[tick % 20] - '0'; n && i < N; n--, i++) {
+        for (int j = 0; j < F; j++) stereo[2 * j] = stereo[2 * j + 1] = in[M * F - 1 - (tick * F + j)];
+        voice_model_call(stereo);
+        for (int n = "11210121012011210120"[tick % 20] - '0'; n && i < N; n--, i++) {
             memcpy(f, in + i * F, sizeof f);
-            for (int j = 0; j < F; j++) stereo[2 * j] = stereo[2 * j + 1] = in[M * F - 1 - (i * F + j)];
-            voice_model_call(stereo);
             voice_model_frame(f);
-            int raw = i > 20;
-            for (int j = 0; j < F && raw; j++) raw = f[j] == in[(i - DELAY) * F + j - LAG];
-            early += raw && f[0] != f[F - 1];
+            same += i >= DELAY && !memcmp(f, want + (i - DELAY) * F, sizeof f);
         }
     }
     least_us = 0;
-    printf("two at a time: %d of %d frames went out as captured\n", early, N);
-    assert(early <= 100 || models != (VOICE_MODEL_ECHO | VOICE_MODEL_NOISE)); // some by the computer's own doing; with two frames of delay it was 200 and more
+    printf("two at a time: %d of %d frames cleaned in time\n", same, N - DELAY);
+    assert(same >= N - DELAY - 200); // some are late by the computer's own doing; with two frames of delay nearly all were
 #endif
 
     // Falls behind: one hiccup at 2 s, too slow from 6 s until it pauses, then well again. The paused sound is the captured one, just as old.
@@ -225,6 +225,7 @@ int main(int argc, char **argv)
     ready();
     FILE *o = argc > 3 ? fopen(argv[3], "wb") : NULL;
     next = ms();
+    pause_at = -1000;
     int paused = 0, back = 0, prev = 0;
     for (int i = 0; i < M; i++) {
         now_at = i;
