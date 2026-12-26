@@ -15,7 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <xmmintrin.h>
-enum { F = 960, N = 600, M = 1500, PAUSE = 150 };
+enum { F = 960, N = 600, M = 1500, PAUSE = 150, DELAY = 3 }; // the last two as in voice_model.c
 static int models = VOICE_MODEL_NOISE, LAG;
 static const char *dir;
 const char *app_file(const char *name) { static _Thread_local char p[300]; snprintf(p, sizeof p, "%s/%s", dir, strrchr(name, '/') + 1); return p; }
@@ -26,6 +26,7 @@ void log_printf(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr
 #undef nn8_step
 #undef echo48_step
 static atomic_uint slow_us; // extra time per frame
+static atomic_uint least_us; // no frame takes the network less
 static atomic_int bad;      // the numbers go wrong
 typedef struct echo48 echo48;
 echo48 *echo48_open(const char *);
@@ -34,11 +35,15 @@ int echo48_step(echo48 *, const int16_t *, const int16_t *, int16_t *);
 int nn8_open(const char *, const char *);
 void nn8_reset(void);
 int nn8_step(const int16_t *, int16_t *);
+static int64_t us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000LL + t.tv_nsec / 1000; }
 int test_nn8_step(const int16_t *a, int16_t *b)
 {
     static int half;
+    static int64_t began;
+    if (!half) began = us();
     const int ok = nn8_step(a, b) && !bad;
     if ((half ^= 1) == 0 && slow_us) usleep(slow_us);
+    if (!half && us() - began < least_us) usleep((unsigned)(began + least_us - us()));
     return ok;
 }
 int test_echo48_step(echo48 *e, const int16_t *a, const int16_t *call, int16_t *b)
@@ -47,7 +52,7 @@ int test_echo48_step(echo48 *e, const int16_t *a, const int16_t *call, int16_t *
     if (models == VOICE_MODEL_ECHO && slow_us) usleep(slow_us); // the last one only
     return ok;
 }
-static int64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+static int64_t ms(void) { return us() / 1000; }
 #ifdef STEP // both models under the address checker need -DSTEP=60
 #elif defined(__SANITIZE_THREAD__)
 #define STEP 40
@@ -181,16 +186,41 @@ int main(int argc, char **argv)
         voice_model_call(stereo);
         voice_model_frame(f);
         assert(ms() - t < 15); // never waits
-        if (i < 2) { for (int j = 0; j < F; j++) assert(!f[j]); continue; }
-        same2 += !memcmp(f, want + (i - 2) * F, sizeof f);
+        if (i < DELAY) { for (int j = 0; j < F; j++) assert(!f[j]); continue; }
+        same2 += !memcmp(f, want + (i - DELAY) * F, sizeof f);
     }
-    printf("%d of %d frames cleaned in time\n", same2, N - 2);
-    assert(same2 >= N - 2 - 200); // each late frame costs BACK more; the checkers slow the network
+    printf("%d of %d frames cleaned in time\n", same2, N - DELAY);
+    assert(same2 >= N - DELAY - 200); // each late frame costs BACK more; the checkers slow the network
 
     voice_model_reset(); // nothing older comes out
-    for (int i = 0; i < 2; i++) { memcpy(f, in + 100 * F, sizeof f); voice_model_frame(f); for (int j = 0; j < F; j++) assert(!f[j]); pace(); }
+    for (int i = 0; i < DELAY; i++) { memcpy(f, in + 100 * F, sizeof f); voice_model_frame(f); for (int j = 0; j < F; j++) assert(!f[j]); pace(); }
 
-    // Falls behind: one hiccup at 2 s, too slow from 6 s until it pauses, then well again. The paused sound is the captured one, 90 ms old.
+#ifndef NO_LIMITS // the checkers are slower than a PS5
+    // As a PS5 brings them and no faster than it is: frames a tick from a call, 18 ms for the noise model.
+    voice_model_update(0, -1);
+    ready();
+    voice_model_reset();
+    least_us = 18000;
+    next = ms();
+    int early = 0;
+    for (int i = 0, tick = 0; i < N; tick++) {
+        pace();
+        for (int n = "12101201121012101201"[tick % 20] - '0'; n && i < N; n--, i++) {
+            memcpy(f, in + i * F, sizeof f);
+            for (int j = 0; j < F; j++) stereo[2 * j] = stereo[2 * j + 1] = in[M * F - 1 - (i * F + j)];
+            voice_model_call(stereo);
+            voice_model_frame(f);
+            int raw = i > 20;
+            for (int j = 0; j < F && raw; j++) raw = f[j] == in[(i - DELAY) * F + j - LAG];
+            early += raw && f[0] != f[F - 1];
+        }
+    }
+    least_us = 0;
+    printf("two at a time: %d of %d frames went out as captured\n", early, N);
+    assert(early <= 100 || models != (VOICE_MODEL_ECHO | VOICE_MODEL_NOISE)); // some by the computer's own doing; with two frames of delay it was 200 and more
+#endif
+
+    // Falls behind: one hiccup at 2 s, too slow from 6 s until it pauses, then well again. The paused sound is the captured one, just as old.
     voice_model_update(0, -1);
     ready();
     FILE *o = argc > 3 ? fopen(argv[3], "wb") : NULL;
@@ -210,7 +240,7 @@ int main(int argc, char **argv)
         const int off = !strcmp(working(), "paused");
         if (off && !paused) printf("paused at %.2f s\n", i * .02), paused = i;
         if (paused && !back && off && i > paused + 5)
-            for (int j = 0; j < F; j++) assert(f[j] == in[(i - 2) * F + j - LAG]);
+            for (int j = 0; j < F; j++) assert(f[j] == in[(i - DELAY) * F + j - LAG]);
         if (paused && !back && !off) printf("back at %.2f s\n", i * .02), back = i;
     }
     // Busy for 10 s, like the start of a large game: several pauses, but one change to the captured sound and one back.
@@ -229,7 +259,7 @@ int main(int argc, char **argv)
         if (o) fwrite(f, sizeof f, 1, o);
         if (i < 290 || i > 1200) continue; // the sample has sound there, so captured and cleaned differ
         int raw = 1;
-        for (int j = 0; j < F; j++) raw &= f[j] == in[(i - 2) * F + j - LAG];
+        for (int j = 0; j < F; j++) raw &= f[j] == in[(i - DELAY) * F + j - LAG];
         if (i >= 330 && i < 800) assert(raw);
         if (i >= 900 && models & VOICE_MODEL_NOISE) assert(!raw); // without a call the echo model changes nothing
         changes += raw != was_raw;
@@ -278,7 +308,7 @@ int main(int argc, char **argv)
     for (int n = 0; n < 20; n++, i++) {
         memcpy(f, in + i % M * F, sizeof f);
         voice_model_frame(f);
-        if (n > 4 && i % M > 4) for (int j = 0; j < F; j++) assert(f[j] == in[(i % M - 2) * F + j - LAG]);
+        if (n > 4 && i % M > 7) for (int j = 0; j < F; j++) assert(f[j] == in[(i % M - DELAY) * F + j - LAG]);
     }
     slow_us = 0;
     // Off and on while speaking: the first waits, so nothing changes, and still it is a new try.
@@ -297,7 +327,7 @@ int main(int argc, char **argv)
         for (int j = 1; j < F; j++) { const int d = abs(f[j] - f[j - 1]); if (d > inside) inside = d; }
         assert(i < 10 || abs(f[0] - prev) <= 2 * inside);
         prev = f[F - 1];
-        if (i >= 210) for (int j = 0; j < F; j++) assert(f[j] == in[(i - 2) * F + j - LAG]);
+        if (i >= 210) for (int j = 0; j < F; j++) assert(f[j] == in[(i - DELAY) * F + j - LAG]);
         if (i == 199 || i >= 210) assert(!strcmp(working(), i < 200 ? "on" : "off"));
     }
     bad = 0;
@@ -331,7 +361,7 @@ int main(int argc, char **argv)
             for (int j = 1; j < F; j++) { const int d = abs(f[j] - f[j - 1]); if (d > inside) inside = d; }
             assert(i < 10 || abs(f[0] - prev) <= 2 * inside);
             prev = f[F - 1];
-            for (int j = 0; j < F && i > 6; j++) raw &= f[j] == in[(i - 2) * F + j - age];
+            for (int j = 0; j < F && i > 7; j++) raw &= f[j] == in[(i - DELAY) * F + j - age];
             if (changed && i - changed >= 5 && i - changed < 11) assert(raw); // what was said goes on, as captured
             cleaned_again += changed && i - changed == 60;
             if (changed && i - changed >= 40 && i - changed < 60) heard_clean |= !raw;

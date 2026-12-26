@@ -10,6 +10,6 @@ enum { VOICE_MODEL_ECHO = 1, VOICE_MODEL_NOISE = 2 };
 int voice_model_update(int want, int talking);
 void voice_model_call(const int16_t *stereo); // the call as it goes to the speaker, every tick before the microphone
 void voice_model_skip(int samples);           // microphone samples that were dropped and never get here
-void voice_model_frame(int16_t pcm[960]); // one 20 ms frame, replaced by cleaned sound of 71 (echo), 90 (noise) or 121 ms ago
+void voice_model_frame(int16_t pcm[960]); // one 20 ms frame, replaced by cleaned sound of 91 (echo), 110 (noise) or 141 ms ago
 const char *voice_model_state(int model); // any thread: "on", "paused", "off" (gave up for this call), "" before the first cleaned sound
 void voice_model_reset(void); // nothing from before this call may come out again
