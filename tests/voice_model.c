@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // By hand, needs AVX2 and the model files: voice-model-test DIR speech.raw [out.raw [MODELS]]
 // (30 s, 48 kHz mono s16; MODELS 1 echo, 2 noise, 3 both, else 2), at the pace of a call.
+// The recording: one person who talks nearly all the time, surely from 18 s to 24 s, with a pause for breath
+// (0.2 s, RMS below 150) at least every three seconds. One failure on a busy PC proves nothing: run it again.
 #include "../src/voice_model.h"
 #include "../src/app_path.h"
 #include <assert.h>
@@ -32,6 +34,7 @@ typedef struct echo48 echo48;
 echo48 *echo48_open(const char *);
 void echo48_close(echo48 *);
 int echo48_step(echo48 *, const int16_t *, const int16_t *, int16_t *);
+int aec_strays(void); // memory taken outside the echo model's own block
 int nn8_open(const char *, const char *);
 void nn8_reset(void);
 int nn8_step(const int16_t *, int16_t *);
@@ -71,6 +74,17 @@ static void pace(void) { next += STEP; const int64_t w = next - ms(); if (w > 0)
 static const char *working(void) { return voice_model_state(models & VOICE_MODEL_NOISE ? VOICE_MODEL_NOISE : models); }
 static void ready(void) { for (int i = 0; i < 200 && !(voice_model_update(models, -1) == models); i++) usleep(20000); assert((voice_model_update(models, -1) == models)); }
 
+#ifndef NO_LIMITS
+static void only(unsigned mb) // more memory for this process
+{
+    long pages = 0;
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (!f || fscanf(f, "%ld", &pages) != 1) _exit(2);
+    fclose(f);
+    const struct rlimit most = {(rlim_t)pages * 4096 + ((rlim_t)mb << 20), RLIM_INFINITY};
+    if (setrlimit(RLIMIT_AS, &most)) _exit(3);
+}
+#endif
 // Files that are not the right ones, and no memory: the microphone stays as it is. Each in its own process.
 static void refused(void)
 {
@@ -92,13 +106,7 @@ static void refused(void)
 #ifdef NO_LIMITS // the checkers need all the memory there is
             else _exit(0);
 #else
-            else {
-                long pages = 0;
-                FILE *f = fopen("/proc/self/statm", "r");
-                if (!f || fscanf(f, "%ld", &pages) != 1) _exit(2);
-                const struct rlimit most = {(rlim_t)pages * 4096 + (6 << 20), RLIM_INFINITY}; // room for the threads only
-                if (setrlimit(RLIMIT_AS, &most)) _exit(3);
-            }
+            else only(6); // room for the threads only
 #endif
             for (int i = 0; i < 100; i++, usleep(20000))
                 if (voice_model_update(3, -1) || *voice_model_state(1) || *voice_model_state(2)) _exit(1);
@@ -111,6 +119,39 @@ static void refused(void)
         printf("refused %d: %d\n", how, status);
         assert(!status);
     }
+#ifndef NO_LIMITS
+    // However much there is, the echo model opens or it does not; it never ends the program.
+    int opened = 0;
+    for (unsigned mb = 1; mb <= 24; mb++) {
+        const pid_t child = fork();
+        if (!child) {
+            only(mb);
+            snprintf(p, sizeof p, "%s/echo.bin", dir);
+            _exit(echo48_open(p) ? 10 : 11);
+        }
+        int status = 1;
+        assert(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && (WEXITSTATUS(status) == 10 || WEXITSTATUS(status) == 11));
+        opened += WEXITSTATUS(status) == 10;
+    }
+    // No memory for the echo model alone: the call goes on with the noise model.
+    const pid_t child = fork();
+    if (!child) {
+        for (int i = 0; i < 200 && voice_model_update(VOICE_MODEL_NOISE, -1) != VOICE_MODEL_NOISE; i++) usleep(20000);
+        only(4);
+        for (int i = 0; i < 100 && !refusals; i++) voice_model_update(3, -1), usleep(20000);
+        for (int i = 0; i < 100; i++) {
+            int16_t sound[F] = {0};
+            voice_model_frame(sound);
+            usleep(20000);
+        }
+        _exit(refusals == 1 && voice_model_update(3, -1) == VOICE_MODEL_NOISE && !strcmp(voice_model_state(VOICE_MODEL_NOISE), "on")
+              && !*voice_model_state(VOICE_MODEL_ECHO) ? 0 : 1);
+    }
+    int alone = 1;
+    assert(child > 0 && waitpid(child, &alone, 0) == child && !alone);
+    printf("little memory: the echo model opened %d of 24 times\n", opened);
+    assert(opened >= 8 && opened < 20);
+#endif
     for (int i = 0; i < (int)(sizeof names / sizeof *names); i++) snprintf(q, sizeof q, "%s/%s", where, names[i]), assert(!unlink(q));
     assert(!rmdir(where));
 }
@@ -121,7 +162,7 @@ int main(int argc, char **argv)
     dir = argv[1];
     assert(!voice_model_update(0, -1));
     refused();
-    if (argc > 4) models = atoi(argv[4]);
+    if (argc > 4 && (models = atoi(argv[4])) != VOICE_MODEL_ECHO && models != (VOICE_MODEL_ECHO | VOICE_MODEL_NOISE)) models = VOICE_MODEL_NOISE;
     LAG = (models & VOICE_MODEL_ECHO ? 1488 : 0) + (models & VOICE_MODEL_NOISE ? 2400 : 0);
     static int16_t in[M * F], want[N * F], f[F], call[F], stereo[2 * F];
     FILE *a = fopen(argv[2], "rb");
@@ -379,6 +420,7 @@ int main(int argc, char **argv)
         assert(waits == 250);
     }
     usleep(300000); // the threads finish what they have: g++ frees the echo model's buffers at the end
+    assert(!aec_strays());
     puts("voice model: ok");
     return 0;
 }

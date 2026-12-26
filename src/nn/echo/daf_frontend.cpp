@@ -7,7 +7,7 @@
 #include <algorithm>
 
 // ── tiny iterative radix-2 complex FFT ─────────────────────────────────────
-struct twiddles { std::vector<float> c, sf, si; };
+struct twiddles { vec<float> c, sf, si; };
 static const twiddles& tw(size_t len) { // one table per stage, made at the first use
     static twiddles all[16];
     twiddles& t = all[__builtin_ctzl(len)];
@@ -18,7 +18,7 @@ static const twiddles& tw(size_t len) { // one table per stage, made at the firs
         }
     return t;
 }
-static void fft_inplace(std::vector<float>& re, std::vector<float>& im, bool inv) {
+static void fft_inplace(vec<float>& re, vec<float>& im, bool inv) {
     const size_t n = re.size();
     for (size_t i = 1, j = 0; i < n; i++) {            // bit reversal
         size_t bit = n >> 1;
@@ -46,7 +46,7 @@ static void fft_inplace(std::vector<float>& re, std::vector<float>& im, bool inv
 
 // rfft of x (n real) -> nb = n/2+1 bins
 static void rfft(const float* x, int n, float* outr, float* outi) {
-    static std::vector<float> re, im;
+    static vec<float> re, im;
     re.assign(x, x + n); im.assign(n, 0.0f);
     fft_inplace(re, im, false);
     for (int k = 0; k <= n / 2; k++) { outr[k] = re[k]; outi[k] = im[k]; }
@@ -54,7 +54,7 @@ static void rfft(const float* x, int n, float* outr, float* outi) {
 
 // irfft: nb = n/2+1 bins (hermitian) -> n real samples
 static void irfft(const float* br, const float* bi, int n, float* out) {
-    static std::vector<float> re, im;
+    static vec<float> re, im;
     re.assign(n, 0.0f); im.assign(n, 0.0f);
     for (int k = 0; k <= n / 2; k++) { re[k] = br[k]; im[k] = bi[k]; }
     for (int k = 1; k < n / 2; k++) { re[n-k] = br[k]; im[n-k] = -bi[k]; }
@@ -63,15 +63,15 @@ static void irfft(const float* br, const float* bi, int n, float* out) {
 }
 
 // ── weight loading ─────────────────────────────────────────────────────────
-static bool fetchw_npy(const std::map<std::string, NpyArray>& t, const char* name,
-                       std::vector<float>& v) {
+static bool fetchw_npy(const tensor_map& t, const char* name,
+                       vec<float>& v) {
     auto it = t.find(name);
     if (it == t.end()) { fprintf(stderr, "daf: missing %s\n", name); return false; }
     v = it->second.data;
     return true;
 }
 
-bool daf_init_tensors(daf_frontend& fe, const std::map<std::string, NpyArray>& t) {
+bool daf_init_tensors(daf_frontend& fe, const tensor_map& t) {
     fe.loaded = false;
     if (t.find("daf.glob.gru.weight_ih") == t.end()) return false;
     bool ok = true;
@@ -179,8 +179,8 @@ static void gcc_update(daf_frontend& fe) {
         (fe.n_seen - daf_frontend::G_WIN) % (4 * daf_frontend::G_HOP) >= daf_frontend::M))
         return;
     const int W = daf_frontend::G_WIN, NF = daf_frontend::G_NFFT;
-    static std::vector<float> Xr(NF/2+1), Xi(NF/2+1), Dr(NF/2+1), Di(NF/2+1);
-    static std::vector<float> pad(NF), c(NF);
+    static vec<float> Xr(NF/2+1), Xi(NF/2+1), Dr(NF/2+1), Di(NF/2+1);
+    static vec<float> pad(NF), c(NF);
     float rms = 0;
     for (int i = 0; i < W; i++) rms += fe.ref_ring[i] * fe.ref_ring[i];
     rms = sqrtf(rms / W);
@@ -240,7 +240,7 @@ static void daf_block(daf_frontend& fe, const float* d_cur, const float* x_cur,
                       float* e_out) {
     const int M = daf_frontend::M, N = daf_frontend::N, NB = daf_frontend::NB,
               NF = daf_frontend::NFFT;
-    static std::vector<float> xn(NF), Xr_(NB), Xi_(NB),
+    static vec<float> xn(NF), Xr_(NB), Xi_(NB),
         Yr(NB), Yi(NB), buf(NF), Er(NB), Ei(NB), Dr(NB), Di(NB), X2(NB),
         fb(10), fbn(18), fg(10), gi(48), gh(48), gbin(NB), spart(N),
         mu((size_t)N*NB), meanP(NB), fbins((size_t)NB*10);
@@ -400,7 +400,7 @@ static void daf_block(daf_frontend& fe, const float* d_cur, const float* x_cur,
     // H += E * mu * conj(Xr)   (+ K_ITER-1 data-reuse repeats with refreshed E)
     for (int it = 0; it < daf_frontend::K_ITER; it++) {
         const float* er = Er.data(); const float* ei = Ei.data();
-        static std::vector<float> E2r(NB), E2i(NB);
+        static vec<float> E2r(NB), E2i(NB);
         if (it > 0) {
             std::fill(Yr.begin(), Yr.end(), 0.0f); std::fill(Yi.begin(), Yi.end(), 0.0f);
             for (int p = 0; p < N; p++) {

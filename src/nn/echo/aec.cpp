@@ -40,27 +40,56 @@ static bool load(const char *path, localvqe_model &m)
     for (int i = 0; ok && i < n; i++) {
         int l[2]; char name[128];
         ok = num(l, 2) && l[0] > 0 && l[0] < 128 && l[1] > 0 && l[1] < 1 << 20 && fread(name, 1, l[0], f) == (size_t)l[0];
-        if (ok) { auto &d = m.tensors[std::string(name, l[0])].data; d.resize(l[1]); ok = num(d.data(), l[1]); }
+        if (ok) { auto &d = m.tensors[str(name, l[0])].data; d.resize(l[1]); ok = num(d.data(), l[1]); }
     }
     fclose(f);
     return ok;
 }
 extern "C" int aec_step(aec *a, const float *mic, const float *ref, float *out);
 extern "C" void aec_reset(aec *a) { daf_reset(a->fe); ne_reset(a->ne); memset(a->mw, 0, sizeof a->mw); memset(a->rw, 0, sizeof a->rw); memset(a->ola, 0, sizeof a->ola); a->mix = 0; }
+block *room;
+static int strays;
+void *take(size_t bytes)
+{
+    const size_t whole = (bytes + 63) & ~(size_t)63; // each starts at a multiple of 64
+    if (room && whole <= (size_t)(room->end - room->at)) {
+        char *const p = room->at;
+        room->at += whole;
+        return p;
+    }
+    strays++; // never: the file is always the same one, and the first steps have made every scratch vector
+    void *const p = malloc(bytes);
+    if (!p) abort();
+    return p;
+}
+extern "C" int aec_strays(void) { return strays; }
+// Two blocks: the file's contents, which go again, and the model with its scratch vectors, which stays: those are
+// static, so aec_close() leaves it too. The file takes 2.9 and 4.1 MB.
+enum { FILE_BLOCK = 4 << 20, MODEL_BLOCK = 8 << 20 };
 extern "C" aec *aec_open(const char *path)
 {
-    // Vectors cannot say that there is no memory, they end the program. So ask first, for more
-    // than twice what all of them take: the rest of the program goes on taking some meanwhile.
-    void *volatile room = malloc(24 << 20); // volatile: a compiler takes malloc and free away together
-    if (!room) return nullptr;
-    free(room);
-    localvqe_model m; aec *a = new (std::nothrow) aec;
-    if (!a || !load(path, m) || !daf_init_npy(a->fe, m) || !ne_init(a->ne, m)) { delete a; return nullptr; }
-    // Its scratch vectors come with the first steps: now, while the memory is surely there.
-    aec_reset(a);
-    float mic[256], out[256]; unsigned r = 1;
-    for (int k = 0; k < 40; k++) { for (float &x : mic) r = r * 1103515245 + 12345, x = ((r >> 16) % 2000) / 8000.f - .125f; aec_step(a, mic, mic, out); }
-    aec_reset(a); return a;
+    char *const contents = static_cast<char *>(malloc(FILE_BLOCK)), *const rest = static_cast<char *>(malloc(MODEL_BLOCK));
+    aec *a = nullptr;
+    if (contents && rest) {
+        const auto even = [](char *p) { return p + (64 - (uintptr_t)p % 64) % 64; };
+        block first = {even(contents), contents + FILE_BLOCK}, second = {even(rest), rest + MODEL_BLOCK};
+        room = &first;
+        localvqe_model m;
+        const bool loaded = load(path, m);
+        room = &second;
+        if (loaded && (a = new (std::nothrow) aec) && !(daf_init_npy(a->fe, m) && ne_init(a->ne, m))) delete a, a = nullptr;
+        if (a) {
+            // The scratch vectors come with the first steps.
+            aec_reset(a);
+            float mic[256], out[256]; unsigned r = 1;
+            for (int k = 0; k < 40; k++) { for (float &x : mic) r = r * 1103515245 + 12345, x = ((r >> 16) % 2000) / 8000.f - .125f; aec_step(a, mic, mic, out); }
+            aec_reset(a);
+        }
+        room = nullptr;
+    }
+    free(contents); // m is gone by now
+    if (!a) free(rest);
+    return a;
 }
 extern "C" int aec_step(aec *a, const float *mic, const float *ref, float *out)
 {
