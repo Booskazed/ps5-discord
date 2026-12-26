@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// By hand, needs AVX2 and the model files: voice-model-test DIR speech.raw [out.raw]
-// (30 s, 48 kHz mono s16), at the pace of a call.
+// By hand, needs AVX2 and the model files: voice-model-test DIR speech.raw [out.raw [MODELS]]
+// (30 s, 48 kHz mono s16; MODELS 1 echo, 2 noise, 3 both, else 2), at the pace of a call.
 #include "../src/voice_model.h"
 #include "../src/app_path.h"
 #include <assert.h>
@@ -24,8 +24,13 @@ static int now_at, pause_at = -1000, pauses_seen; // by the log: also a pause th
 void log_printf(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); fputc('\n', stderr); if (strstr(f, "%u of %u frames late") && strstr(f, "UTC")) pause_at = now_at, pauses_seen++; refusals += !!strstr(f, "cannot open"); }
 // voice_model.c is built with these in place of the models' own steps (see the Makefile).
 #undef nn8_step
+#undef echo48_step
 static atomic_uint slow_us; // extra time per frame
 static atomic_int bad;      // the numbers go wrong
+typedef struct echo48 echo48;
+echo48 *echo48_open(const char *);
+void echo48_close(echo48 *);
+int echo48_step(echo48 *, const int16_t *, const int16_t *, int16_t *);
 int nn8_open(const char *, const char *);
 void nn8_reset(void);
 int nn8_step(const int16_t *, int16_t *);
@@ -36,8 +41,14 @@ int test_nn8_step(const int16_t *a, int16_t *b)
     if ((half ^= 1) == 0 && slow_us) usleep(slow_us);
     return ok;
 }
+int test_echo48_step(echo48 *e, const int16_t *a, const int16_t *call, int16_t *b)
+{
+    const int ok = echo48_step(e, a, call, b) && !(bad && models == VOICE_MODEL_ECHO);
+    if (models == VOICE_MODEL_ECHO && slow_us) usleep(slow_us); // the last one only
+    return ok;
+}
 static int64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
-#ifdef STEP
+#ifdef STEP // both models under the address checker need -DSTEP=60
 #elif defined(__SANITIZE_THREAD__)
 #define STEP 40
 #elif defined(__has_feature)
@@ -50,15 +61,15 @@ static int64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
 #endif
 static int64_t next;
 static void pace(void) { next += STEP; const int64_t w = next - ms(); if (w > 0) usleep((unsigned)w * 1000); }
-static const char *working(void) { return voice_model_state(models); }
-static void ready(void) { for (int i = 0; i < 200 && !voice_model_update(models, -1); i++) usleep(20000); assert(voice_model_update(models, -1)); }
+static const char *working(void) { return voice_model_state(models & VOICE_MODEL_NOISE ? VOICE_MODEL_NOISE : models); }
+static void ready(void) { for (int i = 0; i < 200 && !(voice_model_update(models, -1) == models); i++) usleep(20000); assert((voice_model_update(models, -1) == models)); }
 
 // Files that are not the right ones, and no memory: the microphone stays as it is. Each in its own process.
 static void refused(void)
 {
     char where[] = "/tmp/dcord-model-XXXXXX", p[400], q[400];
     assert(mkdtemp(where));
-    static const char *const names[] = {"weights.d8.bin", "init.d8.bin"};
+    static const char *const names[] = {"weights.d8.bin", "init.d8.bin", "echo.bin"};
     for (int i = 0; i < (int)(sizeof names / sizeof *names); i++) {
         snprintf(p, sizeof p, "%s/%s", dir, names[i]);
         snprintf(q, sizeof q, "%s/%s", where, names[i]);
@@ -83,10 +94,10 @@ static void refused(void)
             }
 #endif
             for (int i = 0; i < 100; i++, usleep(20000))
-                if (voice_model_update(2, -1) || *voice_model_state(2)) _exit(1);
+                if (voice_model_update(3, -1) || *voice_model_state(1) || *voice_model_state(2)) _exit(1);
             const int once = refusals;
-            for (int i = 0; i < 2; i++, usleep(500000)) voice_model_update(i ? 2 : 0, -1); // the next call tries again
-            _exit(once == 1 && refusals == 2 ? 0 : 4);
+            for (int i = 0; i < 2; i++, usleep(500000)) voice_model_update(i ? 3 : 0, -1); // the next call tries again
+            _exit(once == 2 && refusals == 4 ? 0 : 4);
         }
         int status = 1;
         assert(child > 0 && waitpid(child, &status, 0) == child);
@@ -103,8 +114,9 @@ int main(int argc, char **argv)
     dir = argv[1];
     assert(!voice_model_update(0, -1));
     refused();
-    LAG = 2400;
-    static int16_t in[M * F], want[N * F], f[F];
+    if (argc > 4) models = atoi(argv[4]);
+    LAG = (models & VOICE_MODEL_ECHO ? 1488 : 0) + (models & VOICE_MODEL_NOISE ? 2400 : 0);
+    static int16_t in[M * F], want[N * F], f[F], call[F], stereo[2 * F];
     FILE *a = fopen(argv[2], "rb");
     assert(a && fread(in, sizeof *in, M * F, a) == M * F);
     // the reference: the network without the thread, before the thread opens it
@@ -114,10 +126,18 @@ int main(int argc, char **argv)
     assert(nn8_open(w, s));
     _mm_setcsr(_mm_getcsr() | 0x8040);
     nn8_reset();
+    echo48 *e = echo48_open(app_file("x/echo.bin"));
+    assert(e);
     memcpy(want, in, sizeof want);
-    for (int i = 0; i < N; i++)
-        for (int j = 0; j < F; j += F / 2) memcpy(f, want + i * F + j, F), nn8_step(f, want + i * F + j);
-    // A number that is none is seen, not only silence.
+    for (int i = 0; i < N; i++) { // the call plays the same speech backwards; it reaches the model two frames late
+        for (int j = 0; j < F; j++) call[j] = i < 2 ? 0 : in[M * F - 1 - ((i - 2) * F + j)];
+        if (models & VOICE_MODEL_ECHO) memcpy(f, want + i * F, sizeof f), echo48_step(e, f, call, want + i * F);
+        if (models & VOICE_MODEL_NOISE) for (int j = 0; j < F; j += F / 2) memcpy(f, want + i * F + j, F), nn8_step(f, want + i * F + j);
+    }
+    // A number that is none is seen, not only silence: in the sound for the one, in what is kept for the other.
+    ((float *)((char *)e + sizeof(void *)))[0] = NAN;
+    assert(!echo48_step(e, in, in, f));
+    echo48_close(e);
     {
         char poisoned[] = "/tmp/dcord-start-XXXXXX";
         const int fd = mkstemp(poisoned);
@@ -130,6 +150,17 @@ int main(int argc, char **argv)
         int ok = 1;
         for (int i = 0; i < 4; i++) ok &= nn8_step(in, f);
         assert(!ok);
+    }
+    { // a short or damaged file does not open
+        char damaged[] = "/tmp/dcord-echo-XXXXXX";
+        const int fd = mkstemp(damaged);
+        assert(fd >= 0);
+        FILE *g = fopen(app_file("x/echo.bin"), "rb"), *d = fdopen(fd, "wb");
+        assert(g && d);
+        for (int c, at = 0; (c = fgetc(g)) != EOF; at++) fputc(at == 4 ? c ^ 1 : c, d); // one bit of the first size
+        fclose(g), fclose(d);
+        assert(!echo48_open(damaged));
+        assert(!truncate(damaged, 1000) && !echo48_open(damaged) && !unlink(damaged));
     }
     double top = -1e30; int lag = 0; // how far the network is behind
     for (int d = 0; d < 7200; d += 24) { double c = 0; for (int i = 7200; i < N * F; i += 3) c += (double)want[i] * in[i - d]; if (c > top) top = c, lag = d; }
@@ -146,6 +177,8 @@ int main(int argc, char **argv)
         // now and then two frames come at once, after a tick with none
         if (i % 7 == 3) next += STEP;
         if (i % 7 == 4) next -= STEP;
+        for (int j = 0; j < F; j++) stereo[2 * j] = stereo[2 * j + 1] = in[M * F - 1 - (i * F + j)];
+        voice_model_call(stereo);
         voice_model_frame(f);
         assert(ms() - t < 15); // never waits
         if (i < 2) { for (int j = 0; j < F; j++) assert(!f[j]); continue; }
@@ -198,12 +231,12 @@ int main(int argc, char **argv)
         int raw = 1;
         for (int j = 0; j < F; j++) raw &= f[j] == in[(i - 2) * F + j - LAG];
         if (i >= 330 && i < 800) assert(raw);
-        if (i >= 900) assert(!raw);
+        if (i >= 900 && models & VOICE_MODEL_NOISE) assert(!raw); // without a call the echo model changes nothing
         changes += raw != was_raw;
         was_raw = raw;
     }
     printf("10 s busy: %d pauses, %d changes\n", pauses_seen, changes);
-    assert(pauses_seen >= 2 && pauses_seen <= 4 && changes == 2 && !strcmp(working(), "on"));
+    assert(pauses_seen >= 2 && pauses_seen <= 4 && (changes == 2 || !(models & VOICE_MODEL_NOISE)) && !strcmp(working(), "on"));
     if (o) fclose(o);
     // Mute and unmute during a pause and during the return: silence first, and the state does not stay on "paused".
     slow_us = (STEP + 25) * 1000;
@@ -266,7 +299,50 @@ int main(int argc, char **argv)
     assert(!voice_model_update(0, -1));
     ready(); // the next call
     assert(!*working()); // nothing cleaned has gone out yet
-    usleep(300000); // the thread finishes what it has
+    // Another output in the middle of the call: with and without the echo model, on without a hole or a click.
+    if (models == (VOICE_MODEL_ECHO | VOICE_MODEL_NOISE)) {
+        prev = 0;
+        next = ms();
+        int age = LAG, now = models, changed = 0, changes_seen = 0, cleaned_again = 0, heard_clean = 0;
+        for (i = 0; i < 1450; i++) {
+            pace();
+            if (i && i % 200 == 0) now ^= VOICE_MODEL_ECHO; // every four seconds, in the middle of the speech
+            const int was = age, works = voice_model_update(now, 0);
+            age = works == models ? LAG : 2400;
+            if (age != was) { // at once in a pause, otherwise after five seconds; what is cut out or doubled is quiet
+                double e = 0;
+                for (int j = 0; j < LAG; j++) e += (double)in[i * F - 1 - j] * in[i * F - 1 - j];
+                printf("changed at %.2f s, waited %d, level %.0f\n", i * .02, i % 200, sqrt(e / LAG));
+                assert(sqrt(e / LAG) < 150);
+                changed = i;
+                changes_seen++;
+                assert(!*voice_model_state(VOICE_MODEL_ECHO) && !strcmp(voice_model_state(VOICE_MODEL_NOISE), "on"));
+            }
+            for (int j = 0; j < F; j++) stereo[2 * j] = stereo[2 * j + 1] = in[M * F - 1 - (i * F + j)];
+            voice_model_call(stereo);
+            memcpy(f, in + i * F, sizeof f);
+            voice_model_frame(f);
+            int inside = 200, raw = 1;
+            for (int j = 1; j < F; j++) { const int d = abs(f[j] - f[j - 1]); if (d > inside) inside = d; }
+            assert(i < 10 || abs(f[0] - prev) <= 2 * inside);
+            prev = f[F - 1];
+            for (int j = 0; j < F && i > 6; j++) raw &= f[j] == in[(i - 2) * F + j - age];
+            if (changed && i - changed >= 5 && i - changed < 11) assert(raw); // what was said goes on, as captured
+            cleaned_again += changed && i - changed == 60;
+            if (changed && i - changed >= 40 && i - changed < 60) heard_clean |= !raw;
+            if (changed && i - changed == 60) assert(!strcmp(voice_model_state(VOICE_MODEL_ECHO), works == models ? "on" : ""));
+        }
+        printf("changed %d times, cleaned again %d times\n", changes_seen, cleaned_again);
+        assert(changes_seen >= 5 && cleaned_again >= 5 && heard_clean);
+        // Nobody stops talking: after five seconds it changes anyway.
+        int waits = 0;
+        voice_model_update(age == LAG ? models : VOICE_MODEL_NOISE, 0); // no change wanted: the wait starts anew
+        now = age == LAG ? VOICE_MODEL_NOISE : models;
+        while (voice_model_update(now, 1) != now) waits++;
+        printf("waited %d frames for somebody who talks\n", waits);
+        assert(waits == 250);
+    }
+    usleep(300000); // the threads finish what they have: g++ frees the echo model's buffers at the end
     puts("voice model: ok");
     return 0;
 }

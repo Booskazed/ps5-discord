@@ -168,9 +168,9 @@ static void required_release_files(const char *directory)
     }
     const char *required[] = {"build/dcord.elf", ".deps/firmware/rtl8761bu_fw.bin",
                               ".deps/firmware/LICENCE.rtlwifi_firmware.txt", ".deps/voice-model/weights.d8.bin",
-                              ".deps/voice-model/init.d8.bin", "src/nn/LICENSE"};
-    for (int missing = 0; missing < 6; missing++) {
-        for (int i = 0; i < 6; i++) {
+                              ".deps/voice-model/init.d8.bin", ".deps/voice-model/echo.bin", "src/nn/LICENSE"};
+    for (int missing = 0; missing < 7; missing++) {
+        for (int i = 0; i < 7; i++) {
             join_path(path, sizeof path, directory, required[i]);
             put(path, "current artifact");
         }
@@ -179,7 +179,7 @@ static void required_release_files(const char *directory)
         put(path, "");
         assert(package(runner, directory) != 0);
     }
-    join_path(path, sizeof path, directory, required[5]);
+    join_path(path, sizeof path, directory, required[6]);
     put(path, "license");
     assert(package(runner, directory) == 0);
 }
@@ -319,7 +319,8 @@ static void signing_validation(const char *directory)
         " 'assets/dcord-control-center.elf',\n"
         " 'assets/dcord-capture.elf', 'assets/dcord-capture-LICENSE.txt', 'assets/capture-layouts.json', 'assets/controller-audio.elf',\n"
         " 'firmware/rtl8761bu_fw.bin', 'firmware/LICENCE.rtlwifi_firmware.txt',\n"
-        " 'voice-model/weights.d8.bin', 'voice-model/init.d8.bin', 'voice-model/LICENSE']\n"
+        " 'voice-model/weights.d8.bin', 'voice-model/init.d8.bin', 'voice-model/echo.bin',\n"
+        " 'voice-model/LICENSE']\n"
         "with zipfile.ZipFile(path, 'w') as z:\n"
         " for index, name in enumerate(names):\n"
         "  if index == int(missing): continue\n"
@@ -328,7 +329,7 @@ static void signing_validation(const char *directory)
         "  if name == 'version.txt': data = b'0.5.0'\n"
         "  elif name == 'LICENSE': data = b'GNU AFFERO GENERAL PUBLIC LICENSE\\n'\n"
         "  elif name == 'THIRD_PARTY_NOTICES.txt':\n"
-        "   data = b'chiaki-ng BlueV libsbc FFmpeg libdave shellui-loader ThorVG stb DPDFNet\\n'\n"
+        "   data = b'chiaki-ng BlueV libsbc FFmpeg libdave shellui-loader ThorVG stb DPDFNet LocalVQE\\n'\n"
         "  else: data = b'payload'\n"
         "  if empty == 'bad-lic' and name == 'LICENSE': data = b'MIT\\n'\n"
         "  elif empty == 'bad-notices' and name == 'THIRD_PARTY_NOTICES.txt': data = b'chiaki-ng only\\n'\n"
@@ -336,7 +337,7 @@ static void signing_validation(const char *directory)
         "  z.writestr(entry, data)\n");
     assert(python(generator, zip, "-1", "-1") == 0);
     assert(python(validator, zip, "0.5.0", NULL) == 0);
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 21; i++) {
         char index[16];
         snprintf(index, sizeof index, "%d", i);
         assert(python(generator, zip, index, "-1") == 0);

@@ -13,21 +13,28 @@
 #include <unistd.h>
 #include <xmmintrin.h>
 
-// The model has its own thread.
-// A result is due DELAY frames after its sound was given (40 ms), and the model itself is lag() samples behind
-// (50 ms: it looks ahead). A late frame
+// Up to two models, one after the other, each on its own thread: ECHO takes the call's sound out, NOISE the rest.
+// A result is due DELAY frames after its sound was given (40 ms, for both together), and the models themselves are
+// lag() samples behind (31 and 50 ms). A late frame
 // goes out as captured, just as old, so nothing is skipped or heard
 // twice; the cleaned sound is back after BACK frames in time, one after the other. Each change is a fade of FADE
 // frames, without a jump.
 // More than MAX_LATE late within CHECK frames (1 s): a pause of PAUSE frames (3 s) without work for the model.
 // PAUSES of them within SPAN frames (2 minutes), or numbers that are none: off until the next call or switch. The sound
-// keeps its age all the while.
+// keeps its age all the while. Another set of models in the middle of a call (LocalVQE rests while a headset plays the
+// call) changes the age by a fade of one frame, and captured sound fills the time until the new set has something.
 // Such a change, and the first start, wait for a moment without a voice, WAIT frames (5 s) at most.
 // PRIORITY: 700 is the PS5's normal, larger gives way to the game and to the voice engine.
 enum { F = 960, SLOTS = 16, DELAY = 2, WINDOW = 250, PRIORITY = 740 };
 enum { BACK = 10, FADE = 5, CHECK = 50, MAX_LATE = 10, PAUSE = 150, PAUSES = 10, SPAN = 6000, WAIT = 250 };
-enum { NOISE = VOICE_MODEL_NOISE };
+enum { ECHO = VOICE_MODEL_ECHO, NOISE = VOICE_MODEL_NOISE };
 enum { LOUD = 150, SILENT = 15 }; // RMS, for the line at the end of a call
+// The call's sound waits GUARD samples, as ticks bring none to three microphone frames; FAR samples of it are kept.
+enum { GUARD = 2 * F, FAR = 1 << 15, LOOK = 50 };
+typedef struct echo48 echo48;
+echo48 *echo48_open(const char *numbers);
+void echo48_reset(echo48 *);
+int echo48_step(echo48 *, const int16_t *mic, const int16_t *call, int16_t *out); // 20 ms; 0: numbers that are none
 int nn8_open(const char *weights, const char *start);
 void nn8_reset(void);
 int nn8_step(const int16_t *in, int16_t *out); // 10 ms; 0: numbers that are none
@@ -40,8 +47,8 @@ typedef struct {
     int bad[SLOTS]; // still holds sound from before a hole
     uint64_t pushed, taken;
 } stage;
-static stage noise_in;
-static int16_t done[SLOTS][F];
+static stage echo_in, noise_in;
+static int16_t call_in[SLOTS][F], done[SLOTS][F]; // call_in: the call's sound for echo_in
 static uint64_t done_no[SLOTS];
 static uint64_t k;           // the engine's frame number
 static atomic_ullong first;  // frames up to here are not for the models: from before a reset or a change of models
@@ -62,8 +69,12 @@ static int calm = SLOTS; // the engine's: frames since the last loud one came in
 static atomic_ullong broken; // the last frame for which a model gave numbers that are none
 // the engine's, for this call: frames, those with sound in the microphone, and how many of these came out silent
 static unsigned total, loud, silent;
+// the engine's: the call's sound, how much of it came, and the one that belongs to the next microphone sample
+static int16_t far[FAR];
+static uint64_t far_wr, far_rd, far_least;
+static int far_synced, far_looked;
 
-static int lag(int models) { return models & NOISE ? 2400 : 0; }
+static int lag(int models) { return (models & ECHO ? 1488 : 0) + (models & NOISE ? 2400 : 0); }
 
 static double energy(const int16_t *f)
 {
@@ -99,6 +110,49 @@ void voice_model_reset(void)
     good = 0;
     last = 0;
     was_in = was_out = 0;
+    far_synced = 0;
+    far_wr = far_rd = 0;
+}
+
+void voice_model_call(const int16_t *stereo)
+{
+    if (!(mode & ECHO))
+        return;
+    for (int i = 0; i < F; i++)
+        far[(far_wr + (unsigned)i) % FAR] = (int16_t)((stereo[2 * i] + stereo[2 * i + 1]) / 2);
+    far_wr += F;
+}
+
+void voice_model_skip(int samples)
+{
+    far_rd += (unsigned)samples;
+}
+
+// The call's sound that belongs to this microphone frame. The pairing only has to stay the same: the model finds the
+// rest. It moves when the two sides lost each other, or when the microphone stays behind (lost samples, clocks apart).
+static void take_call(int16_t out[F])
+{
+    const uint64_t behind = far_wr - far_rd - F; // huge when the microphone is ahead
+    int move = !far_synced || behind > 9 * F;
+    if (!move) {
+        far_least = !far_looked || behind < far_least ? behind : far_least;
+        if (++far_looked >= LOOK) {
+            far_looked = 0;
+            move = far_least > GUARD + F;
+        }
+    }
+    if (move) {
+        if (far_wr < F + GUARD) { // the call has just begun
+            memset(out, 0, F * sizeof *out);
+            return;
+        }
+        far_rd = far_wr - F - GUARD;
+        far_synced = 1;
+        far_looked = 0;
+    }
+    for (int i = 0; i < F; i++)
+        out[i] = far[(far_rd + (unsigned)i) % FAR];
+    far_rd += F;
 }
 
 static void pause_model(void)
@@ -115,13 +169,15 @@ static void pause_model(void)
 // The engine never waits: when the worker holds the lock, this frame goes out as captured.
 void voice_model_frame(int16_t pcm[F])
 {
-    static int16_t raw[SLOTS * F]; // the engine's own copy; frame k starts at sample k * F
+    static int16_t raw[SLOTS * F], call[SLOTS * F]; // the engine's own copy; frame k starts at sample k * F
     const int now_on = mode, behind = lag(now_on);
-    stage *const s = &noise_in;
+    stage *const s = now_on & ECHO ? &echo_in : &noise_in;
     int16_t clean[F] = {0};
     k++;
     calm = energy(pcm) > LOUD * LOUD ? 0 : calm + (calm < SLOTS);
     memcpy(raw + k % SLOTS * F, pcm, F * sizeof *pcm);
+    if (now_on & ECHO)
+        take_call(call + k % SLOTS * F);
     if (broken > first && state != 2)
         pause_model();
     const uint64_t want = k > first + DELAY ? k - DELAY : 0;
@@ -140,6 +196,7 @@ void voice_model_frame(int16_t pcm[F])
             const uint64_t n = ++s->pushed % SLOTS;
             memcpy(s->in[n], raw + n * F, sizeof s->in[0]);
             s->bad[n] = 0;
+            memcpy(call_in[n], call + n * F, sizeof call_in[0]);
         }
         if (want && done_no[want % SLOTS] == want) {
             memcpy(clean, done[want % SLOTS], sizeof clean);
@@ -218,15 +275,21 @@ static int file_is(const char *path, uint64_t sum)
 
 static void *worker(void *arg)
 {
-    const int me = NOISE;
-    const char *const name = "noise";
+    const int me = arg == &echo_in ? ECHO : NOISE;
+    const char *const name = me == ECHO ? "echo" : "noise";
     stage *const s = arg;
+    echo48 *e = NULL;
     char file[APP_PATH_CAP + 64], start[APP_PATH_CAP + 64];
-    snprintf(file, sizeof file, "%s", app_file("voice-model/weights.d8.bin"));
+    snprintf(file, sizeof file, "%s", app_file(me == ECHO ? "voice-model/echo.bin" : "voice-model/weights.d8.bin"));
     snprintf(start, sizeof start, "%s", app_file("voice-model/init.d8.bin"));
     const int64_t began = now_us();
     // Only the very files this was made for: one bad number and nobody is heard any more.
-    if (!file_is(file, 0x91e638342f592f8e) || !file_is(start, 0x221303ada02641af) || !nn8_open(file, start)) {
+    static pthread_mutex_t opening = PTHREAD_MUTEX_INITIALIZER; // one after the other: echo48_open() asks for its memory first
+    pthread_mutex_lock(&opening);
+    const int opened = me == ECHO ? (e = echo48_open(file)) != NULL
+                                  : file_is(file, 0x91e638342f592f8e) && file_is(start, 0x221303ada02641af) && nn8_open(file, start);
+    pthread_mutex_unlock(&opening);
+    if (!opened) {
         LOG("voice model: %s: cannot open %s, the microphone stays as it is", name, file);
         failed |= me;
         return NULL;
@@ -242,7 +305,7 @@ static void *worker(void *arg)
     int64_t sum = 0, worst = 0;
     unsigned n = 0, dropped = 0;
     for (;;) {
-        int16_t a[F], b[F];
+        int16_t a[F], b[F], call[F];
         pthread_mutex_lock(&m);
         while (s->taken == s->pushed)
             pthread_cond_wait(&c, &m);
@@ -257,11 +320,16 @@ static void *worker(void *arg)
         const int bad = s->bad[t % SLOTS];
         s->taken = t;
         memcpy(a, s->in[t % SLOTS], sizeof a);
+        if (me == ECHO)
+            memcpy(call, call_in[t % SLOTS], sizeof call);
         pthread_mutex_unlock(&m);
         if (t <= from || !(on & me))
             continue;
         if (seen != from) {
             seen = from;
+            if (me == ECHO)
+                echo48_reset(e);
+            else
                 nn8_reset();
             valid = 0; // nothing from before the hole is left in it
         }
@@ -269,15 +337,24 @@ static void *worker(void *arg)
             valid = t + 1 + own;
         const int64_t at = now_us();
         int fine;
+        if (me == ECHO)
+            fine = echo48_step(e, a, call, b);
+        else {
             fine = nn8_step(a, b);
             fine &= nn8_step(a + F / 2, b + F / 2);
+        }
         const int64_t took = now_us() - at;
         pthread_mutex_lock(&m);
         if (on != mode || t <= first)
             ; // the setting changed meanwhile, or changed and changed back: this sound is from before
         else if (!fine)
             broken = t; // this frame is late, and the engine gives up
-        else {
+        else if (me == ECHO && on & NOISE) { // frames missing here are missing there: the hole is seen again
+            memcpy(noise_in.in[t % SLOTS], b, sizeof b);
+            noise_in.bad[t % SLOTS] = t < valid;
+            noise_in.pushed = t;
+            pthread_cond_broadcast(&c);
+        } else {
             memcpy(done[t % SLOTS], b, sizeof b);
             done_no[t % SLOTS] = t >= valid ? t : 0;
         }
@@ -306,7 +383,7 @@ int voice_model_update(int want, int talking)
     const int again = want & ~wanted; // the next call or switch tries again what could not be opened
     wanted = want;
     started &= ~(atomic_fetch_and(&failed, ~again) & again);
-    for (int one = NOISE; one == NOISE; one <<= 1) {
+    for (int one = ECHO; one <= NOISE; one <<= 1) {
         if (!(want & one & ~started))
             continue;
         started |= one;
@@ -315,7 +392,7 @@ int voice_model_update(int want, int talking)
         pthread_attr_init(&a);
         pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
         pthread_attr_setstacksize(&a, 1024 * 1024);
-        if (pthread_create(&t, &a, worker, &noise_in)) {
+        if (pthread_create(&t, &a, worker, one == ECHO ? &echo_in : &noise_in)) {
             failed |= one;
             LOG("voice model: no thread, the microphone stays as it is");
         }
@@ -343,6 +420,8 @@ int voice_model_update(int want, int talking)
             aged = lag(mode);
             first = k;
             good = 0;
+            far_synced = 0;
+            far_wr = far_rd = 0;
         } else
             voice_model_reset();
         mode = on;

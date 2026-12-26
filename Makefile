@@ -88,7 +88,7 @@ HOST_DAVE_TEST = $(HOST_BUILD)/dave-test
 else
 $(warning libdave for the host is missing in $(DAVE_HOST): building the no-DAVE stub (run `make dave`))
 HOST_DAVE_INC := -Isrc/dave_fallback
-HOST_DAVE_LINK :=
+HOST_DAVE_LINK := -lstdc++
 HOST_DAVE_SRC := src/dave_stub.c
 HOST_DAVE_TEST :=
 endif
@@ -128,19 +128,28 @@ CORE_LAN ?= 0
 PS5_CFLAGS += -Ibuild
 HOST_CFLAGS += -Ibuild
 
-# Noise removal (src/voice_model.c): the network needs AVX2, and its files next to the core (tools/deps.sh).
+# Echo and noise removal (src/voice_model.c): the networks need AVX2, and their files next to the core (tools/deps.sh).
 VOICE_MODEL_SRC := src/voice_model.c src/nn/d8.c
+VOICE_MODEL_CXX := $(wildcard src/nn/echo/*.cpp)
 APP_SRC += $(VOICE_MODEL_SRC)
+VOICE_MODEL_ECHO_OBJ = $(patsubst %.cpp,$(HOST_BUILD)/%.o,$(VOICE_MODEL_CXX))
+VOICE_MODEL_HOST_OBJ = $(patsubst %.c,$(HOST_BUILD)/%.o,$(VOICE_MODEL_SRC)) $(VOICE_MODEL_ECHO_OBJ)
+# Its buffers stay when the program ends: its thread may still be at work then.
+KEEP_STATICS := -fno-c++-static-destructors
+$(patsubst %.cpp,build/ps5/%.o,$(VOICE_MODEL_CXX)): PS5_CXXFLAGS += -O3 -march=znver2 -ffast-math -w $(KEEP_STATICS)
+$(VOICE_MODEL_ECHO_OBJ): $(HOST_BUILD)/%.o: %.cpp $(wildcard src/nn/echo/*.h)
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) -std=c++20 -g -O3 -ffast-math -w $(if $(findstring clang,$(CXX)),$(KEEP_STATICS)) -c -o $@ $<
 build/ps5/src/nn/d8.o: PS5_CFLAGS += -O3 -march=znver2 -ffast-math -w
 $(HOST_BUILD)/src/nn/d8.o: HOST_CFLAGS += -O3 -mavx2 -mfma -ffast-math -w
 # By hand, on a PC with AVX2: tests/voice_model.c says how.
-$(HOST_BUILD)/voice-model-test: tests/voice_model.c src/voice_model.c src/voice_model.h $(HOST_BUILD)/src/nn/d8.o
-	$(HOST_CC) -std=gnu11 -Dnn8_step=test_nn8_step -O1 -g -Wall -Wextra -Werror $(HOST_SAN_FLAGS) -o $@ $(filter %.c %.o,$^) -lm -lpthread $(HOST_LDFLAGS)
+$(HOST_BUILD)/voice-model-test: tests/voice_model.c src/voice_model.c src/voice_model.h $(filter-out %/voice_model.o,$(VOICE_MODEL_HOST_OBJ))
+	$(HOST_CC) -std=gnu11 -Dnn8_step=test_nn8_step -Decho48_step=test_echo48_step -O1 -g -Wall -Wextra -Werror $(HOST_SAN_FLAGS) -o $@ $(filter %.c %.o,$^) -lstdc++ -lm -lpthread $(HOST_LDFLAGS)
 
 PS5_OBJ = $(patsubst %.c,build/ps5/%.o,$(APP_SRC) $(PS5_ONLY_SRC) $(PS5_DAVE_SRC) src/platform/entropy_ps5.c src/platform/kernel_1423_shim.c build/ca_bundle.c $(DEP_SRC)) \
-	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX) src/usb_headset.cpp) \
+	$(patsubst %.cpp,build/ps5/%.o,$(BLUEV_CXX) $(VOICE_MODEL_CXX) src/usb_headset.cpp) \
 	$(patsubst %,build/ps5/%.o,$(basename $(TEXT_CXX)))
-HOST_OBJ = $(patsubst %.c,$(HOST_BUILD)/%.o,$(APP_SRC) src/headset_stub.c src/usb_headset_stub.c $(HOST_DAVE_SRC) build/ca_bundle.c $(DEP_SRC))
+HOST_OBJ = $(patsubst %.c,$(HOST_BUILD)/%.o,$(APP_SRC) src/headset_stub.c src/usb_headset_stub.c $(HOST_DAVE_SRC) build/ca_bundle.c $(DEP_SRC)) $(VOICE_MODEL_ECHO_OBJ)
 
 .PHONY: all deps dave ffmpeg host test deploy stop clean release capture capture-test controller-audio-test FORCE
 .DEFAULT_GOAL := all
@@ -163,6 +172,7 @@ release:
 	@test -f $(DAVE_PS5)/lib/libdave.a || { echo "release: libdave is missing (voice would fail with 4017): run make dave first"; exit 1; }
 	@test "$(FFMPEG_ENABLED)" = 1 && test -f $(FFMPEG_PS5)/lib/libavcodec.a && test -f $(FFMPEG_PS5)/lib/libavutil.a || { echo "release: FFmpeg is missing (no AirPods mic): run make ffmpeg first"; exit 1; }
 	@test -f .deps/firmware/rtl8761bu_fw.bin || { echo "release: the adapter firmware is missing: run make deps first"; exit 1; }
+	@test -f .deps/voice-model/echo.bin || { echo "release: the echo removal file is missing: run make deps first"; exit 1; }
 	@test -f .deps/voice-model/weights.d8.bin || { echo "release: the noise removal files are missing: run make deps first"; exit 1; }
 	$(MAKE) clean
 	$(MAKE) RELEASE=1 CORE_LAN=0 all
@@ -586,7 +596,7 @@ $(HOST_BUILD)/stream-test: tests/stream.c src/stream.c src/stream.h src/broadcas
 
 # The external sender is libdave's test helper (C++, tests/dave): it signs the group's proposals.
 # The media leg links the engine's packet code, Opus and mbedTLS (GCM) as objects.
-DAVE_TEST_LIB = $(patsubst %.c,$(HOST_BUILD)/%.o,$(VOICE_MODEL_SRC)) $(HOST_BUILD)/src/console_user.o $(HOST_BUILD)/src/voice_audio.o $(HOST_BUILD)/src/voice_jitter.o $(HOST_BUILD)/src/voice_people.o $(HOST_BUILD)/src/core_key.o $(HOST_BUILD)/src/app_path.o $(HOST_BUILD)/src/prefs.o $(HOST_BUILD)/$(DS5)/pcm_stream.o $(HOST_BUILD)/src/voice_proto.o $(HOST_BUILD)/$(CJSON)/cJSON.o \
+DAVE_TEST_LIB = $(VOICE_MODEL_HOST_OBJ) $(HOST_BUILD)/src/console_user.o $(HOST_BUILD)/src/voice_audio.o $(HOST_BUILD)/src/voice_jitter.o $(HOST_BUILD)/src/voice_people.o $(HOST_BUILD)/src/core_key.o $(HOST_BUILD)/src/app_path.o $(HOST_BUILD)/src/prefs.o $(HOST_BUILD)/$(DS5)/pcm_stream.o $(HOST_BUILD)/src/voice_proto.o $(HOST_BUILD)/$(CJSON)/cJSON.o \
 	$(patsubst %.c,$(HOST_BUILD)/%.o,$(OPUS_SRC) $(wildcard $(MBED)/library/*.c))
 $(HOST_BUILD)/dave-test: tests/dave_session.c tests/dave/external_sender.cpp tests/dave/external_sender_wrapper.cpp \
 		$(DAVE_TEST_LIB)
@@ -744,7 +754,7 @@ SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/overlay_paint.
 	src/core_key.c src/app_path.c src/console_user.c src/voice.c src/voice_proto.c src/voice_audio.c $(VOICE_MODEL_SRC) src/voice_jitter.c src/voice_people.c src/prefs.c src/notify.c $(DS5)/pcm_stream.c $(OPUS_SRC) \
 	$(HOST_DAVE_SRC) $(CJSON)/cJSON.c $(QRGEN)/qrcodegen.c $(ZLIB_SRC) $(ZLIB)/deflate.c $(ZLIB)/trees.c \
 	$(wildcard $(MBED)/library/*.c) build/ca_bundle.c
-$(HOST_BUILD)/selftest: $(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC)) | build/build_config.h
+$(HOST_BUILD)/selftest: $(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC)) $(VOICE_MODEL_ECHO_OBJ) | build/build_config.h
 	# Fixtures retain their historical path even when sanitizer binaries live elsewhere.
 	@mkdir -p $(@D) build/host
 	@echo "  LD    $@"
@@ -752,7 +762,7 @@ $(HOST_BUILD)/selftest: $(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC)) | buil
 
 # pcm_engine.c includes the engine for deterministic routing/partial-write checks.
 $(HOST_BUILD)/tests/pcm_engine.o: tests/socket_deadline.h src/voice_audio.c src/mic_owner.h src/voice_relay.h
-$(HOST_BUILD)/pcm-engine-test: $(HOST_BUILD)/tests/pcm_engine.o $(filter-out $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/src/voice_audio.o,$(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC))) | build/build_config.h
+$(HOST_BUILD)/pcm-engine-test: $(HOST_BUILD)/tests/pcm_engine.o $(filter-out $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/src/voice_audio.o,$(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC))) $(VOICE_MODEL_ECHO_OBJ) | build/build_config.h
 	@mkdir -p $(@D)
 	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm $(HOST_LDFLAGS)
 
@@ -767,7 +777,7 @@ test: voice-jitter-test
 # Call sound through a simulated network, as numbers (tests/voice_bench.c). -O3: it compares waveforms.
 $(HOST_BUILD)/tests/voice_bench.o: src/voice_audio.c src/mic_owner.h src/voice_relay.h
 $(HOST_BUILD)/tests/voice_bench.o: HOST_CFLAGS += -O3 -ffast-math
-$(HOST_BUILD)/voice-bench: $(HOST_BUILD)/tests/voice_bench.o $(filter-out $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/src/voice_audio.o,$(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC))) | build/build_config.h
+$(HOST_BUILD)/voice-bench: $(HOST_BUILD)/tests/voice_bench.o $(filter-out $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/src/voice_audio.o,$(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC))) $(VOICE_MODEL_ECHO_OBJ) | build/build_config.h
 	@mkdir -p $(@D)
 	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm $(HOST_LDFLAGS)
 voice-bench: $(HOST_BUILD)/voice-bench

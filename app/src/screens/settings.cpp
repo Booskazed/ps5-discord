@@ -240,6 +240,14 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
                 state == "off" ? T("Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again.") : "",
                 "noise_removal", s.prefs.noise_removal));
         }
+        if (s.prefs.has_echo_removal) {
+            const std::string &state = s.voice.echo_removal_state;
+            rows.insert(rows.begin() + 2, toggle_row(T("Echo removal (experimental)"),
+                !s.prefs.echo_removal ? "" :
+                state == "paused" ? T("Echo removal is paused while your PS5 is busy. It'll come back by itself.") :
+                state == "off" ? T("Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again.") : "",
+                "echo_removal", s.prefs.echo_removal));
+        }
         return rows;
     }
     case 3: {
@@ -494,7 +502,7 @@ std::vector<Row> rows_for(int section, const discord::Snapshot &s, const hui::Se
         const bool live = row.act == Act::bt_power || row.act == Act::bt_devices || row.act == Act::usb_devices ||
                           row.act == Act::pair || row.act == Act::update || row.act == Act::restore ||
                           row.act == Act::overlay_reload ||
-                          (row.key && (!std::strcmp(row.key, "noise_removal") || !std::strcmp(row.key, "overlay") || !std::strcmp(row.key, "golive_method") ||
+                          (row.key && (!std::strcmp(row.key, "echo_removal") || !std::strcmp(row.key, "noise_removal") || !std::strcmp(row.key, "overlay") || !std::strcmp(row.key, "golive_method") ||
                                        !std::strcmp(row.key, "golive_bitrate") || !std::strcmp(row.key, "golive_h265"))) ||
                           (row.title == "Bluetooth") || row.title == T("Overlay");
         if (!live) row.desc.clear();

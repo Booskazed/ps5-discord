@@ -326,15 +326,19 @@ static void assert_encoded(int index, int value)
 static void voice_cleaning(void)
 {
     const int was = output_owner;
-    for (int on = 0; on < 2; on++) {
-            assert(prefs_set("noise_removal", on) == 0);
+    // On for everybody, echo removal only where the call is in the room.
+    static const struct { int owner, want; } routes[] = {{ROUTE_APP, 3}, {VAU_EXT_REMOTE_PLAY, 3}, {VAU_EXT_BT, 2}, {VAU_EXT_USB, 2}};
+    for (int on = 0; on < 4; on++)
+        for (int i = 0; i < 4; i++) {
+            assert(prefs_set("echo_removal", on & 1) == 0 && prefs_set("noise_removal", on >> 1) == 0);
+            output_owner = routes[i].owner;
             attached = 1;
             tx();
-            assert(cleaning_wanted == (on ? VOICE_MODEL_NOISE : 0));
+            assert(cleaning_wanted == (routes[i].want & on));
             attached = 0; // no call
             tx();
             assert(!cleaning_wanted);
-    }
+        }
     output_owner = was;
     // Off, or without a network that works, no frame goes there: the microphone's way is the one from before.
     attached = 1;
@@ -342,6 +346,7 @@ static void voice_cleaning(void)
     for (int how = 0; how < 3; how++) {
         assert(prefs_set("noise_removal", how > 0) == 0);
         cleaning_works = how == 1 ? 0 : ~0; // off; on, without its files; on
+        assert(prefs_set("echo_removal", 0) == 0);
         cleaned_frames = mic_head = 0;
         mic_count = 2 * VAU_FRAME;
         memset(mic, 0, sizeof mic);
@@ -359,6 +364,7 @@ static void voice_cleaning(void)
     vau_set_flags(0, 0);
     vad_on = vad.hang = 0;
     cleaning_works = attached = 0;
+    assert(prefs_set("echo_removal", 1) == 0);
 }
 
 static void speech_onsets(void)

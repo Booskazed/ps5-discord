@@ -114,5 +114,7 @@ VM_URL=https://github.com/abhi245y/dcord/releases/download/deps-voice-model-1
 mkdir -p "$deps/voice-model"
 fetch "$VM_URL/weights.d8.bin" 3685b43f6982d22fed3f823ee4503fda531c33c268e94a1333d8a2f955237cbe "$deps/voice-model/weights.d8.bin"
 fetch "$VM_URL/init.d8.bin" 30458ce20440fbbc907e64aa8ee1cf4ec06162ad0f6785a695025e32fbeaadb2 "$deps/voice-model/init.d8.bin"
+# Echo removal, from the same release: LocalVQE v1.4 AEC 200K, Apache-2.0, converted by tools/voice-model/echo.py.
+fetch "$VM_URL/echo.bin" 45db3cb6c24a75779c81a85090aed068a61810e46ed4919ee0cf684322251437 "$deps/voice-model/echo.bin"
 
 echo "deps ready in $deps"

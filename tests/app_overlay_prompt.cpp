@@ -1233,6 +1233,7 @@ int main()
         snapshot.prefs_loaded = true;
         snapshot.prefs.user = 7;
         snapshot.prefs.noise_removal = true;
+        snapshot.prefs.echo_removal = true;
         snapshot.prefs.cleaning_notice = false;
         auto app = make_app();
         g_toasts.clear();
@@ -1249,11 +1250,16 @@ int main()
         };
         assert(g_toasts.empty() && !told());
         snapshot.voice.noise_removal_state = "on";
+        snapshot.voice.echo_removal_state = "on";
         app->update({}, 0.25f, feedback);
         app->update({}, 0.25f, feedback);
-        assert(g_toasts.size() == 1 && g_toasts[0].title == "Noise removal is on");
-        assert(g_toasts[0].body == "This is still experimental. You can turn it off in Settings, under Voice.");
+        assert(g_toasts.size() == 1 && g_toasts[0].title == "Noise and echo removal are on");
+        assert(g_toasts[0].body == "These are still experimental. You can turn them off in Settings, under Voice.");
         assert(told() == 1);
+        snapshot.prefs.user = 8; // somebody else on this PS5; only one of them works: only that one is named
+        snapshot.voice.noise_removal_state.clear();
+        app->update({}, 0.25f, feedback);
+        assert(g_toasts.size() == 2 && g_toasts[1].title == "Echo removal is on");
         snapshot.prefs.user = 9; // told before
         snapshot.prefs.cleaning_notice = true;
         const auto before = g_toasts.size();

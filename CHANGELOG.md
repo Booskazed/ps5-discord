@@ -24,9 +24,12 @@ All notable changes to this project are documented here. The format follows
   The theme also colours the buttons, switches, sliders and names in chat in Dcord's Control
   Center menu, which keeps the PS5's own dark background; the default theme, Dcord, keeps the
   menu's usual blue.
+- **Echo removal (experimental)**: takes the call's voices that come from the TV out of your microphone,
+  so others don't hear themselves. It doesn't remove game sound. It rests while a Bluetooth or USB
+  headset plays the call.
 - **Noise removal (experimental)**: cuts fan noise, room noise and button clicks from your microphone.
-  It is on by default, and the call screen shows when it works. Your voice reaches others about 0.1
-  seconds later. Turn it off in **Settings → Voice**.
+- Both are on by default, and the call screen shows when they work. Your voice reaches others about
+  0.1 seconds later. Turn them off in **Settings → Voice**.
 - **Server page**: the low banner shows the server's icon, name and member count, and a card of
   friends in a voice room with Join. Voice rooms are in one row on the left that scrolls sideways,
   and the text channels are below that row in two columns. A column on the right is always

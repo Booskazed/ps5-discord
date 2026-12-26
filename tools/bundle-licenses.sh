@@ -35,7 +35,7 @@ required_texts=(
     "third_party/gf-complete/License.txt|gf-complete (BSD-3-Clause, License.txt)"
     "third_party/bluev/LICENSE|BlueV (GPL-3.0-or-later)"
     "third_party/bluev/third_party/sbc/COPYING.LIB|libsbc (LGPL-2.1-or-later)"
-    "src/nn/LICENSE|DPDFNet noise removal network (Apache-2.0)"
+    "src/nn/LICENSE|DPDFNet noise removal and LocalVQE echo removal networks (Apache-2.0)"
     "overlay/vendor/shellui-loader/COPYING|shellui-loader (GPL-3.0-or-later)"
     "app/src/third_party/stb/LICENSE|stb (Public Domain / MIT)"
     "app/src/third_party/thorvg/LICENSE|ThorVG (MIT)"
@@ -118,6 +118,8 @@ Core payload:
 - nlohmann/json 3.11.3 (https://github.com/nlohmann/json): MIT
 - FFmpeg 7.1.1 AAC decoder (https://ffmpeg.org/): LGPL-2.1-or-later
 - DPDFNet, 48 kHz large noise removal network by Ceva, converted to C (https://github.com/ceva-ip/DPDFNet): Apache-2.0
+- LocalVQE v1.4 AEC 200K, echo removal network by the LocalAI team, changed (https://github.com/localai-org/LocalVQE): Apache-2.0;
+  its authors trained it on Microsoft's DNS Challenge (https://github.com/microsoft/DNS-Challenge, CC BY 4.0) and AEC Challenge
 - Mozilla CA certificates extract (https://curl.se/docs/caextract.html): MPL-2.0
 
 Native app and overlay:

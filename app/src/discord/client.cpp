@@ -2209,6 +2209,7 @@ void Client::poll_voice()
         voice.controller_available = flag(v, "controller_available", false);
         voice.output_tv = text(v, "output") != "controller";
         voice.effective_owner = text(v, "effective_owner");
+        voice.echo_removal_state = text(v, "echo_removal_state");
         voice.noise_removal_state = text(v, "noise_removal_state");
         AudioRoute *routes[] = {&voice.speaker, &voice.microphone};
         const char *route_names[] = {"speaker", "microphone"};
@@ -2316,6 +2317,8 @@ void Client::poll_voice()
             prefs.voice_chat_audio = num(p, "voice_chat_audio", 0.0) != 0.0;
             prefs.call_game_audio = clamp_num(num(p, "call_game_audio", 1.0), 1, 0, 2);
             prefs.controller_audio = num(p, "controller_audio", 0.0) != 0.0;
+            prefs.has_echo_removal = p.contains("echo_removal");
+            prefs.echo_removal = num(p, "echo_removal", 0.0) != 0.0;
             prefs.has_noise_removal = p.contains("noise_removal");
             prefs.noise_removal = num(p, "noise_removal", 0.0) != 0.0;
             prefs.cleaning_notice = num(p, "cleaning_notice", 1.0) != 0.0; // an older core cannot keep it

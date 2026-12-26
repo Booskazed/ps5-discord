@@ -54,6 +54,24 @@ Changed: `tools/voice-model/gen.py` turned the network into C with fixed sizes a
 weights in another order. The numbers are the same, and nothing was trained again. `src/nn/kernels.h`,
 `src/nn/run.h` and `src/nn/d8.c` are ours, under the same licence (`src/nn/LICENSE`).
 
+## LocalVQE (echo removal)
+
+`daf_frontend.*` and `native_engine.*` in `src/nn/echo` are from
+[LocalVQE](https://github.com/localai-org/LocalVQE) at `cf5bac96`, Apache-2.0 (`src/nn/LICENSE`).
+`echo.bin` is its `localvqe-v1.4-aec-200K-f32.gguf` from
+[Hugging Face](https://huggingface.co/LocalAI-io/LocalVQE), SHA-256
+`b6e43138588a83bfe903ab5e143b4020b91c1e1629f5a575ac5855ff0003c731`, put into a flat file by
+`tools/voice-model/echo.py`. The numbers are the same, and nothing was trained again.
+Its authors trained it on Microsoft's [DNS Challenge](https://github.com/microsoft/DNS-Challenge) (CC BY 4.0)
+and [AEC Challenge](https://github.com/microsoft/AEC-Challenge).
+Changed:
+
+- `daf_frontend.cpp`: no ggml, FFT tables made once, the first alignment is off (the filter is long enough).
+- `native_engine.cpp`: no ggml and no debug output, the convolution is written for AVX2.
+
+`localvqe_model.h` and `localvqe_graph.h` (they stand in for its own headers), `aec.cpp` and
+`echo48.cpp` are ours, under the same licence.
+
 ## BlueV (Bluetooth headset)
 
 The Bluetooth stack for a headset on a USB Bluetooth adapter: HCI over the console's

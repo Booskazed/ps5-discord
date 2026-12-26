@@ -719,6 +719,18 @@ msgstr "Cada usuário do console pareia uma vez. A Transmissão ao vivo roda com
 msgid "Earlier"
 msgstr "Anteriores"
 
+msgid "Echo removal"
+msgstr "Remoção de eco"
+
+msgid "Echo removal (experimental)"
+msgstr "Remoção de eco (experimental)"
+
+msgid "Echo removal is on"
+msgstr "Remoção de eco ativada"
+
+msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
+msgstr "A remoção de eco está pausada enquanto seu PS5 está ocupado. Ela volta sozinha."
+
 msgid "Edit"
 msgstr "Editar"
 
@@ -778,6 +790,9 @@ msgstr "Corrija o nome de usuário"
 
 msgid "Follow Discord"
 msgstr "Seguir o Discord"
+
+msgid "For playing without a headset: takes your call's voices coming from the TV out of your microphone, so others don't hear themselves. It doesn't remove game sound. Some echo may remain. You may sound a bit softer while others talk. Your voice reaches others about 0.1 seconds later. When your PS5 is very busy, this can pause."
+msgstr "Para jogar sem headset: tira do seu microfone as vozes da chamada que saem da TV, para que os outros não ouçam a si mesmos. Não tira o som do jogo. Um pouco de eco pode continuar. Sua voz pode ficar um pouco mais baixa enquanto outras pessoas falam. Ela chega aos outros cerca de 0,1 segundo depois. Quando seu PS5 está muito ocupado, isso pode pausar."
 
 msgid "Forget"
 msgstr "Esquecer"
@@ -1288,6 +1303,12 @@ msgstr "Nenhuma atualização para iniciar"
 
 msgid "No voice rooms you can see"
 msgstr "Nenhuma sala de voz visível para você"
+
+msgid "Noise and echo removal"
+msgstr "Remoção de ruído e eco"
+
+msgid "Noise and echo removal are on"
+msgstr "Remoção de ruído e eco ativada"
 
 msgid "Noise removal"
 msgstr "Remoção de ruído"
@@ -2240,6 +2261,9 @@ msgstr "Há um menu do Dcord no centro de controle do PS5 para chamadas, salas e
 msgid "There's no H.265 support for this firmware yet. Go Live uses H.264."
 msgstr "Ainda não há suporte a H.265 para este firmware. A Transmissão ao vivo usa H.264."
 
+msgid "These are still experimental. You can turn them off in Settings, under Voice."
+msgstr "Elas ainda são experimentais. Você pode desativá-las em Configurações, em Voz."
+
 msgid "This app needs core API {0}, the running core has {1}. Update both to the same release."
 msgstr "Este app precisa da API {0} do núcleo, e o núcleo em execução tem a {1}. Atualize os dois para a mesma versão."
 
@@ -2527,6 +2551,9 @@ msgstr "Sua conta do Discord neste console."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Seu jogo de PS5 no Discord. Capas: prosperopatches.com"
+
+msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
+msgstr "Seu PS5 está muito ocupado, então a remoção de eco foi desativada nesta chamada. Desative e ative novamente para tentar de novo."
 
 msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
 msgstr "Seu PS5 está muito ocupado, então a remoção de ruído foi desativada nesta chamada. Desative e ative novamente para tentar de novo."

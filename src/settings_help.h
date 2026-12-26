@@ -27,6 +27,11 @@ static const struct SettingHelp kSettingHelp[] = {
     {"mic_sensitivity", "Microphone sensitivity",
      "How easily Dcord decides you are speaking. Higher picks up quieter speech, and more "
      "background noise. Start in the middle; raise it if others miss your first words."},
+    {"echo_removal", "Echo removal (experimental)",
+     "For playing without a headset: takes your call's voices coming from the TV out of your "
+     "microphone, so others don't hear themselves. It doesn't remove game sound. Some echo may "
+     "remain. You may sound a bit softer while others talk. Your voice reaches others about 0.1 "
+     "seconds later. When your PS5 is very busy, this can pause."},
     {"noise_removal", "Noise removal (experimental)",
      "Cuts fan noise, room noise and button clicks from your microphone before others hear you. It works "
      "best while you talk, so faint sounds can come through when you're quiet. Your voice reaches others "

@@ -506,12 +506,14 @@ class DiscordApp final : public app::Concept
         }
         // Once for each PS5 user, in the first call in which the microphone is really cleaned.
         const bool noise = snapshot.voice.noise_removal_state == "on";
-        if (in_call && noise && snapshot.prefs_loaded && !snapshot.prefs.cleaning_notice &&
+        const bool echo = snapshot.voice.echo_removal_state == "on";
+        if (in_call && (noise || echo) && snapshot.prefs_loaded && !snapshot.prefs.cleaning_notice &&
             snapshot.connection == discord::Connection::ready && cleaning_told_ != snapshot.prefs.user)
         {
             cleaning_told_ = snapshot.prefs.user;
             toasts_.push(hui::ui::StatusKind::info,
-                         T("Noise removal is on"),
+                         noise && echo ? T("Noise and echo removal are on") : echo ? T("Echo removal is on") : T("Noise removal is on"),
+                         noise && echo ? T("These are still experimental. You can turn them off in Settings, under Voice.") :
                          T("This is still experimental. You can turn it off in Settings, under Voice."), 10.0f);
             discord::Request told;
             told.kind = discord::Request::Kind::set_pref;

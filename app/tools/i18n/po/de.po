@@ -719,6 +719,18 @@ msgstr "Jeder Konsolenbenutzer koppelt einmal. Live gehen läuft als der markier
 msgid "Earlier"
 msgstr "Früher"
 
+msgid "Echo removal"
+msgstr "Echounterdrückung"
+
+msgid "Echo removal (experimental)"
+msgstr "Echounterdrückung (experimentell)"
+
+msgid "Echo removal is on"
+msgstr "Echounterdrückung ist an"
+
+msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
+msgstr "Die Echounterdrückung ist pausiert, während deine PS5 ausgelastet ist. Sie schaltet sich von selbst wieder ein."
+
 msgid "Edit"
 msgstr "Bearbeiten"
 
@@ -778,6 +790,9 @@ msgstr "Korrigiere den Benutzernamen"
 
 msgid "Follow Discord"
 msgstr "Wie in Discord"
+
+msgid "For playing without a headset: takes your call's voices coming from the TV out of your microphone, so others don't hear themselves. It doesn't remove game sound. Some echo may remain. You may sound a bit softer while others talk. Your voice reaches others about 0.1 seconds later. When your PS5 is very busy, this can pause."
+msgstr "Zum Spielen ohne Headset: Entfernt die Stimmen aus deinem Anruf, die aus dem Fernseher kommen, aus deinem Mikrofon, damit die anderen sich nicht selbst hören. Der Spielsound wird nicht entfernt. Etwas Echo kann übrig bleiben. Du klingst vielleicht etwas leiser, während andere sprechen. Deine Stimme kommt etwa 0,1 Sekunden später bei den anderen an. Wenn deine PS5 sehr ausgelastet ist, kann dies pausieren."
 
 msgid "Forget"
 msgstr "Vergessen"
@@ -1288,6 +1303,12 @@ msgstr "Kein Update zum Starten"
 
 msgid "No voice rooms you can see"
 msgstr "Keine Sprachräume sichtbar"
+
+msgid "Noise and echo removal"
+msgstr "Geräusch- und Echounterdrückung"
+
+msgid "Noise and echo removal are on"
+msgstr "Geräusch- und Echounterdrückung sind an"
 
 msgid "Noise removal"
 msgstr "Geräuschunterdrückung"
@@ -2240,6 +2261,9 @@ msgstr "Im Control Center der PS5 gibt es ein Dcord-Menü für Anrufe, Räume un
 msgid "There's no H.265 support for this firmware yet. Go Live uses H.264."
 msgstr "Für diese Firmware gibt es noch keine H.265-Unterstützung. Live gehen verwendet H.264."
 
+msgid "These are still experimental. You can turn them off in Settings, under Voice."
+msgstr "Beides ist noch experimentell. Du kannst es in den Einstellungen unter Sprachchat ausschalten."
+
 msgid "This app needs core API {0}, the running core has {1}. Update both to the same release."
 msgstr "Diese App benötigt die Core-API {0}, der laufende Core hat {1}. Aktualisiere beide auf dasselbe Release."
 
@@ -2527,6 +2551,9 @@ msgstr "Dein Discord-Konto auf dieser Konsole."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Dein PS5-Spiel auf Discord. Cover: prosperopatches.com"
+
+msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
+msgstr "Deine PS5 ist zu stark ausgelastet, daher ist die Echounterdrückung für diesen Anruf aus. Schalte sie aus und wieder ein, um es erneut zu versuchen."
 
 msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
 msgstr "Deine PS5 ist zu stark ausgelastet, daher ist die Geräuschunterdrückung für diesen Anruf aus. Schalte sie aus und wieder ein, um es erneut zu versuchen."

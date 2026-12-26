@@ -320,6 +320,7 @@ struct Voice
     float mic_level = 0.0f;    // our own mic, 0..1 (the console's meter; host: sample)
     std::string controller;       // the USB controller as the call's audio: "off", "on", "missing"
     bool output_tv = true;        // legacy TV/controller route flag; saved pick is in prefs
+    std::string echo_removal_state;  // the same
     std::string noise_removal_state; // on, paused, off (gave up for this call), empty: not working now
     std::string effective_owner = "app"; // app, bluetooth, usb_headset, controller, remote_play
     bool controller_available = false; // USB cable or active controller PCM path
@@ -442,6 +443,8 @@ struct Prefs
     bool voice_chat_audio = false; // TV / Controller voices play as PS5 chat audio
     int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
+    bool echo_removal = false;      // takes the call's sound out of the microphone
+    bool has_echo_removal = false;  // an older core refuses the setting
     bool noise_removal = false;     // takes noise out of the microphone
     bool has_noise_removal = false; // an older core refuses the setting
     bool cleaning_notice = true;    // this user has been told that the microphone is cleaned
@@ -504,6 +507,8 @@ struct Prefs
             call_game_audio = value;
         else if (key == "controller_audio")
             controller_audio = value != 0;
+        else if (key == "echo_removal")
+            echo_removal = value != 0;
         else if (key == "noise_removal")
             noise_removal = value != 0;
         else if (key == "cleaning_notice")

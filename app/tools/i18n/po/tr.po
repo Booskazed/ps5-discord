@@ -719,6 +719,18 @@ msgstr "Her konsol kullanıcısı bir kez eşleşir. Yayın Aç, işaretli kulla
 msgid "Earlier"
 msgstr "Daha önce"
 
+msgid "Echo removal"
+msgstr "Yankı giderme"
+
+msgid "Echo removal (experimental)"
+msgstr "Yankı giderme (deneysel)"
+
+msgid "Echo removal is on"
+msgstr "Yankı giderme açık"
+
+msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
+msgstr "PS5'in yoğun olduğu için yankı giderme duraklatıldı. Kendiliğinden geri gelecek."
+
 msgid "Edit"
 msgstr "Düzenle"
 
@@ -778,6 +790,9 @@ msgstr "Kullanıcı adını düzelt"
 
 msgid "Follow Discord"
 msgstr "Discord'u izle"
+
+msgid "For playing without a headset: takes your call's voices coming from the TV out of your microphone, so others don't hear themselves. It doesn't remove game sound. Some echo may remain. You may sound a bit softer while others talk. Your voice reaches others about 0.1 seconds later. When your PS5 is very busy, this can pause."
+msgstr "Kulaklıksız oynamak için: görüşmedekilerin TV'den gelen seslerini mikrofonundan çıkarır, böylece kendi seslerini duymazlar. Oyun sesini çıkarmaz. Biraz yankı kalabilir. Başkaları konuşurken sesin biraz daha kısık gelebilir. Sesin diğerlerine yaklaşık 0,1 saniye geç ulaşır. PS5'in çok meşgulken bu özellik duraklayabilir."
 
 msgid "Forget"
 msgstr "Unut"
@@ -1288,6 +1303,12 @@ msgstr "Başlatılacak güncelleme yok"
 
 msgid "No voice rooms you can see"
 msgstr "Görebileceğin ses odası yok"
+
+msgid "Noise and echo removal"
+msgstr "Gürültü ve yankı giderme"
+
+msgid "Noise and echo removal are on"
+msgstr "Gürültü ve yankı giderme açık"
 
 msgid "Noise removal"
 msgstr "Gürültü giderme"
@@ -2240,6 +2261,9 @@ msgstr "PS5'in Kontrol Merkezi'nde aramalar, odalar ve mesajlar için bir Dcord 
 msgid "There's no H.265 support for this firmware yet. Go Live uses H.264."
 msgstr "Bu sistem yazılımı için henüz H.265 desteği yok. Yayın Aç H.264 kullanıyor."
 
+msgid "These are still experimental. You can turn them off in Settings, under Voice."
+msgstr "Bunlar henüz deneysel. Ayarlar'da, Ses bölümünden kapatabilirsin."
+
 msgid "This app needs core API {0}, the running core has {1}. Update both to the same release."
 msgstr "Bu uygulama çekirdek API {0} gerektiriyor, çalışan çekirdekte {1} var. İkisini de aynı sürüme güncelle."
 
@@ -2527,6 +2551,9 @@ msgstr "Bu konsoldaki Discord hesabın."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "PS5 oyunun Discord'da. Kapaklar: prosperopatches.com"
+
+msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
+msgstr "PS5'in çok yoğun olduğu için bu aramada yankı giderme kapatıldı. Yeniden denemek için kapatıp aç."
 
 msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
 msgstr "PS5'in çok yoğun olduğu için bu aramada gürültü giderme kapatıldı. Yeniden denemek için kapatıp aç."

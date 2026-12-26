@@ -789,7 +789,8 @@ void VoiceRoom::draw(const discord::Snapshot &s, DrawList &list) const
             mic_meter(list, x + std::max(66.0f, ink_.fonts.regular.measure(T("Mic"), 24.0f) + 16.0f), 143.0f, 200.0f, discord::mic_display_level(v.mic_level, s.prefs.mic_gain), muted);
             // What cleans the microphone at this moment; nothing while it is off, paused or has given up.
             const bool noise = v.noise_removal_state == "on";
-            const char *cleaned = noise ? T("Noise removal") : "";
+            const bool echo = v.echo_removal_state == "on";
+            const char *cleaned = noise && echo ? T("Noise and echo removal") : echo ? T("Echo removal") : noise ? T("Noise removal") : "";
             if (*cleaned && !muted && !v.deafened)
             {
                 const float at = x + std::max(66.0f, ink_.fonts.regular.measure(T("Mic"), 24.0f) + 16.0f) + 200.0f + 36.0f;

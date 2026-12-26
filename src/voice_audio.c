@@ -1484,6 +1484,9 @@ static void mic_frame(const int16_t *in, uint8_t *scratch)
 static void tx(void)
 {
     int want = attached && prefs_get("noise_removal") ? VOICE_MODEL_NOISE : 0;
+    // A Bluetooth or USB headset keeps the call out of the room. Headphones on the controller look like the TV from here.
+    if (attached && prefs_get("echo_removal") && !(output_owner & (VAU_EXT_BT | VAU_EXT_USB)))
+        want |= VOICE_MODEL_ECHO;
     const int model = voice_model_update(want, !attached || mute || system_mute || deaf ? -1 : vad_on || vad.hang);
     if (mute || system_mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
         if (vad_on)
@@ -1500,6 +1503,7 @@ static void tx(void)
     if (mic_count > MIC_LAG_FRAMES * VAU_FRAME) { // fell behind: the oldest audio goes, not the delay
         int drop = mic_count - 2 * VAU_FRAME;
         st_net.mic_cut += (unsigned)drop;
+        voice_model_skip(drop);
         mic_head = (mic_head + drop) % MIC_CAP;
         mic_count -= drop;
     }
@@ -1701,6 +1705,7 @@ static void play(void)
         for (int i = 0; i < 2 * VAU_FRAME; i++)
             acc[i] = acc[i] * volume / 5; // the limiter keeps headroom for the game
     vau_mix_out(acc, out); // silence also releases the limiter
+    voice_model_call(out);
     if (any && (output_owner & (VAU_EXT_BT | VAU_EXT_REMOTE_PLAY | VAU_EXT_USB))) {
         pthread_mutex_lock(&ext_mu);
         ds5_pcm_receive(&ext_out, (const uint8_t *)out, sizeof out); // little endian
