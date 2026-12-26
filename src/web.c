@@ -34,6 +34,7 @@
 #include "update.h"
 #include "voice.h"
 #include "voice_audio.h"
+#include "voice_model.h"
 #include "voice_people.h"
 #include "controller_voice.h"
 #include "broadcast.h"
@@ -1426,6 +1427,8 @@ static char *voice_json(void)
     vau_routes(&speaker, &microphone);
     const char *owner = speaker.effective;
     cJSON_AddStringToObject(o, "effective_owner", owner);
+    cJSON_AddStringToObject(o, "echo_removal_state", voice_model_state(VOICE_MODEL_ECHO));
+    cJSON_AddStringToObject(o, "noise_removal_state", voice_model_state(VOICE_MODEL_NOISE));
     const vau_route_status *routes[] = {&speaker, &microphone};
     const char *names[] = {"speaker", "microphone"};
     for (int i = 0; i < 2; ++i) {

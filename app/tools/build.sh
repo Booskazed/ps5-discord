@@ -337,6 +337,16 @@ else
     [[ -z ${RELEASE:-} ]] || { echo "release: firmware or license missing or empty" >&2; exit 1; }
     echo "warning: ../.deps/firmware missing (run make deps at the repo root); Realtek adapters will not start" >&2
 fi
+# Echo and noise removal: the networks' files (tools/deps.sh); without them the switches do nothing.
+mkdir -p "$app/voice-model"
+for f in .deps/voice-model/weights.d8.bin .deps/voice-model/init.d8.bin .deps/voice-model/echo.bin src/nn/LICENSE; do
+    if [[ -s $root/../$f ]]; then
+        cp "$root/../$f" "$app/voice-model/"
+    else
+        [[ -z ${RELEASE:-} ]] || { echo "release: $f missing or empty" >&2; exit 1; }
+        echo "warning: ../$f missing (run make deps at the repo root); echo or noise removal will not work" >&2
+    fi
+done
 # Root project licence and third-party notice bundle for all linked/shipped components.
 bash "$root/../tools/bundle-licenses.sh" "$root/.." "$app"
 # Directory listing returns nothing under /app0 on the console, so each

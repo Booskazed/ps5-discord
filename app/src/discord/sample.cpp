@@ -124,6 +124,10 @@ Snapshot sample_snapshot()
     s.voice.since_ms = kNow - 42 * kMinute;
     s.voice.speaking = {"mira", "theo"};
     s.voice.mic_level = 0.55f;
+    s.prefs.noise_removal = s.prefs.has_noise_removal = true;
+    s.prefs.echo_removal = s.prefs.has_echo_removal = true;
+    s.voice.noise_removal_state = "on";
+    s.voice.echo_removal_state = "on";
     s.seats["raid"] = {{"me"}, {"mira"}, {"theo"}, {"kenji", true, false}, {"ana"}, {"jo", false, true},
                        {"sam"}, {"lily"}, {"rin"}, {"alex"}, {"nova"}, {"zed"}};
     s.seats["lounge"] = {{"rin"}, {"zed"}, {"alex"}};

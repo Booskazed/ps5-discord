@@ -50,7 +50,9 @@ Pick **Audio** in the call, or the overlay's **Voice** tab.
 
 With a USB or Bluetooth headset, the game sound plays there too and the TV is muted
 (Settings, Voice, **Mute TV when using a headset**). Microphone volume, sensitivity and
-volumes are in Settings, **Voice**.
+volumes are in Settings, **Voice**. **Noise removal** there takes background noise out of
+your microphone, and **Echo removal** the voices that come from the TV. Both are experimental and
+on by default.
 
 ### The in-game overlay
 
