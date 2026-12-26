@@ -36,6 +36,8 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
       controller while game sound stays on the TV.
 - [x] **Noise removal (experimental)**: cuts fan noise, room noise and button clicks from your
       microphone before others hear you. On by default.
+- [x] **Echo removal (experimental)**: play without a headset and keep the call voices from your TV
+      out of your microphone. On by default.
 - [x] **38 colour themes** for the app and overlay.
 - [x] **Languages**: menus, overlay and Control Center menu in English, Spanish, French, German,
       Italian, Brazilian Portuguese, Polish, Russian and Turkish. Dcord follows your PS5's language

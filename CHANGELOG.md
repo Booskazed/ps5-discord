@@ -18,6 +18,8 @@ Dcord 0.9.0 is the first stable release since the alphas.
 - **Chat audio to headphones** on the controller while the game stays on the TV.
 - **Noise removal (experimental)** cuts fan noise, room noise and button clicks from your
   microphone.
+- **Echo removal (experimental)** for playing without a headset, so friends don't hear themselves
+  from your TV.
 - **38 colour themes**.
 - **Menus in nine languages**.
 - **New ways to catch up** on messages and mentions.
@@ -47,6 +49,7 @@ the PS5 browser out of Discord for the user on screen.
 - **Per-person volume and mute**: Press Up on the call screen, choose a person and open **Volume**, or select them in the overlay's **Call** tab. Set their volume from 0 to 200% or choose **Mute for me**. Dcord remembers both for each PS5 user. Nobody else in the call is affected.
 - **Chat audio to headphones**: Hear your friends through a headset plugged into the controller while game sound stays on the TV. Set Dcord's **Output** to **TV / Controller** and the PS5's **Output to Headphones** to **Chat Audio**. The overlay must be loaded. Unplug the headset and voices move to the TV. Plug it back in and they move back.
 - **Noise removal (experimental)**: Cuts fan noise, room noise and button clicks from your microphone before others hear you. It works best while you talk. Faint sounds can come through when you're quiet. It is on by default, also for people who update. Turn it off in **Settings → Voice**. Your voice reaches others about 0.1 seconds later. When the PS5 is very busy, it can pause. The call screen shows when it works.
+- **Echo removal (experimental)**: For playing without a headset. It takes the voices of your call that come out of the TV out of your microphone, so others don't hear themselves. It doesn't remove game sound. Some echo may remain, and you may sound a bit softer while others talk. It rests while a Bluetooth or USB headset plays the call. It is on by default, also for people who update. Turn it off in **Settings → Voice**. Your voice reaches others about 0.1 seconds later. When the PS5 is very busy, it can pause. The call screen shows when it works.
 - **Themes**: 38 colour themes under **Settings → Appearance**, with a live preview of six screens. Your choice applies to the app, the overlay and the controller's light bar while Dcord is in front. It is saved for your PS5 user and leaves your Discord account's theme alone.
   - Servers, voice rooms and people without a picture of their own get stock pictures made from one large abstract painting for each theme. The default Dcord theme keeps its painted scenes and gets eight new ones.
   - The theme also colours buttons, switches, sliders and names in chat in Dcord's Control Center menu. The menu keeps the PS5's own dark background and, with the default theme, its usual blue.

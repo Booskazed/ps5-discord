@@ -103,6 +103,10 @@ button. Check **Input device** in the call's **Audio**, and **Microphone volume*
 under Settings, Voice. Also lower **Microphone sensitivity** there. Faint sounds can still come
 through when you're quiet. See [Audio devices](guide/guides/audio.md#noise-and-echo-removal).
 
+**Others hear themselves.** Check that **Echo removal (experimental)** is on in the app under
+Settings, Voice. Turn the TV down or use a headset. Some echo may remain. See [Audio
+devices](guide/guides/audio.md#noise-and-echo-removal).
+
 **You can't hear the call.** Check Deafen, Call volume and Output. If *Automatic*
 picked the wrong device, pick yours by name.
 

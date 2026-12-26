@@ -24,6 +24,10 @@ The room shows who is in it, who is talking, your mic level and the connection.
 microphone before others hear you. It is on by default, and you can [read how it
 works](audio.md#noise-and-echo-removal).
 
+Playing without a headset? **Echo removal (experimental)** takes the call voices that come out
+of the TV out of your microphone, and it is on by default; [read how it
+works](audio.md#noise-and-echo-removal).
+
 ## Call controls
 
 | Button | Action |

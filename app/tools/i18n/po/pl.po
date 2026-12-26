@@ -725,6 +725,9 @@ msgstr "Redukcja echa"
 msgid "Echo removal (experimental)"
 msgstr "Redukcja echa (eksperymentalna)"
 
+msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Redukcja echa (eksperymentalna) usuwa z twojego mikrofonu głosy z rozmowy płynące z telewizora. Jest włączona i możesz ją wyłączyć w Ustawieniach, w sekcji Głos."
+
 msgid "Echo removal is on"
 msgstr "Redukcja echa jest włączona"
 

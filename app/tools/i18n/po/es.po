@@ -725,6 +725,9 @@ msgstr "Eliminación de eco"
 msgid "Echo removal (experimental)"
 msgstr "Eliminación de eco (experimental)"
 
+msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Eliminación de eco (experimental) quita de tu micrófono las voces de la llamada que salen de la tele. Está activada y puedes desactivarla en Ajustes, en Voz."
+
 msgid "Echo removal is on"
 msgstr "La eliminación de eco está activada"
 

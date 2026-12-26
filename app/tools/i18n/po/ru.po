@@ -725,6 +725,9 @@ msgstr "Эхоподавление"
 msgid "Echo removal (experimental)"
 msgstr "Эхоподавление (экспериментальное)"
 
+msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Эхоподавление (экспериментальное) убирает из твоего микрофона голоса из звонка, которые звучат из телевизора. Оно включено, а отключить его можно в настройках, в разделе «Голос»."
+
 msgid "Echo removal is on"
 msgstr "Эхоподавление включено"
 

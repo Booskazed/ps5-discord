@@ -34,6 +34,8 @@ See [Users and accounts](../guides/users-and-accounts.md).
 **Do I need a headset?**
 No. **TV / Controller** plays the call on the TV or on headphones in the controller, and uses
 the controller's mic. USB and Bluetooth headsets work too. See [Audio devices](../guides/audio.md).
+If you play without one, **Echo removal (experimental)** takes the call voices that come out of
+the TV out of your microphone, though some echo may remain.
 
 **Can I stream my game?**
 Yes. [Go Live](../guides/go-live.md) uses the console's own encoder. If the PS5 refuses

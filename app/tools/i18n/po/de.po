@@ -725,6 +725,9 @@ msgstr "Echounterdrückung"
 msgid "Echo removal (experimental)"
 msgstr "Echounterdrückung (experimentell)"
 
+msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Echounterdrückung (experimentell) entfernt die Stimmen aus deinem Anruf, die aus dem Fernseher kommen, aus deinem Mikrofon. Sie ist an und du kannst sie in den Einstellungen unter Sprachchat ausschalten."
+
 msgid "Echo removal is on"
 msgstr "Echounterdrückung ist an"
 

@@ -23,6 +23,7 @@ Most settings are saved per PS5 user and apply at once. Some are also in the
 |---|---|---|---|
 | **Microphone volume** | 0–200% | 100% | How loud others hear you. Join a call to see your level move as you speak. |
 | **Microphone sensitivity** | 0–100% | 50% | How easily Dcord decides you are speaking. Higher picks up quieter speech, and more background noise. Start in the middle; raise it if others miss your first words. |
+| **Echo removal (experimental)** | On, Off | On | For playing without a headset. Takes the call voices from the TV out of your microphone. It doesn't remove game sound. Your voice reaches others about 0.1 seconds later. Only in the app's Settings, not in the overlay or the Control Center menu. |
 | **Noise removal (experimental)** | On, Off | On | Cuts fan noise, room noise and button clicks from your microphone. Your voice reaches others about 0.1 seconds later. Only in the app's Settings, not in the overlay or the Control Center menu. |
 | **Call volume** | 0–200% | 100% | How loud other people sound in calls, on every output. |
 | **Headset volume** | 0–100% | 100% | Volume of USB and Bluetooth headsets. For TV / Controller, use the PS5's own volume. |

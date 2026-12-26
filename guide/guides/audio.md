@@ -19,7 +19,7 @@ If it picks the wrong one, choose yours by name.
 
 The PS5's own audio: the TV, or headphones plugged into the controller, and the controller's
 mic. It works in games, with the controller on USB or Bluetooth. Call voices never play from
-the controller's speaker, so there is no echo.
+the controller's speaker.
 
 !!! note "In a game, the overlay carries this audio"
     With **TV / Controller**, the call keeps playing in games through the

@@ -23,6 +23,7 @@ inline constexpr ReleaseNote kReleaseNotes[] = {
     {TN("Calls"), true},
     {TN("Voices break up less: late pieces of a voice are put back in order and short gaps are filled.")},
     {TN("Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice.")},
+    {TN("Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice.")},
     {TN("If a call server accepts the connection but never replies, Dcord closes it after 15 seconds instead of staying on Connecting.")},
     {TN("Leaving a call closes the microphone at once.")},
     {TN("You can select a Bluetooth headset's microphone as often as you need in the same call.")},

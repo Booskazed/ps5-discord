@@ -725,6 +725,9 @@ msgstr "Yankı giderme"
 msgid "Echo removal (experimental)"
 msgstr "Yankı giderme (deneysel)"
 
+msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Yankı giderme (deneysel), görüşmedekilerin TV'den gelen seslerini mikrofonundan çıkarır. Açık durumdadır ve Ayarlar'da, Ses bölümünden kapatabilirsin."
+
 msgid "Echo removal is on"
 msgstr "Yankı giderme açık"
 
