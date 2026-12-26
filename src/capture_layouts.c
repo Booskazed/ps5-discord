@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "capture_layouts.h"
 #include "capture_layout_file.h"
+#include "app_path.h"
 #include "broadcast.h"
+#include "capture_bc.h"
+#include "capture_proto.h"
 
 #include <cJSON.h>
 #include <errno.h>
@@ -452,6 +455,79 @@ static void load_hevc_ranges_from_disk(const char *path)
     free(profiles);
 }
 
+// The layouts.json shipped in the app: how many profiles, 0 when there is no usable file. Without
+// the ones for firmwares where the helper's own record is measured: that proven path stays.
+static uint32_t read_shipped(cap_layout_profile out[CAP_LAYOUTS_MAX_PROFILES], time_t *changed)
+{
+    uint32_t n = 0;
+    size_t len = 0;
+    struct stat st;
+    char *json = malloc(CAP_LAYOUTS_MAX_JSON + 1);
+    FILE *f = json ? fopen(app_asset(CAP_LAYOUTS_ASSET), "rb") : NULL;
+    if (f) {
+        *changed = fstat(fileno(f), &st) == 0 ? st.st_mtime : 0;
+        len = fread(json, 1, CAP_LAYOUTS_MAX_JSON + 1, f); // one more than allowed: the parser refuses it
+        fclose(f);
+    }
+    if (capture_layouts_parse_json(json, len, out, CAP_LAYOUTS_MAX_PROFILES, &n) != 0) {
+        LOG("capture-layouts: no usable layouts in the app");
+        n = 0;
+    }
+    free(json);
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t fw = out[i].fw_min; // these have a range of their own
+        if (!((out[i].flags & CAP_LAYOUT_HEVC) ? cap_hardware_h265(fw) : cap_layout_measured(fw)))
+            out[kept++] = out[i];
+    }
+    return kept;
+}
+
+// Where to (CAP_LAYOUTS_MAX_PROFILES long) has nothing for this console's firmware, takes it from
+// more, for this firmware only: ranges in one file must not overlap. Profiles added.
+static uint32_t fill_gaps(cap_layout_profile *to, uint32_t *count, const cap_layout_profile *more, uint32_t n)
+{
+    const uint32_t fw = capture_firmware(), before = *count;
+    for (int hevc = 0; fw && hevc < 2; hevc++) {
+        const cap_layout_profile *p = cap_layout_find(more, n, fw, hevc);
+        if (!p || cap_layout_find(to, *count, fw, hevc) || *count == CAP_LAYOUTS_MAX_PROFILES)
+            continue;
+        to[*count] = *p;
+        to[*count].fw_min = to[*count].fw_max = fw;
+        ++*count;
+    }
+    return *count - before;
+}
+
+// At start, before any download, so that Go Live needs no network. The saved file wins unless the
+// app's is newer: an app update may correct a layout.
+static void install_shipped(const char *path)
+{
+    uint32_t have = 0, own = 0;
+    time_t changed = 0;
+    struct stat st;
+    cap_layout_profile *shipped = calloc(CAP_LAYOUTS_MAX_PROFILES, sizeof *shipped);
+    errno = 0;
+    cap_layout_profile *saved = capture_layouts_read(path, &have); // CAP_LAYOUTS_MAX_PROFILES long
+    if (!saved && (errno == ENOMEM || errno == EIO)) // may well be a good file: not overwritten
+        ;
+    else if (shipped && (own = read_shipped(shipped, &changed)) > 0) {
+        const int newer = !saved || (stat(path, &st) == 0 && changed > st.st_mtime);
+        const uint32_t added = newer ? fill_gaps(shipped, &own, saved, have) : fill_gaps(saved, &have, shipped, own);
+        const cap_layout_profile *use = newer ? shipped : saved;
+        const uint32_t count = newer ? own : have;
+        if ((newer || added) && capture_layouts_write_bin(path, use, count) == 0) {
+            LOG("capture-layouts: took the app's layouts, %u profiles", count);
+            pthread_mutex_lock(&mu);
+            cache_hevc_ranges_locked(use, count);
+            pthread_mutex_unlock(&mu);
+        } else if (newer || added)
+            LOG("capture-layouts: failed to write %s", path);
+    }
+    free(saved);
+    free(shipped);
+}
+
 static int run_fetch_locked(void)
 {
     char url[512];
@@ -471,10 +547,15 @@ static int run_fetch_locked(void)
         profiles = calloc(CAP_LAYOUTS_MAX_PROFILES, sizeof *profiles);
         if (profiles &&
             capture_layouts_parse_json(body, body_len, profiles, CAP_LAYOUTS_MAX_PROFILES, &count) == 0) {
+            cap_layout_profile *shipped = calloc(CAP_LAYOUTS_MAX_PROFILES, sizeof *shipped);
+            time_t changed;
+            if (shipped)
+                fill_gaps(profiles, &count, shipped, read_shipped(shipped, &changed));
+            free(shipped);
             // Outside mu: Go Live's start and stop take it. in_flight keeps this the only writer.
             rc = capture_layouts_write_bin(path, profiles, count);
             if (rc == 0)
-                LOG("capture-layouts: updated %u profiles from GitHub", count);
+                LOG("capture-layouts: updated from GitHub, %u profiles", count);
             else
                 LOG("capture-layouts: failed to write %s", path);
         } else {
@@ -528,6 +609,7 @@ void capture_layouts_init(const char *path)
     if (snprintf(tmp, sizeof tmp, "%s.tmp", bin_file) < (int)sizeof tmp)
         unlink(tmp);
     pthread_mutex_unlock(&mu);
+    install_shipped(bin_file); // nothing else runs yet
     if (bc_encoder_download_skip()) return;
     pthread_mutex_lock(&mu);
     spawn_refresh_locked();

@@ -22,8 +22,8 @@ removed. The shared core protocol remains MIT licensed.
 ## Lifecycle
 
 The worker loads libSceIpmi, libSceAvcap2 and libSceResourceArbitrator once. It
-resolves arbitrator NIDs and checks their offsets against the verified 13.00
-and 10.20 tables; conflicting resolutions fail. Firmware comes from
+resolves arbitrator NIDs and checks their offsets against the verified 14.42,
+13.00 and 10.20 tables; conflicting resolutions fail. Firmware comes from
 `kernel_get_fw_version()`, falling back to a size-checked `kern.sdk_version`.
 
 Each session initializes Avcap2 and waits for a usable display mode without

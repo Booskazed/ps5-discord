@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Fetches capture/layouts.json from GitHub in the background, validates every firmware
-// profile, and writes CAP_LAYOUTS_BIN_FILE atomically for dcord-capture.elf to consume.
+// The app ships capture/layouts.json; a newer one comes from GitHub in the background and wins.
+// Validates every firmware profile and writes CAP_LAYOUTS_BIN_FILE atomically for dcord-capture.elf to consume.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -8,6 +8,8 @@
 #include "capture_layout_def.h"
 
 #define CAP_LAYOUTS_DEFAULT_URL "https://raw.githubusercontent.com/abhi245y/dcord/main/capture/layouts.json"
+
+#define CAP_LAYOUTS_ASSET "capture-layouts.json" // in the app's assets
 
 typedef int (*capture_layouts_fetcher)(const char *url, char **out_body, size_t *out_len);
 

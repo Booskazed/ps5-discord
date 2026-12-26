@@ -64,7 +64,8 @@ with zipfile.ZipFile(path) as z:
                  "LICENSE", "THIRD_PARTY_NOTICES.txt",
                  "assets/dcord-overlay.elf", "assets/dcord-overlay-restart.elf", "assets/dcord-overlay.build",
                  "assets/dcord-control-center.elf",
-                 "assets/dcord-capture.elf", "assets/dcord-capture-LICENSE.txt", "assets/controller-audio.elf",
+                 "assets/dcord-capture.elf", "assets/dcord-capture-LICENSE.txt", "assets/capture-layouts.json",
+                 "assets/controller-audio.elf",
                  "firmware/rtl8761bu_fw.bin", "firmware/LICENCE.rtlwifi_firmware.txt"):
         entry = "PPSA99072/" + need
         if entry not in names or not z.getinfo(entry).file_size or z.getinfo(entry).is_dir():

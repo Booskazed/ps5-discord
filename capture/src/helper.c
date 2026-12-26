@@ -586,11 +586,12 @@ static int resolve_api(void)
     static const struct { uint32_t fw, offsets[4]; } known[] = {
         {0x13000000u, {0xdb0, 0xee0, 0x10b0, 0x11f0}},
         {0x10200000u, {0xde0, 0xfe0, 0x1220, 0x1360}},
+        {0x14420000u, {0xd90, 0xec0, 0x1090, 0x11d0}},
     };
     intptr_t base = kernel_dynlib_mapbase_addr(-1, ra);
     if (!base) { log_line("Avcap2 resolver: no map base for libSceResourceArbitrator handle=%#x", ra); return -1; }
     const uint32_t *table = NULL;
-    for (unsigned i = 0; i < 2; i++) if (known[i].fw == (firmware_sdk & 0xffff0000u)) table = known[i].offsets;
+    for (unsigned i = 0; i < sizeof known / sizeof *known; i++) if (known[i].fw == (firmware_sdk & 0xffff0000u)) table = known[i].offsets;
     void *fn[4];
     for (unsigned i = 0; i < 4; i++) {
         intptr_t at = kernel_dynlib_resolve(-1, ra, nids[i]), rel = at - base;

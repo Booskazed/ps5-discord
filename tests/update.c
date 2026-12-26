@@ -938,6 +938,7 @@ static struct {
 } served[4]; // changed only while the thread waits: update_check's lock orders it
 static _Atomic int press_update;
 static _Atomic int cuts, asked; // the next so many replies are cut off; how often the list was asked for
+static _Atomic int untold;      // the cut replies named no length: they look whole (status 200)
 
 int fake_get_url(const char *url, int (*allowed)(const char *), unsigned long long limit, http_sink sink, void *user)
 {
@@ -955,7 +956,7 @@ int fake_get_url(const char *url, int (*allowed)(const char *), unsigned long lo
         if (cuts > 0 && served[i].status == 200) { // a part of it, then the end
             cuts--;
             sink(user, served[i].body, served[i].len / 2);
-            return HTTP_CUT;
+            return untold ? 200 : HTTP_CUT;
         }
         if (served[i].status != 200 || served[i].len > limit)
             return served[i].status != 200 ? served[i].status : -1;
@@ -1143,6 +1144,17 @@ static void flow(void)
     update_check(0);
     wait_for("available", 0);
     assert(asked == 2 && cuts == 0 && strcmp(u.version, "0.5.0") == 0);
+    // GitHub named no length for the part it sent (14.42, 2026-12-26: 51,705 of 88,023 bytes).
+    pthread_mutex_lock(&lock);
+    u.state = "none", u.checked = 0;
+    snprintf(u.check_error, sizeof u.check_error, "wait"); // the offer comes before the check has ended
+    pthread_mutex_unlock(&lock);
+    asked = 0;
+    cuts = untold = 1;
+    update_check(1);
+    wait_for("available", 0);
+    assert(asked == 2 && cuts == 0 && strcmp(u.version, "0.5.0") == 0);
+    untold = 0;
     // Cut off twice: tried again later, and the offer comes without anybody asking.
     retry_after[0] = 0;
     pthread_mutex_lock(&lock);

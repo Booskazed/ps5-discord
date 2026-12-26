@@ -310,6 +310,7 @@ make -C "$root/.." capture
 mkdir -p "$app/assets"
 cp "$root/../capture/build/dcord-capture.elf" "$app/assets/dcord-capture.elf"
 cp "$root/../capture/LICENSE" "$app/assets/dcord-capture-LICENSE.txt"
+cp "$root/../capture/layouts.json" "$app/assets/capture-layouts.json"
 # The core payload, which the app starts when it is not running (build it first: make at the repo root).
 if [[ -s $root/../build/dcord.elf ]]; then
     cp "$root/../build/dcord.elf" "$app/assets/dcord.elf"

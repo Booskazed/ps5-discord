@@ -213,14 +213,17 @@ static int get_once(const char *host, const char *path, unsigned long long limit
     int status = -1;
     unsigned long long got = 0;
     long long whole = -1;
+    const char *failed = NULL; // the step, for the log
+    int said = -1;             // the server's status, for the log
+    const int64_t began = tls_now_ms();
     for (;;) {
         if (tls_now_ms() >= deadline) {
-            status = -1;
+            failed = "time limit", status = -1;
             break;
         }
         int r = tls_read(&c, buf + len, sizeof buf - 1 - len);
         if (r < 0) {
-            status = -1;
+            failed = c.timed_out ? "time limit" : "read", status = -1;
             break;
         }
         if (r == 0)
@@ -234,26 +237,33 @@ static int get_once(const char *host, const char *path, unsigned long long limit
         buf[len] = 0;
         if (!end) {
             if (!(end = strstr(buf, "\r\n\r\n"))) {
-                if (len == sizeof buf - 1)
+                if (len == sizeof buf - 1) {
+                    failed = "head too long";
                     break; // a head this long is no reply of ours
+                }
                 continue;
             }
             end += 4;
-            if (sscanf(buf, "HTTP/%*s %d", &status) != 1)
+            if (sscanf(buf, "HTTP/%*s %d", &status) != 1) {
+                failed = "no status";
                 break;
+            }
+            said = status;
             if (status >= 300 && status < 400) {
                 const char *l = strstr(buf, "\r\nLocation: ");
                 if (!l)
                     l = strstr(buf, "\r\nlocation: ");
                 size_t ln = l ? strcspn(l + 12, "\r\n") : 0;
                 if (!l || ln >= loc_cap)
-                    status = -1;
+                    failed = "redirect", status = -1;
                 else
                     snprintf(loc, loc_cap, "%.*s", (int)ln, l + 12);
                 break;
             }
-            if (status != 200)
+            if (status != 200) {
+                failed = "status";
                 break;
+            }
             whole = promised(buf, end);
             size_t body = len - (size_t)(end - buf);
             memmove(buf, end, body);
@@ -262,6 +272,8 @@ static int get_once(const char *host, const char *path, unsigned long long limit
         if (whole >= 0 && len > (unsigned long long)whole - got)
             len = (size_t)((unsigned long long)whole - got);
         if ((got += len) > limit || (len && !sink(user, buf, len))) {
+            if (got > limit) // a sink may stop on purpose
+                failed = "size limit";
             status = -1;
             break;
         }
@@ -270,6 +282,12 @@ static int get_once(const char *host, const char *path, unsigned long long limit
             break;
     }
     tls_close(&c);
+    if (!end && !failed)
+        failed = "no reply";
+    if (failed)
+        LOG("http: download from %s failed: %s (status %d, %llu of %lld bytes, %lld ms)", host, failed, said, got,
+            whole, // -1: not told
+            (long long)(tls_now_ms() - began));
     if (end && status == 200 && whole >= 0 && got < (unsigned long long)whole) {
         LOG("http: download from %s cut off, %llu of %lld bytes", host, got, whole);
         return HTTP_CUT;
