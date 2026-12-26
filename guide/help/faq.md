@@ -9,9 +9,10 @@ No. Dcord is an independent open-source project under the AGPL-3.0 licence.
 Yes. It runs as homebrew with kstuff, ShadowMount and elfldr. See [Install](../start/install.md).
 
 **Which firmwares work?**
-Go Live with H.264 was tested on 4.03 and 13.00. Support for 14.xx is experimental and
-hasn't been tested on a console. On other firmwares, Dcord has encoder settings or looks
-for them. Please [report how it goes](logs-and-bugs.md).
+Go Live with H.264 was tested on 4.03, 13.00 and 14.42. Other 14.xx versions get the
+same encoder settings as 14.42 but haven't been tested on a console. On other firmwares,
+Dcord has encoder settings or looks for them. Please [report how it
+goes](logs-and-bugs.md).
 
 **Is my sign-in safe?**
 Your sign-in is saved encrypted on the console, per PS5 user, in `/data/dcord`. Never share

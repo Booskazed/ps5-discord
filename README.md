@@ -13,7 +13,7 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 [![Release](https://img.shields.io/github/v/release/abhi245y/dcord?label=release)](https://github.com/abhi245y/dcord/releases/latest)
 [![Tests](https://github.com/abhi245y/dcord/actions/workflows/test.yml/badge.svg)](https://github.com/abhi245y/dcord/actions/workflows/test.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-![Go Live H.264 tested on 4.03 and 13.00](https://img.shields.io/badge/Go_Live_H.264-4.03_%26_13.00-black)
+![Go Live H.264 tested on 4.03, 13.00 and 14.42](https://img.shields.io/badge/Go_Live_H.264-4.03%2C_13.00_%26_14.42-black)
 
 [**User guide**](https://abhi245y.github.io/dcord/) · [Install](#install) · [Troubleshooting](TROUBLESHOOTING.md) · [Develop](#development) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
 
@@ -89,9 +89,10 @@ Dcord has colour themes for the app and the overlay in games, each with its own 
 - A USB drive and a payload sender, or an FTP server on the console and an FTP client
   on your computer.
 
-Go Live with H.264 was tested on **4.03** and **13.00**. Support for **14.xx** is
-experimental and hasn't been tested on a console. On other firmwares, Dcord has encoder
-settings or looks for them. Please report how it goes.
+Go Live with H.264 was tested on **4.03**, **13.00** and **14.42**. Other **14.xx**
+versions get the same encoder settings as **14.42** but haven't been tested on a
+console. On other firmwares, Dcord has encoder settings or looks for them. Please report
+how it goes.
 
 You can load nexHEN 1.10 before or after Dcord. **Load OnionHEN 0.9 beta before opening
 Dcord.** Loading it afterwards froze the PS5 in tests. Both were tested on 13.00.

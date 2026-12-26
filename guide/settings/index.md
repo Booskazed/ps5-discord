@@ -56,8 +56,9 @@ How to pair: [Headsets](../guides/headsets.md).
 | **Manage pairings** | Open | | Opens your Remote Play pairings. Shown during setup if at least one PS5 user is already paired. |
 
 H.265 can give a sharper picture at the same bitrate. Viewers need the Discord desktop
-app or a phone or browser that can play H.265. If the stream never loads for them, turn
-off H.265 for your capture method and start the stream again.
+app or a phone that can play H.265. Discord's website may show an error instead of the
+stream. If the stream never loads for them, turn off H.265 for your capture method and
+start the stream again.
 
 To run the checks again, open **Settings → About → System check** and choose
 **Check again**. It also tests the console's encoder if the encoder is not known to work yet.

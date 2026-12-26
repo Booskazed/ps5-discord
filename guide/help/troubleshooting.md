@@ -119,13 +119,15 @@ Nitro or a boosted server).
 **Check again**. You can also set up Remote Play there or in Settings, **Go Live**.
 The [setup guide](../guides/go-live.md) explains the second PS5 user and pairing.
 
-**Viewers can't see the stream.** Some phones and browsers can't play H.265. Turn it off
-for your capture method and start the stream again.
+**Viewers can't see the stream.** Some phones can't play H.265, and Discord's website
+may show an error instead of the stream. Turn it off for your capture method and start
+the stream again.
 
-**Other firmwares.** Go Live with H.264 was tested on 4.03 and 13.00. Support for 14.xx
-is experimental and hasn't been tested on a console. On other firmwares, Dcord has encoder
-settings or looks for them. Reports are welcome. Send the exact firmware, app version,
-game, display mode, Go Live quality, what worked or failed, and `/data/dcord/logs/`.
+**Other firmwares.** Go Live with H.264 was tested on 4.03, 13.00 and 14.42. Other 14.xx
+versions get the same encoder settings as 14.42 but haven't been tested on a console. On
+other firmwares, Dcord has encoder settings or looks for them. Reports are welcome. Send
+the exact firmware, app version, game, display mode, Go Live quality, what worked or
+failed, and `/data/dcord/logs/`.
 
 **The first Go Live on 13.60 is slow to start.** It can take a few seconds longer while
 Dcord finds the encoder setup. The working setup is saved for later starts.
@@ -155,7 +157,7 @@ GitHub page that are signed with the project's keys.
 
 | You see | What to do |
 |---|---|
-| Could not reach GitHub | Check the network and any DNS blocker (see [Connection](#connection)). Try again later: some networks cannot reach one of GitHub's download servers for a while; the app tries the others. |
+| Could not reach GitHub | Check the network and any DNS blocker (see [Connection](#connection)). GitHub sometimes sends only a part of the list, and pressing Check again usually helps. Version 0.9.0 asks a second time by itself; older versions do not. Try again later: some networks cannot reach one of GitHub's download servers for a while; the app tries the others. |
 | GitHub is busy; try later | GitHub allows 60 checks an hour from one address. Wait an hour. |
 | Up to date | No newer release is available for your version. Alphas get newer pre-releases and stable releases. Stable versions get stable releases only. |
 | Not enough free space | An update needs about three times its size free (around 100 MB) on the console's storage. |

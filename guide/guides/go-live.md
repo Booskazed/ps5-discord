@@ -40,9 +40,9 @@ failed on this PS5, turning it on only saves your choice and no test starts.
 **H.265 (Remote Play)** is on by default. This switch appears when you choose **Remote Play**
 or when Remote Play is ready to use with **Automatic**.
 
-Viewers need the Discord desktop app or a phone or browser that can play H.265.
-If the stream never loads for them, turn off H.265 for your capture method and start
-the stream again.
+Viewers need the Discord desktop app or a phone that can play H.265. Discord's website
+may show an error instead of the stream. If the stream never loads for them, turn off
+H.265 for your capture method and start the stream again.
 
 ## Things to know
 
@@ -57,9 +57,9 @@ the stream again.
 
 ## Other firmwares
 
-Go Live with H.264 was tested on **4.03** and **13.00**. H.265 on the console's encoder
-was tested in Dcord only on **13.00**. Support for **14.xx** is experimental and hasn't
-been tested on a console.
+Go Live with H.264 was tested on **4.03**, **13.00** and **14.42**. H.265 on the
+console's encoder was tested in Dcord only on **13.00**. Other **14.xx** versions get
+the same encoder settings as **14.42** but haven't been tested on a console.
 
 On other firmwares, Dcord has encoder settings or looks for them. On 13.60 the first
 Go Live can take a few seconds longer to start. Dcord saves the working settings.
