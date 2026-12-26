@@ -77,6 +77,11 @@ Planned (see the [roadmap](ROADMAP.md)):
 
 ## Screenshots
 
+Press the PS button, then select the Dcord icon in the bottom row, first on the left. The icon
+shows your call and your status.
+
+![PS5 Control Center with the Dcord menu open and its icon circled, above the icon's call states and status badges](screenshots/27-control-center-icon.jpg)
+
 | | |
 |---|---|
 | ![Voice room call screen](screenshots/10-voice-room.jpg) Twelve people in a voice room, with "Noise and echo removal" by your microphone level | ![Dcord menu in Control Center](screenshots/18-control-center.jpg) The Dcord menu in Control Center: main, call and voice rooms, without leaving the game |
