@@ -44,6 +44,7 @@ int32_t sceShellCoreUtilSwitchMicMute(int32_t userId, int32_t mode);
 
 #define RMS_THRESHOLD 150 // speech frame RMS (DualSense mic: ~20-50 in quiet, hundreds+ in speech)
 #define HANG_FRAMES 40    // 800 ms after the last speech frame: no drop-outs between words
+#define CLOSING_FRAMES 5  // the last of them go out as silence, one per tick
 #define MIC_LAG_FRAMES 4  // more mic than this waiting (80 ms): drop the oldest, keep latency low
 #define MIC_GAP_MS 100    // no mic data this long while speaking: fill with silence
 #define MAX_PEERS 99 // speakers we decode at once; matches the 99 users voice.c tracks
@@ -358,6 +359,7 @@ static pthread_once_t wake_once = PTHREAD_ONCE_INIT;
 // Booskazed's diagnosis in issue #9: gating on SPEAKING dropped the speech onset.
 // Keep PCM, not Opus: pre-roll and pending frames must enter the encoder in order.
 static int16_t pre_roll[VAU_PREROLL_FRAMES][VAU_FRAME];
+static int closing; // silence frames sent since the gate closed, one per tick
 static int pre_head, pre_count;
 static int16_t pending_pcm[VAU_PENDING_FRAMES][VAU_FRAME];
 static int pending_head, pending_count, onset_abandoned;
@@ -1289,7 +1291,7 @@ static void onset_clear(void)
 static void mic_state_reset(void)
 {
     onset_clear();
-    vad.hang = vad_on = audio_ok = onset_abandoned = 0;
+    vad.hang = vad_on = audio_ok = onset_abandoned = closing = 0;
     req_head = req_count = 0;
     mic_head = mic_count = 0;
     mic_carry = -1;
@@ -1299,14 +1301,20 @@ static void mic_state_reset(void)
     encoder_restart();
 }
 
-// Speech over: five silence frames (sent as they are), then SPEAKING off.
+static void send_silence(void)
+{
+    static const uint8_t silence[3] = {0xf8, 0xff, 0xfe}; // sent as it is
+    send_opus(silence, sizeof silence);
+}
+
+// Speech over: what is left of the five silence frames, then SPEAKING off.
 static void speak_stop(void)
 {
-    static const uint8_t silence[3] = {0xf8, 0xff, 0xfe};
     vad_on = 0;
     if (audio_ok)
-        for (int i = 0; i < 5; i++)
-            send_opus(silence, sizeof silence);
+        for (; closing < CLOSING_FRAMES; closing++)
+            send_silence();
+    closing = 0;
     audio_ok = 0;
     onset_clear();
     req_push(0);
@@ -1387,7 +1395,7 @@ static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
                                     ? app_level_next_ms + 67 : level_ms + 67;
         }
     }
-    int sp = vau_vad_frame(&vad, pcm, VAU_FRAME);
+    const int sp = vau_vad_frame(&vad, pcm, VAU_FRAME) && vad.hang >= CLOSING_FRAMES;
     // The VAD heard the mic as set; the call gets it at a normal speaking level. A new
     // source starts from unity (an AirPods mic is ~10 dB quieter than a wired one).
     if (agc_owner != input_owner) {
@@ -1439,9 +1447,21 @@ static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
         pre_head = pre_count = 0;
         req_push(1);
     }
+    if (sp)
+        closing = 0;
     if (!sp) {
-        if (vad_on)
-            speak_stop();
+        // One silence frame per tick: sent at once they would lie ahead of the clock, and so would
+        // speech that comes back soon.
+        if (vad_on) {
+            const int silent = audio_ok;
+            if (audio_ok && !pending_count && closing < CLOSING_FRAMES - 1) {
+                closing++;
+                send_silence();
+            } else
+                speak_stop();
+            if (silent)
+                return; // it went out as silence: not into the pre-roll
+        }
         if (pre_count == VAU_PREROLL_FRAMES) {
             pre_head = (pre_head + 1) % VAU_PREROLL_FRAMES;
             pre_count--;

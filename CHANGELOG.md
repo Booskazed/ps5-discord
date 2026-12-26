@@ -84,6 +84,7 @@ the Spanish translation and for building the way texts are looked up (#108).
 - **Call sound timing**: Dcord now sends call sound to its app steadily, also between words, and
   catches up during pauses. Dcord's voice packets now carry a small copy of the previous packet so
   friends' apps can repair losses.
+- Fixed your voice being sent with a growing delay after short pauses in a quiet room.
 - Fixed a false "This message was deleted." notice when many new messages arrived while a
   message was open in the Control Center menu.
 - Fixed a chat's server jumping to the end of the server list when you opened the chat.

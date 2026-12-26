@@ -363,12 +363,51 @@ static void speech_onsets(void)
     }
     assert(!onset_log); // Timing log emitted once, on the first successful audio send.
 
-    // Natural close retains the closing frame for the next onset, without replaying hang audio.
+    // Natural close: nothing that went out, as sound or as silence, is kept for the next onset.
     vad.hang = 1;
-    onset_frame(10);
-    assert(!vad_on && !audio_ok && pre_count == 1 && !pending_count);
+    for (int i = 1; i <= 5; i++) { // five silence frames, one per tick
+        assert(vad_on);
+        onset_frame(10);
+        assert(!pre_count && !pending_count && packet_count == expected + 1 + i);
+    }
+    assert(!vad_on && !audio_ok);
     vau_attach(fds[0], transport_key, 42, "self", 0);
     assert(!pre_count && !vad.hang);
+    encoded_count = packet_count = 0;
+
+    // Speech that comes back at any moment after the gate closed is in time, not behind the silence.
+    fake_level_clock = 1; fake_level_ms = 10000;
+    onset_frame(1000); vau_speaking_sent(take_start());
+    const uint32_t zero = ts - VAU_FRAME;
+    const int64_t zero_ms = fake_level_ms;
+    for (int gap = 1; gap <= 25; gap++) {
+        encoded_count = packet_count = 0;
+        vad.hang = 1;
+        for (int i = 0; i < gap; i++) { fake_level_ms += 20; onset_frame(10); }
+        fake_level_ms += 20; onset_frame(1000);
+        if (!audio_ok) {
+            int on; uint32_t ssrc; uint64_t stop;
+            assert(gap >= 5 && vau_take_speaking(&on, &ssrc, &stop) && !on);
+            vau_speaking_sent(take_start());
+        }
+        assert(vad_on && audio_ok && !pending_count && encoded_count);
+        assert_encoded(encoded_count - 1, 1000);
+        assert(sent_rtp[packet_count - 1].ts == zero + (uint32_t)((fake_level_ms - zero_ms) / 20) * VAU_FRAME);
+        for (int i = 1; i < packet_count; i++)
+            assert((int32_t)(sent_rtp[i].ts - sent_rtp[i - 1].ts) > 0 && sent_rtp[i].seq == (uint16_t)(sent_rtp[i - 1].seq + 1));
+        assert(encoded_count == 1 + (gap <= 5 ? 0 : gap < 15 ? gap - 5 : 10));
+    }
+    // The green ring ends 800 ms after the last loud frame.
+    for (int i = 1; i <= 40; i++) { // sound, then five frames of silence
+        encoded_count = packet_count = 0;
+        assert(vad_on && !vau_speaking_pending());
+        fake_level_ms += 20; onset_frame(10);
+        assert(packet_count == 1 && encoded_count == (i <= 35));
+    }
+    int off; uint32_t off_ssrc; uint64_t off_ticket;
+    assert(!vad_on && !audio_ok && vau_take_speaking(&off, &off_ssrc, &off_ticket) && !off);
+    fake_level_clock = 0;
+    vau_attach(fds[0], transport_key, 42, "self", 0);
     encoded_count = packet_count = 0;
 
     // R6-16: a timely send stays valid when lock acquisition is delayed past deadline.
