@@ -32,6 +32,8 @@ int bc_paced(void); // video may be paced on its sending thread (the wireless ba
 const char *bc_controller(void);
 void bc_profile(int *w, int *h, int *fps); // the picture's size and rate (prefs golive_quality)
 const char *bc_state(void); // "off", "starting", "live" or "error"
+// 1 while viewers see the screen, unless prefs notify_live allows it: no message text on it then.
+int bc_hides_messages(void);
 // Thread-local snapshot, valid until this thread calls bc_error() again.
 const char *bc_error(void); // why it stopped or could not start; "" when none
 // 1 when Go Live would (or does) run as Remote Play, which needs a pairing; 0 for the wireless capture.

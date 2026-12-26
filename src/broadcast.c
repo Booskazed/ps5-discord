@@ -71,6 +71,12 @@ const char *bc_state(void)
     return r;
 }
 
+int bc_hides_messages(void)
+{
+    const char *s = bc_state();
+    return (strcmp(s, "starting") == 0 || strcmp(s, "live") == 0) && !prefs_get("notify_live");
+}
+
 const char *bc_error(void)
 {
     static _Thread_local char out[sizeof error];

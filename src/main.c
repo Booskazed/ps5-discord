@@ -278,8 +278,7 @@ void app_alert(const char *context, const char *text, const char *icon, int urge
 {
     if (web_app_on_screen() || !prefs_get("notify_system"))
         return;
-    const char *b = bc_state();
-    if ((strcmp(b, "live") == 0 || strcmp(b, "starting") == 0) && !prefs_get("notify_live"))
+    if (bc_hides_messages())
         return; // the stream shows the screen: viewers would read it
     if (urgent)
         notify_system(context, text, icon);
@@ -425,6 +424,7 @@ static int init_core_subsystems(void)
     ga_tv_start(DATA_DIR); // marker recovery waits until app startup is past
     overlay_init(); // the in-game overlay's feed (overlay/)
     chat_set_alert(app_alert);
+    chat_set_private(bc_hides_messages);
     stream_init();
     return 0;
 }

@@ -1477,13 +1477,16 @@ class DiscordApp final : public app::Concept
 
     void update_banners(float dt, app::Feedback &feedback)
     {
+        // The core sends no new ones during a stream (chat_set_private); this takes down those from just before.
+        const std::string &live = context_.snapshot.voice.broadcast;
+        const bool hidden = (live == "starting" || live == "live") && !context_.snapshot.prefs.notify_live;
         for (const discord::Notice &n : context_.snapshot.notices)
         {
             if (n.seq <= notice_seen_)
                 continue;
             notice_seen_ = n.seq;
             const bool here = route_ == Route::chat && chat_.channel() == n.channel_id;
-            if (here || context_.snapshot.connection != discord::Connection::ready)
+            if (here || hidden || context_.snapshot.connection != discord::Connection::ready)
                 continue;
             Banner b;
             b.notice = n;
@@ -1513,7 +1516,7 @@ class DiscordApp final : public app::Concept
             banners_[i].time += dt;
             banners_[i].slot += (static_cast<float>(i) - banners_[i].slot) * ease;
         }
-        std::erase_if(banners_, [](const Banner &b) { return b.time >= kBannerSeconds; });
+        std::erase_if(banners_, [hidden](const Banner &b) { return hidden || b.time >= kBannerSeconds; });
     }
 
     // Who wrote and where on the first line, the start of what on the second.
