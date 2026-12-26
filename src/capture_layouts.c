@@ -512,7 +512,7 @@ static void install_shipped(const char *path)
     if (!saved && (errno == ENOMEM || errno == EIO)) // may well be a good file: not overwritten
         ;
     else if (shipped && (own = read_shipped(shipped, &changed)) > 0) {
-        const int newer = !saved || stat(path, &st) != 0 || changed > st.st_mtime;
+        const int newer = !saved || (stat(path, &st) == 0 && changed > st.st_mtime);
         const uint32_t added = newer ? fill_gaps(shipped, &own, saved, have) : fill_gaps(saved, &have, shipped, own);
         const cap_layout_profile *use = newer ? shipped : saved;
         const uint32_t count = newer ? own : have;
