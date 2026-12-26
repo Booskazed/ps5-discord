@@ -357,7 +357,8 @@ int main(void)
     assert(capture_layouts_has_hevc(0x14420001u) && capture_layouts_has_hevc(0x04030000u));
     bin_data = read_entire_file(bin_path, &bin_len);
     assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
-    assert(ucount == count_all);
+    // Not the four that the helper measured itself, on any console: it may be updated to one of them.
+    assert(ucount == count_all - 4 && !find_fw(unpacked, ucount, 0x13000040u, 0) && !find_fw(unpacked, ucount, 0x13000040u, 1));
     free(bin_data);
     // A download that knows one new firmware and one old one: both kept, the app fills in what this console lacks.
     static const char newer[] =
@@ -386,7 +387,7 @@ int main(void)
     bin_data = read_entire_file(bin_path, &bin_len);
     assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
     free(bin_data);
-    assert(ucount == count_all && !strcmp(find_fw(unpacked, ucount, 0x14420001u, 0)->id, "fw-1400-14ff"));
+    assert(ucount == count_all - 4 && !strcmp(find_fw(unpacked, ucount, 0x14420001u, 0)->id, "fw-1400-14ff"));
     // A console the app does not know yet keeps the downloaded layout through an app update.
     console_fw = 0x15000000u;
     assert(capture_layouts_sync_now() == 0 && utimes(bin_path, (struct timeval[2]){{1, 0}, {1, 0}}) == 0);
@@ -394,7 +395,7 @@ int main(void)
     bin_data = read_entire_file(bin_path, &bin_len);
     assert(cap_layout_unpack_file((const uint8_t *)bin_data, bin_len, unpacked, CAP_LAYOUTS_MAX_PROFILES, &ucount) == 0);
     free(bin_data);
-    assert(ucount == count_all + 1 && !strcmp(find_fw(unpacked, ucount, 0x15000000u, 0)->id, "new-15"));
+    assert(ucount == count_all - 3 && !strcmp(find_fw(unpacked, ucount, 0x15000000u, 0)->id, "new-15"));
     // A damaged file never wins, however new it is.
     FILE *bad = fopen(bin_path, "r+b");
     assert(bad && fputs("damaged", bad) >= 0 && fclose(bad) == 0);

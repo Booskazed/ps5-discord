@@ -456,7 +456,7 @@ static void load_hevc_ranges_from_disk(const char *path)
 }
 
 // The layouts.json shipped in the app: how many profiles, 0 when there is no usable file. Without
-// the ones for this firmware where the helper's own record is measured: that proven path stays.
+// the ones for firmwares where the helper's own record is measured: that proven path stays.
 static uint32_t read_shipped(cap_layout_profile out[CAP_LAYOUTS_MAX_PROFILES], time_t *changed)
 {
     uint32_t n = 0;
@@ -474,11 +474,10 @@ static uint32_t read_shipped(cap_layout_profile out[CAP_LAYOUTS_MAX_PROFILES], t
         n = 0;
     }
     free(json);
-    const uint32_t fw = capture_firmware();
     uint32_t kept = 0;
     for (uint32_t i = 0; i < n; i++) {
-        const int proven = (out[i].flags & CAP_LAYOUT_HEVC) ? cap_hardware_h265(fw) : cap_layout_measured(fw);
-        if (!proven || fw < out[i].fw_min || fw > out[i].fw_max)
+        const uint32_t fw = out[i].fw_min; // these have a range of their own
+        if (!((out[i].flags & CAP_LAYOUT_HEVC) ? cap_hardware_h265(fw) : cap_layout_measured(fw)))
             out[kept++] = out[i];
     }
     return kept;
@@ -510,7 +509,7 @@ static void install_shipped(const char *path)
     cap_layout_profile *shipped = calloc(CAP_LAYOUTS_MAX_PROFILES, sizeof *shipped);
     errno = 0;
     cap_layout_profile *saved = capture_layouts_read(path, &have); // CAP_LAYOUTS_MAX_PROFILES long
-    if (!saved && errno == ENOMEM) // may well be a good file: not overwritten
+    if (!saved && (errno == ENOMEM || errno == EIO)) // may well be a good file: not overwritten
         ;
     else if (shipped && (own = read_shipped(shipped, &changed)) > 0) {
         const int newer = !saved || stat(path, &st) != 0 || changed > st.st_mtime;
