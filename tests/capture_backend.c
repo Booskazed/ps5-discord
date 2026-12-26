@@ -1205,7 +1205,7 @@ static int encoder_cases(const char *dir)
     assert(started_h265() && !pref_h265 && !bc_video_h265());
     assert(!strcmp(bc_encoder_h265_state(), "refused") && !strcmp(bc_encoder_state(), "ok"));
     encoder_check h264_after = encoder_snapshot();
-    assert(h264_after.state == h264_saved.state && h264_after.key == h264_saved.key &&
+    assert(h264_after.state == h264_saved.state && h264_after.key == h264_saved.key && // gitleaks:allow, two struct fields
            h264_after.firmware == h264_saved.firmware && h264_after.refusals == h264_saved.refusals &&
            h264_after.last_refusal == h264_saved.last_refusal);
 
