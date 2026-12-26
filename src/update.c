@@ -697,8 +697,10 @@ static int check(int force)
         int status = fetch(RELEASES, 2u << 20, &list);
         rels = status == 200 ? cJSON_Parse(list.data) : NULL;
         free(list.data);
-        if (!cJSON_IsArray(rels))
+        if (!cJSON_IsArray(rels)) {
+            LOG("update: no list of releases: status %d, %zu bytes", status, list.len);
             snprintf(why, sizeof why, status == 403 || status == 429 ? "GitHub is busy; try later" : "Could not reach GitHub");
+        }
     }
     // The newest only, prereleases only for a prerelease: if it fails, that is the news.
     cJSON *r, *all = cJSON_IsArray(rels) ? rels : NULL;
