@@ -111,6 +111,13 @@ static void engine_transition(DAVEDecryptorHandle d, DAVEKeyRatchetHandle r)
 #define send engine_send
 #define opus_encode engine_encode
 #define clock_gettime engine_clock_gettime
+// The networks have a test of their own (tests/voice_model.c); here: when the engine asks them, and that without them
+// it is as if they did not exist.
+static int cleaning_wanted, cleaning_talking, cleaning_works, cleaned_frames;
+static int engine_model_update(int want, int talking) { cleaning_wanted = want; cleaning_talking = talking; return want & cleaning_works; }
+static void engine_model_frame(int16_t pcm[960]) { (void)pcm; cleaned_frames++; }
+#define voice_model_update engine_model_update
+#define voice_model_frame engine_model_frame
 #include "../src/voice_audio.c"
 #undef clock_gettime
 #undef daveSessionGetKeyRatchet
@@ -316,6 +323,50 @@ static void assert_encoded(int index, int value)
         assert(encoded_pcm[index][i] == (i % 2 ? value : -value));
 }
 
+static void voice_cleaning(void)
+{
+    const int was = output_owner;
+    // On for everybody, echo removal only where the call is in the room.
+    static const struct { int owner, want; } routes[] = {{ROUTE_APP, 3}, {VAU_EXT_REMOTE_PLAY, 3}, {VAU_EXT_BT, 2}, {VAU_EXT_USB, 2}};
+    for (int on = 0; on < 4; on++)
+        for (int i = 0; i < 4; i++) {
+            assert(prefs_set("echo_removal", on & 1) == 0 && prefs_set("noise_removal", on >> 1) == 0);
+            output_owner = routes[i].owner;
+            attached = 1;
+            tx();
+            assert(cleaning_wanted == (routes[i].want & on));
+            attached = 0; // no call
+            tx();
+            assert(!cleaning_wanted);
+        }
+    output_owner = was;
+    // Off, or without a network that works, no frame goes there: the microphone's way is the one from before.
+    attached = 1;
+    vau_set_flags(0, 0);
+    for (int how = 0; how < 3; how++) {
+        assert(prefs_set("noise_removal", how > 0) == 0);
+        cleaning_works = how == 1 ? 0 : ~0; // off; on, without its files; on
+        assert(prefs_set("echo_removal", 0) == 0);
+        cleaned_frames = mic_head = 0;
+        mic_count = 2 * VAU_FRAME;
+        memset(mic, 0, sizeof mic);
+        tx();
+        assert(!mic_count && cleaned_frames == (how == 2 ? 2 : 0));
+    }
+    // A change waits while somebody talks, but not for a muted microphone or after the call.
+    vad_on = 1;
+    tx();
+    assert(cleaning_talking == 1);
+    vau_set_flags(1, 0);
+    vad_on = 1;
+    tx();
+    assert(cleaning_talking == -1);
+    vau_set_flags(0, 0);
+    vad_on = vad.hang = 0;
+    cleaning_works = attached = 0;
+    assert(prefs_set("echo_removal", 1) == 0);
+}
+
 static void speech_onsets(void)
 {
     int fds[2];
@@ -363,12 +414,51 @@ static void speech_onsets(void)
     }
     assert(!onset_log); // Timing log emitted once, on the first successful audio send.
 
-    // Natural close retains the closing frame for the next onset, without replaying hang audio.
+    // Natural close: nothing that went out, as sound or as silence, is kept for the next onset.
     vad.hang = 1;
-    onset_frame(10);
-    assert(!vad_on && !audio_ok && pre_count == 1 && !pending_count);
+    for (int i = 1; i <= 5; i++) { // five silence frames, one per tick
+        assert(vad_on);
+        onset_frame(10);
+        assert(!pre_count && !pending_count && packet_count == expected + 1 + i);
+    }
+    assert(!vad_on && !audio_ok);
     vau_attach(fds[0], transport_key, 42, "self", 0);
     assert(!pre_count && !vad.hang);
+    encoded_count = packet_count = 0;
+
+    // Speech that comes back at any moment after the gate closed is in time, not behind the silence.
+    fake_level_clock = 1; fake_level_ms = 10000;
+    onset_frame(1000); vau_speaking_sent(take_start());
+    const uint32_t zero = ts - VAU_FRAME;
+    const int64_t zero_ms = fake_level_ms;
+    for (int gap = 1; gap <= 25; gap++) {
+        encoded_count = packet_count = 0;
+        vad.hang = 1;
+        for (int i = 0; i < gap; i++) { fake_level_ms += 20; onset_frame(10); }
+        fake_level_ms += 20; onset_frame(1000);
+        if (!audio_ok) {
+            int on; uint32_t ssrc; uint64_t stop;
+            assert(gap >= 5 && vau_take_speaking(&on, &ssrc, &stop) && !on);
+            vau_speaking_sent(take_start());
+        }
+        assert(vad_on && audio_ok && !pending_count && encoded_count);
+        assert_encoded(encoded_count - 1, 1000);
+        assert(sent_rtp[packet_count - 1].ts == zero + (uint32_t)((fake_level_ms - zero_ms) / 20) * VAU_FRAME);
+        for (int i = 1; i < packet_count; i++)
+            assert((int32_t)(sent_rtp[i].ts - sent_rtp[i - 1].ts) > 0 && sent_rtp[i].seq == (uint16_t)(sent_rtp[i - 1].seq + 1));
+        assert(encoded_count == 1 + (gap <= 5 ? 0 : gap < 15 ? gap - 5 : 10));
+    }
+    // The green ring ends 800 ms after the last loud frame.
+    for (int i = 1; i <= 40; i++) { // sound, then five frames of silence
+        encoded_count = packet_count = 0;
+        assert(vad_on && !vau_speaking_pending());
+        fake_level_ms += 20; onset_frame(10);
+        assert(packet_count == 1 && encoded_count == (i <= 35));
+    }
+    int off; uint32_t off_ssrc; uint64_t off_ticket;
+    assert(!vad_on && !audio_ok && vau_take_speaking(&off, &off_ssrc, &off_ticket) && !off);
+    fake_level_clock = 0;
+    vau_attach(fds[0], transport_key, 42, "self", 0);
     encoded_count = packet_count = 0;
 
     // R6-16: a timely send stays valid when lock acquisition is delayed past deadline.
@@ -3434,6 +3524,7 @@ int main(void)
     app_pause_clock();
     selected_input_levels();
     universal_mute();
+    voice_cleaning();
     speech_onsets();
     speaking_wakeup();
     automatic_routes();

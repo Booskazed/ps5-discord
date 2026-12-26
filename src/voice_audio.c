@@ -18,6 +18,7 @@
 
 #include "audio_limiter.h"
 #include "mic_agc.h"
+#include "voice_model.h"
 #include "headset_volume.h"
 #include "core_key.h"
 #include "log.h"
@@ -44,6 +45,7 @@ int32_t sceShellCoreUtilSwitchMicMute(int32_t userId, int32_t mode);
 
 #define RMS_THRESHOLD 150 // speech frame RMS (DualSense mic: ~20-50 in quiet, hundreds+ in speech)
 #define HANG_FRAMES 40    // 800 ms after the last speech frame: no drop-outs between words
+#define CLOSING_FRAMES 5  // the last of them go out as silence, one per tick
 #define MIC_LAG_FRAMES 4  // more mic than this waiting (80 ms): drop the oldest, keep latency low
 #define MIC_GAP_MS 100    // no mic data this long while speaking: fill with silence
 #define MAX_PEERS 99 // speakers we decode at once; matches the 99 users voice.c tracks
@@ -358,6 +360,7 @@ static pthread_once_t wake_once = PTHREAD_ONCE_INIT;
 // Booskazed's diagnosis in issue #9: gating on SPEAKING dropped the speech onset.
 // Keep PCM, not Opus: pre-roll and pending frames must enter the encoder in order.
 static int16_t pre_roll[VAU_PREROLL_FRAMES][VAU_FRAME];
+static int closing; // silence frames sent since the gate closed, one per tick
 static int pre_head, pre_count;
 static int16_t pending_pcm[VAU_PENDING_FRAMES][VAU_FRAME];
 static int pending_head, pending_count, onset_abandoned;
@@ -1289,7 +1292,7 @@ static void onset_clear(void)
 static void mic_state_reset(void)
 {
     onset_clear();
-    vad.hang = vad_on = audio_ok = onset_abandoned = 0;
+    vad.hang = vad_on = audio_ok = onset_abandoned = closing = 0;
     req_head = req_count = 0;
     mic_head = mic_count = 0;
     mic_carry = -1;
@@ -1297,16 +1300,23 @@ static void mic_state_reset(void)
     mic_skip = socket ? (int)socket->mic_phase : 0;
     vau_speaking_drain();
     encoder_restart();
+    voice_model_reset();
 }
 
-// Speech over: five silence frames (sent as they are), then SPEAKING off.
+static void send_silence(void)
+{
+    static const uint8_t silence[3] = {0xf8, 0xff, 0xfe}; // sent as it is
+    send_opus(silence, sizeof silence);
+}
+
+// Speech over: what is left of the five silence frames, then SPEAKING off.
 static void speak_stop(void)
 {
-    static const uint8_t silence[3] = {0xf8, 0xff, 0xfe};
     vad_on = 0;
     if (audio_ok)
-        for (int i = 0; i < 5; i++)
-            send_opus(silence, sizeof silence);
+        for (; closing < CLOSING_FRAMES; closing++)
+            send_silence();
+    closing = 0;
     audio_ok = 0;
     onset_clear();
     req_push(0);
@@ -1387,7 +1397,7 @@ static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
                                     ? app_level_next_ms + 67 : level_ms + 67;
         }
     }
-    int sp = vau_vad_frame(&vad, pcm, VAU_FRAME);
+    const int sp = vau_vad_frame(&vad, pcm, VAU_FRAME) && vad.hang >= CLOSING_FRAMES;
     // The VAD heard the mic as set; the call gets it at a normal speaking level. A new
     // source starts from unity (an AirPods mic is ~10 dB quieter than a wired one).
     if (agc_owner != input_owner) {
@@ -1439,9 +1449,21 @@ static void mic_process(const int16_t *in, uint8_t *scratch, int captured)
         pre_head = pre_count = 0;
         req_push(1);
     }
+    if (sp)
+        closing = 0;
     if (!sp) {
-        if (vad_on)
-            speak_stop();
+        // One silence frame per tick: sent at once they would lie ahead of the clock, and so would
+        // speech that comes back soon.
+        if (vad_on) {
+            const int silent = audio_ok;
+            if (audio_ok && !pending_count && closing < CLOSING_FRAMES - 1) {
+                closing++;
+                send_silence();
+            } else
+                speak_stop();
+            if (silent)
+                return; // it went out as silence: not into the pre-roll
+        }
         if (pre_count == VAU_PREROLL_FRAMES) {
             pre_head = (pre_head + 1) % VAU_PREROLL_FRAMES;
             pre_count--;
@@ -1461,6 +1483,11 @@ static void mic_frame(const int16_t *in, uint8_t *scratch)
 
 static void tx(void)
 {
+    int want = attached && prefs_get("noise_removal") ? VOICE_MODEL_NOISE : 0;
+    // A Bluetooth or USB headset keeps the call out of the room. Headphones on the controller look like the TV from here.
+    if (attached && prefs_get("echo_removal") && !(output_owner & (VAU_EXT_BT | VAU_EXT_USB)))
+        want |= VOICE_MODEL_ECHO;
+    const int model = voice_model_update(want, !attached || mute || system_mute || deaf ? -1 : vad_on || vad.hang);
     if (mute || system_mute || deaf) { // muted, or deafened (which implies muted, as in Discord): drop the mic
         if (vad_on)
             speak_stop();
@@ -1476,6 +1503,7 @@ static void tx(void)
     if (mic_count > MIC_LAG_FRAMES * VAU_FRAME) { // fell behind: the oldest audio goes, not the delay
         int drop = mic_count - 2 * VAU_FRAME;
         st_net.mic_cut += (unsigned)drop;
+        voice_model_skip(drop);
         mic_head = (mic_head + drop) % MIC_CAP;
         mic_count -= drop;
     }
@@ -1484,14 +1512,19 @@ static void tx(void)
             f[i] = mic[(mic_head + i) % MIC_CAP];
         mic_head = (mic_head + VAU_FRAME) % MIC_CAP;
         mic_count -= VAU_FRAME;
+        if (model)
+            voice_model_frame(f); // before everything else: the gate and the levels hear what the call will
         mic_frame(f, scratch);
     }
     // The app sends 5 ms grains, so a tick often finds a little under a frame: wait for it.
     // Only a real gap (the app stopped sending) is filled with silence, so the hang time runs out.
     if (mic_count < VAU_FRAME && (vad_on || onset_abandoned) && now_ms() - mic_last_ms > MIC_GAP_MS) {
         memset(f, 0, sizeof f);
+        if (model)
+            voice_model_frame(f); // the last real sound still comes out
         mic_process(f, scratch, 0);
-    }
+    } else if (model && mic_count < VAU_FRAME && now_ms() - mic_last_ms > MIC_GAP_MS)
+        voice_model_reset(); // what is still in it would come out whenever the microphone is back
 }
 
 // Lock held. A new five seconds, or a new call.
@@ -1672,6 +1705,7 @@ static void play(void)
         for (int i = 0; i < 2 * VAU_FRAME; i++)
             acc[i] = acc[i] * volume / 5; // the limiter keeps headroom for the game
     vau_mix_out(acc, out); // silence also releases the limiter
+    voice_model_call(out);
     if (any && (output_owner & (VAU_EXT_BT | VAU_EXT_REMOTE_PLAY | VAU_EXT_USB))) {
         pthread_mutex_lock(&ext_mu);
         ds5_pcm_receive(&ext_out, (const uint8_t *)out, sizeof out); // little endian
@@ -1740,6 +1774,7 @@ static void mute_update(void)
         mic_count = 0;
         mic_skip = mic_carry >= 0 || mic_skip;
         mic_carry = -1;
+        voice_model_reset();
     }
 }
 
@@ -2061,6 +2096,7 @@ void vau_detach(void)
 {
     pthread_mutex_lock(&mu);
     attached = 0;
+    voice_model_update(0, -1); // no tx() without a call; the next call is a new chance
     key_recovery_peer = -1;
     key_recoveries = 0;
     key_epoch_ms = key_retry_ms = 0;

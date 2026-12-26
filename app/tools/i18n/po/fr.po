@@ -548,6 +548,9 @@ msgstr "Créer un utilisateur"
 msgid "Custom buttons"
 msgstr "Touches personnalisées"
 
+msgid "Cuts fan noise, room noise and button clicks from your microphone before others hear you. It works best while you talk, so faint sounds can come through when you're quiet. Your voice reaches others about 0.1 seconds later. When your PS5 is very busy, this can pause."
+msgstr "Réduit le bruit des ventilateurs, de la pièce et des touches dans ton micro avant que les autres ne t'entendent. Cela fonctionne mieux quand tu parles ; de faibles sons peuvent donc passer quand tu ne parles pas. Ta voix arrive environ 0,1 seconde plus tard. Quand ta PS5 est très sollicitée, cette option peut se mettre en pause."
+
 msgid "DMs and @mentions. Chats muted in Discord stay quiet."
 msgstr "MP et @mentions. Les discussions en sourdine dans Discord restent silencieuses."
 
@@ -716,6 +719,18 @@ msgstr "Chaque utilisateur de la console s'associe une fois. Go Live utilise cel
 msgid "Earlier"
 msgstr "Plus tôt"
 
+msgid "Echo removal"
+msgstr "Suppression de l'écho"
+
+msgid "Echo removal (experimental)"
+msgstr "Suppression de l'écho (expérimentale)"
+
+msgid "Echo removal is on"
+msgstr "Suppression de l'écho activée"
+
+msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
+msgstr "La suppression de l'écho est en pause pendant que ta PS5 est sollicitée. Elle reprendra d'elle-même."
+
 msgid "Edit"
 msgstr "Modifier"
 
@@ -775,6 +790,9 @@ msgstr "Corriger le nom d'utilisateur"
 
 msgid "Follow Discord"
 msgstr "Suivre Discord"
+
+msgid "For playing without a headset: takes your call's voices coming from the TV out of your microphone, so others don't hear themselves. It doesn't remove game sound. Some echo may remain. You may sound a bit softer while others talk. Your voice reaches others about 0.1 seconds later. When your PS5 is very busy, this can pause."
+msgstr "Pour jouer sans casque : retire de ton micro les voix de l'appel qui sortent de la télé, pour que les autres ne s'entendent pas. Le son du jeu n'est pas retiré. Un peu d'écho peut rester. On t'entendra peut-être un peu moins fort quand les autres parlent. Ta voix leur parvient environ 0,1 seconde plus tard. Quand ta PS5 est très sollicitée, cette option peut se mettre en pause."
 
 msgid "Forget"
 msgstr "Oublier"
@@ -1285,6 +1303,24 @@ msgstr "Aucune mise à jour à lancer"
 
 msgid "No voice rooms you can see"
 msgstr "Aucun salon vocal visible"
+
+msgid "Noise and echo removal"
+msgstr "Anti-bruit et anti-écho"
+
+msgid "Noise and echo removal are on"
+msgstr "Suppression du bruit et de l'écho activée"
+
+msgid "Noise removal"
+msgstr "Suppression du bruit"
+
+msgid "Noise removal (experimental)"
+msgstr "Suppression du bruit (expérimentale)"
+
+msgid "Noise removal is on"
+msgstr "Suppression du bruit activée"
+
+msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
+msgstr "La suppression du bruit est en pause pendant que ta PS5 est sollicitée. Elle reprendra d'elle-même."
 
 msgid "None"
 msgstr "Aucun"
@@ -2225,6 +2261,9 @@ msgstr "Le centre de contrôle de la PS5 a un menu Dcord pour les appels, salons
 msgid "There's no H.265 support for this firmware yet. Go Live uses H.264."
 msgstr "Ce firmware ne prend pas encore en charge H.265. Go Live utilise H.264."
 
+msgid "These are still experimental. You can turn them off in Settings, under Voice."
+msgstr "Ces fonctions sont encore expérimentales. Tu peux les désactiver dans Paramètres, sous Voix."
+
 msgid "This app needs core API {0}, the running core has {1}. Update both to the same release."
 msgstr "Cette application nécessite l'API core {0}, le core actif utilise {1}. Mets les deux à jour vers la même version."
 
@@ -2236,6 +2275,9 @@ msgstr "Ce salon nécessite le chiffrement de bout en bout, que cette version ne
 
 msgid "This console user has no PSN account id: sign in to PSN once on it."
 msgstr "Cet utilisateur de la console n'a pas d'identifiant de compte PSN : connecte-toi une fois au PSN dessus."
+
+msgid "This is still experimental. You can turn it off in Settings, under Voice."
+msgstr "C'est encore expérimental. Tu peux la désactiver dans Paramètres, sous Voix."
 
 msgid "This is the start of {0}."
 msgstr "Ceci est le début de {0}."
@@ -2509,6 +2551,12 @@ msgstr "Ton compte Discord sur cette console."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Ton jeu PS5 sur Discord. Jaquettes : prosperopatches.com"
+
+msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
+msgstr "Ta PS5 est trop sollicitée, la suppression de l'écho est donc désactivée pour cet appel. Désactive-la puis réactive-la pour réessayer."
+
+msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
+msgstr "Ta PS5 est trop sollicitée, la suppression du bruit est donc désactivée pour cet appel. Désactive-la puis réactive-la pour réessayer."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Ta PS5 devra redémarrer ensuite."

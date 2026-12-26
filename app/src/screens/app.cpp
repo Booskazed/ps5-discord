@@ -504,6 +504,23 @@ class DiscordApp final : public app::Concept
             toasts_.push(hui::ui::StatusKind::warning, T("Microphone not working"),
                          T("Dcord could not open the microphone. Choose another input or restart Dcord."), 7.0f);
         }
+        // Once for each PS5 user, in the first call in which the microphone is really cleaned.
+        const bool noise = snapshot.voice.noise_removal_state == "on";
+        const bool echo = snapshot.voice.echo_removal_state == "on";
+        if (in_call && (noise || echo) && snapshot.prefs_loaded && !snapshot.prefs.cleaning_notice &&
+            snapshot.connection == discord::Connection::ready && cleaning_told_ != snapshot.prefs.user)
+        {
+            cleaning_told_ = snapshot.prefs.user;
+            toasts_.push(hui::ui::StatusKind::info,
+                         noise && echo ? T("Noise and echo removal are on") : echo ? T("Echo removal is on") : T("Noise removal is on"),
+                         noise && echo ? T("These are still experimental. You can turn them off in Settings, under Voice.") :
+                         T("This is still experimental. You can turn it off in Settings, under Voice."), 10.0f);
+            discord::Request told;
+            told.kind = discord::Request::Kind::set_pref;
+            told.content = "cleaning_notice";
+            told.value = 1;
+            submit(told);
+        }
         const discord::Health health = system_health();
         const auto toast_warning = [](const discord::HealthCheck &row) {
             return row.status == discord::HealthStatus::warn &&
@@ -1178,6 +1195,7 @@ class DiscordApp final : public app::Concept
     };
     HealthSettle overlay_health_, headset_health_;
     std::string mic_warning_channel_;
+    int cleaning_told_ = -3; // the user who has seen that notice since the app opened
     Route system_from_ = Route::home;
     int theme_ = style::theme_id(); // the saved one, last read
     float system_idle_ = 0.0f; // seconds the system check has had no reason to stay
