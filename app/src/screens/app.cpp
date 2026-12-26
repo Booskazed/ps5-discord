@@ -479,7 +479,13 @@ class DiscordApp final : public app::Concept
             quitting_ = overlay_prompt_ = reached_ready_ = false; // a new account must reach ready itself
             fade_.snap(0.0f);
         }
-        if (update_setup(input, feedback)) return;
+        const bool setup = update_setup(input, feedback);
+        if (cleaning_toast_ && (setup || context_.snapshot.in_background || context_.snapshot.prefs.user != cleaning_told_))
+        {
+            toasts_.dismiss(std::exchange(cleaning_toast_, 0));
+            cleaning_told_ = -3; // hardly seen: once more
+        }
+        if (setup) return;
         if (context_.snapshot.connection == discord::Connection::ready && context_.snapshot.session_unsaved &&
             !save_warning_shown_)
         {
@@ -504,22 +510,28 @@ class DiscordApp final : public app::Concept
             toasts_.push(hui::ui::StatusKind::warning, T("Microphone not working"),
                          T("Dcord could not open the microphone. Choose another input or restart Dcord."), 7.0f);
         }
-        // Once for each PS5 user, in the first call in which the microphone is really cleaned, and only while it can be seen.
+        // Once for each PS5 user, in the first call in which the microphone is really cleaned. It counts as told after
+        // two of its ten seconds in front: main.cpp notices only every 0.1 s that the PS5 home screen has come up.
         const bool noise = snapshot.voice.noise_removal_state == "on";
         const bool echo = snapshot.voice.echo_removal_state == "on";
-        if (in_call && !snapshot.in_background && (noise || echo) && snapshot.prefs_loaded && !snapshot.prefs.cleaning_notice &&
-            snapshot.connection == discord::Connection::ready && cleaning_told_ != snapshot.prefs.user)
+        const float left = toasts_.remaining(cleaning_toast_); // below 0 while others are shown first
+        if (cleaning_toast_ && left >= 0.0f && left <= 0.8f)
         {
-            cleaning_told_ = snapshot.prefs.user;
-            toasts_.push(hui::ui::StatusKind::info,
-                         noise && echo ? T("Noise and echo removal are on") : echo ? T("Echo removal is on") : T("Noise removal is on"),
-                         noise && echo ? T("These are still experimental. You can turn them off in Settings, under Voice.") :
-                         T("This is still experimental. You can turn it off in Settings, under Voice."), 10.0f);
+            cleaning_toast_ = 0;
             discord::Request told;
             told.kind = discord::Request::Kind::set_pref;
             told.content = "cleaning_notice";
             told.value = 1;
             submit(told);
+        }
+        if (in_call && !snapshot.in_background && (noise || echo) && snapshot.prefs_loaded && !snapshot.prefs.cleaning_notice &&
+            snapshot.connection == discord::Connection::ready && cleaning_told_ != snapshot.prefs.user)
+        {
+            cleaning_told_ = snapshot.prefs.user;
+            cleaning_toast_ = toasts_.push(hui::ui::StatusKind::info,
+                         noise && echo ? T("Noise and echo removal are on") : echo ? T("Echo removal is on") : T("Noise removal is on"),
+                         noise && echo ? T("These are still experimental. You can turn them off in Settings, under Voice.") :
+                         T("This is still experimental. You can turn it off in Settings, under Voice."), 10.0f);
         }
         const discord::Health health = system_health();
         const auto toast_warning = [](const discord::HealthCheck &row) {
@@ -1195,7 +1207,8 @@ class DiscordApp final : public app::Concept
     };
     HealthSettle overlay_health_, headset_health_;
     std::string mic_warning_channel_;
-    int cleaning_told_ = -3; // the user who has seen that notice since the app opened
+    int cleaning_told_ = -3; // the user who gets or got that notice since the app opened
+    int cleaning_toast_ = 0; // that notice, until it has been seen long enough
     Route system_from_ = Route::home;
     int theme_ = style::theme_id(); // the saved one, last read
     float system_idle_ = 0.0f; // seconds the system check has had no reason to stay
