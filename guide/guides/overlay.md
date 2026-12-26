@@ -94,7 +94,8 @@ An empty or one-button combo falls back to **Hold Options**.
   overlay.
 
 !!! note
-    You can load nexHEN 1.10 before or after Dcord. **Load OnionHEN 0.9 beta before
+    You can load nexHEN 1.10 before or after Dcord. It's the only nexHEN version we have
+    tested, so we don't know how newer ones work with Dcord. **Load OnionHEN 0.9 beta before
     opening Dcord**, because loading it afterwards can freeze the PS5.
 
 Problems? See [Troubleshooting](../help/troubleshooting.md#voice).

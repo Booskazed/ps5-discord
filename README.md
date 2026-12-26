@@ -123,7 +123,8 @@ Dcord has colour themes for the app and what it shows over your game, each with 
 firmwares up to 14.xx in the app. If the encoder doesn't start, Remote Play is the
 fallback, and a walkthrough in the app guides you through its one-time setup.
 
-You can load nexHEN 1.10 before or after Dcord. **Load OnionHEN 0.9 beta before opening
+You can load nexHEN 1.10 before or after Dcord. It's the only nexHEN version we have tested,
+so we don't know how newer ones work with Dcord. **Load OnionHEN 0.9 beta before opening
 Dcord**, because loading it afterwards can freeze the PS5.
 
 ### Steps

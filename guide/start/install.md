@@ -63,6 +63,11 @@ After a successful install, it tries to sign the PS5 browser out of Discord for 
 was on screen when the installer started. It leaves other websites alone.
 If that fails, the install is still fine.
 
+If an older Dcord was already loaded since you switched on your console, the PS5's home screen
+may reload once, a few seconds after the new Dcord's first start, while Dcord replaces its older
+version there. This can happen after the USB installer, FTP or an update inside the app. That's
+normal; just open Dcord again.
+
 **If the installation fails**
 
 If the new version won't start, the installer tries to put the previous version back
@@ -81,6 +86,8 @@ USB or extended storage.
    The result must be `/data/homebrew/PPSA99072/eboot.bin`, not one folder deeper.
 3. With kstuff and ShadowMount running, **Dcord** appears on the home screen. Open it.
 4. [Sign in](sign-in.md) if this is your first install.
+
+If the home screen reloads once after the first start, that's normal; just open Dcord again.
 
 If you install on USB or extended storage instead, you'll need to replace `PPSA99072`
 there by hand for each update.
