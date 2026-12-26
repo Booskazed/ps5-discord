@@ -63,8 +63,6 @@ Press <kbd>L3</kbd> (left stick) to open **Add to message**.
 
 Dimmed emoji and stickers can't be used, and say why, for example *Animated emoji need Nitro*.
 
-![Stickers](../screenshots/08-stickers.jpg)
-
 ## Act on a message
 
 Move up into the messages, pick one and press <kbd>Cross</kbd>. A menu opens:
