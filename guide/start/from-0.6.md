@@ -6,14 +6,15 @@ The repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/
 ## Install by hand once
 
 On 0.6 or earlier, the updater shows **v0.9.0 must be installed by hand** instead of an
-Update button. Choose one of these ways to install it:
+Update button. Use the USB installer if you can:
 
-- **[USB installer](install.md#install-from-a-usb-drive)**: Put `dcord-app-v0.9.0.zip` in
-  the top folder of a USB drive and send `dcord-installer.elf` to the PS5. It replaces
-  `/data/homebrew/PPSA99072`. If the new version won't start, it tries to put the old one back.
-  After a successful install, it tries to sign the PS5 browser out of Discord for the user on screen.
-- **[FTP](install.md#install-by-ftp)**: Unzip `dcord-app-v0.9.0.zip` and replace the
-  `PPSA99072` folder where you installed the app.
+- **[USB installer](install.md#install-from-a-usb-drive) (recommended)**: Put
+  `dcord-app-v0.9.0.zip` in the top folder of a USB drive and send `dcord-installer.elf` to the
+  PS5. It replaces `/data/homebrew/PPSA99072`. If the new version won't start, it tries to put
+  the old one back. After a successful install, it tries to sign the PS5 browser out of Discord
+  for the user on screen.
+- **[FTP](install.md#install-by-ftp)**, if you can't use the installer: Unzip
+  `dcord-app-v0.9.0.zip` and replace the `PPSA99072` folder where you installed the app.
 - **Homebrew store**: Use a store if it lists 0.9.0.
 
 Your Dcord sign-in and settings stay whichever way you install it.

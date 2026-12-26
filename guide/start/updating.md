@@ -44,12 +44,12 @@ A rolled-back version is not offered again when the app starts, but **Check** of
 ## If the new version won't open
 
 If Dcord won't open, something is missing or the app behaves oddly, install the same
-version again with [dcord-installer.elf](install.md#install-from-a-usb-drive).
+version again with [dcord-installer.elf](install.md#install-from-a-usb-drive) (recommended).
 It always installs in `/data/homebrew`. After a successful install, it tries to sign the PS5
 browser out of Discord for the user on screen.
 
-If Dcord is on USB or extended storage, use [FTP](install.md#install-by-ftp) there instead.
-You can also use FTP in `/data/homebrew`. Replace `PPSA99072` with the folder from the
-same version's zip. Your Dcord sign-in and settings stay either way.
+If Dcord is on USB or extended storage, use [FTP](install.md#install-by-ftp) there instead. In
+`/data/homebrew`, use FTP only if you can't use the installer. Replace `PPSA99072` with the
+folder from the same version's zip. Your Dcord sign-in and settings stay either way.
 
 Update messages and what to do: [Troubleshooting → Updates](../help/troubleshooting.md#updates).

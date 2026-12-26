@@ -88,8 +88,8 @@ Dcord has colour themes for the app and the overlay in games, each with its own 
 
 - A jailbroken PS5, with **kstuff**, **ShadowMount** and **elfldr**
   (port 9021) running. 
-- A USB drive and a payload sender, or an FTP server on the console and an FTP client
-  on your computer.
+- A USB drive and a payload sender for the USB installer (recommended). If you can't use
+  it, you need an FTP server on the console and an FTP client on your computer.
 
 **Go Live supports all firmwares**: the PS5's own video encoder has settings for
 firmwares up to 14.xx in the app. If the encoder doesn't start, Remote Play is the
@@ -100,8 +100,11 @@ Dcord**, because loading it afterwards can freeze the PS5.
 
 ### Steps
 
-**USB installer (easiest)**
+**USB installer (recommended)**
 
+Use the installer because it installs everything properly: it closes a running Dcord, replaces
+the whole `/data/homebrew/PPSA99072` folder, sets the file permissions the console needs, keeps
+your sign-in and settings, and tries to put the previous version back if the new one won't start.
 If Dcord is already on USB or extended storage, use FTP there instead.
 
 1. Download `dcord-app-v0.9.0.zip` and `dcord-installer.elf` from the
@@ -114,14 +117,10 @@ If Dcord is already on USB or extended storage, use FTP there instead.
 4. Follow the progress page in the PS5 browser. When it says Dcord is installed, open
    Dcord from the home screen.
 
-The installer always replaces the whole `/data/homebrew/PPSA99072` folder. If the new
-version won't start, it tries to put the previous version back.
-It leaves your Dcord sign-in and settings in `/data/dcord` untouched.
+Your sign-in and settings live in `/data/dcord`. After a successful install, the installer tries
+to sign the PS5 browser out of Discord for the PS5 user who was on screen when it started.
 
-After a successful install, it tries to sign the PS5 browser out of Discord for the PS5 user
-who was on screen when the installer started.
-
-**FTP**
+**FTP, if you can't use the installer**
 
 1. Download and unzip `dcord-app-v0.9.0.zip`.
 2. Copy `PPSA99072` to `/data/homebrew/` on the PS5. Check that `eboot.bin` is directly
@@ -154,7 +153,7 @@ Press **Update** to download and unpack 0.9.0 in the background. When it's ready
 **Previous version → Roll back** restores the version before the last update.
 
 **From 0.6 or earlier:** If you see **v0.9.0 must be installed by hand**, use the
-[USB installer or FTP](#steps), or a homebrew store that lists 0.9.0.
+[USB installer](#steps) (recommended). If you can't, use FTP or a homebrew store that lists 0.9.0.
 Follow [Moving from 0.6](guide/start/from-0.6.md) to remove the old tile once.
 Your Dcord sign-in and settings stay.
 
@@ -164,7 +163,8 @@ folder from the new release zip. The app says **In-app updates need the app in /
 Once you're on 0.9.0 in `/data/homebrew`, Dcord offers stable releases inside the app.
 
 **Trouble after an update?** If Dcord won't open, something is missing or the app behaves
-oddly, reinstall the same version with `dcord-installer.elf` or copy it again by FTP.
+oddly, reinstall the same version with `dcord-installer.elf` (recommended). If you can't use
+the installer, copy it again by FTP.
 If Dcord is on USB or extended storage, use FTP there instead.
 Your Dcord sign-in and settings stay either way.
 

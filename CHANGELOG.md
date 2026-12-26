@@ -25,10 +25,11 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
 ### How to get it
 
 - On 0.8.3-alpha or 0.8.2-alpha.1, open **Settings → About → Updates** and press **Check**.
-- On 0.6 or earlier, install 0.9.0 by hand once. Use `dcord-installer.elf`, FTP or a
-  homebrew store that lists 0.9.0. After that, you can update inside the app in `/data/homebrew`.
+- On 0.6 or earlier, install 0.9.0 by hand once. The USB installer
+  (`dcord-installer.elf`) is recommended. If you can't use it, use FTP or a homebrew store that
+  lists 0.9.0. After that, you can update inside the app in `/data/homebrew`.
 - If Dcord won't open or something looks wrong after updating, reinstall the same version
-  with `dcord-installer.elf` or copy it again by FTP. Your sign-in and settings stay.
+  with `dcord-installer.elf` (recommended) or copy it again by FTP. Your sign-in and settings stay.
 - If Dcord is on USB or extended storage, use FTP instead to replace `PPSA99072` there.
 
 The installer always installs in `/data/homebrew`. After a successful install, it tries to sign

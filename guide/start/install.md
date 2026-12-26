@@ -4,8 +4,8 @@
 
 - A jailbroken PS5 running **kstuff**, **ShadowMount** and **elfldr** (port 9021).
   Run them after every console boot.
-- A USB drive and a payload sender, or an FTP server on the console and an FTP client
-  on your computer.
+- A USB drive and a payload sender for the USB installer (recommended). If you can't use
+  it, you need an FTP server on the console and an FTP client on your computer.
 - Go Live supports all firmwares: the PS5's own video encoder has settings for
   firmwares up to **14.xx** in the app. If the encoder doesn't start, Remote Play is the
   fallback, and a walkthrough in the app guides you through its one-time setup.
@@ -14,9 +14,13 @@
 
 ## Install from a USB drive
 
-This is the easiest way. The installer always puts Dcord in `/data/homebrew`, where you
-can get updates inside the app. If Dcord is already on USB or extended storage, use
-[FTP](#install-by-ftp) there instead.
+This is the recommended way, because it installs everything properly. The installer closes a
+running Dcord, replaces the whole `/data/homebrew/PPSA99072` folder, sets the file permissions
+the console needs and keeps your Dcord sign-in and settings. If the new version won't start,
+it tries to put the previous version back.
+
+The installer always puts Dcord in `/data/homebrew`, where you can get updates inside the app.
+If Dcord is already on USB or extended storage, use [FTP](#install-by-ftp) there instead.
 
 **What you need**
 
@@ -67,6 +71,9 @@ and tells you whether it worked.
 You can find the installer log at `/data/homebrew/.dcord-installer/installer.log`.
 
 ## Install by FTP
+
+Use FTP if you can't use the [USB installer](#install-from-a-usb-drive), or if Dcord is on
+USB or extended storage.
 
 1. Download `dcord-app-v0.9.0.zip` from the
    [0.9.0 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0) and unzip it.

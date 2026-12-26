@@ -23,9 +23,12 @@ there and holds `eboot.bin` and `sce_sys/` directly, not one folder deeper
 (`/data/homebrew/PPSA99072/PPSA99072/`).
 
 **CE-107750-0 when you open it.** The console starts an app only when every file in its
-folder is open to all users (0777). Some FTP clients and `rsync`/`scp` set other modes. Copy
-the folder again with an FTP client that keeps the zip's modes, or set the modes to 777
-on the whole folder (most FTP clients: select it, Permissions, 777, recursive).
+folder is open to all users (0777). Some FTP clients and `rsync`/`scp` set other modes. If
+Dcord is in `/data/homebrew`, install it again with the
+[USB installer](guide/start/install.md#install-from-a-usb-drive), which sets the modes itself.
+If you can't use it, or Dcord is on USB or extended storage, copy the folder again with an FTP
+client that keeps the zip's modes, or set the modes to 777 on the whole folder (most FTP
+clients: select it, Permissions, 777, recursive).
 
 **It stays at "Starting the Dcord core...".** The app starts its background core by
 sending it to elfldr on port 9021. Run elfldr (it comes with most payload loaders) and open
@@ -167,19 +170,18 @@ GitHub page that are signed with the project's keys.
 | The app is still open | Restart now closes the app by itself; if you opened it again in the few seconds after, close it and press Restart now again. |
 | vX must be installed by hand | [Install the version shown](guide/start/install.md) by hand. Coming from 0.6 or earlier? See [Moving from 0.6](guide/start/from-0.6.md). |
 | In-app updates need the app in /data/homebrew | Use FTP to replace `PPSA99072` where you installed it, for example on USB or extended storage. |
-| Unpacking failed: ... | Press Update again. If it repeats, install by FTP and report the text. |
-| Rollback failed: install a release by FTP | Install a release by FTP (below). |
+| Unpacking failed: ... | Press Update again. If it repeats, install with the [USB installer](guide/start/install.md#install-from-a-usb-drive) (or by FTP) and report the text. |
+| Rollback failed: install a release by FTP | Install a release with the [USB installer](guide/start/install.md#install-from-a-usb-drive), or by FTP (below). |
 
 **Dcord won't open, something is missing or the app behaves oddly after an update.**
 Install the same version again with
-[dcord-installer.elf](guide/start/install.md#install-from-a-usb-drive). It always installs
-in `/data/homebrew`. After a successful install, it tries to sign the PS5 browser out of Discord
-for the user on screen.
+[dcord-installer.elf](guide/start/install.md#install-from-a-usb-drive) (recommended). It always
+installs in `/data/homebrew`. After a successful install, it tries to sign the PS5 browser out
+of Discord for the user on screen.
 
-If Dcord is on USB or extended storage, use FTP there instead.
-You can also use FTP in `/data/homebrew`. Replace `PPSA99072` with the folder from the
-same version's zip, then open Dcord.
-Your Dcord sign-in and settings stay either way.
+If Dcord is on USB or extended storage, use FTP there instead. In `/data/homebrew`, use FTP only
+if you can't use the installer. Replace `PPSA99072` with the folder from the same version's zip,
+then open Dcord. Your Dcord sign-in and settings stay either way.
 
 **Roll back.** Settings, About, **Previous version, Roll back** puts back the version you had
 before the last update; the app closes and you open it again. It is there until the next
