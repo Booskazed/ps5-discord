@@ -1316,6 +1316,9 @@ msgstr "Eliminación de ruido"
 msgid "Noise removal (experimental)"
 msgstr "Eliminación de ruido (experimental)"
 
+msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Eliminación de ruido (experimental) elimina el ruido del ventilador, de la habitación y de los botones de tu micrófono. Está activada y puedes desactivarla en Ajustes, en Voz."
+
 msgid "Noise removal is on"
 msgstr "La eliminación de ruido está activada"
 

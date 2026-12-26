@@ -1316,6 +1316,9 @@ msgstr "Rimozione rumore"
 msgid "Noise removal (experimental)"
 msgstr "Rimozione rumore (sperimentale)"
 
+msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Rimozione rumore (sperimentale) riduce il rumore di ventole, ambiente e tasti dal tuo microfono. È attiva e puoi disattivarla in Impostazioni, sotto Voce."
+
 msgid "Noise removal is on"
 msgstr "Rimozione rumore attiva"
 

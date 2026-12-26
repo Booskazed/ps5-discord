@@ -20,6 +20,10 @@ The room shows who is in it, who is talking, your mic level and the connection.
     Press <kbd>Square</kbd> to unmute. The app's Mute, the controller's mute button and the PS menu's
     mic toggle always match. When you leave, Dcord gives the console's mic back.
 
+**Noise removal (experimental)** cuts fan noise, room noise and button clicks from your
+microphone before others hear you. It is on by default, and you can [read how it
+works](audio.md#noise-and-echo-removal).
+
 ## Call controls
 
 | Button | Action |

@@ -1316,6 +1316,9 @@ msgstr "Шумоподавление"
 msgid "Noise removal (experimental)"
 msgstr "Шумоподавление (экспериментальное)"
 
+msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Шумоподавление (экспериментальное) убирает с микрофона шум вентилятора, шум в комнате и щелчки кнопок. Оно включено, а отключить его можно в настройках, в разделе «Голос»."
+
 msgid "Noise removal is on"
 msgstr "Шумоподавление включено"
 

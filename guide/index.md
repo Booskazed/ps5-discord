@@ -45,6 +45,8 @@ This guide covers the first stable release,
 - **Voice while you play**, through the TV, the controller's headphone jack, a USB headset
   or a Bluetooth headset. [Audio devices](guides/audio.md) · [Headsets](guides/headsets.md)
 - **Chat audio to headphones** plugged into the controller, with game sound on the TV.
+- **Noise removal (experimental)** cuts fan noise, room noise and button clicks from your
+  microphone. [Audio devices](guides/audio.md#noise-and-echo-removal)
 - **Go Live**: stream your game into a call with the console's own encoder or Remote Play.
   [Go Live guide](guides/go-live.md)
 - **An in-game overlay** with call controls, voice rooms, who is talking, chat and settings.

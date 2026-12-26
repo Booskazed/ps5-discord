@@ -1316,6 +1316,9 @@ msgstr "Redukcja szumów"
 msgid "Noise removal (experimental)"
 msgstr "Redukcja szumów (eksperymentalna)"
 
+msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Redukcja szumów (eksperymentalna) usuwa szum wentylatora, hałas otoczenia i kliknięcia przycisków z mikrofonu. Jest włączona i możesz ją wyłączyć w Ustawieniach, w sekcji Głos."
+
 msgid "Noise removal is on"
 msgstr "Redukcja szumów jest włączona"
 

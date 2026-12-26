@@ -1316,6 +1316,9 @@ msgstr "Geräuschunterdrückung"
 msgid "Noise removal (experimental)"
 msgstr "Geräuschunterdrückung (experimentell)"
 
+msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Geräuschunterdrückung (experimentell) entfernt Lüftergeräusche, Raumgeräusche und Tastenklicks aus deinem Mikrofon. Sie ist an und du kannst sie in den Einstellungen unter Sprachchat ausschalten."
+
 msgid "Noise removal is on"
 msgstr "Geräuschunterdrückung ist an"
 

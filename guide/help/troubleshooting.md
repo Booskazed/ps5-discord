@@ -89,6 +89,10 @@ How calls work, step by step: [the calls guide](../guides/calls.md).
 **Others can't hear you.** Calls start muted: press Square, or the controller's mute
 button. Check **Input device** in the call's **Audio**, and **Microphone volume** in Settings, Voice.
 
+**Others hear background noise.** Check that **Noise removal (experimental)** is on in the app
+under Settings, Voice. Also lower **Microphone sensitivity** there. Faint sounds can still come
+through when you're quiet. See [Audio devices](../guides/audio.md#noise-and-echo-removal).
+
 **You can't hear the call.** Check Deafen, Call volume and Output. If *Automatic*
 picked the wrong device, pick yours by name.
 

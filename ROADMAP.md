@@ -19,7 +19,6 @@ Release history: [CHANGELOG.md](CHANGELOG.md).
 
 Planned for the release after 0.9.0:
 
-- Remove background noise from the microphone.
 - Remove echo from the microphone.
 - Remove game sound from the microphone.
 - Show messages on the server page that Dcord has not loaded yet.

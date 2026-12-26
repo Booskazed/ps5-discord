@@ -1316,6 +1316,9 @@ msgstr "Gürültü giderme"
 msgid "Noise removal (experimental)"
 msgstr "Gürültü giderme (deneysel)"
 
+msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
+msgstr "Gürültü giderme (deneysel), fan sesini, oda gürültüsünü ve tuş tıklamalarını mikrofonundan temizler. Açık durumdadır ve Ayarlar'da, Ses bölümünden kapatabilirsin."
+
 msgid "Noise removal is on"
 msgstr "Gürültü giderme açık"
 
