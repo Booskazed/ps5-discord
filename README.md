@@ -10,7 +10,7 @@ Dcord is not affiliated with Discord or Sony.
 
 Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 
-[![Release](https://img.shields.io/github/v/release/abhi245y/dcord?label=release)](https://github.com/abhi245y/dcord/releases/latest)
+[![Release](https://img.shields.io/badge/release-v0.9.0--rc.1-blue)](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1)
 [![Tests](https://github.com/abhi245y/dcord/actions/workflows/test.yml/badge.svg)](https://github.com/abhi245y/dcord/actions/workflows/test.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 ![Go Live on all firmwares](https://img.shields.io/badge/Go_Live-all_firmwares-black)
@@ -41,7 +41,14 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 - [x] **38 colour themes** for the app and overlay.
 - [x] **Languages**: menus, overlay and Control Center menu in English, Spanish, French, German,
       Italian, Brazilian Portuguese, Polish, Russian and Turkish. Dcord follows your PS5's language
-      by default. Chat messages are not translated.
+      by default.
+- [x] **Messages in many languages**: read messages in the app, the overlay's chat and the Control
+      Center menu, with fonts that come with Dcord.
+      South Asian: Hindi, Marathi, Nepali, Bengali, Assamese, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi (Gurmukhi), Odia, Sinhala, Urdu and Dhivehi.
+      Middle Eastern: Arabic, Persian and Hebrew. Caucasus and East Africa: Armenian, Georgian, Amharic and Tigrinya.
+      Southeast Asian: Khmer, Lao and Burmese. Japanese, Chinese, Korean and Thai use the PS5's own fonts.
+      Languages in Latin, Cyrillic and Greek letters show as before. Dcord does not translate
+      messages.
 - [x] **Chat**: servers, channels, DMs and group chats. Send, reply, react, edit and delete.
       Colour emoji, server emoji, stickers and image previews.
 - [x] **Latest messages and mentions**: catch up on a server or open a mention in its chat.
@@ -61,7 +68,6 @@ Text chat, voice calls, Go Live and an in-game overlay, on a jailbroken PS5.
 
 Planned (see the [roadmap](ROADMAP.md)):
 
-- [ ] Chat in other languages.
 - [ ] Push to talk.
 - [ ] Camera support, and seeing other people's cameras in a call, in the overlay.
 - [ ] YouTube in a picture-in-picture window while you play.
@@ -111,8 +117,8 @@ the whole `/data/homebrew/PPSA99072` folder, sets the file permissions the conso
 your sign-in and settings, and tries to put the previous version back if the new one won't start.
 If Dcord is already on USB or extended storage, use FTP there instead.
 
-1. Download `dcord-app-v0.9.0.zip` and `dcord-installer.elf` from the
-   [0.9.0 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0).
+1. Download `dcord-app-v0.9.0-rc.1.zip` and `dcord-installer.elf` from the
+   [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1).
    `SHA256SUMS` is there too if you want to check your downloads.
 2. Put the zip in the top folder of a USB drive. Leave it zipped and remove any other
    Dcord zips from the drive.
@@ -126,12 +132,16 @@ to sign the PS5 browser out of Discord for the PS5 user who was on screen when i
 
 **FTP, if you can't use the installer**
 
-1. Download and unzip `dcord-app-v0.9.0.zip`.
+1. Download and unzip `dcord-app-v0.9.0-rc.1.zip`.
 2. Copy `PPSA99072` to `/data/homebrew/` on the PS5. Check that `eboot.bin` is directly
    inside `/data/homebrew/PPSA99072/`.
 3. With kstuff and ShadowMount running, open Dcord from the home screen.
 
 You can also install by FTP on USB or extended storage. Updates there are manual.
+
+**Homebrew stores:** Dcord is also listed on [ProsperoStore](https://prosperostore.net/app/PPSA99072/) and
+[RecompStore](https://recompstore.com/game/PPSA99072). New versions can arrive there a little later than on GitHub. The store
+page shows which version it offers.
 
 **First sign-in**
 
@@ -150,21 +160,32 @@ ShellUI reads copied artwork and the boot key from `/user/data/dcord/overlay`, i
 
 ### Updating
 
-**From 0.8.2-alpha.1 or 0.8.3-alpha in `/data/homebrew`:** Open
-**Settings → About → Updates → Check**.
-Press **Update** to download and unpack 0.9.0 in the background. When it's ready, press
-**Restart now**. The app closes. Open it again to use the new version.
-**Previous version → Roll back** restores the version before the last update.
+**Getting 0.9.0-rc.1 today:** This release candidate can't be installed through the update
+inside the app. Install it from the [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1)
+with the [USB installer](#steps) (recommended). If you can't use it, use FTP.
+This applies if you are new, or on 0.6 or earlier, 0.8.2-alpha.1 or 0.8.3-alpha.
+Your Dcord sign-in and settings stay. Coming from 0.6 or earlier? Follow
+[Moving from 0.6](guide/start/from-0.6.md) to remove the old tile once.
 
-**From 0.6 or earlier:** If you see **v0.9.0 must be installed by hand**, use the
-[USB installer](#steps) (recommended). If you can't, use FTP or a homebrew store that lists 0.9.0.
-Follow [Moving from 0.6](guide/start/from-0.6.md) to remove the old tile once.
-Your Dcord sign-in and settings stay.
+Until 0.9.1 is out, **Check** under **Settings → About → Updates** on 0.6, 0.8.2-alpha.1 or
+0.8.3-alpha says **v0.9.0-rc.1 is not a valid release**. That is no fault. Install rc.1 with
+the USB installer.
 
-**On USB or extended storage:** Use FTP there instead. Replace `PPSA99072` with the
-folder from the new release zip. The app says **In-app updates need the app in /data/homebrew**.
+**Updating inside the app (0.9.1 and later):** 0.9.1 is the next version that comes as an
+update inside the app. When it is out, open **Settings → About → Updates → Check** on
+0.8.2-alpha.1, 0.8.3-alpha or 0.9.0-rc.1 in `/data/homebrew`. Press **Update** to download and
+unpack the new version in the background. When it's ready, press **Restart now**. The app
+closes. Open it again to use the new version. **Previous version → Roll back** restores the
+version before the last update.
 
-Once you're on 0.9.0 in `/data/homebrew`, Dcord offers stable releases inside the app.
+On 0.6 or earlier, Dcord then shows **v0.9.1 must be installed by hand**. Use the USB installer.
+
+**On USB or extended storage:** Update by FTP there, because the installer always installs in
+`/data/homebrew`. Replace `PPSA99072` with the folder from the new release zip. The app says
+**In-app updates need the app in /data/homebrew**.
+
+Release candidates and alphas are offered newer pre-releases and stable releases. Stable
+versions are offered stable releases only.
 
 **Trouble after an update?** If Dcord won't open, something is missing or the app behaves
 oddly, reinstall the same version with `dcord-installer.elf` (recommended). If you can't use
@@ -211,7 +232,8 @@ cd app && make                   # app folder in app/dist/PPSA99072, with the co
 ```
 
 The core payload is `build/dcord.elf`. Each release includes `dcord-app-vVERSION.zip`,
-`dcord-installer.elf`, `update.txt`, `update.sig` and `SHA256SUMS`.
+`dcord-installer.elf` and `SHA256SUMS`. Releases for the update inside the app also include
+`update.txt` and `update.sig`.
 `make release` also builds `dcord-core-vVERSION.elf`, which is not published.
 
 The app bundles `assets/dcord.elf` plus an identical

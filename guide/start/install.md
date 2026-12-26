@@ -31,8 +31,8 @@ If Dcord is already on USB or extended storage, use [FTP](#install-by-ftp) there
 
 **How to install**
 
-1. Download `dcord-app-v0.9.0.zip` and `dcord-installer.elf` from the
-   [0.9.0 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0).
+1. Download `dcord-app-v0.9.0-rc.1.zip` and `dcord-installer.elf` from the
+   [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1).
    The page also has `SHA256SUMS` if you want to check your downloads.
 2. Copy the zip to the top folder of your USB drive. Leave it zipped. It should be the only
    Dcord zip on the drive.
@@ -75,8 +75,8 @@ You can find the installer log at `/data/homebrew/.dcord-installer/installer.log
 Use FTP if you can't use the [USB installer](#install-from-a-usb-drive), or if Dcord is on
 USB or extended storage.
 
-1. Download `dcord-app-v0.9.0.zip` from the
-   [0.9.0 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0) and unzip it.
+1. Download `dcord-app-v0.9.0-rc.1.zip` from the
+   [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) and unzip it.
 2. Copy its `PPSA99072` folder to `/data/homebrew/` on the console over FTP.
    The result must be `/data/homebrew/PPSA99072/eboot.bin`, not one folder deeper.
 3. With kstuff and ShadowMount running, **Dcord** appears on the home screen. Open it.
@@ -89,6 +89,10 @@ there by hand for each update.
     The console only starts an app when every file in its folder is open to all users
     (`777`). If you see **CE-107750-0**, copy the folder again with an FTP client that keeps
     the zip's modes, or set `777` on the whole folder (recursive).
+
+**Homebrew stores:** Dcord is also listed on [ProsperoStore](https://prosperostore.net/app/PPSA99072/) and
+[RecompStore](https://recompstore.com/game/PPSA99072). New versions can arrive there a little later than on GitHub. The store
+page shows which version it offers.
 
 ## What runs where
 

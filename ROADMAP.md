@@ -2,7 +2,8 @@
 
 ## Current status
 
-[0.9.0](https://github.com/abhi245y/dcord/releases/tag/v0.9.0) is the first stable release.
+[0.9.0-rc.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1), a release candidate, is the newest release.
+0.9.1 follows with fixes from the first reports.
 The app, core, overlay and capture helper ship together as one release.
 
 Text chat, calls, Go Live, notifications and signed updates work. Calls can use USB or
@@ -17,7 +18,7 @@ Release history: [CHANGELOG.md](CHANGELOG.md).
 
 ## Next release
 
-Planned for the release after 0.9.0:
+Planned after 0.9.1:
 
 - Remove game sound from the microphone.
 - Show messages on the server page that Dcord has not loaded yet.
@@ -50,7 +51,6 @@ These are release checks, not a claim that every device and game has passed.
 
 ## Future features
 
-- Chat in other languages.
 - Push to talk.
 - Camera support, and other people's cameras in a call, shown in the overlay.
 - Watch friends' streams.
@@ -96,8 +96,8 @@ Increase it for incompatible API changes. The app checks its supported range.
 
 Work branches start from `develop`. Tested work goes to `main`; release branches
 are cut from `main`. Tags identify the release commit. Each release includes
-`dcord-app-vVERSION.zip`, `dcord-installer.elf`, `update.txt`, its signature
-`update.sig` and `SHA256SUMS`.
+`dcord-app-vVERSION.zip`, `dcord-installer.elf` and `SHA256SUMS`. Releases for the update
+inside the app also include `update.txt` and its signature `update.sig`.
 Release notes come from the changelog. The app archive bundles its payloads
 and required license files.
 

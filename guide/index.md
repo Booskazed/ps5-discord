@@ -9,8 +9,8 @@ an in-game overlay, all with the controller.
 
 ![Dcord home screen](screenshots/02-home.jpg)
 
-This guide covers the first stable release,
-[v0.9.0](https://github.com/abhi245y/dcord/releases/tag/v0.9.0).
+This guide covers the release candidate
+[0.9.0-rc.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1).
 
 ## Start here
 

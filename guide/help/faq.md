@@ -55,13 +55,21 @@ Dcord**, because loading it afterwards can freeze the PS5.
 
 ## Updates
 
-**How do I update?**
-On 0.8.2-alpha.1 or later in `/data/homebrew`, open **Settings → About → Updates → Check**.
-On USB or extended storage, use FTP to replace `PPSA99072` there.
-See [Updating](../start/updating.md).
+**How do I get 0.9.0-rc.1?**
+Install it from the [release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) with the
+USB installer (recommended), or by FTP if you can't use it. It can't be installed through the
+update inside the app. Your sign-in and settings stay.
+If Dcord is on USB or extended storage, use FTP there instead. See [Install](../start/install.md).
 
-**Why does 0.6 say the new version must be installed by hand?**
-The 0.6 updater can't install 0.9.0. Install it by hand once, preferably with the USB installer.
-If you can't use it, use FTP or a homebrew store that lists 0.9.0. After a successful install,
-the installer tries to sign the PS5 browser out of Discord for the user on screen. See
+**How do I update?**
+From 0.9.1 on, new versions come as updates inside the app. In `/data/homebrew`, open
+**Settings → About → Updates → Check**. 0.9.1 is the next version that comes this way, and
+0.8.2-alpha.1, 0.8.3-alpha and 0.9.0-rc.1 can get it. On USB or extended storage, use FTP to
+replace `PPSA99072` there. See [Updating](../start/updating.md).
+
+**Why does Check say v0.9.0-rc.1 is not a valid release?**
+That is no fault. 0.6, 0.8.2-alpha.1 and 0.8.3-alpha all say this until 0.9.1 is out. Install rc.1
+with the USB installer. When 0.9.1 is out, 0.6 and earlier show
+**v0.9.1 must be installed by hand**. Use the USB installer then too. After a successful install,
+it tries to sign the PS5 browser out of Discord for the user on screen. See
 [Moving from 0.6](../start/from-0.6.md).

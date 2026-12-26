@@ -6,9 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-27
+## [0.9.0-rc.1] - 2026-12-27
 
-Dcord 0.9.0 is the first stable release since the alphas.
+Dcord 0.9.0-rc.1 is the release candidate for the next big version of Dcord.
 
 - **Go Live on all firmwares**, with the PS5's own encoder, or Remote Play as the fallback with a
   walkthrough in the app.
@@ -28,10 +28,16 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
 
 ### How to get it
 
-- On 0.8.3-alpha or 0.8.2-alpha.1, open **Settings → About → Updates** and press **Check**.
-- On 0.6 or earlier, install 0.9.0 by hand once. The USB installer
-  (`dcord-installer.elf`) is recommended. If you can't use it, use FTP or a homebrew store that
-  lists 0.9.0. After that, you can update inside the app in `/data/homebrew`.
+- 0.9.0-rc.1 can't be installed through the update inside the app. Get it from the
+  [release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) and install it with the USB installer
+  (`dcord-installer.elf`, recommended). It installs everything properly, file permissions
+  included. If you can't use it, use FTP. This applies to new users and to 0.6 and earlier,
+  0.8.2-alpha.1 and 0.8.3-alpha. Your sign-in and settings stay.
+- Until 0.9.1 is out, **Check** under **Settings → About → Updates** on 0.6, 0.8.2-alpha.1 and
+  0.8.3-alpha says **v0.9.0-rc.1 is not a valid release**. That is no fault.
+- 0.9.1 is the next version that comes as an update inside the app. When it is out,
+  0.8.2-alpha.1, 0.8.3-alpha and 0.9.0-rc.1 in `/data/homebrew` get it with **Check**. 0.6 and
+  earlier show **v0.9.1 must be installed by hand** and use the USB installer.
 - If Dcord won't open or something looks wrong after updating, reinstall the same version
   with `dcord-installer.elf` (recommended) or copy it again by FTP. Your sign-in and settings stay.
 - If Dcord is on USB or extended storage, use FTP instead to replace `PPSA99072` there.
@@ -69,7 +75,7 @@ the PS5 browser out of Discord for the user on screen.
 - **Speaker card**: Choose **Full**, **Compact** or **Avatar only** and set the background from fully opaque to none, in the app or the Control Center menu. The card can now sit in the middle of any side as well as in the corners. At the top and bottom middle it shows only avatars, side by side in one row. Move it back and your chosen style returns.
 - **Go Live encoder check**: Choose **Check again** in **Settings → About → System check** to repeat all the checks. It also tests the PS5's video encoder if the encoder is not known to work yet. The test takes a few seconds, streams nothing and records no sound. It never starts by itself. Joining a call or starting Go Live cancels the test. Dcord remembers a working encoder across updates on the same firmware.
 - **Server page**: A low banner shows the server's icon, name and member count, and a card with friends in a voice room and a **Join** button. Voice rooms are in one row on the left that scrolls sideways. Text channels are below it in two columns. Server pictures on Home show the faces of people in the busiest voice room.
-- **More scripts in chat and names**: Messages in scripts the PS5 font lacks, such as Malayalam, Hindi, Tamil, Urdu, Hebrew, Georgian and Amharic, now show as text instead of empty boxes in the overlay's chat and mentions and in the Control Center menu. Names in these scripts now do too in the overlay's call title, **Call** and **Rooms** tabs, call switch question and speaker card. In the app, right-to-left messages start at the right side.
+- **More scripts in chat and names**: Messages in many more languages now show as text instead of empty boxes, with fonts that come with Dcord. The overlay's chat and mentions and the Control Center menu can now show all the languages in the groups below. In the app, Hindi through Malayalam in this list already worked, and the languages after Malayalam are new or complete now. South Asian: Hindi, Marathi, Nepali, Bengali, Assamese, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi (Gurmukhi), Odia, Sinhala, Urdu and Dhivehi. Middle Eastern: Arabic, Persian and Hebrew. Caucasus and East Africa: Armenian, Georgian, Amharic and Tigrinya. Southeast Asian: Khmer, Lao and Burmese. Japanese, Chinese, Korean and Thai are shown with the PS5's own fonts, and languages in Latin, Cyrillic and Greek letters as before. Names in these scripts now do too in the overlay's call title, **Call** and **Rooms** tabs, call switch question and speaker card. In the app, right-to-left messages start at the right side.
 - **Menu logs**: `menu-loader.log` and `menu-worker.log` are next to the overlay's logs.
 
 Thanks to [tepaseointenso](https://github.com/tepaseointenso) (Eric Trasancos Palmeiro) for the Spanish translation and for building the way texts are looked up (#108), and to [Booskazed](https://github.com/Booskazed) for suggesting rooms in the overlay and chat audio through controller headphones.
@@ -478,8 +484,8 @@ First alpha of the native app. Text chat works; voice does not exist yet.
 - The session token is stored unencrypted on the console.
 - The status web UI has no authentication on the local network.
 
-[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.0...HEAD
-[0.9.0]: https://github.com/abhi245y/dcord/compare/v0.8.3-alpha...v0.9.0
+[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.0-rc.1...HEAD
+[0.9.0-rc.1]: https://github.com/abhi245y/dcord/compare/v0.8.3-alpha...v0.9.0-rc.1
 [0.8.3-alpha]: https://github.com/abhi245y/dcord/compare/v0.8.2-alpha.1...v0.8.3-alpha
 [0.8.2-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.2...v0.8.2-alpha.1
 [0.6.0-alpha.2]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.1...v0.6.0-alpha.2
