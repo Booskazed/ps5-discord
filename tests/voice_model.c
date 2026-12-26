@@ -238,6 +238,8 @@ int main(int argc, char **argv)
     printf("10 s busy: %d pauses, %d changes\n", pauses_seen, changes);
     assert(pauses_seen >= 2 && pauses_seen <= 4 && (changes == 2 || !(models & VOICE_MODEL_NOISE)) && !strcmp(working(), "on"));
     if (o) fclose(o);
+    voice_model_reset(); // a hole in the microphone's sound: nothing is cleaned until the next good frames
+    assert(!*working());
     // Mute and unmute during a pause and during the return: silence first, and the state does not stay on "paused".
     slow_us = (STEP + 25) * 1000;
     pause_at = -1000;
@@ -279,6 +281,9 @@ int main(int argc, char **argv)
         if (n > 4 && i % M > 4) for (int j = 0; j < F; j++) assert(f[j] == in[(i % M - 2) * F + j - LAG]);
     }
     slow_us = 0;
+    // Off and on while speaking: the first waits, so nothing changes, and still it is a new try.
+    assert((voice_model_update(0, 1) == models) && !strcmp(working(), "off"));
+    assert((voice_model_update(models, 1) == models) && !*working());
     assert(!voice_model_update(0, -1) && (voice_model_update(models, -1) == models) && !*working());
     // Numbers that are none: the captured sound of the same age at once, without a click, and no way back in this call.
     prev = 0;

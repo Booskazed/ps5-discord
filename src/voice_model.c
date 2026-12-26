@@ -103,6 +103,7 @@ const char *voice_model_state(int model)
 void voice_model_reset(void)
 {
     first = quiet = k;
+    heard = 0;
     calm = SLOTS;
     aged = -1;
     cleaned = !state; // after a pause BACK frames in time come first, also here
@@ -400,9 +401,11 @@ int voice_model_update(int want, int talking)
     }
     // At the start of a call one change is enough: all together.
     const int on = !mode && want & ~(ready | failed) ? 0 : want & ready;
-    if (on == mode)
+    // Off and on again while someone speaks: nothing has changed yet, but whoever does that wants a new try.
+    const int retry = on == mode && state == 2 && again & mode;
+    if (on == mode && !retry)
         waited = 0;
-    else if (talking >= 0 && (talking || (mode && calm < (lag(mode | on) + F - 1) / F + DELAY)) && waited < WAIT)
+    else if (!retry && talking >= 0 && (talking || (mode && calm < (lag(mode | on) + F - 1) / F + DELAY)) && waited < WAIT)
         waited++; // what is still in the models would be cut out of the middle of a word
     else {
         waited = 0;

@@ -504,10 +504,10 @@ class DiscordApp final : public app::Concept
             toasts_.push(hui::ui::StatusKind::warning, T("Microphone not working"),
                          T("Dcord could not open the microphone. Choose another input or restart Dcord."), 7.0f);
         }
-        // Once for each PS5 user, in the first call in which the microphone is really cleaned.
+        // Once for each PS5 user, in the first call in which the microphone is really cleaned, and only while it can be seen.
         const bool noise = snapshot.voice.noise_removal_state == "on";
         const bool echo = snapshot.voice.echo_removal_state == "on";
-        if (in_call && (noise || echo) && snapshot.prefs_loaded && !snapshot.prefs.cleaning_notice &&
+        if (in_call && !snapshot.in_background && (noise || echo) && snapshot.prefs_loaded && !snapshot.prefs.cleaning_notice &&
             snapshot.connection == discord::Connection::ready && cleaning_told_ != snapshot.prefs.user)
         {
             cleaning_told_ = snapshot.prefs.user;

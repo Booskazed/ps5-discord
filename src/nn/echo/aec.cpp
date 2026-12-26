@@ -49,8 +49,9 @@ extern "C" int aec_step(aec *a, const float *mic, const float *ref, float *out);
 extern "C" void aec_reset(aec *a) { daf_reset(a->fe); ne_reset(a->ne); memset(a->mw, 0, sizeof a->mw); memset(a->rw, 0, sizeof a->rw); memset(a->ola, 0, sizeof a->ola); a->mix = 0; }
 extern "C" aec *aec_open(const char *path)
 {
-    // Vectors cannot say that there is no memory, they end the program. So ask first, for more than all of them take.
-    void *volatile room = malloc(12 << 20); // volatile: a compiler takes malloc and free away together
+    // Vectors cannot say that there is no memory, they end the program. So ask first, for more
+    // than twice what all of them take: the rest of the program goes on taking some meanwhile.
+    void *volatile room = malloc(24 << 20); // volatile: a compiler takes malloc and free away together
     if (!room) return nullptr;
     free(room);
     localvqe_model m; aec *a = new (std::nothrow) aec;
