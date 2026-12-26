@@ -340,6 +340,9 @@ static int last_notify(const char *message)
     return n;
 }
 
+static int yes(void) { return 1; }
+static int no(void) { return 0; }
+
 // Discord's notification settings, then the app's: 0 nothing, 1 server, 2 mention, 3 DM.
 static void test_notify(void)
 {
@@ -363,6 +366,11 @@ static void test_notify(void)
     char m[512];
     snprintf(m, sizeof m, "{\"id\":\"50\",\"type\":0,\"guild_id\":\"10\",\"channel_id\":\"11\",\"content\":\"a\",%s}", bob);
     assert(last_notify(m) == 1); // the channel says all messages; the app follows Discord
+    chat_set_private(yes); // a stream shows the screen: nothing, whatever the message
+    assert(last_notify(m) == 0);
+    chat_set_private(no);
+    assert(last_notify(m) == 1);
+    chat_set_private(NULL);
     snprintf(m, sizeof m, "{\"id\":\"51\",\"type\":0,\"guild_id\":\"10\",\"channel_id\":\"15\",\"content\":\"b\",%s}", bob);
     assert(last_notify(m) == 0); // its mute ran out; the server's default is mentions only
     snprintf(m, sizeof m, "{\"id\":\"52\",\"type\":0,\"guild_id\":\"10\",\"channel_id\":\"15\",\"content\":\"<@1>\","

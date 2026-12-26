@@ -1112,7 +1112,8 @@ class DiscordApp final : public app::Concept
             else
                 busy_card(frame.scene, ink_, Tf("Joining {0}", {room}), "", T("Cancel"), time_);
         }
-        for (int i = welcoming() ? -1 : static_cast<int>(banners_.size()) - 1; i >= 0; --i)
+        // Asked here too: update_banners does not run under the overlay question.
+        for (int i = welcoming() || banners_hidden() ? -1 : static_cast<int>(banners_.size()) - 1; i >= 0; --i)
             draw_banner(frame.scene, banners_[i]);
         if (overlay_prompt_)
             confirm_card(frame.scene, ink_, T("Load the in-game overlay?"),
@@ -1475,15 +1476,24 @@ class DiscordApp final : public app::Concept
         toasts_.draw(canvas);
     }
 
+    // Viewers see the screen and "Notifications while streaming" is off.
+    bool banners_hidden() const
+    {
+        const std::string &live = context_.snapshot.voice.broadcast;
+        return (live == "starting" || live == "live") && !context_.snapshot.prefs.notify_live;
+    }
+
     void update_banners(float dt, app::Feedback &feedback)
     {
+        // The core sends no new ones during a stream (chat_set_private); this takes down those from just before.
+        const bool hidden = banners_hidden();
         for (const discord::Notice &n : context_.snapshot.notices)
         {
             if (n.seq <= notice_seen_)
                 continue;
             notice_seen_ = n.seq;
             const bool here = route_ == Route::chat && chat_.channel() == n.channel_id;
-            if (here || context_.snapshot.connection != discord::Connection::ready)
+            if (here || hidden || context_.snapshot.connection != discord::Connection::ready)
                 continue;
             Banner b;
             b.notice = n;
@@ -1513,7 +1523,7 @@ class DiscordApp final : public app::Concept
             banners_[i].time += dt;
             banners_[i].slot += (static_cast<float>(i) - banners_[i].slot) * ease;
         }
-        std::erase_if(banners_, [](const Banner &b) { return b.time >= kBannerSeconds; });
+        std::erase_if(banners_, [hidden](const Banner &b) { return hidden || b.time >= kBannerSeconds; });
     }
 
     // Who wrote and where on the first line, the start of what on the second.

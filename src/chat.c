@@ -695,6 +695,13 @@ void chat_set_alert(void (*sink)(const char *context, const char *text, const ch
     alert_sink = sink;
 }
 
+static int (*private_now)(void);
+
+void chat_set_private(int (*check)(void))
+{
+    private_now = check;
+}
+
 // One user_guild_settings entry, by guild id ("@me" for DMs). Lock held.
 static void put_notify(cJSON *e)
 {
@@ -938,7 +945,7 @@ static void message_created(cJSON *d)
         cJSON_AddNumberToObject(r, "mentions", n + 1);
     }
     // For the app's banner (notify, quiet) and, sent after the lock, the PS5 alert.
-    const int kind = notify_kind(d, me), quiet = kind && notify_quiet_now();
+    const int kind = private_now && private_now() ? 0 : notify_kind(d, me), quiet = kind && notify_quiet_now();
     cJSON_AddNumberToObject(d, "notify", kind);
     cJSON_AddBoolToObject(d, "quiet", quiet);
     if (kind && !quiet && alert_sink)
