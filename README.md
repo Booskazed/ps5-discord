@@ -79,14 +79,17 @@ Planned (see the [roadmap](ROADMAP.md)):
 
 | | |
 |---|---|
-| ![Sign in with the QR code](screenshots/01-sign-in.jpg) Sign in by scanning a QR code | ![Friends](screenshots/03-friends.jpg) Friends |
-| ![Servers](screenshots/04-servers.jpg) Servers | ![A server](screenshots/05-server.jpg) A server: voice rooms and text channels |
-| ![Chat](screenshots/06-chat.jpg) Chat with emoji and reactions | ![Chat while in a call](screenshots/13-chat-in-call.jpg) Chat while you are in a call |
-| ![Emoji picker](screenshots/07-emoji-picker.jpg) The emoji picker | ![Stickers](screenshots/08-stickers.jpg) Stickers |
-| ![A sticker sent](screenshots/09-sticker-sent.jpg) A sticker in the chat | ![Voice room](screenshots/10-voice-room.jpg) A voice call, with Go Live |
-| ![Notification](screenshots/11-notification.jpg) A message banner | ![Settings](screenshots/12-settings.jpg) Settings |
-| ![Overlay call panel](screenshots/14-overlay-call.jpg) The overlay: call controls | ![Overlay chat](screenshots/15-overlay-chat.jpg) The overlay: chat with the keyboard |
-| ![Speaker card](screenshots/16-overlay-speaker.jpg) Who is talking, while you play | ![Overlay settings](screenshots/17-overlay-settings.jpg) Overlay settings |
+| ![Voice room call screen](screenshots/10-voice-room.jpg) Twelve people in a voice room, with "Noise and echo removal" by your microphone level | ![Dcord menu in Control Center](screenshots/18-control-center.jpg) The Dcord menu in Control Center: main, call and voice rooms, without leaving the game |
+| ![One person's call window](screenshots/20-person-volume.jpg) Set one person's volume from 0 to 200 percent, or use "Mute for me" | ![Go Live settings page](screenshots/21-go-live-settings.jpg) "Go Live" settings: stream quality, bitrate on "Auto", H.265 switches and "Set up Remote Play" |
+| ![Server page](screenshots/05-server.jpg) A server's voice rooms and text channels, with "Latest messages" on the right | ![Mentions view on Home](screenshots/22-mentions.jpg) "Mentions" on Home: your list on the left, the chosen mention and picture on the right |
+| ![Speaker card sizes](screenshots/16-overlay-speaker.jpg) The speaker card in "Full", "Compact" and "Avatar only" sizes, with the "You're live" badge | ![Overlay Rooms tab](screenshots/19-overlay-rooms.jpg) Join a voice room from the overlay's "Rooms" tab without leaving the game |
+| ![Overlay Call tab](screenshots/14-overlay-call.jpg) Call controls on the overlay's "Call" tab | ![Overlay chat with keyboard](screenshots/15-overlay-chat.jpg) The overlay's "Chat" tab with the on-screen keyboard |
+| ![Voice settings page](screenshots/23-voice-settings.jpg) "Voice" settings: volumes, "Echo removal (experimental)" and "Noise removal (experimental)" | ![Colour theme picker](screenshots/24-theme-picker.jpg) Pick a colour theme with a live preview |
+| ![Welcome page](screenshots/25-welcome.jpg) The "Welcome" page at the first start | ![System check screen](screenshots/26-system-check.jpg) The system check before sign-in, here with everything ready |
+| ![Friends view on Home](screenshots/03-friends.jpg) "Friends" on Home: who is in voice, online or away | ![Servers view on Home](screenshots/04-servers.jpg) The "Servers" view on Home |
+| ![Chat with a picture](screenshots/06-chat.jpg) A chat with a picture and a mention | ![Chat with call controls](screenshots/13-chat-in-call.jpg) A chat with the call's controls beside it |
+| ![Emoji picker](screenshots/07-emoji-picker.jpg) The emoji picker | ![Message banner on Home](screenshots/11-notification.jpg) A message banner shows who wrote, where and what they said |
+| ![QR code sign-in](screenshots/01-sign-in.jpg) Sign in by scanning a QR code | ![Overlay settings](screenshots/17-overlay-settings.jpg) The overlay's settings |
 
 Dcord has colour themes for the app and the overlay in games, each with its own stock pictures. See [all 38 themes](guide/themes/index.md) in the guide.
 
