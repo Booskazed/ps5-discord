@@ -695,13 +695,22 @@ static int check(int force)
     if (!update_version_ok(installed)) {
         snprintf(why, sizeof why, "No installed version to update");
     } else {
-        buffer list;
-        int status = fetch(RELEASES, 2u << 20, &list);
-        rels = status == 200 ? cJSON_Parse(list.data) : NULL;
-        free(list.data);
-        bytes = list.len;
+        int status = 0;
+        // GitHub sends some lists without a Content-Length, and cuts some of those off: only
+        // the text that ends too early tells. Asked again at once it is whole.
+        for (int tries = 0; tries < 2 && !cJSON_IsArray(rels); tries++) {
+            cJSON_Delete(rels);
+            buffer list;
+            status = fetch(RELEASES, 2u << 20, &list);
+            rels = status == 200 ? cJSON_Parse(list.data) : NULL;
+            free(list.data);
+            bytes = list.len;
+            if (!cJSON_IsArray(rels))
+                LOG("update: no list of releases: status %d, %zu bytes", status, bytes);
+            if (status != 200)
+                break;
+        }
         if (!cJSON_IsArray(rels)) {
-            LOG("update: no list of releases: status %d, %zu bytes", status, list.len);
             snprintf(why, sizeof why, status == 403 || status == 429 ? "GitHub is busy; try later" : "Could not reach GitHub");
         }
     }
