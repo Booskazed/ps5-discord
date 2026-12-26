@@ -861,7 +861,7 @@ int main(void)
     reader_pictures = reader_ready;
     assert(overlay_chat_feed(error_feed, sizeof error_feed, &scripts, 0) > 0 && !strstr(error_feed, "\nB\t"));
     assert(!strcmp(reader_page.text, "രാത്രി 9 മണിക്ക്") && !reader_page.state);
-    snprintf(kept[3].key, sizeof kept[3].key, "0123456789abcdef");
+    snprintf(kept[3].key, sizeof kept[3].key, "0123456789abcdef"); // gitleaks:allow, a made-up picture name
     kept[3].width = 1;
     snprintf(reader_page.lines, sizeof reader_page.lines, "\x1f" "0123456789abcdef" "\x1f" "0123456789abcdef");
     reader_page.state = 1;
