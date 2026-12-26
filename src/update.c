@@ -690,15 +690,29 @@ static int check(int force)
     }
     pthread_mutex_unlock(&lock);
     cJSON *rels = NULL, *pick = NULL;
+    size_t bytes = 0;
+    const int64_t began = tls_now_ms();
     if (!update_version_ok(installed)) {
         snprintf(why, sizeof why, "No installed version to update");
     } else {
-        buffer list;
-        int status = fetch(RELEASES, 2u << 20, &list);
-        rels = status == 200 ? cJSON_Parse(list.data) : NULL;
-        free(list.data);
-        if (!cJSON_IsArray(rels))
+        int status = 0;
+        // GitHub sends some lists without a Content-Length, and cuts some of those off: only
+        // the text that ends too early tells. Asked again at once it is whole.
+        for (int tries = 0; tries < 2 && !cJSON_IsArray(rels); tries++) {
+            cJSON_Delete(rels);
+            buffer list;
+            status = fetch(RELEASES, 2u << 20, &list);
+            rels = status == 200 ? cJSON_Parse(list.data) : NULL;
+            free(list.data);
+            bytes = list.len;
+            if (!cJSON_IsArray(rels))
+                LOG("update: no list of releases: status %d, %zu bytes", status, bytes);
+            if (status != 200)
+                break;
+        }
+        if (!cJSON_IsArray(rels)) {
             snprintf(why, sizeof why, status == 403 || status == 429 ? "GitHub is busy; try later" : "Could not reach GitHub");
+        }
     }
     // The newest only, prereleases only for a prerelease: if it fails, that is the news.
     cJSON *r, *all = cJSON_IsArray(rels) ? rels : NULL;
@@ -719,6 +733,9 @@ static int check(int force)
         LOG("update: %s replaces the staged %s", best, staged);
         remove_tree(work);
     }
+    if (!why[0]) // also when a retry got through
+        LOG("update: check: ok, installed %s, newer %s (%zu bytes, %lld ms)", installed, best ? best : "none", bytes,
+            (long long)(tls_now_ms() - began));
     cJSON_Delete(rels);
     pthread_mutex_lock(&lock);
     snprintf(u.installed, sizeof u.installed, "%s", installed);

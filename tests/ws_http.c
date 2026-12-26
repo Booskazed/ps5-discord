@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,9 +17,13 @@
 #include "../src/tls.c"
 #include "../src/ws.c"
 
+static char last_log[300];
 void log_printf(const char *fmt, ...)
 {
-    (void)fmt;
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(last_log, sizeof last_log, fmt, args);
+    va_end(args);
 }
 
 char *props_header(void)
@@ -268,6 +273,23 @@ static void test_cut_reply(void)
     assert(http_get_url("https://example.com/f", allow_all, 1024, sink_count, &n) == 200 && n == 4);
     n = 0, fake_serve("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", NULL);
     assert(http_get_url("https://example.com/f", allow_all, 1024, sink_count, &n) == 200 && n == 0);
+
+    // A download that fails says which step it was.
+    static const struct { const char *reply, *says; int status; } failures[] = {
+        {"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n", "failed: status (status 503,", 503},
+        {"HTTP/1.1 302 Found\r\n\r\n", "failed: redirect (status 302,", -1},
+        {"nonsense\r\n\r\n", "failed: no status (", -1},
+        {"HTTP/1.1 200", "failed: no reply (status -1,", -1},
+        {"", "failed: no reply (status -1,", -1}};
+    for (unsigned i = 0; i < sizeof failures / sizeof *failures; i++) {
+        last_log[0] = 0, fake_serve(failures[i].reply, NULL);
+        assert(http_get_url("https://example.com/f", allow_all, 1024, sink_count, &n) == failures[i].status);
+        assert(strstr(last_log, "http: download from example.com ") && strstr(last_log, failures[i].says));
+    }
+    last_log[0] = 0, fake_serve(whole, NULL);
+    assert(http_get_url("https://example.com/f", allow_all, 4, sink_count, &n) == -1 && strstr(last_log, "size limit"));
+    last_log[0] = 0, fake_serve(whole, NULL);
+    assert(http_get_url("https://example.com/f", allow_all, 1024, sink_count, &n) == 200 && !last_log[0]);
     fake_next = NULL;
     fake_tls_active = 0;
 }
@@ -300,6 +322,7 @@ static void test_r12_7_http_overall_deadline(void)
     size_t sink_bytes = 0;
     int status = http_get_url("https://example.com/file", allow_all, 1024, sink_count, &sink_bytes);
     assert(status == -1 && fake_tls_reads < (int)fake_reply_len);
+    assert(strstr(last_log, "failed: time limit ("));
 
     // 3. Fast reply well within deadline succeeds cleanly.
     fake_clock_ms = 1000;
