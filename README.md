@@ -15,7 +15,11 @@ Text chat, voice calls, Go Live and a Control Center menu, on a jailbroken PS5.
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 ![Go Live on all firmwares](https://img.shields.io/badge/Go_Live-all_firmwares-black)
 
-[**User guide**](https://abhi245y.github.io/dcord/) · [**Discord server**](https://discord.gg/b6w3jfPrk) · [Install](#install) · [Troubleshooting](TROUBLESHOOTING.md) · [Develop](#development) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+[**User guide**](https://abhi245y.github.io/dcord/) · [**Discord server**][discord] · [Install](#install) · [Troubleshooting](TROUBLESHOOTING.md) · [Develop](#development) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+
+Join our [Discord server][discord] to get early updates, try beta releases and get faster support.
+
+[discord]: https://discord.gg/b6w3jfPrk
 
 ![Home](screenshots/02-home.jpg)
 
