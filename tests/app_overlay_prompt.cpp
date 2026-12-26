@@ -1250,6 +1250,10 @@ int main()
         };
         assert(g_toasts.empty() && !told());
         snapshot.voice.noise_removal_state = "on";
+        snapshot.in_background = true; // behind the PS5 home screen nobody would see it
+        app->update({}, 0.25f, feedback);
+        assert(g_toasts.empty() && !told());
+        snapshot.in_background = false;
         snapshot.voice.echo_removal_state = "on";
         app->update({}, 0.25f, feedback);
         app->update({}, 0.25f, feedback);
