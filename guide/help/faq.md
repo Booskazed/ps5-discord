@@ -50,7 +50,8 @@ to start it, Dcord can switch to Remote Play after a one-time setup.
    game, display mode, quality and `/data/dcord/logs/`.
 
 **Can I use Dcord with another overlay?**
-You can load nexHEN 1.10 before or after Dcord. **Load OnionHEN 0.9 beta before opening
+You can load nexHEN 1.10 before or after Dcord. It's the only nexHEN version we have tested,
+so we don't know how newer ones work with Dcord. **Load OnionHEN 0.9 beta before opening
 Dcord**, because loading it afterwards can freeze the PS5.
 
 ## Updates

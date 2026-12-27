@@ -75,7 +75,7 @@ Snapshot sample_snapshot()
     Snapshot s;
     s.connection = Connection::ready;
     s.now_ms = kNow;
-    s.me = person("me", "Starcraft", 8, Presence::online, "", "Raid Night", false, true);
+    s.me = person("me", "Robin", 8, Presence::online, "", "Raid Night", false, true);
 
     s.friends = {
         person("mira", "Mira", 0, Presence::online, "", "Raid Night", true),
@@ -203,7 +203,7 @@ Snapshot sample_snapshot()
         m.message.mentions_me = true;
     }
     s.mentions[1].message.attachments = {{"clip.png", "", "", "2.4 MB", true, 8}};
-    s.mentions[2].message.reply_author = "Starcraft";
+    s.mentions[2].message.reply_author = "Robin";
     s.mentions[2].message.reply_text = "I'll be on around nine, save me a spot";
 
     auto msg = [](const char *id, const char *channel, const char *author, const char *content, std::int64_t time,
@@ -223,7 +223,7 @@ Snapshot sample_snapshot()
         msg("g1", "general", "zed", "yeah the film grain one is great for night shots", kNow - 66 * kMinute),
         msg("g2", "general", "mira", "Lobby is up for tonight. Starting around 9 if everyone is in.", kNow - 26 * kMinute),
         msg("g3", "general", "theo", "In. Bringing snacks and bad aim.", kNow - 24 * kMinute),
-        msg("g4", "general", "kenji", "@Starcraft are you in for the raid?", kNow - 23 * kMinute, true),
+        msg("g4", "general", "kenji", "@Robin are you in for the raid?", kNow - 23 * kMinute, true),
         msg("g5", "general", "ana", "", kNow - 21 * kMinute),
         msg("g6", "general", "mira", "Deal. Party code in a minute.", kNow - 20 * kMinute),
     };
@@ -237,7 +237,7 @@ Snapshot sample_snapshot()
 
     s.messages["gamenight"] = std::make_shared<std::vector<Message>>(std::vector<Message>{
         msg("n0", "gamenight", "mira", "Raid at 9, then whatever people want.", kNow - 50 * kMinute),
-        msg("n1", "gamenight", "kenji", "@Starcraft can you bring the party code?", kNow - 35 * kMinute, true),
+        msg("n1", "gamenight", "kenji", "@Robin can you bring the party code?", kNow - 35 * kMinute, true),
         msg("n2", "gamenight", "ana", "voting for the cave map after", kNow - 5 * kMinute),
         msg("n3", "gamenight", "kenji", "are you in?", kNow - 4 * kMinute, true),
     });

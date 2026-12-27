@@ -731,6 +731,9 @@ msgstr "Echounterdrückung (experimentell) entfernt die Stimmen aus deinem Anruf
 msgid "Echo removal is on"
 msgstr "Echounterdrückung ist an"
 
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "Die Echounterdrückung läuft in diesem Anruf nicht. Schalte sie aus und wieder ein, um es erneut zu versuchen."
+
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Die Echounterdrückung ist pausiert, während deine PS5 ausgelastet ist. Sie schaltet sich von selbst wieder ein."
 
@@ -1324,6 +1327,9 @@ msgstr "Geräuschunterdrückung (experimentell) entfernt Lüftergeräusche, Raum
 
 msgid "Noise removal is on"
 msgstr "Geräuschunterdrückung ist an"
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "Die Geräuschunterdrückung läuft in diesem Anruf nicht. Schalte sie aus und wieder ein, um es erneut zu versuchen."
 
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Die Geräuschunterdrückung ist pausiert, während deine PS5 ausgelastet ist. Sie schaltet sich von selbst wieder ein."
@@ -2557,12 +2563,6 @@ msgstr "Dein Discord-Konto auf dieser Konsole."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Dein PS5-Spiel auf Discord. Cover: prosperopatches.com"
-
-msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
-msgstr "Deine PS5 ist zu stark ausgelastet, daher ist die Echounterdrückung für diesen Anruf aus. Schalte sie aus und wieder ein, um es erneut zu versuchen."
-
-msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
-msgstr "Deine PS5 ist zu stark ausgelastet, daher ist die Geräuschunterdrückung für diesen Anruf aus. Schalte sie aus und wieder ein, um es erneut zu versuchen."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Deine PS5 muss danach neu gestartet werden."
