@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdatomic.h>
 
 #ifdef __PROSPERO__
 #include <netinet/in.h>
@@ -23,9 +24,11 @@
 #endif
 
 #include <cJSON.h>
+#include <zlib.h>
 
 #include "http.h"
 #include "log.h"
+#include "notify.h"
 
 #ifndef APPMETA // tests/playing_cover.c has its own
 #define APPMETA "/system_data/priv/appmeta" // the console's copy of each title's param file
@@ -35,6 +38,10 @@
 #define HOMEBREW_DB "/data/dcord/homebrew_metadata.json"
 #endif
 #define HOMEBREW_DB_MAX (256 * 1024)
+#define HOMEBREW_CATALOG_URL "https://codeload.github.com/darkxex/ps5-homebrew-catalog/tar.gz/refs/heads/main"
+#define HOMEBREW_TAR_MAX (16ULL * 1024 * 1024)
+#define HOMEBREW_DECOMP_MAX (64ULL * 1024 * 1024)
+#define HOMEBREW_APP_MAX 16384
 #define OWN_TITLE "PPSA99072"
 #define PS5SX2_TITLE "PPSA99203"
 #define PS2_COVERS "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/"
@@ -189,61 +196,336 @@ static int homebrew_lookup(const char *title, char *icon, size_t icap, char *det
     return found ? 0 : -1;
 }
 
-int playing_install_homebrew_db(const char *dst, const char *src)
-{
-    if (!dst || !dst[0] || !src || !src[0])
-        return -1;
-    struct stat st;
-    if (stat(dst, &st) == 0)
-        return 0; // keep existing user file
-    if (errno != ENOENT) {
-        LOG("playing: cannot stat %s (%s)", dst, strerror(errno));
-        return -1;
-    }
-    size_t len = 0;
-    char *buf = slurp_limit(src, HOMEBREW_DB_MAX, &len);
-    if (!buf || !len) {
-        LOG("playing: bundled %s unavailable (%s)", src, buf ? "empty" : strerror(errno));
-        free(buf);
-        return -1;
-    }
-    if (len >= HOMEBREW_DB_MAX) {
-        LOG("playing: bundled %s exceeds %d bytes", src, HOMEBREW_DB_MAX);
-        free(buf);
-        return -1;
-    }
-    cJSON *j = cJSON_Parse(buf);
-    if (!cJSON_IsObject(j)) {
-        LOG("playing: bundled %s is not a valid JSON object", src);
-        cJSON_Delete(j);
-        free(buf);
-        return -1;
-    }
-    cJSON_Delete(j);
+typedef struct {
+    cJSON *db;
+    z_stream z;
+    unsigned char hdr[512];
+    size_t hdr_used;
+    uint64_t data_left, pad_left, decomp_total;
+    char app[HOMEBREW_APP_MAX + 1];
+    size_t app_used;
+    int in_entry, capture, tar_done, gz_done, err;
+    int seen, added;
+} homebrew_sync;
 
-    char tmp[512];
-    int n = snprintf(tmp, sizeof tmp, "%s.tmp", dst);
-    if (n < 0 || (size_t)n >= sizeof tmp) {
-        free(buf);
-        return -1;
+static int valid_title_id(const char *s)
+{
+    if (!s || strlen(s) != 9)
+        return 0;
+    for (int i = 0; i < 4; i++)
+        if (s[i] < 'A' || s[i] > 'Z')
+            return 0;
+    for (int i = 4; i < 9; i++)
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+    return 1;
+}
+
+static int tar_zero_block(const unsigned char hdr[512])
+{
+    for (int i = 0; i < 512; i++)
+        if (hdr[i])
+            return 0;
+    return 1;
+}
+
+static int tar_octal(const char *p, size_t n, uint64_t *out)
+{
+    size_t i = 0;
+    while (i < n && (p[i] == ' ' || p[i] == 0))
+        i++;
+    uint64_t v = 0;
+    int digits = 0;
+    for (; i < n && p[i] != ' ' && p[i] != 0; i++) {
+        if (p[i] < '0' || p[i] > '7')
+            return -1;
+        if (v > (UINT64_MAX >> 3))
+            return -1;
+        v = (v << 3) | (uint64_t)(p[i] - '0');
+        digits = 1;
     }
-    FILE *f = fopen(tmp, "wb");
-    if (!f) {
-        LOG("playing: cannot create %s (%s)", tmp, strerror(errno));
-        free(buf);
+    if (!digits)
         return -1;
-    }
-    int ok = fwrite(buf, 1, len, f) == len && fflush(f) == 0;
-    if (fclose(f) != 0)
-        ok = 0;
-    free(buf);
-    if (!ok || rename(tmp, dst) != 0) {
-        LOG("playing: failed to install %s (%s)", dst, strerror(errno));
-        unlink(tmp);
-        return -1;
-    }
-    LOG("playing: installed %s (%zu bytes)", dst, len);
+    *out = v;
     return 0;
+}
+
+static int tar_chksum_ok(const unsigned char hdr[512])
+{
+    uint64_t want = 0;
+    if (tar_octal((const char *)hdr + 148, 8, &want) != 0)
+        return 0;
+    uint64_t sum = 0;
+    for (int i = 0; i < 512; i++)
+        sum += (i >= 148 && i < 156) ? (unsigned char)' ' : hdr[i];
+    return sum == want;
+}
+
+static int is_catalog_app_json(const char *path)
+{
+    const char *slash = strchr(path, '/');
+    if (!slash || strncmp(slash + 1, "apps/", 5) != 0)
+        return 0;
+    const char *file = slash + 6;
+    size_t n = strlen(file);
+    return n > 5 && !strchr(file, '/') && strcmp(file + n - 5, ".json") == 0;
+}
+
+static void merge_catalog_app(homebrew_sync *s, const char *json)
+{
+    cJSON *app = cJSON_Parse(json);
+    if (!cJSON_IsObject(app)) {
+        cJSON_Delete(app);
+        return;
+    }
+    const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(app, "titleid"));
+    const char *icon = cJSON_GetStringValue(cJSON_GetObjectItem(app, "icon_url"));
+    const char *page = cJSON_GetStringValue(cJSON_GetObjectItem(app, "source_repo"));
+    if (valid_title_id(id) && icon && strncmp(icon, "https://", 8) == 0 && strlen(icon) < 400) {
+        s->seen++;
+        // Keep existing entries intact so local overrides and customDetails are never lost.
+        if (!cJSON_GetObjectItemCaseSensitive(s->db, id)) {
+            cJSON *entry = cJSON_CreateObject();
+            if (entry) {
+                cJSON_AddStringToObject(entry, "iconUrl", icon);
+                if (page && strncmp(page, "https://", 8) == 0 && strlen(page) < 400)
+                    cJSON_AddStringToObject(entry, "pageUrl", page);
+                if (cJSON_AddItemToObject(s->db, id, entry))
+                    s->added++;
+                else
+                    cJSON_Delete(entry);
+            }
+        }
+    }
+    cJSON_Delete(app);
+}
+
+static void tar_feed(homebrew_sync *s, const unsigned char *data, size_t len)
+{
+    while (len > 0 && !s->tar_done && !s->err) {
+        if (!s->in_entry) {
+            size_t need = 512 - s->hdr_used;
+            size_t take = len < need ? len : need;
+            memcpy(s->hdr + s->hdr_used, data, take);
+            s->hdr_used += take;
+            data += take;
+            len -= take;
+            if (s->hdr_used < 512)
+                return;
+            s->hdr_used = 0;
+            if (tar_zero_block(s->hdr)) {
+                s->tar_done = 1;
+                return;
+            }
+            if (!tar_chksum_ok(s->hdr)) {
+                s->err = 1;
+                return;
+            }
+            uint64_t size = 0;
+            if (tar_octal((const char *)s->hdr + 124, 12, &size) != 0) {
+                s->err = 1;
+                return;
+            }
+            unsigned char type = s->hdr[156];
+            char path[260];
+            if (memcmp(s->hdr + 257, "ustar", 5) == 0 && s->hdr[345])
+                snprintf(path, sizeof path, "%.155s/%.100s", (const char *)s->hdr + 345, (const char *)s->hdr);
+            else
+                snprintf(path, sizeof path, "%.100s", (const char *)s->hdr);
+            s->in_entry = 1;
+            s->data_left = size;
+            s->pad_left = (512 - (size & 511u)) & 511u;
+            s->app_used = 0;
+            s->capture = (type == '0' || type == 0) && is_catalog_app_json(path) &&
+                         size > 0 && size <= HOMEBREW_APP_MAX;
+            if (s->data_left == 0 && s->pad_left == 0)
+                s->in_entry = 0;
+            continue;
+        }
+        if (s->data_left > 0) {
+            size_t take = len < s->data_left ? len : (size_t)s->data_left;
+            if (s->capture) {
+                memcpy(s->app + s->app_used, data, take);
+                s->app_used += take;
+            }
+            data += take;
+            len -= take;
+            s->data_left -= take;
+            if (s->data_left == 0 && s->capture) {
+                s->app[s->app_used] = 0;
+                merge_catalog_app(s, s->app);
+                s->capture = 0;
+            }
+            if (s->data_left == 0 && s->pad_left == 0)
+                s->in_entry = 0;
+            continue;
+        }
+        size_t take = len < s->pad_left ? len : (size_t)s->pad_left;
+        data += take;
+        len -= take;
+        s->pad_left -= take;
+        if (s->pad_left == 0)
+            s->in_entry = 0;
+    }
+}
+
+static int catalog_repo_allowed(const char *host)
+{
+    return strcmp(host, "codeload.github.com") == 0 || strcmp(host, "github.com") == 0;
+}
+
+static int gzip_sink(void *user, const void *data, size_t len)
+{
+    homebrew_sync *s = user;
+    if (s->err || s->gz_done)
+        return !s->err;
+    unsigned char out[16384];
+    s->z.next_in = (Bytef *)data;
+    s->z.avail_in = (uInt)len;
+    while (s->z.avail_in > 0 && !s->err && !s->gz_done) {
+        s->z.next_out = out;
+        s->z.avail_out = sizeof out;
+        int rc = inflate(&s->z, Z_NO_FLUSH);
+        size_t produced = sizeof out - s->z.avail_out;
+        if (produced) {
+            s->decomp_total += produced;
+            if (s->decomp_total > HOMEBREW_DECOMP_MAX) {
+                s->err = 1;
+                break;
+            }
+            tar_feed(s, out, produced);
+        }
+        if (rc == Z_STREAM_END) {
+            s->gz_done = 1;
+            break;
+        }
+        if (rc != Z_OK && rc != Z_BUF_ERROR) {
+            s->err = 1;
+            break;
+        }
+    }
+    return !s->err;
+}
+
+static void reset_empty_covers(void);
+
+// Fetches the upstream catalog and updates dst only when new apps are found.
+// Returns 0 on success (including up-to-date), -1 on failure.
+static int sync_homebrew_now(const char *dst)
+{
+    int had_file = 0;
+    cJSON *db = NULL;
+    size_t old_len = 0;
+    char *old_buf = slurp_limit(dst, HOMEBREW_DB_MAX, &old_len);
+    if (old_buf) {
+        cJSON *parsed = cJSON_Parse(old_buf);
+        free(old_buf);
+        if (cJSON_IsObject(parsed)) {
+            db = parsed;
+            had_file = 1;
+        } else {
+            LOG("playing: replacing invalid JSON in %s", dst);
+            cJSON_Delete(parsed);
+        }
+    }
+    if (!db && !(db = cJSON_CreateObject()))
+        return -1;
+
+    homebrew_sync *s = calloc(1, sizeof *s);
+    if (!s) {
+        cJSON_Delete(db);
+        return -1;
+    }
+    s->db = db;
+    if (inflateInit2(&s->z, 16 + MAX_WBITS) != Z_OK) {
+        free(s);
+        cJSON_Delete(db);
+        return -1;
+    }
+    int status = http_get_url(HOMEBREW_CATALOG_URL, catalog_repo_allowed, HOMEBREW_TAR_MAX, gzip_sink, s);
+    inflateEnd(&s->z);
+
+    if (status != 200 || !s->gz_done || s->err || s->seen == 0) {
+        LOG("playing: homebrew catalog sync failed (status=%d gz=%d err=%d seen=%d)",
+            status, s->gz_done, s->err, s->seen);
+        cJSON_Delete(db);
+        free(s);
+        return -1;
+    }
+    if (s->added == 0) {
+        LOG("playing: homebrew catalog up to date (%d apps)", s->seen);
+        cJSON_Delete(db);
+        free(s);
+        return 0;
+    }
+
+    char *text = cJSON_Print(db);
+    size_t text_len = text ? strlen(text) : 0;
+    if (!text || text_len >= HOMEBREW_DB_MAX) {
+        free(text);
+        text = cJSON_PrintUnformatted(db);
+        text_len = text ? strlen(text) : 0;
+    }
+    int ok = 0;
+    char tmp[512];
+    int tn = snprintf(tmp, sizeof tmp, "%s.tmp", dst);
+    if (text && text_len > 0 && text_len < HOMEBREW_DB_MAX && tn > 0 && (size_t)tn < sizeof tmp) {
+        FILE *f = fopen(tmp, "wb");
+        if (f) {
+            ok = fwrite(text, 1, text_len, f) == text_len && fputc('\n', f) == '\n' && fflush(f) == 0;
+            if (fclose(f) != 0)
+                ok = 0;
+            if (!ok || rename(tmp, dst) != 0) {
+                LOG("playing: failed to save %s (%s)", dst, strerror(errno));
+                unlink(tmp);
+                ok = 0;
+            }
+        }
+    } else {
+        LOG("playing: homebrew catalog too large (%zu bytes, max %d)", text_len, HOMEBREW_DB_MAX);
+    }
+    const int added = s->added;
+    free(text);
+    cJSON_Delete(db);
+    free(s);
+    if (!ok)
+        return -1;
+
+    reset_empty_covers();
+    char note[128];
+    if (!had_file)
+        snprintf(note, sizeof note, "Homebrew metadata installed (%d %s).", added, added == 1 ? "app" : "apps");
+    else
+        snprintf(note, sizeof note, "Homebrew metadata updated (%d new %s).", added, added == 1 ? "app" : "apps");
+    LOG("playing: %s (%zu bytes)", note, text_len + 1);
+    notify_system("Dcord", note, NULL);
+    return 0;
+}
+
+static _Atomic int sync_running, sync_done;
+
+static void *sync_thread(void *arg)
+{
+    (void)arg;
+    if (sync_homebrew_now(HOMEBREW_DB) == 0)
+        sync_done = 1;
+    sync_running = 0;
+    return NULL;
+}
+
+void playing_sync_homebrew_db(void)
+{
+    if (sync_done)
+        return;
+    int expected = 0;
+    if (!atomic_compare_exchange_strong(&sync_running, &expected, 1))
+        return;
+    pthread_t t;
+    if (pthread_create(&t, NULL, sync_thread, NULL) != 0) {
+        sync_running = 0;
+        return;
+    }
+    pthread_detach(t);
 }
 
 static int ps2_icon(const char *serial, char *out, size_t cap)
@@ -724,6 +1006,16 @@ static struct {
     int source;         // the pref game_cover_source it was looked up with
 } covers[COVERS];
 static unsigned cover_clock;
+
+// After new homebrew metadata arrives, retry titles that previously had no cover.
+static void reset_empty_covers(void)
+{
+    pthread_mutex_lock(&cover_lock);
+    for (int i = 0; i < COVERS; i++)
+        if (covers[i].title[0] && !covers[i].cover[0])
+            covers[i].source = -1;
+    pthread_mutex_unlock(&cover_lock);
+}
 
 typedef struct {
     char title[16];

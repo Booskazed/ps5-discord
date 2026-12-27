@@ -5,35 +5,34 @@ PS2 games launched through **PS5SX2** (`PPSA99203`) are detected automatically t
 (`127.0.0.1` / console LAN IP, ports `8844` and `8845`, path `/api/state`) and use cover art from
 `https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/<SERIAL>.jpg`.
 
-## File location and limits
+## Automatic updates
 
-- Bundled copy in the app: `app/assets/homebrew_metadata.json` (packaged into `PPSA99072.zip` automatically).
-- On startup, Dcord copies the bundled file to `/data/dcord/homebrew_metadata.json` if it does not exist yet. Existing files are kept so your manual edits are not overwritten.
-- Path on the PS5: `/data/dcord/homebrew_metadata.json`.
-- Maximum file size: **256 KiB** (`262144` bytes). Larger files are truncated when read and will fail JSON parsing.
-- Format: strict UTF-8 JSON (no comments and **no trailing commas**).
+On startup, Dcord fetches the upstream
+[`ps5-homebrew-catalog`](https://github.com/darkxex/ps5-homebrew-catalog) tarball
+(`https://codeload.github.com/darkxex/ps5-homebrew-catalog/tar.gz/refs/heads/main`) in a background
+thread and writes `/data/dcord/homebrew_metadata.json`:
 
-## Updating automatically
+- **First run (no local file yet):** creates `/data/dcord/homebrew_metadata.json` and sends a PS5
+  notification (`Homebrew metadata installed (N apps).`).
+- **Subsequent runs:** only writes the file and notifies (`Homebrew metadata updated (N new apps).`)
+  when **new apps** are found upstream. Existing entries are left untouched, so your `customDetails`
+  and custom `iconUrl` / `pageUrl` overrides are preserved.
+- **Invalid local JSON:** if the existing file cannot be parsed (for example due to a trailing comma),
+  it is replaced on the next successful sync.
+- **Limits:** maximum file size is **256 KiB** (`262144` bytes); format is strict UTF-8 JSON (no
+  comments and **no trailing commas**).
 
-You can update the bundled `app/assets/homebrew_metadata.json` from the community
-[`ps5-homebrew-catalog`](https://github.com/darkxex/ps5-homebrew-catalog) using
-`tools/update-homebrew-metadata.py` (Python 3 standard library only, no extra packages):
+You can also generate a local copy offline or manually using `tools/update-homebrew-metadata.py`:
 
 ```sh
-python3 tools/update-homebrew-metadata.py
+python3 tools/update-homebrew-metadata.py -i homebrew_metadata.json -o homebrew_metadata.json
 ```
-
-The script fetches the catalog tarball in a single request, adds any newly listed homebrew apps, and
-keeps your existing `customDetails`, `iconUrl`, and `pageUrl` values intact.
 
 Useful flags:
 
-- `-i <path>` / `-o <path>`: read from or write to a file other than `app/assets/homebrew_metadata.json`.
 - `--local-catalog /path/to/ps5-homebrew-catalog`: read from a local clone instead of downloading.
 - `--overwrite`: replace existing `iconUrl` and `pageUrl` values with the catalog's values (still keeps `customDetails`).
 - `--compact`: minify output if the file approaches the 256 KiB limit.
-
-To pick up a new bundled file on a PS5 that already has `/data/dcord/homebrew_metadata.json`, either replace it over FTP or delete it and restart Dcord.
 
 ## Updating manually
 

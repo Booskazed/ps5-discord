@@ -49,7 +49,7 @@ def iter_local_apps(catalog_dir: Path):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-i", "--input", type=Path, help="existing homebrew_metadata.json to merge into")
-    parser.add_argument("-o", "--output", type=Path, default=Path("app/assets/homebrew_metadata.json"), help="output JSON path")
+    parser.add_argument("-o", "--output", type=Path, default=Path("homebrew_metadata.json"), help="output JSON path")
     parser.add_argument("--local-catalog", type=Path, help="path to a local clone of ps5-homebrew-catalog")
     parser.add_argument("--catalog-url", default=CATALOG_TARBALL, help="tar.gz URL for ps5-homebrew-catalog")
     parser.add_argument("--overwrite", action="store_true", help="replace iconUrl/pageUrl on existing entries")

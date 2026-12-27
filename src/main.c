@@ -494,7 +494,6 @@ int main(void)
     // web.c until it can bind its install/staging pair safely (follow-up).
     update_init("/data/homebrew/PPSA99072", "/data/homebrew/.PPSA99072.update", DATA_DIR "/update-bad");
     capture_layouts_init(DATA_DIR "/capture-layouts.bin");
-    playing_install_homebrew_db(DATA_DIR "/homebrew_metadata.json", app_asset("homebrew_metadata.json"));
     BOOT_STEP("updater ready");
 #endif
     // Requests only once TLS, voice and Go Live are set up (the port is ours already).
@@ -545,6 +544,9 @@ int main(void)
         // Gateway reconnects stay inside gateway_run and keep this generation.
         status_session_begin();
         use_user(user);
+#ifdef __PROSPERO__
+        playing_sync_homebrew_db(); // runs in background; notifies only when new apps are added
+#endif
         gateway_switch(0);
         int code = GATEWAY_SWITCH;
         if (read_token(token, sizeof token) == 0 || login(token, sizeof token) == 0) {

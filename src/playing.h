@@ -24,9 +24,10 @@ void playing_now(char title[16], char *name, size_t cap);
 // or PS5SX2 state). Gateway thread only.
 const char *playing_detail(void);
 int playing_custom_activity(void);
-// Copies the bundled homebrew metadata file src to dst if dst does not exist yet.
-// Existing files are left untouched so local edits are preserved. 0 on success or if present.
-int playing_install_homebrew_db(const char *dst, const char *src);
+// Fetches new homebrew apps from the upstream catalog in the background and updates
+// /data/dcord/homebrew_metadata.json only when new apps are found (preserving local edits).
+// Sends a system notification when metadata is installed or updated. Safe to call repeatedly.
+void playing_sync_homebrew_db(void);
 // The game's cover as a Discord asset ("mp:external/..."), or "" while it is looked up (a
 // thread of its own: PS2 serial covers or homebrew metadata first, else Discord's game
 // catalog and prosperopatches.com or orbispatches.com in the order of the pref

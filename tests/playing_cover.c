@@ -49,6 +49,18 @@ static int discord_has, patches_has, store_has, source_pref;
 static atomic_int hold, waiting; // hold 1: the patch site's answer waits
 static char calls[256];
 static pthread_mutex_t calls_lock = PTHREAD_MUTEX_INITIALIZER;
+static int notify_count;
+static char notify_last[200];
+static int catalog_status = 200;
+static const unsigned char *catalog_gz;
+static size_t catalog_gz_len;
+
+void notify_system(const char *context, const char *text, const char *icon)
+{
+    assert(strcmp(context, "Dcord") == 0 && !icon);
+    notify_count++;
+    snprintf(notify_last, sizeof notify_last, "%s", text);
+}
 
 static void called(const char *who)
 {
@@ -63,9 +75,14 @@ int prefs_get(const char *key)
     return source_pref;
 }
 
+#include <stdarg.h>
 void log_printf(const char *fmt, ...)
 {
-    (void)fmt;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
 }
 
 static http_response reply(int status, const char *body)
@@ -101,11 +118,69 @@ http_response http_request(const char *method, const char *path, const char *jso
 
 int http_get_url(const char *url, int (*allowed)(const char *host), unsigned long long limit, http_sink sink, void *user)
 {
-    (void)url, (void)limit;
+    (void)limit;
+    if (strstr(url, "ps5-homebrew-catalog")) {
+        assert(allowed("codeload.github.com") && allowed("github.com") && !allowed("example.com"));
+        if (catalog_status != 200)
+            return catalog_status;
+        // Feed in small chunks to exercise streaming gzip + tar boundary handling.
+        for (size_t at = 0; at < catalog_gz_len; at += 17) {
+            size_t n = catalog_gz_len - at < 17 ? catalog_gz_len - at : 17;
+            if (!sink(user, catalog_gz + at, n))
+                return -1;
+        }
+        return 200;
+    }
     assert(allowed("discord.com") && !allowed("example.com"));
     called("D");
     const char *list = discord_has ? "[{\"id\":\"1\",\"name\":\"Game\",\"icon_hash\":\"0123456789abcdef0123456789abcdef\"}]" : "[]";
     return sink(user, list, strlen(list)) ? 200 : -1;
+}
+
+typedef struct {
+    const char *path;
+    const char *body;
+} tar_item;
+
+static void tar_put(unsigned char *buf, size_t *pos, const char *path, const char *body)
+{
+    unsigned char *hdr = buf + *pos;
+    memset(hdr, 0, 512);
+    snprintf((char *)hdr, 100, "%s", path);
+    snprintf((char *)hdr + 100, 8, "%07o", 0644);
+    snprintf((char *)hdr + 124, 12, "%011o", (unsigned)strlen(body));
+    memset(hdr + 148, ' ', 8);
+    hdr[156] = '0';
+    memcpy(hdr + 257, "ustar", 5);
+    unsigned sum = 0;
+    for (int i = 0; i < 512; i++)
+        sum += hdr[i];
+    snprintf((char *)hdr + 148, 8, "%06o", sum);
+    hdr[155] = ' ';
+    *pos += 512;
+    size_t len = strlen(body);
+    memcpy(buf + *pos, body, len);
+    *pos += (len + 511) & ~511u;
+}
+
+static size_t make_tar_gz(const tar_item *items, size_t count, unsigned char *out, size_t cap)
+{
+    static unsigned char tar[32768];
+    size_t pos = 0;
+    for (size_t i = 0; i < count; i++)
+        tar_put(tar, &pos, items[i].path, items[i].body);
+    memset(tar + pos, 0, 1024);
+    pos += 1024;
+    z_stream z = {0};
+    assert(deflateInit2(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+    z.next_in = tar;
+    z.avail_in = (uInt)pos;
+    z.next_out = out;
+    z.avail_out = (uInt)cap;
+    assert(deflate(&z, Z_FINISH) == Z_STREAM_END);
+    size_t produced = z.total_out;
+    deflateEnd(&z);
+    return produced;
 }
 
 static const char *ask(const char *title)
@@ -218,33 +293,76 @@ int main(void)
     expect("PS2:SLUS-20312", 0, 1, 1, 1, "", "mp:ps2");
     expect("PS2:../bad", 0, 1, 1, 1, "", "");
     unlink(homebrew_db);
-    // Bundled metadata installs atomically when absent, keeps existing files, and rejects bad JSON.
+    // Remote catalog sync: install on first run, skip when unchanged, merge only new apps,
+    // preserve local overrides, notify on install/update, and heal invalid local JSON.
     {
-        char bad_src[128], tmp_dst[136], icon[400], det[64];
-        snprintf(bad_src, sizeof bad_src, "%s/bad.json", meta);
+        unsigned char gz[16384];
+        char tmp_dst[136], icon[400], det[64];
         snprintf(tmp_dst, sizeof tmp_dst, "%s.tmp", homebrew_db);
-        FILE *f = fopen(bad_src, "w");
+        static const tar_item v1[] = {
+            {"ps5-homebrew-catalog-main/README.md", "ignored"},
+            {"ps5-homebrew-catalog-main/apps/BAD.json", "{\"titleid\":\"BAD\",\"icon_url\":\"https://x/bad.png\"}"},
+            {"ps5-homebrew-catalog-main/apps/PPSA99001.json", "{\"titleid\":\"PPSA99001\",\"icon_url\":\"http://x/http.png\"}"},
+            {"ps5-homebrew-catalog-main/apps/PPSA99000.json",
+             "{\"titleid\":\"PPSA99000\",\"icon_url\":\"https://cat.test/prospero.png\",\"source_repo\":\"https://github.com/darkxex/ProsperoStore\"}"},
+            {"ps5-homebrew-catalog-main/apps/PPSA99203.json",
+             "{\"titleid\":\"PPSA99203\",\"icon_url\":\"https://cat.test/ps5sx2.png\",\"source_repo\":\"https://github.com/Swordpdf/PS5SX2\"}"},
+        };
+        static const tar_item v2[] = {
+            {"ps5-homebrew-catalog-main/apps/PPSA99000.json",
+             "{\"titleid\":\"PPSA99000\",\"icon_url\":\"https://cat.test/changed.png\"}"},
+            {"ps5-homebrew-catalog-main/apps/PPSA99203.json",
+             "{\"titleid\":\"PPSA99203\",\"icon_url\":\"https://cat.test/ps5sx2.png\"}"},
+            {"ps5-homebrew-catalog-main/apps/PPSA99303.json",
+             "{\"titleid\":\"PPSA99303\",\"icon_url\":\"https://cat.test/ps5sx3.png\",\"source_repo\":\"https://github.com/Swordpdf/PS5SX3\"}"},
+        };
+
+        // 1. Fresh install notifies with total count.
+        catalog_status = 200;
+        catalog_gz = gz;
+        catalog_gz_len = make_tar_gz(v1, sizeof v1 / sizeof *v1, gz, sizeof gz);
+        notify_count = 0;
+        assert(sync_homebrew_now(homebrew_db) == 0);
+        assert(access(tmp_dst, F_OK) != 0);
+        assert(notify_count == 1 && strcmp(notify_last, "Homebrew metadata installed (2 apps).") == 0);
+        assert(homebrew_lookup("PPSA99000", icon, sizeof icon, det, sizeof det) == 0 &&
+               strcmp(icon, "https://cat.test/prospero.png") == 0);
+        assert(homebrew_lookup("PPSA99203", icon, sizeof icon, det, sizeof det) == 0 &&
+               strcmp(icon, "https://cat.test/ps5sx2.png") == 0);
+
+        // 2. Unchanged catalog does not notify or rewrite.
+        assert(sync_homebrew_now(homebrew_db) == 0);
+        assert(notify_count == 1);
+
+        // 3. Customize PPSA99000 locally, then sync v2 with 1 new app: override survives.
+        FILE *f = fopen(homebrew_db, "w");
+        assert(f);
+        fputs("{\"PPSA99000\":{\"iconUrl\":\"https://custom.test/p.png\",\"customDetails\":\"Browsing\"},"
+              "\"PPSA99203\":{\"iconUrl\":\"https://cat.test/ps5sx2.png\"}}", f);
+        fclose(f);
+        catalog_gz_len = make_tar_gz(v2, sizeof v2 / sizeof *v2, gz, sizeof gz);
+        assert(sync_homebrew_now(homebrew_db) == 0);
+        assert(notify_count == 2 && strcmp(notify_last, "Homebrew metadata updated (1 new app).") == 0);
+        assert(homebrew_lookup("PPSA99000", icon, sizeof icon, det, sizeof det) == 0 &&
+               strcmp(icon, "https://custom.test/p.png") == 0 && strcmp(det, "Browsing") == 0);
+        assert(homebrew_lookup("PPSA99303", icon, sizeof icon, det, sizeof det) == 0 &&
+               strcmp(icon, "https://cat.test/ps5sx3.png") == 0);
+
+        // 4. Failed download keeps local file and does not notify.
+        catalog_status = 500;
+        assert(sync_homebrew_now(homebrew_db) != 0);
+        assert(notify_count == 2);
+        assert(homebrew_lookup("PPSA99303", icon, sizeof icon, det, sizeof det) == 0);
+
+        // 5. Invalid local JSON (trailing comma) is healed on the next successful sync.
+        f = fopen(homebrew_db, "w");
         assert(f);
         fputs("{\"PPSA99000\":{\"iconUrl\":\"https://x/a.png\"},}", f);
         fclose(f);
-        assert(playing_install_homebrew_db(homebrew_db, bad_src) != 0);
-        assert(access(homebrew_db, F_OK) != 0 && access(tmp_dst, F_OK) != 0);
-        unlink(bad_src);
-
-        assert(playing_install_homebrew_db(homebrew_db, "app/assets/homebrew_metadata.json") == 0);
-        assert(access(homebrew_db, F_OK) == 0 && access(tmp_dst, F_OK) != 0);
-        assert(homebrew_lookup("PPSA99000", icon, sizeof icon, det, sizeof det) == 0 &&
-               strncmp(icon, "https://", 8) == 0 && strcmp(det, "Browsing homebrew apps") == 0);
-        assert(homebrew_lookup("PPSA99203", icon, sizeof icon, det, sizeof det) == 0 &&
-               strncmp(icon, "https://", 8) == 0);
-
-        // Existing user file is never overwritten.
-        f = fopen(homebrew_db, "w");
-        assert(f);
-        fputs("{\"PPSA99000\":{\"customDetails\":\"Custom\"}}", f);
-        fclose(f);
-        assert(playing_install_homebrew_db(homebrew_db, "app/assets/homebrew_metadata.json") == 0);
-        assert(homebrew_lookup("PPSA99000", NULL, 0, det, sizeof det) == 0 && strcmp(det, "Custom") == 0);
+        catalog_status = 200;
+        assert(sync_homebrew_now(homebrew_db) == 0);
+        assert(notify_count == 3 && strcmp(notify_last, "Homebrew metadata installed (3 apps).") == 0);
+        assert(homebrew_lookup("PPSA99303", icon, sizeof icon, det, sizeof det) == 0);
         unlink(homebrew_db);
     }
     // playing_now clears detail and custom_activity on every call.
