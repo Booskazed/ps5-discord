@@ -63,7 +63,7 @@ On USB or extended storage, use FTP to replace `PPSA99072` there.
 See [Updating](../start/updating.md).
 
 **Why does 0.6 say v0.9.1 must be installed by hand?**
-The 0.6 updater can't install it. Install it by hand once, preferably with the USB installer, or
+The 0.6 updater can't install it. Install it by hand once, preferably with an installer, or
 by FTP if you can't use it. Your sign-in and settings stay. After a successful install, the
 installer tries to sign the PS5 browser out of Discord for the user on screen. See
 [Moving from 0.6](../start/from-0.6.md).

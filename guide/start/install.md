@@ -4,81 +4,115 @@
 
 - A jailbroken PS5 running **kstuff**, **ShadowMount** and **elfldr** (port 9021).
   Run them after every console boot.
-- A USB drive and a payload sender for the USB installer (recommended). If you can't use
-  it, you need an FTP server on the console and an FTP client on your computer.
+- A payload sender, to send an installer to the PS5. If you can't use the installers, you need
+  an FTP server on the console and an FTP client on your computer.
 - Go Live supports all firmwares: the PS5's own video encoder has settings for
   firmwares up to **14.xx** in the app. If the encoder doesn't start, Remote Play is the
   fallback, and a walkthrough in the app guides you through its one-time setup.
 - Optional: a USB headset or DAC, or a USB Bluetooth adapter for a Bluetooth headset.
   See [Headsets](../guides/headsets.md).
 
-## Install from a USB drive
+## Which installer
 
-This is the recommended way, because it installs everything properly. The installer closes a
-running Dcord, replaces the whole `/data/homebrew/PPSA99072` folder, sets the file permissions
-the console needs and keeps your Dcord sign-in and settings. If the new version won't start,
-it tries to put the previous version back.
+| Your situation | File | Version it installs |
+| --- | --- | --- |
+| The PS5 has internet | `dcord-installer-online.elf` (about 2 MB) | The latest release |
+| The PS5 has no internet | `dcord-installer-offline.elf` (about 72 MB) | 0.9.1 |
+| You prefer a USB drive | `dcord-installer.elf` | The zip on your drive |
 
-The installer always puts Dcord in `/data/homebrew`, where you can get updates inside the app.
+All three are on the
+[0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1). None needs unpacking.
+
+The installers always put Dcord in `/data/homebrew`, where you can get updates inside the app.
 If Dcord is already on USB or extended storage, use [FTP](#install-by-ftp) there instead.
 
-**What you need**
+## Online installer
 
-- A USB drive your PS5 can read.
-- A computer.
-- The same jailbreak tools listed above, with `elfldr` running on port `9021`.
-- A payload sender to send a file to your PS5.
+Use it when the PS5 has internet. No USB drive is needed. It downloads the latest Dcord release
+from GitHub, so you can send the same file again to install a later release.
 
-**How to install**
+1. Download `dcord-installer-online.elf`.
+2. Check that the PS5 has about 210 MB of free space.
+3. With `elfldr` running, send the file to port `9021` on your PS5.
+4. Follow the progress page. It shows the percentage of the download.
 
-1. Download `dcord-app-v0.9.1.zip` and `dcord-installer.elf` from the
-   [0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1).
-   The page also has `SHA256SUMS` if you want to check your downloads.
+The installer checks that the release is signed by Dcord and that the download is complete before
+it changes anything. If the download fails, nothing is changed. The page says what happened and
+has a **Try again** button.
+
+## Offline installer
+
+Use it when the PS5 has no internet. Dcord 0.9.1 is inside the file, so no USB drive is needed.
+
+1. On your computer, download `dcord-installer-offline.elf`.
+2. Check that the PS5 has about 210 MB of free space.
+3. With `elfldr` running, send the file to port `9021` on your PS5, or start it from
+   Payload Manager.
+4. Follow the progress page.
+
+This installer needs a payload loader that passes on the whole file. Port `9021` and Payload Manager
+0.6.6 do. With a loader that passes on only the first part, the page says that Dcord didn't fully
+arrive. Select **Close** and send the file from a computer to port `9021`, or select **Download**
+if the PS5 has internet.
+
+## Install from a USB drive
+
+You need a computer and a USB drive your PS5 can read.
+
+1. Download `dcord-app-v0.9.1.zip` and `dcord-installer.elf`.
+   The release page also has `SHA256SUMS` if you want to check your downloads.
 2. Copy the zip to the top folder of your USB drive. Leave it zipped. It should be the only
    Dcord zip on the drive.
 3. Plug the USB drive into your PS5.
-4. Use your payload sender to send `dcord-installer.elf` to port `9021` on your PS5.
-5. Follow the progress page that opens in the PS5 browser.
-6. When the page says Dcord is installed, open Dcord from the home screen.
-7. [Sign in](sign-in.md) if this is your first install.
+4. With `elfldr` running, send `dcord-installer.elf` to port `9021` on your PS5.
+5. Follow the progress page.
 
-If the page does not open, open [http://127.0.0.1:9060/](http://127.0.0.1:9060/) in the PS5 browser while the installer is running.
+## What the installers do
+
+A progress page opens in the PS5 browser. If it doesn't, open
+[http://127.0.0.1:9060/](http://127.0.0.1:9060/) there while the installer is running.
+
+The installer then:
+
+1. Closes a running Dcord. If it can't, it asks you to close it.
+2. Replaces the whole `/data/homebrew/PPSA99072` folder, or creates it on a new install. It doesn't
+   matter whether the Dcord there is older, the same or newer.
+3. Sets the file permissions the console needs.
+4. Starts the new version. If it won't start, the installer tries to put the previous version back
+   and tells you whether that worked.
+
+Your Dcord sign-in and settings in `/data/dcord` stay.
+
+After a successful install, the installer also tries to sign the PS5 browser out of Discord for the
+PS5 user who was on screen when it started. It leaves other websites alone. If that fails, the
+install is still fine.
 
 **How to tell it worked**
 
-The progress page and a PS5 notification both show this message, with your version number in place of `<version>`.
+The progress page and a PS5 notification both show this message, with your version number in place
+of `<version>`.
 
 > Dcord `<version>` installed. Open Dcord from the home screen.
 
-If Dcord does not appear or open right away, wait up to a minute for ShadowMount to find it.
+[Sign in](sign-in.md) if this is your first install. If Dcord does not appear or open right away,
+wait up to a minute for ShadowMount to find it.
 
-**What happens during installation**
-
-If Dcord is running, the installer closes it for you. If it cannot, it asks you to close it.
-
-The installer replaces the whole `/data/homebrew/PPSA99072` folder. It leaves your Dcord
-sign-in and settings in `/data/dcord` untouched.
-
-After a successful install, it tries to sign the PS5 browser out of Discord for the PS5 user who
-was on screen when the installer started. It leaves other websites alone.
-If that fails, the install is still fine.
-
-If an older Dcord was already loaded since you switched on your console, the PS5's home screen
-may reload once, a few seconds after the new Dcord's first start, while Dcord replaces its older
-version there. This can happen after the USB installer, FTP or an update inside the app. That's
-normal; just open Dcord again.
+If an older Dcord was already loaded since you switched on your console, the home screen may reload
+once, a few seconds after the new Dcord's first start, while Dcord replaces its older version there.
+This can happen after an installer, FTP or an update inside the app. It's normal; open Dcord again.
 
 **If the installation fails**
 
-If the new version won't start, the installer tries to put the previous version back
-and tells you whether it worked.
+The page says what went wrong. The log is at `/data/homebrew/.dcord-installer/installer.log`.
 
-You can find the installer log at `/data/homebrew/.dcord-installer/installer.log`.
+If power is lost during an install, run the online or offline installer to finish the job. The USB
+installer may stop with **previous backup needs attention**; see
+[Updates](../help/troubleshooting.md#updates).
 
 ## Install by FTP
 
-Use FTP if you can't use the [USB installer](#install-from-a-usb-drive), or if Dcord is on
-USB or extended storage.
+Use FTP if you can't use an [installer](#which-installer), or if Dcord is on USB or extended
+storage.
 
 1. Download `dcord-app-v0.9.1.zip` from the
    [0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and unzip it.
@@ -87,7 +121,7 @@ USB or extended storage.
 3. With kstuff and ShadowMount running, **Dcord** appears on the home screen. Open it.
 4. [Sign in](sign-in.md) if this is your first install.
 
-If the home screen reloads once after the first start, that's normal; just open Dcord again.
+If the home screen reloads once after the first start, that's normal; open Dcord again.
 
 If you install on USB or extended storage instead, you'll need to replace `PPSA99072`
 there by hand for each update.
