@@ -5,9 +5,9 @@ The repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/
 
 ## Install by hand once
 
-On 0.6 or earlier, the updater shows **v0.9.1 must be installed by hand** instead of an
-Update button. Get [0.9.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and use the USB installer if you
-can:
+The updater in 0.5 and 0.6 shows **v0.9.1 must be installed by hand** instead of an Update
+button. Get [0.9.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and use the USB installer if you
+can. If Dcord is on USB or extended storage, use FTP there instead.
 
 - **[USB installer](install.md#install-from-a-usb-drive) (recommended)**: Put
   `dcord-app-v0.9.1.zip` in the top folder of a USB drive and send `dcord-installer.elf` to the

@@ -186,8 +186,8 @@ ShellUI reads copied artwork and the boot key from `/user/data/dcord/overlay`, i
 it's ready, press **Restart now**. The app closes. Open it again to use the new version.
 **Previous version → Roll back** restores the version before the last update.
 
-**From 0.6 or earlier:** Dcord shows **v0.9.1 must be installed by hand**. Use the
-[USB installer](#steps) (recommended), or FTP if you can't use it. Your Dcord sign-in and
+**From 0.6 or earlier:** Install 0.9.1 by hand with the [USB installer](#steps) (recommended), or
+FTP if you can't use it. 0.5 and 0.6 say so: **v0.9.1 must be installed by hand**. Your Dcord sign-in and
 settings stay. Follow [Moving from 0.6](guide/start/from-0.6.md) to remove the old tile once.
 
 **On USB or extended storage:** Update by FTP there, because the installer always installs in

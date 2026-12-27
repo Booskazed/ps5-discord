@@ -16,8 +16,9 @@ or earlier, everything under 0.9.0-rc.1 below belongs to it.
 - On 0.8.2-alpha.1, 0.8.3-alpha or 0.9.0-rc.1 in `/data/homebrew`, open
   **Settings → About → Updates → Check**. If 0.8.2 or 0.8.3 says **Could not reach GitHub**,
   press **Check** again.
-- On 0.6 or earlier, Dcord shows **v0.9.1 must be installed by hand**. Use the USB installer
-  (`dcord-installer.elf`, recommended), or FTP if you can't use it. New users do the same.
+- On 0.6 or earlier, install 0.9.1 by hand. 0.5 and 0.6 say so: **v0.9.1 must be installed by
+  hand**. Use the USB installer (`dcord-installer.elf`, recommended), or FTP if you can't use it.
+  New users do the same.
   Get it from the [release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1).
   Your sign-in and settings stay.
 - If Dcord is on USB or extended storage, update by FTP there.
