@@ -22,7 +22,7 @@ from pathlib import Path
 
 CATALOG_TARBALL = "https://codeload.github.com/darkxex/ps5-homebrew-catalog/tar.gz/refs/heads/main"
 TITLE_ID_RE = re.compile(r"^[A-Z]{4}[0-9]{5}$")
-MAX_BYTES = 65536  # slurp() in src/playing.c reads up to 64 KiB
+MAX_BYTES = 256 * 1024  # HOMEBREW_DB_MAX in src/playing.c
 
 
 def iter_remote_apps(url: str):
@@ -49,11 +49,11 @@ def iter_local_apps(catalog_dir: Path):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-i", "--input", type=Path, help="existing homebrew_metadata.json to merge into")
-    parser.add_argument("-o", "--output", type=Path, default=Path("homebrew_metadata.json"), help="output JSON path")
+    parser.add_argument("-o", "--output", type=Path, default=Path("app/assets/homebrew_metadata.json"), help="output JSON path")
     parser.add_argument("--local-catalog", type=Path, help="path to a local clone of ps5-homebrew-catalog")
     parser.add_argument("--catalog-url", default=CATALOG_TARBALL, help="tar.gz URL for ps5-homebrew-catalog")
     parser.add_argument("--overwrite", action="store_true", help="replace iconUrl/pageUrl on existing entries")
-    parser.add_argument("--compact", action="store_true", help="write compact JSON to stay under 64 KiB")
+    parser.add_argument("--compact", action="store_true", help="write compact JSON to stay under 256 KiB")
     args = parser.parse_args()
 
     existing_path = args.input or (args.output if args.output.is_file() else None)

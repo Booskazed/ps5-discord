@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #ifdef __PROSPERO__
 #include <netinet/in.h>
@@ -17,7 +19,6 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/user.h>
-#include <unistd.h>
 #include <ps5/kernel.h>
 #endif
 
@@ -33,6 +34,7 @@
 #ifndef HOMEBREW_DB // tests/playing_cover.c has its own
 #define HOMEBREW_DB "/data/dcord/homebrew_metadata.json"
 #endif
+#define HOMEBREW_DB_MAX (256 * 1024)
 #define OWN_TITLE "PPSA99072"
 #define PS5SX2_TITLE "PPSA99203"
 #define PS2_COVERS "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/"
@@ -40,18 +42,23 @@
 
 enum { GAME_COVER_DISCORD_FIRST, GAME_COVER_PATCHES_FIRST }; // the pref game_cover_source
 
-static char *slurp(const char *path, size_t *len)
+static char *slurp_limit(const char *path, size_t max, size_t *len)
 {
     FILE *f = fopen(path, "rb");
     if (!f)
         return NULL;
-    char *buf = malloc(65537); // param files are a few KB
-    size_t n = buf ? fread(buf, 1, 65536, f) : 0;
+    char *buf = malloc(max + 1);
+    size_t n = buf ? fread(buf, 1, max, f) : 0;
     fclose(f);
     if (buf)
         buf[n] = 0;
     *len = n;
     return buf;
+}
+
+static char *slurp(const char *path, size_t *len)
+{
+    return slurp_limit(path, 65536, len); // param files are a few KB
 }
 
 // A name cut at cap bytes may end inside a UTF-8 character, and Discord drops a frame with
@@ -146,7 +153,7 @@ static int homebrew_lookup(const char *title, char *icon, size_t icap, char *det
     if (!title[0])
         return -1;
     size_t len;
-    char *buf = slurp(HOMEBREW_DB, &len); // up to 64 KiB
+    char *buf = slurp_limit(HOMEBREW_DB, HOMEBREW_DB_MAX, &len);
     if (!buf) {
         if (log_err)
             LOG("playing: cannot open %s (%s)", HOMEBREW_DB, strerror(errno));
@@ -180,6 +187,63 @@ static int homebrew_lookup(const char *title, char *icon, size_t icap, char *det
         LOG("playing: no valid iconUrl for %s in %s", title, HOMEBREW_DB);
     cJSON_Delete(j); // NULL-safe
     return found ? 0 : -1;
+}
+
+int playing_install_homebrew_db(const char *dst, const char *src)
+{
+    if (!dst || !dst[0] || !src || !src[0])
+        return -1;
+    struct stat st;
+    if (stat(dst, &st) == 0)
+        return 0; // keep existing user file
+    if (errno != ENOENT) {
+        LOG("playing: cannot stat %s (%s)", dst, strerror(errno));
+        return -1;
+    }
+    size_t len = 0;
+    char *buf = slurp_limit(src, HOMEBREW_DB_MAX, &len);
+    if (!buf || !len) {
+        LOG("playing: bundled %s unavailable (%s)", src, buf ? "empty" : strerror(errno));
+        free(buf);
+        return -1;
+    }
+    if (len >= HOMEBREW_DB_MAX) {
+        LOG("playing: bundled %s exceeds %d bytes", src, HOMEBREW_DB_MAX);
+        free(buf);
+        return -1;
+    }
+    cJSON *j = cJSON_Parse(buf);
+    if (!cJSON_IsObject(j)) {
+        LOG("playing: bundled %s is not a valid JSON object", src);
+        cJSON_Delete(j);
+        free(buf);
+        return -1;
+    }
+    cJSON_Delete(j);
+
+    char tmp[512];
+    int n = snprintf(tmp, sizeof tmp, "%s.tmp", dst);
+    if (n < 0 || (size_t)n >= sizeof tmp) {
+        free(buf);
+        return -1;
+    }
+    FILE *f = fopen(tmp, "wb");
+    if (!f) {
+        LOG("playing: cannot create %s (%s)", tmp, strerror(errno));
+        free(buf);
+        return -1;
+    }
+    int ok = fwrite(buf, 1, len, f) == len && fflush(f) == 0;
+    if (fclose(f) != 0)
+        ok = 0;
+    free(buf);
+    if (!ok || rename(tmp, dst) != 0) {
+        LOG("playing: failed to install %s (%s)", dst, strerror(errno));
+        unlink(tmp);
+        return -1;
+    }
+    LOG("playing: installed %s (%zu bytes)", dst, len);
+    return 0;
 }
 
 static int ps2_icon(const char *serial, char *out, size_t cap)

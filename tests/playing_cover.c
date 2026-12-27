@@ -133,45 +133,6 @@ int main(void)
     char path[128];
     strcpy(meta, "/tmp/playing-cover-XXXXXX");
     assert(mkdtemp(meta));
-    // Homebrew metadata and PS2 serial covers take priority over remote databases.
-    snprintf(homebrew_db, sizeof homebrew_db, "%s/homebrew_metadata.json", meta);
-    {
-        FILE *f = fopen(homebrew_db, "w");
-        assert(f);
-        fputs("{"
-              "\"PPSA99000\":{\"iconUrl\":\"https://homebrew.test/icon0.png\",\"customDetails\":\"Browsing homebrew apps\"},"
-              "\"PPSA99001\":{\"iconUrl\":\"http://homebrew.test/insecure.png\"},"
-              "\"PPSA99002\":{\"customDetails\":\"\xe3\x81\x82\xe3\x81\x82\"}"
-              "}", f);
-        fclose(f);
-        char icon[400], det[64], small[5];
-        assert(homebrew_lookup("PPSA99000", icon, sizeof icon, det, sizeof det) == 0);
-        assert(strcmp(icon, "https://homebrew.test/icon0.png") == 0);
-        assert(strcmp(det, "Browsing homebrew apps") == 0);
-        assert(homebrew_lookup("PPSA99001", icon, sizeof icon, det, sizeof det) != 0);
-        assert(!icon[0] && !det[0]);
-        assert(homebrew_lookup("PPSA99002", NULL, 0, small, sizeof small) == 0 && strlen(small) == 3);
-        assert(homebrew_lookup("PPSA99999", icon, sizeof icon, det, sizeof det) != 0);
-        assert(ps2_icon("SLUS-20312", icon, sizeof icon) == 0 &&
-               strcmp(icon, PS2_COVERS "SLUS-20312.jpg") == 0);
-        assert(ps2_icon("", icon, sizeof icon) != 0);
-        assert(ps2_icon("../secret", icon, sizeof icon) != 0);
-        assert(ps2_icon("SLUS/20312", icon, sizeof icon) != 0);
-        assert(ps2_icon(".hidden", icon, sizeof icon) != 0);
-    }
-    expect("PPSA99000", 0, 1, 1, 1, "", "mp:homebrew");
-    expect("PS2:SLUS-20312", 0, 1, 1, 1, "", "mp:ps2");
-    expect("PS2:../bad", 0, 1, 1, 1, "", "");
-    unlink(homebrew_db);
-    // playing_now clears detail and custom_activity on every call.
-    {
-        char title[16], name[128];
-        snprintf(detail, sizeof detail, "stale");
-        custom_activity = 1;
-        playing_now(title, name, sizeof name);
-        assert(!playing_detail()[0] && playing_custom_activity() == 0);
-    }
-
     for (size_t i = 0; i < sizeof titles / sizeof *titles; i++) {
         snprintf(path, sizeof path, "%s/%s", meta, titles[i]);
         assert(mkdir(path, 0700) == 0);
@@ -257,6 +218,35 @@ int main(void)
     expect("PS2:SLUS-20312", 0, 1, 1, 1, "", "mp:ps2");
     expect("PS2:../bad", 0, 1, 1, 1, "", "");
     unlink(homebrew_db);
+    // Bundled metadata installs atomically when absent, keeps existing files, and rejects bad JSON.
+    {
+        char bad_src[128], tmp_dst[136], icon[400], det[64];
+        snprintf(bad_src, sizeof bad_src, "%s/bad.json", meta);
+        snprintf(tmp_dst, sizeof tmp_dst, "%s.tmp", homebrew_db);
+        FILE *f = fopen(bad_src, "w");
+        assert(f);
+        fputs("{\"PPSA99000\":{\"iconUrl\":\"https://x/a.png\"},}", f);
+        fclose(f);
+        assert(playing_install_homebrew_db(homebrew_db, bad_src) != 0);
+        assert(access(homebrew_db, F_OK) != 0 && access(tmp_dst, F_OK) != 0);
+        unlink(bad_src);
+
+        assert(playing_install_homebrew_db(homebrew_db, "app/assets/homebrew_metadata.json") == 0);
+        assert(access(homebrew_db, F_OK) == 0 && access(tmp_dst, F_OK) != 0);
+        assert(homebrew_lookup("PPSA99000", icon, sizeof icon, det, sizeof det) == 0 &&
+               strncmp(icon, "https://", 8) == 0 && strcmp(det, "Browsing homebrew apps") == 0);
+        assert(homebrew_lookup("PPSA99203", icon, sizeof icon, det, sizeof det) == 0 &&
+               strncmp(icon, "https://", 8) == 0);
+
+        // Existing user file is never overwritten.
+        f = fopen(homebrew_db, "w");
+        assert(f);
+        fputs("{\"PPSA99000\":{\"customDetails\":\"Custom\"}}", f);
+        fclose(f);
+        assert(playing_install_homebrew_db(homebrew_db, "app/assets/homebrew_metadata.json") == 0);
+        assert(homebrew_lookup("PPSA99000", NULL, 0, det, sizeof det) == 0 && strcmp(det, "Custom") == 0);
+        unlink(homebrew_db);
+    }
     // playing_now clears detail and custom_activity on every call.
     {
         char title[16], name[128];
