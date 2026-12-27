@@ -37,8 +37,8 @@ Open Dcord and follow these steps once.
     you normally do. Wait up to a minute for the icon to appear. You do not need to restart your
     PS5 or install Dcord again. A missing icon does not affect your Dcord sign-in or settings.
 - **Your data moves.** Everything moves from `/data/ps5-discord` to `/data/dcord`.
-  A copy stays in `/data/ps5-discord` so an older version still works if you roll back.
-  The copy is one-time: later changes are not synced back.
+  A copy of your sign-in, settings and pairings stays in `/data/ps5-discord`, so an older
+  version still works if you go back. It is made once: later changes don't reach it.
 - **Logs move** to `/data/dcord/logs/`.
 
 ## What changed
