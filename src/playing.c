@@ -1167,10 +1167,11 @@ static void *look_up(void *arg)
     // Homebrew metadata and PS2 serial covers take priority over remote game databases.
     if (is_ps2) {
         if (ps2_icon(l->title + 4, l->icon, sizeof l->icon) == 0)
-            to_asset(l->icon, l->token, l->asset, sizeof l->asset);
+            to_asset(l);
     } else if (homebrew_lookup(l->title, l->icon, sizeof l->icon, NULL, 0) == 0) {
-        if (to_asset(l->icon, l->token, l->asset, sizeof l->asset) != 0)
-            LOG("playing: Discord rejected homebrew icon for %s: %s", l->title, l->icon);
+        to_asset(l);
+        if (!l->asset[0])
+            LOG("playing: no asset for homebrew icon %s: %s", l->title, l->icon);
     }
 
     // A PS2 serial is not a PlayStation title ID; do not send it to the title databases.
