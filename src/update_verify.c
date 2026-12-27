@@ -110,6 +110,13 @@ int update_version_cmp(const char *a, const char *b)
 
 // ---- The manifest and its signature ----
 
+int update_github_host(const char *host)
+{
+    return strcmp(host, "api.github.com") == 0 || strcmp(host, "github.com") == 0 ||
+           strcmp(host, "objects.githubusercontent.com") == 0 ||
+           strcmp(host, "release-assets.githubusercontent.com") == 0;
+}
+
 static int hex_bytes(const char *s, unsigned char *out, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
