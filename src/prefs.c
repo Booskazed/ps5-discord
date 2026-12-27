@@ -48,6 +48,7 @@ static pref prefs[] = {
     {"usb_in_pid", 0, 65535, 0, 0},
     {"notify_live", 0, 1, 0, 0},    // PS5 alerts while Go Live is on (they would be on the stream)
     {"share_game", 0, 1, 1, 1},     // Discord shows the game in front on this console (gateway.c)
+    {"game_cover_source", 0, 1, 0, 0}, // 0 Discord, 1 patch sites
     {"overlay", 0, 1, 1, 1},        // in-game overlay (overlay/, loaded into the system UI): enabled by default
     {"overlay_load_on_start", 0, 1, 1, 1}, // overlay not loaded when the core starts: reload the home screen.
     // On by default; renamed from overlay_autoload (saved as 0 for everyone) so upgrades get it on too.
