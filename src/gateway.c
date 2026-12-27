@@ -142,7 +142,7 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
         voice_on_ready(d);
         snprintf(g->session_id, sizeof g->session_id, "%s", sid ? sid : "");
         snprintf(g->resume_url, sizeof g->resume_url, "%s", url ? url : "");
-        g->game[0] = g->cover[0] = 0; // IDENTIFY sent no activities
+        g->game[0] = g->cover[0] = g->ps4 = 0; // IDENTIFY sent no activities
         g->game_check = 0;
         g->status = NULL;
         follow_status(cJSON_GetObjectItem(d, "user_settings_proto")); // it may have changed while we were away
