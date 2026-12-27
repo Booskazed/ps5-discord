@@ -237,7 +237,7 @@ static void open_browser(int quiet)
         int rc = terminate(), error = errno;
         if (rc != 0) detail("sceUserServiceTerminate: rc=0x%08x errno=%d", (unsigned)rc, error);
     }
-    if (lib) dlclose(lib);
+    // Both libraries stay loaded: the second one calls into the first.
     if (!browser_mode && !quiet)
         message(3, "open " UI_URL " in the browser to see progress");
 #else
