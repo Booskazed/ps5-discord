@@ -441,7 +441,8 @@ static int send_game(gateway *g)
         cJSON *a = cJSON_CreateObject();
         cJSON_AddNumberToObject(a, "type", 0);
         cJSON_AddStringToObject(a, "name", name);
-        cJSON_AddStringToObject(a, "platform", "ps5");
+        // "Playing on PlayStation" above the game. Not in Discord's own docs; docs.discord.food lists both.
+        cJSON_AddStringToObject(a, "platform", strncmp(title, "CUS", 3) == 0 ? "ps4" : "ps5");
         cJSON_AddNumberToObject(cJSON_AddObjectToObject(a, "timestamps"), "start", (double)g->since);
         if (PLAYING_APP_ID[0]) // its icon when there is no cover
             cJSON_AddStringToObject(a, "application_id", PLAYING_APP_ID);
