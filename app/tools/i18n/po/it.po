@@ -734,6 +734,9 @@ msgstr "Rimozione eco attiva"
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "La rimozione eco è in pausa mentre la PS5 è carica. Riprenderà da sola."
 
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "La rimozione eco non è in funzione in questa chiamata. Disattivala e riattivala per riprovare."
+
 msgid "Edit"
 msgstr "Modifica"
 
@@ -1327,6 +1330,9 @@ msgstr "Rimozione rumore attiva"
 
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "La rimozione rumore è in pausa mentre la PS5 è carica. Riprenderà da sola."
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "La rimozione rumore non è in funzione in questa chiamata. Disattivala e riattivala per riprovare."
 
 msgid "None"
 msgstr "Nessuno"
@@ -2555,14 +2561,11 @@ msgstr "Le cuffie Bluetooth non sono connesse. Connettile o scegli un altro disp
 msgid "Your Discord account on this console."
 msgstr "Il tuo account Discord su questa console."
 
+msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
+msgstr "Il tuo profilo Discord ora mostra che stai giocando su PlayStation, sopra il nome del tuo gioco PS5 o PS4."
+
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Il tuo gioco PS5 su Discord. Copertine: prosperopatches.com"
-
-msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
-msgstr "La PS5 è troppo carica, quindi la rimozione eco è disattivata per questa chiamata. Disattivala e riattivala per riprovare."
-
-msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
-msgstr "La PS5 è troppo carica, quindi la rimozione rumore è disattivata per questa chiamata. Disattivala e riattivala per riprovare."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Dopo bisogna riavviare la PS5."

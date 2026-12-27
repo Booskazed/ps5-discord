@@ -17,7 +17,7 @@ struct ReleaseNote
     bool heading = false;
 };
 
-inline constexpr const char *kReleaseNotesVersion = "0.9.0-rc.1";
+inline constexpr const char *kReleaseNotesVersion = "0.9.1";
 
 inline constexpr ReleaseNote kReleaseNotes[] = {
     {TN("Calls"), true},
@@ -45,6 +45,8 @@ inline constexpr ReleaseNote kReleaseNotes[] = {
     {TN("Overlays"), true},
     {TN("Dcord's overlay and Control Center menu work with nexHEN 1.10, loaded before or after Dcord.")},
     {TN("Dcord's overlay and Control Center menu come back by themselves after a home screen restart.")},
+    {TN("Profile"), true},
+    {TN("Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game.")},
     {TN("Updates"), true},
     {TN("If GitHub cuts off the list of releases, Dcord checks again by itself.")},
 };

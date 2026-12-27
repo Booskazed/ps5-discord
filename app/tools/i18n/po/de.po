@@ -734,6 +734,9 @@ msgstr "Echounterdrückung ist an"
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Die Echounterdrückung ist pausiert, während deine PS5 ausgelastet ist. Sie schaltet sich von selbst wieder ein."
 
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "Die Echounterdrückung läuft in diesem Anruf nicht. Schalte sie aus und wieder ein, um es erneut zu versuchen."
+
 msgid "Edit"
 msgstr "Bearbeiten"
 
@@ -1327,6 +1330,9 @@ msgstr "Geräuschunterdrückung ist an"
 
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Die Geräuschunterdrückung ist pausiert, während deine PS5 ausgelastet ist. Sie schaltet sich von selbst wieder ein."
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "Die Geräuschunterdrückung läuft in diesem Anruf nicht. Schalte sie aus und wieder ein, um es erneut zu versuchen."
 
 msgid "None"
 msgstr "Keine"
@@ -2555,14 +2561,11 @@ msgstr "Dein Bluetooth-Headset ist nicht verbunden. Verbinde es oder wähle ein 
 msgid "Your Discord account on this console."
 msgstr "Dein Discord-Konto auf dieser Konsole."
 
+msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
+msgstr "In deinem Discord-Profil steht jetzt über dem Namen deines PS5- oder PS4-Spiels, dass du auf PlayStation spielst."
+
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Dein PS5-Spiel auf Discord. Cover: prosperopatches.com"
-
-msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
-msgstr "Deine PS5 ist zu stark ausgelastet, daher ist die Echounterdrückung für diesen Anruf aus. Schalte sie aus und wieder ein, um es erneut zu versuchen."
-
-msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
-msgstr "Deine PS5 ist zu stark ausgelastet, daher ist die Geräuschunterdrückung für diesen Anruf aus. Schalte sie aus und wieder ein, um es erneut zu versuchen."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Deine PS5 muss danach neu gestartet werden."

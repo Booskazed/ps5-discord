@@ -6,6 +6,38 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-27
+
+Dcord 0.9.1 is the first normal release of the 0.9 line, and for people who come from 0.8.3-alpha
+or earlier, everything under 0.9.0-rc.1 below belongs to it.
+
+### How to get it
+
+- On 0.8.2-alpha.1, 0.8.3-alpha or 0.9.0-rc.1 in `/data/homebrew`, open
+  **Settings → About → Updates → Check**. If 0.8.2 or 0.8.3 says **Could not reach GitHub**,
+  press **Check** again.
+- On 0.6 or earlier, install 0.9.1 by hand. 0.5 and 0.6 say so: **v0.9.1 must be installed by
+  hand**. Use the USB installer (`dcord-installer.elf`, recommended), or FTP if you can't use it.
+  New users do the same.
+  Get it from the [release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1).
+  Your sign-in and settings stay.
+- If Dcord is on USB or extended storage, update by FTP there.
+- If Dcord won't open or something looks wrong after updating, reinstall the same version
+  with `dcord-installer.elf` (recommended) or copy it again by FTP.
+
+### Added
+
+- **PlayStation on your profile**: Your Discord profile now says you are playing on PlayStation,
+  above the game's name, for PS5 and PS4 games. It is part of **Share game activity**. Switch that
+  off and nothing is shared. Thanks to [Saanicc](https://github.com/Saanicc) (#166) for the idea
+  and the first code.
+
+### Fixed
+
+- **Noise and echo removal notice**: The one-time notice that both are on could be used up without you seeing it, if the PS5 home screen came up at that moment. Now it comes again if it was hardly on screen.
+- **Message when removal switches off**: If noise or echo removal switched itself off in a call, Dcord always blamed a busy PS5, even when that wasn't the reason. Now it only says that it isn't running and how to try again.
+- **Echo removal memory**: Echo removal now needs half as much memory to start. If there is too little, it stays off and your call goes on.
+
 ## [0.9.0-rc.1] - 2026-12-27
 
 Dcord 0.9.0-rc.1 is the release candidate for the next big version of Dcord.
@@ -28,19 +60,8 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
 
 ### How to get it
 
-- 0.9.0-rc.1 can't be installed through the update inside the app. Get it from the
-  [release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) and install it with the USB installer
-  (`dcord-installer.elf`, recommended). It installs everything properly, file permissions
-  included. If you can't use it, use FTP. This applies to new users and to 0.6 and earlier,
-  0.8.2-alpha.1 and 0.8.3-alpha. Your sign-in and settings stay.
-- Until 0.9.1 is out, **Check** under **Settings → About → Updates** on 0.6, 0.8.2-alpha.1 and
-  0.8.3-alpha says **v0.9.0-rc.1 is not a valid release**. That is no fault.
-- 0.9.1 is the next version that comes as an update inside the app. When it is out,
-  0.8.2-alpha.1, 0.8.3-alpha and 0.9.0-rc.1 in `/data/homebrew` get it with **Check**. 0.6 and
-  earlier show **v0.9.1 must be installed by hand** and use the USB installer.
-- If Dcord won't open or something looks wrong after updating, reinstall the same version
-  with `dcord-installer.elf` (recommended) or copy it again by FTP. Your sign-in and settings stay.
-- If Dcord is on USB or extended storage, use FTP instead to replace `PPSA99072` there.
+- This release candidate was installed by hand from its [release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1),
+  with the USB installer (recommended) or by FTP. For the current release, see 0.9.1 above.
 
 The installer always installs in `/data/homebrew`. After a successful install, it tries to sign
 the PS5 browser out of Discord for the user on screen.
@@ -484,7 +505,8 @@ First alpha of the native app. Text chat works; voice does not exist yet.
 - The session token is stored unencrypted on the console.
 - The status web UI has no authentication on the local network.
 
-[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.0-rc.1...HEAD
+[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/abhi245y/dcord/compare/v0.9.0-rc.1...v0.9.1
 [0.9.0-rc.1]: https://github.com/abhi245y/dcord/compare/v0.8.3-alpha...v0.9.0-rc.1
 [0.8.3-alpha]: https://github.com/abhi245y/dcord/compare/v0.8.2-alpha.1...v0.8.3-alpha
 [0.8.2-alpha.1]: https://github.com/abhi245y/dcord/compare/v0.6.0-alpha.2...v0.8.2-alpha.1

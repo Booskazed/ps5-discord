@@ -238,7 +238,7 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
             rows.insert(rows.begin() + 2, toggle_row(T("Noise removal (experimental)"),
                 !s.prefs.noise_removal ? "" :
                 state == "paused" ? T("Noise removal is paused while your PS5 is busy. It'll come back by itself.") :
-                state == "off" ? T("Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again.") : "",
+                state == "off" ? T("Noise removal isn't running in this call. Turn it off and on to try again.") : "",
                 "noise_removal", s.prefs.noise_removal));
         }
         if (s.prefs.has_echo_removal) {
@@ -246,7 +246,7 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
             rows.insert(rows.begin() + 2, toggle_row(T("Echo removal (experimental)"),
                 !s.prefs.echo_removal ? "" :
                 state == "paused" ? T("Echo removal is paused while your PS5 is busy. It'll come back by itself.") :
-                state == "off" ? T("Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again.") : "",
+                state == "off" ? T("Echo removal isn't running in this call. Turn it off and on to try again.") : "",
                 "echo_removal", s.prefs.echo_removal));
         }
         return rows;

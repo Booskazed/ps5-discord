@@ -3,32 +3,17 @@
 Dcord updates itself from this project's GitHub releases. It installs only releases signed
 with the project's keys.
 
-## Get 0.9.0-rc.1 today
-
-0.9.0-rc.1 can't be installed through the update inside the app. Get it from the
-[release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) and install it with the
-[USB installer](install.md#install-from-a-usb-drive) (recommended), or by
-[FTP](install.md#install-by-ftp) if you can't use it. Your Dcord sign-in and settings stay.
-If Dcord is on USB or extended storage, use FTP there instead.
-Coming from 0.6 or earlier? See [Moving from 0.6](from-0.6.md).
-
-Until 0.9.1 is out, **Check** on 0.6, 0.8.2-alpha.1 or 0.8.3-alpha says
-**v0.9.0-rc.1 is not a valid release**. That is no fault. Install rc.1 with the USB installer.
-
 ## Update from inside the app
 
-This is how you get 0.9.1 and later. 0.9.1 is the next version that comes as an update inside
-the app.
-
-Coming from 0.6 or earlier? When 0.9.1 is out, you see **v0.9.1 must be installed by hand**.
-Use the [USB installer](install.md#install-from-a-usb-drive).
+Coming from 0.6 or earlier? If you see **v0.9.1 must be installed by hand**,
+[install it by hand once](from-0.6.md).
 
 In-app updates work only in `/data/homebrew`. If you see **In-app updates need the app
 in /data/homebrew**, open the [releases page](https://github.com/abhi245y/dcord/releases), choose
 the release with the version number that Dcord shows, download its zip and unzip it. Use FTP to replace `PPSA99072` where you installed Dcord.
 
 On 0.8.2-alpha.1, 0.8.3-alpha or 0.9.0-rc.1 in `/data/homebrew`, follow these steps to get a new
-version.
+version. If 0.8.2 or 0.8.3 says **Could not reach GitHub**, press **Check** again.
 
 1. Open **Settings → About → Updates** and press **Check**.
 2. When a new version is found, Dcord shows **A new version is available**.

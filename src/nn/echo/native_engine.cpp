@@ -12,7 +12,7 @@
 #define AVX2 __attribute__((target("avx2,fma")))
 
 // ── radix-2 FFT (same as daf_frontend; small sizes, instruction-light) ─────
-struct twiddles { std::vector<float> c, sf, si; };
+struct twiddles { vec<float> c, sf, si; };
 static const twiddles& tw(size_t len) { // one table per stage, made at the first use
     static twiddles all[16];
     twiddles& t = all[__builtin_ctzl(len)];
@@ -23,7 +23,7 @@ static const twiddles& tw(size_t len) { // one table per stage, made at the firs
         }
     return t;
 }
-static void fft_ip(std::vector<float>& re, std::vector<float>& im, bool inv) {
+static void fft_ip(vec<float>& re, vec<float>& im, bool inv) {
     const size_t n = re.size();
     for (size_t i = 1, j = 0; i < n; i++) {
         size_t bit = n >> 1;
@@ -50,11 +50,11 @@ static void fft_ip(std::vector<float>& re, std::vector<float>& im, bool inv) {
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
-static const std::vector<float>& W(const localvqe_model& m, const std::string& n) {
+static const vec<float>& W(const localvqe_model& m, const str& n) {
     auto it = m.tensors.find(n);
     if (it == m.tensors.end()) {
         fprintf(stderr, "native: missing tensor %s\n", n.c_str());
-        static std::vector<float> empty;
+        static vec<float> empty;
         return empty;
     }
     return it->second.data;
@@ -85,8 +85,8 @@ static inline uint16_t f32_bf16(float f) {
     return (uint16_t)((u + r) >> 16);
 }
 
-static void conv_setup(ne_conv& cv, const std::vector<float>& w,
-                       const std::vector<float>& b, int C_out, int C_in,
+static void conv_setup(ne_conv& cv, const vec<float>& w,
+                       const vec<float>& b, int C_out, int C_in,
                        int kh, int kw, int F_in, int sF) {
     cv.C_in = C_in; cv.C_out = C_out; cv.kh = kh; cv.kw = kw; cv.sF = sF;
     cv.F_in = F_in; cv.Fp = F_in + kw - 1;
@@ -143,7 +143,7 @@ AVX2 static void conv_run(ne_conv& cv, const float* x, float* y) {
     const int FO = cv.F_out, sF = cv.sF;
     // De-interleave stride-2 rows once per (c, r) per frame so the FMA inner
     // loops are unit-stride for both stride cases.
-    static std::vector<float> dei;   // (C_in*kh, 2, half) + slack
+    static vec<float> dei;   // (C_in*kh, 2, half) + slack
     const int half = cv.Fp / 2 + 2;
     if (sF == 2) {
         dei.resize((size_t)cv.C_in * cv.kh * 2 * half + 64);
@@ -164,7 +164,7 @@ AVX2 static void conv_run(ne_conv& cv, const float* x, float* y) {
     // pair into f32 lanes — 2x MAC throughput vs f32 FMA. Accumulation
     // stays f32; only the conv inputs/weights are rounded to bf16.
     {
-        static std::vector<uint32_t> rp;
+        static vec<uint32_t> rp;
         const int np = cv.kh / 2;
         const int L = (sF == 1) ? cv.Fp : half;
         rp.resize((size_t)cv.C_in * np * (sF == 1 ? 1 : 2) * L + 64);
@@ -351,13 +351,13 @@ static void conv_shift(ne_conv& cv) {
 }
 
 // generic (C, rows, L) window: write cur (C, L0) into last row at col_off
-static void win_write(std::vector<float>& w, int C, int rows, int L,
+static void win_write(vec<float>& w, int C, int rows, int L,
                       const float* cur, int L0, int col_off) {
     for (int c = 0; c < C; c++)
         std::memcpy(&w[((size_t)c * rows + (rows - 1)) * L + col_off],
                     cur + (size_t)c * L0, L0 * sizeof(float));
 }
-static void win_shift(std::vector<float>& w, int C, int rows, int L) {
+static void win_shift(vec<float>& w, int C, int rows, int L) {
     for (int c = 0; c < C; c++) {
         float* base = &w[(size_t)c * rows * L];
         std::memmove(base, base + L, (size_t)(rows - 1) * L * sizeof(float));
@@ -365,7 +365,7 @@ static void win_shift(std::vector<float>& w, int C, int rows, int L) {
 }
 
 // ── init ───────────────────────────────────────────────────────────────────
-static void load_block(ne_block& bl, const localvqe_model& m, const std::string& p,
+static void load_block(ne_block& bl, const localvqe_model& m, const str& p,
                        int C_in, int C_out, int kh, int kw, int F_in, int sF) {
     bl.n1.g = W(m, p + ".norm.weight"); bl.n1.b = W(m, p + ".norm.bias");
     conv_setup(bl.c1, W(m, p + ".conv.weight"), W(m, p + ".conv.bias"),
@@ -424,7 +424,7 @@ bool ne_init(native_engine& ne, const localvqe_model& m) {
     int Cd = mc[5];
     for (int i = 0; i < 5; i++) {
         ne_dec& d = ne.dec[i];
-        std::string p = dn[i];
+        str p = dn[i];
         d.skip_n.g = W(m, p + ".skip_norm.weight");
         d.skip_n.b = W(m, p + ".skip_norm.bias");
         d.skip_w = W(m, p + ".skip_conv.weight");
@@ -482,8 +482,8 @@ static void run_block(ne_block& bl, const float* x, float* tmp, float* y, float*
 void ne_process_frame(native_engine& ne, const float* mic_win,
                       const float* ref_win, float* out_win) {
     const int F = ne.F;
-    static std::vector<float> re(512), im(512);
-    static std::vector<float> micS(2 * 256), refS(2 * 256);
+    static vec<float> re(512), im(512);
+    static vec<float> micS(2 * 256), refS(2 * 256);
 
     auto analysis = [&](const float* w, float* spec) {  // spec (2, F): [re|im]
         for (int n = 0; n < 512; n++) { re[n] = w[n] * ne.win512[n]; im[n] = 0.0f; }
@@ -494,7 +494,7 @@ void ne_process_frame(native_engine& ne, const float* mic_win,
     analysis(ref_win, refS.data());
 
     // FE power-law: x / (mag^(1-c)) with mag = sqrt(re^2+im^2+1e-12)
-    static std::vector<float> micF(2 * 256), refF(2 * 256);
+    static vec<float> micF(2 * 256), refF(2 * 256);
     auto fe = [&](const float* s, float* d) {
         for (int f = 0; f < F; f++) {
             const float m2 = s[f]*s[f] + s[F+f]*s[F+f] + 1e-12f;
@@ -519,12 +519,12 @@ void ne_process_frame(native_engine& ne, const float* mic_win,
     const int F2 = F / 4, H = ne.Hal, C2 = ne.enc[1].c1.C_out, dmax = ne.dmax;
     const float* mic_e2 = ne.skipsave[2].data();
     const float* far_e2 = t3;
-    static std::vector<float> Q, Kc, sim, attn, aligned;
+    static vec<float> Q, Kc, sim, attn, aligned;
     Q.resize((size_t)H * F2); Kc.resize((size_t)H * F2);
     sim.resize((size_t)dmax * H); attn.resize(dmax);
     aligned.resize((size_t)C2 * F2);
-    auto p1x1 = [&](const float* x, const std::vector<float>& w,
-                    const std::vector<float>& b, float* y) {
+    auto p1x1 = [&](const float* x, const vec<float>& w,
+                    const vec<float>& b, float* y) {
         for (int h = 0; h < H; h++) {
             float* yr = y + (size_t)h * F2;
             for (int f = 0; f < F2; f++) yr[f] = b[h];
@@ -580,7 +580,7 @@ void ne_process_frame(native_engine& ne, const float* mic_win,
     }
 
     // concat (mic_e2, aligned) -> enc3/4/5
-    static std::vector<float> cat;
+    static vec<float> cat;
     cat.resize((size_t)(C2 * 2) * F2);
     std::memcpy(cat.data(), mic_e2, (size_t)C2 * F2 * sizeof(float));
     std::memcpy(cat.data() + (size_t)C2 * F2, aligned.data(), (size_t)C2 * F2 * sizeof(float));
@@ -591,7 +591,7 @@ void ne_process_frame(native_engine& ne, const float* mic_win,
     // ── S4D bottleneck ──
     const int C5 = ne.enc[6].c1.C_out, F5 = ne.enc[6].c1.F_out;
     const int IS = C5 * F5, Hb = ne.bn_h;
-    static std::vector<float> v, ybn, bnout;
+    static vec<float> v, ybn, bnout;
     v.resize(Hb); ybn.resize(Hb); bnout.resize(IS);
     const float* u = ne.skipsave[5].data();   // (C5, F5) == (c f) flatten
     for (int h = 0; h < Hb; h++) {
@@ -620,7 +620,7 @@ void ne_process_frame(native_engine& ne, const float* mic_win,
                               ne.skipsave[3].data(), ne.skipsave[2].data(),
                               ne.skipsave[1].data() };
     float* x = bnout.data();
-    static std::vector<float> dbuf1, dbuf2;
+    static vec<float> dbuf1, dbuf2;
     dbuf1.resize((size_t)64 * 512); dbuf2.resize((size_t)64 * 512);
     for (int i = 0; i < 5; i++) {
         ne_dec& d = ne.dec[i];
@@ -663,7 +663,7 @@ void ne_process_frame(native_engine& ne, const float* mic_win,
     static const float VR[3] = {1.0f, -0.5f, -0.5f};
     static const float VI[3] = {0.0f, 0.86602540378f, -0.86602540378f};
     win_write(ne.ccm_win, 2, 3, F + 2, micS.data(), F, 1);
-    static std::vector<float> er, ei;
+    static vec<float> er, ei;
     er.assign(F, 0.0f); ei.assign(F, 0.0f);
     for (int mrow = 0; mrow < 3; mrow++) {
         const float* xr = &ne.ccm_win[((size_t)0 * 3 + mrow) * (F + 2)];
