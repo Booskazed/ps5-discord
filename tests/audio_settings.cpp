@@ -1144,6 +1144,20 @@ int main()
     }
     assert(voice_rows[4].kind == screens::Kind::toggle && !voice_rows[4].on && // off by default
            !std::strcmp(voice_rows[4].key, "voice_chat_audio"));
+    { // Game cover source: only with a core that knows it, and while the game is shared
+        auto n = s;
+        n.prefs.share_game = true;
+        const auto count = screens::rows_for(7, n, app, "test").size();
+        n.prefs.has_game_cover_source = true;
+        auto rows = screens::rows_for(7, n, app, "test");
+        assert(rows.size() == count + 1 && !std::strcmp(rows[0].key, "share_game"));
+        assert(rows[1].kind == screens::Kind::choice && !std::strcmp(rows[1].key, "game_cover_source"));
+        assert(rows[1].count == 2 && rows[1].value == "Discord first" && !std::strcmp(rows[1].help_id, "game_cover_source"));
+        n.prefs.set("game_cover_source", 1);
+        assert(screens::rows_for(7, n, app, "test")[1].value == "Patch sites first");
+        n.prefs.set("share_game", 0);
+        assert(screens::rows_for(7, n, app, "test").size() == count);
+    }
     { // only with a core that knows it; the line above the help says why it is not working now
         auto n = s;
         n.prefs.has_noise_removal = true;

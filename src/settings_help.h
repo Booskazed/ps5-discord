@@ -167,9 +167,12 @@ static const struct SettingHelp kSettingHelp[] = {
 
     // Privacy
     {"share_game", "Share game activity",
-     "Shows the PS5 game you're playing on your Discord profile, along with its cover image. Covers are sourced from Discord, prosperopatches.com, or Sony (unless blocked via DNS)."},
+     "Shows the PS5 or PS4 game you're playing on your Discord profile, with its cover. Covers come from "
+     "Discord's game list, prosperopatches.com, orbispatches.com or the PlayStation Store."},
     {"game_cover_source", "Game cover source",
-"Choose which source Dcord checks first when fetching game covers. Other sources remain available as fallbacks. 'Patch sites first' prioritizes orbispatches.com and prosperopatches.com. The default source is Discord."},
+     "The same game can have a different cover in each place. Choose whether Dcord first asks Discord's "
+     "game list or the patch sites, prosperopatches.com and orbispatches.com. If there's no cover there, "
+     "the others are asked."},
     {"privacy_data", "Data on this console",
      "Dcord keeps your sign-in (encrypted, per PS5 user), your settings and its logs in /data/dcord. "
      "Share only the logs folder when reporting a bug."},
