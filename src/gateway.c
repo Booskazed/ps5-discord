@@ -456,7 +456,7 @@ static int send_game(gateway *g)
         }
 
         const char *detail = playing_detail();
-        cJSON_AddStringToObject(a, "details", detail);
+        if (detail[0]) cJSON_AddStringToObject(a, "details", detail);
 
         cJSON_AddItemToArray(acts, a);
     }
