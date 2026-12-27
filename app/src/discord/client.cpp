@@ -2338,6 +2338,8 @@ void Client::poll_voice()
             prefs.notify_live = num(p, "notify_live", 0.0) != 0.0;
             prefs.quiet_hours = clamp_num(num(p, "quiet_hours", 0.0), 0, 0, 4);
             prefs.share_game = num(p, "share_game", 1.0) != 0.0;
+            prefs.has_game_cover_source = p.contains("game_cover_source");
+            prefs.game_cover_source = clamp_num(num(p, "game_cover_source", 0.0), 0, 0, 1);
             prefs.bt_handsfree = num(p, "bt_handsfree", 0.0) != 0.0;
             prefs.overlay = num(p, "overlay", 1.0) != 0.0;
             prefs.overlay_load_on_start = num(p, "overlay_load_on_start", 1.0) != 0.0;

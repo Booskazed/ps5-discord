@@ -114,7 +114,8 @@ The languages other than Spanish, and the Spanish texts added since the first co
 
 | Setting | Choices | Default | What it does |
 |---|---|---|---|
-| **Share game activity** | On, Off | On | Shows the PS5 game you are playing on your Discord profile, with its cover and PlayStation above it. |
+| **Share game activity** | On, Off | On | Shows the PS5 or PS4 game you are playing on your Discord profile, with its cover and PlayStation above it. |
+| **Game cover source** | Discord first, Patch sites first | Discord first | Chooses whether Dcord looks for your game's cover in Discord's game list or on the patch sites (prosperopatches.com, or orbispatches.com for PS4 games) first. If the first place has no cover, the others are asked, with the PlayStation Store last for PS5 games. The row shows while Share game activity is on. |
 | **Data on this console** | Info | | Dcord keeps your sign-in (encrypted, per PS5 user), your settings and its logs in `/data/dcord`. Share only the logs folder when reporting a bug. |
 
 ## Appearance

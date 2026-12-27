@@ -134,6 +134,7 @@ constexpr const char *kCardPlaces[] = {TN("Top left"), TN("Top right"), TN("Bott
 constexpr const char *kHold[] = {"0.3 s", "0.4 s", "0.5 s", "0.6 s", "0.7 s", "0.8 s", "0.9 s",
                                  "1.0 s", "1.1 s", "1.2 s", "1.3 s", "1.4 s", "1.5 s"};
 constexpr const char *kQuiet[] = {TN("Off"), "22:00 – 07:00", "23:00 – 08:00", "00:00 – 08:00", "21:00 – 06:00"};
+constexpr const char *kGameCoverSources[] = {TN("Discord first"), TN("Patch sites first")};
 
 template <int N>
 Row choice_row(const char *title, const char *desc, const char *key, const char *const (&options)[N], int level)
@@ -409,13 +410,17 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
             items.insert(items.begin(), choice_row(T("Language"), "", "language", kLanguages, s.prefs.language));
         return items;
     }
-    case 7:
-        return {
-            toggle_row(T("Share game activity"), T("Your PS5 game on Discord. Covers: prosperopatches.com"),
-                       "share_game", s.prefs.share_game),
+    case 7: {
+        std::vector<Row> rows = {
+            toggle_row(T("Share game activity"), T("Your PS5 or PS4 game and its cover on your Discord profile"), "share_game", s.prefs.share_game),
             {Kind::info, T("Data on this console"),
              T("Your sign-in is encrypted to this console, and nothing on your network can reach the app."), ""},
         };
+        if (s.prefs.share_game && s.prefs.has_game_cover_source)
+            rows.insert(rows.begin() + 1, choice_row(T("Game cover source"), T("Where Dcord looks first for your game's cover"), "game_cover_source",
+                                                     kGameCoverSources, s.prefs.game_cover_source));
+        return rows;
+    }
     case 8:
         return {}; // the theme page instead (ThemePicker)
     default: {
@@ -1265,7 +1270,8 @@ bool SettingsScreen::handle_input(const discord::Snapshot &s, const hui::InputFr
     shown_section_ = section_;
     shown_row_ = row_;
     shown_key_ = key;
-    if (swapped && input.is_pressed(Action::confirm)) return true; // meant for the row that was here
+    if (swapped && (input.is_pressed(Action::confirm) || input.nav == Direction::left || input.nav == Direction::right))
+        return true; // meant for the row that was here
     const bool is_slider = row.kind == Kind::slider || row.kind == Kind::choice;
     if (input.is_pressed(Action::back) || (input.nav == Direction::left && !is_slider))
     {

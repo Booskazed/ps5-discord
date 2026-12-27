@@ -31,7 +31,9 @@ Whether you used the USB installer or FTP, open Dcord and follow these steps onc
     2. On the home screen, highlight the app, press <kbd>Options</kbd>, then **Delete**.
     3. ShadowMount adds it back with the new name.
 
-    If it doesn't come back, run ShadowMount again.
+    If it doesn't come back, close any running game, then start (send) ShadowMount again the way
+    you normally do. Wait up to a minute for the icon to appear. You do not need to restart your
+    PS5 or install Dcord again. A missing icon does not affect your Dcord sign-in or settings.
 - **Your data moves.** Everything moves from `/data/ps5-discord` to `/data/dcord`.
   A copy stays in `/data/ps5-discord` so an older version still works if you roll back.
   The copy is one-time: later changes are not synced back.

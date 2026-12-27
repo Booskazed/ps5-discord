@@ -680,6 +680,9 @@ msgstr "Discord no confirmó el canal de voz."
 msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, scan the QR code again."
 msgstr "Discord cierra la sesión de esta consola y la app la olvida. Se detiene cualquier llamada o En vivo. Para volver, escanea el código QR de nuevo."
 
+msgid "Discord first"
+msgstr "Primero Discord"
+
 msgid "Discord rate limited the voice connection. Wait a minute and try again."
 msgstr "Discord limitó la conexión de voz. Espera un minuto y vuelve a intentarlo."
 
@@ -820,6 +823,9 @@ msgstr "A partir del próximo En vivo. Por encima de 720p · 30 fps puede necesi
 
 msgid "Full"
 msgstr "Completo"
+
+msgid "Game cover source"
+msgstr "Origen de la portada del juego"
 
 msgid "Game sound during calls"
 msgstr "Sonido del juego en llamadas"
@@ -1571,6 +1577,9 @@ msgstr "Vinculando con la consola…"
 msgid "Pairing…"
 msgstr "Vinculando…"
 
+msgid "Patch sites first"
+msgstr "Primero webs de parches"
+
 msgid "People"
 msgstr "Personas"
 
@@ -1922,8 +1931,8 @@ msgstr "Muestra en tu perfil de Discord a qué juego de PS5 juegas."
 msgid "Show the page about what's new again."
 msgstr "Muestra otra vez la página de novedades."
 
-msgid "Shows the PS5 game you are playing on your Discord profile, with its cover. Covers come from prosperopatches.com."
-msgstr "Muestra en tu perfil de Discord el juego de PS5 al que juegas, con su portada. Las portadas vienen de prosperopatches.com."
+msgid "Shows the PS5 or PS4 game you're playing on your Discord profile, with its cover. Covers come from Discord's game list, prosperopatches.com, orbispatches.com or the PlayStation Store."
+msgstr "Muestra en tu perfil de Discord el juego de PS5 o PS4 al que estás jugando, con su portada. Las portadas salen de la lista de juegos de Discord, prosperopatches.com, orbispatches.com o la PlayStation Store."
 
 msgid "Shows the smaller changes and fixes in this version."
 msgstr "Muestra los cambios y arreglos pequeños de esta versión."
@@ -2252,6 +2261,9 @@ msgstr "La superposición no se cargó. Comprueba la fuente seleccionada."
 msgid "The overlay is off, or reloading already."
 msgstr "La superposición está desactivada o ya se está recargando."
 
+msgid "The same game can have a different cover in each place. Choose whether Dcord first asks Discord's game list or the patch sites, prosperopatches.com and orbispatches.com. If there's no cover there, the others are asked."
+msgstr "El mismo juego puede tener una portada distinta en cada sitio. Elige si Dcord consulta primero la lista de juegos de Discord o las webs de parches, prosperopatches.com y orbispatches.com. Si ahí no hay portada, se consultan las demás."
+
 msgid "The update did not start."
 msgstr "La actualización no empezó."
 
@@ -2513,6 +2525,9 @@ msgstr "Novedades de {0}"
 msgid "When a game covers the app, the PS5 shows who wrote."
 msgstr "Cuando un juego tapa la app, la PS5 muestra quién escribió."
 
+msgid "Where Dcord looks first for your game's cover"
+msgstr "Dónde busca Dcord primero la portada de tu juego"
+
 msgid "Where Dcord's source code lives."
 msgstr "Dónde está el código fuente de Dcord."
 
@@ -2564,11 +2579,11 @@ msgstr "Tu cuenta de Discord en esta consola."
 msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
 msgstr "Tu perfil de Discord ahora muestra que estás jugando en PlayStation, encima del nombre de tu juego de PS5 o PS4."
 
-msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
-msgstr "Tu juego de PS5 en Discord. Portadas: prosperopatches.com"
-
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Tu PS5 necesitará reiniciarse después."
+
+msgid "Your PS5 or PS4 game and its cover on your Discord profile"
+msgstr "Tu juego de PS5 o PS4 y su portada en tu perfil de Discord"
 
 msgid "Your USB audio device is not connected. Reconnect it or choose another device."
 msgstr "Tu dispositivo de audio USB no está conectado. Vuelve a conectarlo o elige otro dispositivo."

@@ -680,6 +680,9 @@ msgstr "Discord ses kanalını onaylamadı."
 msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, scan the QR code again."
 msgstr "Discord bu konsolun oturumunu sonlandırır ve uygulama oturumu unutur. Arama veya Yayın Aç durur. Geri dönmek için QR kodu yeniden okut."
 
+msgid "Discord first"
+msgstr "Önce Discord"
+
 msgid "Discord rate limited the voice connection. Wait a minute and try again."
 msgstr "Discord ses bağlantısını hız sınırına taktı. Bir dakika bekleyip tekrar dene."
 
@@ -820,6 +823,9 @@ msgstr "Bir sonraki Yayın Aç'tan itibaren. 720p · 30 fps üzeri Nitro gerekti
 
 msgid "Full"
 msgstr "Tam"
+
+msgid "Game cover source"
+msgstr "Oyun kapağı kaynağı"
 
 msgid "Game sound during calls"
 msgstr "Aramalarda oyun sesi"
@@ -1571,6 +1577,9 @@ msgstr "Konsolla eşleştiriliyor…"
 msgid "Pairing…"
 msgstr "Eşleştiriliyor…"
 
+msgid "Patch sites first"
+msgstr "Önce yama siteleri"
+
 msgid "People"
 msgstr "Kişiler"
 
@@ -1922,8 +1931,8 @@ msgstr "Oynadığın PS5 oyununu Discord profilinde göster."
 msgid "Show the page about what's new again."
 msgstr "Yenilikler sayfasını yeniden göster."
 
-msgid "Shows the PS5 game you are playing on your Discord profile, with its cover. Covers come from prosperopatches.com."
-msgstr "Oynadığın PS5 oyununu Discord profilinde kapağıyla birlikte gösterir. Kapaklar prosperopatches.com'dan gelir."
+msgid "Shows the PS5 or PS4 game you're playing on your Discord profile, with its cover. Covers come from Discord's game list, prosperopatches.com, orbispatches.com or the PlayStation Store."
+msgstr "Oynadığın PS5 veya PS4 oyununu kapağıyla birlikte Discord profilinde gösterir. Kapaklar Discord'un oyun listesinden, prosperopatches.com, orbispatches.com veya PlayStation Store'dan alınır."
 
 msgid "Shows the smaller changes and fixes in this version."
 msgstr "Bu sürümdeki küçük değişiklikleri ve düzeltmeleri gösterir."
@@ -2252,6 +2261,9 @@ msgstr "Kaplama yüklenmedi. Seçili kaynağı kontrol et."
 msgid "The overlay is off, or reloading already."
 msgstr "Kaplama kapalı veya zaten yeniden yükleniyor."
 
+msgid "The same game can have a different cover in each place. Choose whether Dcord first asks Discord's game list or the patch sites, prosperopatches.com and orbispatches.com. If there's no cover there, the others are asked."
+msgstr "Aynı oyunun her yerde farklı bir kapağı olabilir. Dcord'un önce Discord'un oyun listesine mi yoksa yama siteleri prosperopatches.com ve orbispatches.com'a mı bakacağını seç. Orada kapak yoksa diğerlerine bakılır."
+
 msgid "The update did not start."
 msgstr "Güncelleme başlamadı."
 
@@ -2513,6 +2525,9 @@ msgstr "{0} sürümündeki yenilikler"
 msgid "When a game covers the app, the PS5 shows who wrote."
 msgstr "Bir oyun uygulamanın önüne geçtiğinde PS5 kimin yazdığını gösterir."
 
+msgid "Where Dcord looks first for your game's cover"
+msgstr "Dcord'un oyununun kapağını ilk aradığı yer"
+
 msgid "Where Dcord's source code lives."
 msgstr "Dcord'un kaynak kodunun bulunduğu yer."
 
@@ -2564,11 +2579,11 @@ msgstr "Bu konsoldaki Discord hesabın."
 msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
 msgstr "Discord profilinde artık PS5 veya PS4 oyununun adının üzerinde PlayStation'da oynadığın görünüyor."
 
-msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
-msgstr "PS5 oyunun Discord'da. Kapaklar: prosperopatches.com"
-
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Sonrasında PS5'in yeniden başlatılması gerekir."
+
+msgid "Your PS5 or PS4 game and its cover on your Discord profile"
+msgstr "PS5 veya PS4 oyunun ve kapağı Discord profilinde"
 
 msgid "Your USB audio device is not connected. Reconnect it or choose another device."
 msgstr "USB ses cihazın bağlı değil. Yeniden bağla veya başka bir cihaz seç."

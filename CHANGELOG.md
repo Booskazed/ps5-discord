@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Game cover source**: In **Settings → Privacy** you can now choose whether Dcord looks for your
+  game's cover in Discord's list or on the patch sites first. A change also applies to the game
+  you're playing. Thanks to [Saanicc](https://github.com/Saanicc) (#169).
+
 ## [0.9.1] - 2026-12-27
 
 Dcord 0.9.1 is the first normal release of the 0.9 line, and for people who come from 0.8.3-alpha
