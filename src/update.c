@@ -519,13 +519,6 @@ static int app_running(void)
 
 // ---- Check ----
 
-static int github_host(const char *host)
-{
-    return strcmp(host, "api.github.com") == 0 || strcmp(host, "github.com") == 0 ||
-           strcmp(host, "objects.githubusercontent.com") == 0 ||
-           strcmp(host, "release-assets.githubusercontent.com") == 0;
-}
-
 typedef struct {
     char *data;
     size_t len, cap;
@@ -550,11 +543,11 @@ static int to_buffer(void *user, const void *data, size_t len)
 static int fetch(const char *url, unsigned long long limit, buffer *b)
 {
     memset(b, 0, sizeof *b);
-    int status = http_get_url(url, github_host, limit, to_buffer, b);
+    int status = http_get_url(url, update_github_host, limit, to_buffer, b);
     if (status == HTTP_CUT) { // the connection ended early: once more, at once
         free(b->data);
         memset(b, 0, sizeof *b);
-        status = http_get_url(url, github_host, limit, to_buffer, b);
+        status = http_get_url(url, update_github_host, limit, to_buffer, b);
     }
     if (status != 200 || !b->data) {
         free(b->data);
@@ -801,7 +794,7 @@ static int stage(void)
     download d = {.fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600)};
     mbedtls_sha256_init(&d.sha);
     mbedtls_sha256_starts(&d.sha, 0);
-    int status = d.fd >= 0 ? http_get_url(url, github_host, m.size, to_file, &d) : -1;
+    int status = d.fd >= 0 ? http_get_url(url, update_github_host, m.size, to_file, &d) : -1;
     unsigned char sha[32];
     mbedtls_sha256_finish(&d.sha, sha);
     mbedtls_sha256_free(&d.sha);

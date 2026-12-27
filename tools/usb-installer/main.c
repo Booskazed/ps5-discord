@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Built with -std=gnu11 (see Makefile): the PS5 headers need the BSD names visible.
 #include "cookies.h"
+#ifdef INSTALLER_ONLINE
+#include "online.h"
+#endif
 #include "pkg.h"
 #include "ui.h"
 #include "../../src/update_guard.h"
@@ -17,6 +20,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,8 +40,10 @@
 #define INSTALL "/data/homebrew/" PKG_TITLE
 #define STAGE "/data/homebrew/." PKG_TITLE ".install"
 #define OLD "/data/homebrew/." PKG_TITLE ".old"
+#define SPARE "/data/homebrew/." PKG_TITLE ".old2" // the backup when OLD is taken
 #define STATE_DIR "/data/homebrew/.dcord-installer"
 #define LOG_PATH STATE_DIR "/installer.log"
+#define DOWNLOAD STATE_DIR "/download.zip"
 #define FS_CALL(call) (errno = 0, (call))
 #define HTTP_CAP (256 * 1024)
 
@@ -50,6 +56,8 @@ int sceSystemServiceLaunchWebBrowser(const char *, void *);
 int sceKernelSetProcessName(const char *name);
 #endif
 
+static void message(int toast, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+// toast 0: the log, and the cause if this run fails; -1: the log only.
 static void message(int toast, const char *fmt, ...)
 {
     int saved_errno = errno;
@@ -71,7 +79,7 @@ static void message(int toast, const char *fmt, ...)
         fflush(log_file);
     }
 #ifdef __PROSPERO__
-    if (!toast || (browser_mode && toast < 3)) { errno = saved_errno; return; }
+    if (toast <= 0 || (browser_mode && toast < 3)) { errno = saved_errno; return; }
     struct notification { char reserved[45]; char message[3075]; } req = {0};
     extern int sceKernelSendNotificationRequest(int, struct notification *, size_t, int);
     snprintf(req.message, sizeof req.message, "%s%s",
@@ -85,6 +93,19 @@ static void message(int toast, const char *fmt, ...)
 
 #define report(...) message(1, __VA_ARGS__)
 #define detail(...) message(0, __VA_ARGS__)
+
+#ifdef INSTALLER_ONLINE
+// The core's network code logs through this (src/log.h).
+void log_printf(const char *fmt, ...)
+{
+    char line[400];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    message(-1, "%s", line);
+}
+#endif
 
 static int directory(const char *path)
 {
@@ -521,12 +542,36 @@ static int stop_core(char *reply)
     return -1;
 }
 
+// OLD or SPARE before an install means an earlier one was cut short (power, a blocked
+// rollback) or could not clean up. INSTALL is always whole, as it only ever gets there by a
+// rename; a backup may be half removed. So a backup goes back only when INSTALL is missing,
+// SPARE first (it was INSTALL last), and nothing is removed that could still be the last
+// version that worked: OLD stays until the new version runs. Dcord is closed here.
+static int recover(const char **backup)
+{
+    struct stat st;
+    int installed = FS_CALL(lstat(INSTALL, &st)) == 0;
+    if (!installed && !data_path_absent_error(errno)) return -1;
+    if (!installed) {
+        const char *from = FS_CALL(lstat(SPARE, &st)) == 0 ? SPARE : OLD;
+        if (FS_CALL(rename(from, INSTALL)) == 0) {
+            if (sync_dir("/data/homebrew") != 0) return -1;
+            errno = 0;
+            detail("An earlier install was cut short; the version before it is back in place");
+        } else if (!data_path_absent_error(errno)) return -1;
+    }
+    *backup = OLD;
+    if (FS_CALL(lstat(OLD, &st)) != 0) return data_path_absent_error(errno) ? 0 : -1;
+    *backup = SPARE;
+    return remove_tree(SPARE);
+}
+
 static unsigned next_percent = 25, next_toast_percent = 25;
 static void progress(uint64_t done, uint64_t total)
 {
     if (!total) return;
     unsigned percent = done >= total ? 100 : (unsigned)((long double)done * 100 / total);
-    ui_progress(percent);
+    ui_progress("Unpacking", percent);
     if (next_percent <= 100 && percent >= next_percent) {
         detail("Unpacking: %u%%", percent);
         next_percent = (percent / 25 + 1) * 25;
@@ -721,12 +766,19 @@ static int wait_version(const char *version, char *reply)
 
 // A normal install takes about a minute and every wait above is bounded; this only ends a
 // run stuck somewhere unbounded (a USB read that never returns), so the payload always exits.
-#define WATCHDOG_SECONDS (20 * 60)
+// A download may take longer than that: each piece of it moves the end.
+#define WATCHDOG_MINUTES 20
+static _Atomic int64_t watchdog_end;
+static void watchdog_renew(void)
+{
+    atomic_store(&watchdog_end, now_ms() + WATCHDOG_MINUTES * 60 * 1000);
+}
+
 static void *watchdog(void *arg)
 {
     (void)arg;
-    sleep(WATCHDOG_SECONDS);
-    static const char line[] = "Dcord installer: watchdog: no finish after 20 minutes, giving up\n";
+    while (now_ms() < atomic_load(&watchdog_end)) sleep(1);
+    static const char line[] = "Dcord installer: watchdog: no progress for 20 minutes, giving up\n";
     if (log_file) { fputs(line, log_file); fflush(log_file); }
 #ifdef __PROSPERO__
     klog_printf("%s", line);
@@ -734,6 +786,70 @@ static void *watchdog(void *arg)
     _exit(2);
     return NULL;
 }
+
+#ifdef INSTALLER_ONLINE
+static void release_found(const update_manifest *m)
+{
+    char text[128];
+    snprintf(text, sizeof text, "Dcord %s, %llu MB", m->version, (unsigned long long)(m->size + 500000) / 1000000);
+    ui_step(UI_FIND, UI_RUNNING, text);
+    ui_progress("Downloading", 0);
+    report("Downloading Dcord %s", m->version);
+}
+
+static void downloaded(uint64_t done, uint64_t total)
+{
+    static unsigned last;
+    unsigned percent = total ? (unsigned)(done * 100 / total) : 0;
+    watchdog_renew();
+    ui_progress("Downloading", percent);
+    if (percent / 25 != last / 25) detail("Downloading: %u%%", percent);
+    last = percent;
+}
+
+static const struct { const char *headline, *next; } online_texts[] = {
+    [ONLINE_NETWORK] = {"Couldn't reach GitHub.", "Check the PS5's internet connection, then try again."},
+    [ONLINE_CLOCK] = {"The PS5's date is wrong, so GitHub can't be checked.", "Set the date and time in the PS5's settings, then try again."},
+    [ONLINE_NOT_READY] = {"GitHub doesn't have the latest Dcord ready.", "Try again in a few minutes."},
+    [ONLINE_SIGNATURE] = {"The release isn't signed by Dcord.", "Try again later."},
+    [ONLINE_SPACE] = {"There isn't enough free space on the PS5.", "Free up some space, then try again."},
+    [ONLINE_STOPPED] = {"The download stopped before it was complete.", "Check the PS5's internet connection, then try again."},
+    [ONLINE_CHECKSUM] = {"The download is damaged.", "Try again."},
+    [ONLINE_WRITE] = {"The download couldn't be saved.", "Try again."},
+};
+
+// The newest release into DOWNLOAD. Nothing of the installed app is touched here, so a
+// failure can be tried again from the page. 0, or -1 with the page's text in headline.
+static int download_package(char version[64], char *headline, size_t cap)
+{
+    for (;;) {
+        ui_step(UI_FIND, UI_RUNNING, "Asking GitHub for the latest version");
+        detail("Asking GitHub for the latest version");
+        update_manifest m;
+        watchdog_renew(); // the wait for "Try again" used some of it
+        if (remove_tree(STAGE) != 0) detail("Cannot remove old temporary files"); // room for the download
+        errno = 0;
+        enum online_result r = online_get(NULL, DOWNLOAD, &m, release_found, downloaded);
+        watchdog_renew();
+        if (r == ONLINE_OK) {
+            ui_progress(NULL, 0);
+            snprintf(version, 64, "%s", m.version);
+            char text[128];
+            snprintf(text, sizeof text, "Dcord %s", m.version);
+            ui_step(UI_FIND, UI_DONE, text);
+            detail("Downloaded and checked %s", m.asset);
+            return 0;
+        }
+        const char *text = online_texts[r].headline;
+        snprintf(headline, cap, "%s Nothing was changed.", text);
+        errno = 0;
+        detail("%s", text);
+        ui_step(UI_FIND, UI_FAILED, text);
+        // The page may stay open while the network is repaired.
+        if (!browser_mode || !ui_ask_retry(headline, online_texts[r].next, (WATCHDOG_MINUTES - 5) * 60 * 1000)) return -1;
+    }
+}
+#endif
 
 int main(void)
 {
@@ -744,16 +860,17 @@ int main(void)
 #endif
     signal(SIGPIPE, SIG_IGN);
     pthread_t watchdog_thread;
+    watchdog_renew();
     if (pthread_create(&watchdog_thread, NULL, watchdog, NULL) == 0)
         pthread_detach(watchdog_thread);
     int guard = -1, new_guard = -1, had_old = 0, swapped = 0, result = 1;
-    char zip[1024], why[256] = "", version[64];
+    char zip[1024], why[256] = "", version[64], expected[64] = "";
     char *reply = NULL;
     enum ui_step active_step = UI_FIND;
     char headline[512] = "", cause[768] = "";
     int failure_saved = 0;
-    enum { OTHER, NO_ZIP, MANY_ZIPS, INVALID_ZIP, APP_OPEN, CORE_STOP, CORE_START } failure = OTHER;
-    const char *reason = "could not prepare installation";
+    enum { OTHER, DOWNLOAD_FAILED, NO_ZIP, MANY_ZIPS, INVALID_ZIP, APP_OPEN, CORE_STOP, CORE_START } failure = OTHER;
+    const char *reason = "could not prepare installation", *backup = OLD;
     int rollback_failed = 0, rolled_back = 0, kept_files = 0, core_stopped = 0;
     if (directory("/data/homebrew") || directory(STATE_DIR)) {
         detail("Cannot create installer log directory: rc=0xffffffff errno=%d (%s)", errno, strerror(errno));
@@ -767,7 +884,12 @@ int main(void)
         return 1;
     }
     errno = 0;
+#ifdef INSTALLER_ONLINE
+    detail("Starting online installer");
+    ui_package_step("Download Dcord");
+#else
     detail("Starting USB installer");
+#endif
     int ui_rc = ui_start(), ui_error = errno;
     page_started = ui_rc == 0;
     if (!page_started) {
@@ -782,6 +904,10 @@ int main(void)
     }
     open_browser(0);
     if (browser_mode) message(3, "follow the progress in the browser");
+#ifdef INSTALLER_ONLINE
+    if (download_package(expected, headline, sizeof headline) != 0) { failure = DOWNLOAD_FAILED; goto done; }
+    snprintf(zip, sizeof zip, "%s", DOWNLOAD);
+#else
     ui_step(UI_FIND, UI_RUNNING, NULL);
     detail("Finding Dcord package on USB");
     errno = 0;
@@ -795,6 +921,7 @@ int main(void)
     const char *name = strrchr(zip, '/');
     report("Found %s on USB", name ? name + 1 : zip);
     ui_step(UI_FIND, UI_DONE, name ? name + 1 : zip);
+#endif
     active_step = UI_APP;
     ui_step(UI_APP, UI_RUNNING, NULL);
     if (close_app() != 0) {
@@ -814,8 +941,8 @@ int main(void)
     active_step = UI_UNPACK;
     ui_step(UI_UNPACK, UI_RUNNING, NULL);
     struct stat st;
-    if (FS_CALL(lstat(OLD, &st)) == 0 || !data_path_absent_error(errno)) {
-        detail("Previous backup exists or is inaccessible: " OLD "; preserve it and resolve before retrying");
+    if (recover(&backup) != 0) {
+        detail("Cannot sort out the files of an unfinished install: " OLD ", " SPARE);
         reason = "previous backup needs attention";
         goto done;
     }
@@ -826,17 +953,28 @@ int main(void)
     } else if (!data_path_absent_error(errno)) { detail("Cannot inspect existing install"); reason = "could not check installed files"; goto done; }
     detail("Preparing staging directory");
     if (remove_tree(STAGE) != 0) { detail("Cannot safely remove stale staging directory"); reason = "could not clear temporary files"; goto done; }
-    detail("Unpacking USB package");
+    detail("Unpacking package");
     errno = 0;
     if (pkg_unpack(zip, STAGE, version, sizeof version, progress, why, sizeof why) != 0) {
         detail("%s", why);
         if (!strcasecmp(why, "out of memory")) reason = "out of memory";
         else if (!strcmp(why, "cannot write") || strstr(why, "staging") ||
                  strstr(why, "Staging")) reason = "could not write temporary files";
+        else if (errno == ENOSPC || errno == EDQUOT) reason = "not enough free space";
+        else if (expected[0]) reason = "could not unpack the download"; // its checksum was right
         else if (!strcmp(why, "Zip file missing or not a regular file")) reason = "could not read USB zip";
         else if (!strncmp(why, "Cannot read ", 12)) reason = "could not read package files";
         else failure = INVALID_ZIP;
         goto done;
+    }
+    if (expected[0]) {
+        FS_CALL(unlink(zip)); // our own download
+        if (strcmp(version, expected) != 0) {
+            errno = 0;
+            detail("The package says it is %s, not %s", version, expected);
+            reason = "the download is another version";
+            goto done;
+        }
     }
     int staged = open(STAGE "/" PKG_TITLE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     int modes = staged >= 0 ? install_modes(staged) : -1;
@@ -846,7 +984,7 @@ int main(void)
     if (lock_app(STAGE "/" PKG_TITLE, &new_guard) != 0) {
         detail("Staged app files are busy; retry installation"); reason = "temporary app files are busy"; goto done;
     }
-    ui_progress(100);
+    ui_progress(NULL, 100);
     ui_step(UI_UNPACK, UI_DONE, NULL);
     active_step = UI_CORE;
     ui_step(UI_CORE, UI_RUNNING, "Checking core again before replacing files");
@@ -865,14 +1003,14 @@ int main(void)
     active_step = UI_SWAP;
     ui_step(UI_SWAP, UI_RUNNING, had_old ? NULL : "No old install to back up");
     detail("Swapping installed app");
-    if (had_old && FS_CALL(rename(INSTALL, OLD)) != 0) { detail("Cannot move existing install to backup"); reason = "could not back up installed files"; goto done; }
+    if (had_old && FS_CALL(rename(INSTALL, backup)) != 0) { detail("Cannot move existing install to backup"); reason = "could not back up installed files"; goto done; }
     if (FS_CALL(rename(STAGE "/" PKG_TITLE, INSTALL)) != 0) {
         detail("Cannot move staged app into place");
         snprintf(cause, sizeof cause, "%s", last_cause);
         failure_saved = 1;
         reason = "could not put app files in place";
-        if (had_old && FS_CALL(rename(OLD, INSTALL)) != 0) {
-            detail("Rollback failed; previous install preserved at " OLD);
+        if (had_old && FS_CALL(rename(backup, INSTALL)) != 0) {
+            detail("Rollback failed; previous install preserved at %s", backup);
             rollback_failed = 1;
         } else if (had_old) rolled_back = 1;
         if (sync_dir("/data/homebrew") != 0) detail("Cannot sync paths after failed swap");
@@ -911,11 +1049,11 @@ int main(void)
         ui_step(UI_CLEANUP, UI_FAILED, last_cause);
         kept_files = 1;
     } else if (app_running() != 0) {
-        detail("Installed; backup retained until Dcord is closed and cleanup is safe");
+        detail("Installed; old files stay until the next install, as Dcord is open");
         ui_step(UI_CLEANUP, UI_SKIPPED, last_cause);
         kept_files = 1;
-    } else if (remove_tree(OLD) || remove_tree(STAGE)) {
-        detail("Installed; some backup/staging files retained");
+    } else if (remove_tree(OLD) || remove_tree(SPARE) || remove_tree(STAGE)) {
+        detail("Installed; some old files stay until the next install");
         ui_step(UI_CLEANUP, UI_FAILED, last_cause);
         kept_files = 1;
     } else ui_step(UI_CLEANUP, UI_DONE, NULL);
@@ -940,8 +1078,8 @@ rollback:
         goto done;
     }
     swapped = 0;
-    if (had_old && FS_CALL(rename(OLD, INSTALL)) != 0) {
-        detail("Rollback failed; previous install at " OLD ", failed install at " STAGE);
+    if (had_old && FS_CALL(rename(backup, INSTALL)) != 0) {
+        detail("Rollback failed; previous install at %s, failed install at " STAGE, backup);
         goto done;
     }
     if (sync_dir("/data/homebrew") != 0) detail("Rollback restored paths; directory sync failed");
@@ -949,10 +1087,12 @@ rollback:
     rollback_failed = 0;
     rolled_back = 1;
 done:
+    if (expected[0]) FS_CALL(unlink(DOWNLOAD));
     if (result && !failure_saved) snprintf(cause, sizeof cause, "%s", last_cause);
-    if (result && swapped) detail("Installation incomplete; install retained%s", had_old ? "; backup at " OLD : "");
+    if (result && swapped) detail("Installation incomplete; install retained%s%s", had_old ? "; backup at " : "", had_old ? backup : "");
     if (result) {
-        if (rollback_failed)
+        if (failure == DOWNLOAD_FAILED) { /* download_package filled headline and its step */ }
+        else if (rollback_failed)
             snprintf(headline, sizeof headline, "Install failed and could not be undone automatically. See " LOG_PATH);
         else if (rolled_back && failure == CORE_START)
             snprintf(headline, sizeof headline, "Dcord didn't start. %s", had_old ? "Your previous version was restored." : "Nothing was installed.");
@@ -971,7 +1111,7 @@ done:
         else
             snprintf(headline, sizeof headline, "Install failed: %s. Nothing was changed.", reason);
     }
-    if (result && page_started) {
+    if (result && page_started && failure != DOWNLOAD_FAILED) {
         char step_failure[1400];
         snprintf(step_failure, sizeof step_failure, "%s %s.", headline, cause);
         ui_step(active_step, UI_FAILED, step_failure);
