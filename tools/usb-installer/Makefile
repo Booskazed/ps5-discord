@@ -72,12 +72,12 @@ build-ps5/ca_bundle.c: ../../$(CA_PEM) ../embed.py
 	python3 ../embed.py $< $@ ca_bundle_pem
 
 dcord-installer.elf: main.c ui.c ui.h cookies.c cookies.h pkg.h $(PKG_SRC) $(PS5_DEP_OBJ) ../../src/update_guard.h $(FW_SHIM) Makefile
-	PS5_PAYLOAD_SDK=$(SDK) $(PS5_CC) $(WARN) $(HARDEN) -O2 $(SECTIONS) $(INCLUDES) $(FW_WRAP) -o $@ main.c ui.c cookies.c $(FW_SHIM) $(PKG_SRC) $(PS5_DEP_OBJ) -lkernel_sys -lpthread -lSceSystemService
+	PS5_PAYLOAD_SDK=$(SDK) $(PS5_CC) $(WARN) $(HARDEN) -O2 $(SECTIONS) $(INCLUDES) $(FW_WRAP) -o $@ main.c ui.c cookies.c $(FW_SHIM) $(PKG_SRC) $(PS5_DEP_OBJ) -lkernel_sys -lpthread
 
 INSTALLER_DEPS := main.c ui.c ui.h cookies.c cookies.h pkg.h $(PKG_SRC) $(ONLINE_SRC) $(ONLINE_DEPS) build-ps5/ca_bundle.c $(PS5_DEP_OBJ) $(PS5_MBED_OBJ) ../../src/update_guard.h $(FW_SHIM) Makefile
 define build_online
 PS5_PAYLOAD_SDK=$(SDK) $(PS5_CC) $(WARN) $(HARDEN) -O2 $(SECTIONS) $(INCLUDES) $(PS5_MBED_FLAGS) $(FW_WRAP) -DINSTALLER_ONLINE $(1) -o $@ main.c ui.c cookies.c $(FW_SHIM) \
-	$(PKG_SRC) $(ONLINE_SRC) build-ps5/ca_bundle.c ../../src/platform/entropy_ps5.c $(PS5_DEP_OBJ) $(PS5_MBED_OBJ) -lkernel_sys -lpthread -lSceSystemService
+	$(PKG_SRC) $(ONLINE_SRC) build-ps5/ca_bundle.c ../../src/platform/entropy_ps5.c $(PS5_DEP_OBJ) $(PS5_MBED_OBJ) -lkernel_sys -lpthread
 endef
 dcord-installer-online.elf: $(INSTALLER_DEPS)
 	$(call build_online,)

@@ -52,7 +52,6 @@ static int page_started, browser_mode, screen_user = -1;
 static char last_cause[768];
 
 #ifdef __PROSPERO__
-int sceSystemServiceLaunchWebBrowser(const char *, void *);
 int sceKernelSetProcessName(const char *name);
 #endif
 
@@ -195,12 +194,17 @@ static void open_browser(int quiet)
     int (*terminate)(void) = lib ? (int (*)(void))dlsym(lib, "sceUserServiceTerminate") : NULL;
     if (lib && (!initialize || !foreground || !terminate))
         detail("UserService symbols unavailable: rc=0x0 errno=%d; retrying browser directly", errno);
+    // Not linked in: loading this library prints, and before main() that would reach the sender.
+    void *system = dlopen("libSceSystemService.sprx", RTLD_NOW);
+    int (*launch)(const char *, void *) =
+        system ? (int (*)(const char *, void *))dlsym(system, "sceSystemServiceLaunchWebBrowser") : NULL;
+    if (!launch) detail("sceSystemServiceLaunchWebBrowser unavailable: errno=%d", errno);
     int init_seen[31], user_seen[31], browser_seen[31];
     unsigned init_count = 0, user_count = 0, browser_count = 0;
     int owned = 0, ready = 0;
     // NULL browser options select the physical foreground user, never the sender.
     int64_t until = now_ms() + 30000;
-    for (int first = 1;; first = 0) {
+    for (int first = 1; launch; first = 0) {
         int user = -1, can_launch = 1;
         if (initialize && foreground && terminate) {
             if (!ready) {
@@ -222,7 +226,7 @@ static void open_browser(int quiet)
         }
         if (can_launch) {
             errno = 0;
-            int rc = sceSystemServiceLaunchWebBrowser(UI_URL, NULL), error = errno;
+            int rc = launch(UI_URL, NULL), error = errno;
             if (rc == 0) { browser_mode = 1; detail("Browser opened: rc=0x00000000"); break; }
             launch_error("sceSystemServiceLaunchWebBrowser", rc, error, browser_seen, &browser_count);
         }
