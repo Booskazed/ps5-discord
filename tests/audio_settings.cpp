@@ -1154,7 +1154,7 @@ int main()
         row = screens::rows_for(1, n, app, "test")[2];
         assert(row.on && row.desc.find("paused") != std::string::npos);
         n.voice.noise_removal_state = "off";
-        assert(screens::rows_for(1, n, app, "test")[2].desc.find("off for this call") != std::string::npos);
+        assert(screens::rows_for(1, n, app, "test")[2].desc.find("running in this call") != std::string::npos);
         n.voice.noise_removal_state = "on";
         assert(screens::rows_for(1, n, app, "test")[2].desc.empty());
         n.prefs.has_echo_removal = true;
@@ -1166,7 +1166,7 @@ int main()
         row = screens::rows_for(1, n, app, "test")[2];
         assert(row.on && row.desc.find("Echo removal is paused") != std::string::npos);
         n.voice.echo_removal_state = "off";
-        assert(screens::rows_for(1, n, app, "test")[2].desc.find("off for this call") != std::string::npos);
+        assert(screens::rows_for(1, n, app, "test")[2].desc.find("running in this call") != std::string::npos);
     }
     s.prefs.set("voice_chat_audio", 1);
     assert(screens::rows_for(1, s, app, "test")[4].on);

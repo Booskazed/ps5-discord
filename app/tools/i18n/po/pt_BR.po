@@ -731,6 +731,9 @@ msgstr "Remoção de eco (experimental) tira do seu microfone as vozes da chamad
 msgid "Echo removal is on"
 msgstr "Remoção de eco ativada"
 
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "A remoção de eco não está funcionando nesta chamada. Desative e ative novamente para tentar de novo."
+
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "A remoção de eco está pausada enquanto seu PS5 está ocupado. Ela volta sozinha."
 
@@ -1324,6 +1327,9 @@ msgstr "Remoção de ruído (experimental) remove ruído de ventoinha, som ambie
 
 msgid "Noise removal is on"
 msgstr "Remoção de ruído ativada"
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "A remoção de ruído não está funcionando nesta chamada. Desative e ative novamente para tentar de novo."
 
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "A remoção de ruído está pausada enquanto seu PS5 está ocupado. Ela volta sozinha."
@@ -2557,12 +2563,6 @@ msgstr "Sua conta do Discord neste console."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Seu jogo de PS5 no Discord. Capas: prosperopatches.com"
-
-msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
-msgstr "Seu PS5 está muito ocupado, então a remoção de eco foi desativada nesta chamada. Desative e ative novamente para tentar de novo."
-
-msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
-msgstr "Seu PS5 está muito ocupado, então a remoção de ruído foi desativada nesta chamada. Desative e ative novamente para tentar de novo."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Seu PS5 precisa ser reiniciado depois."

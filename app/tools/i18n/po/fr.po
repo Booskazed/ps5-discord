@@ -731,6 +731,9 @@ msgstr "Suppression de l'écho (expérimentale) retire de ton micro les voix de 
 msgid "Echo removal is on"
 msgstr "Suppression de l'écho activée"
 
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "La suppression de l'écho ne fonctionne pas pour cet appel. Désactive-la puis réactive-la pour réessayer."
+
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "La suppression de l'écho est en pause pendant que ta PS5 est sollicitée. Elle reprendra d'elle-même."
 
@@ -1324,6 +1327,9 @@ msgstr "Suppression du bruit (expérimentale) réduit le bruit des ventilateurs,
 
 msgid "Noise removal is on"
 msgstr "Suppression du bruit activée"
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "La suppression du bruit ne fonctionne pas pour cet appel. Désactive-la puis réactive-la pour réessayer."
 
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "La suppression du bruit est en pause pendant que ta PS5 est sollicitée. Elle reprendra d'elle-même."
@@ -2557,12 +2563,6 @@ msgstr "Ton compte Discord sur cette console."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Ton jeu PS5 sur Discord. Jaquettes : prosperopatches.com"
-
-msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
-msgstr "Ta PS5 est trop sollicitée, la suppression de l'écho est donc désactivée pour cet appel. Désactive-la puis réactive-la pour réessayer."
-
-msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
-msgstr "Ta PS5 est trop sollicitée, la suppression du bruit est donc désactivée pour cet appel. Désactive-la puis réactive-la pour réessayer."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Ta PS5 devra redémarrer ensuite."

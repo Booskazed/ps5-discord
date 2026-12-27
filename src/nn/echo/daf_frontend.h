@@ -39,26 +39,26 @@ struct daf_frontend {
     static constexpr float G_CONF_THR = 8.0f;
 
     // controller weights (flattened, row-major as in pytorch)
-    std::vector<float> g_ln_w, g_ln_b, g_wih, g_whh, g_bih, g_bhh;       // glob
-    std::vector<float> b_ln_w, b_ln_b, b_wih, b_whh, b_bih, b_bhh;       // bins
-    std::vector<float> p_ln_w, p_ln_b, p_wih, p_whh, p_bih, p_bhh;       // part
-    std::vector<float> head_w, head_b, p_head_w, p_head_b;
+    vec<float> g_ln_w, g_ln_b, g_wih, g_whh, g_bih, g_bhh;       // glob
+    vec<float> b_ln_w, b_ln_b, b_wih, b_whh, b_bih, b_bhh;       // bins
+    vec<float> p_ln_w, p_ln_b, p_wih, p_whh, p_bih, p_bhh;       // part
+    vec<float> head_w, head_b, p_head_w, p_head_b;
 
     // filter state
-    std::vector<float> Hr, Hi;             // (N, NB)
-    std::vector<float> Xr_r, Xr_i;         // (N, NB) ring, newest at p=0
-    std::vector<float> P;                  // (N, NB)
-    std::vector<float> x_old;              // (M)
+    vec<float> Hr, Hi;             // (N, NB)
+    vec<float> Xr_r, Xr_i;         // (N, NB) ring, newest at p=0
+    vec<float> P;                  // (N, NB)
+    vec<float> x_old;              // (M)
     int p_idx = 0;
 
     // controller state
-    std::vector<float> hg;                 // (8)
-    std::vector<float> hb;                 // (NB, 16)
-    std::vector<float> hp;                 // (N, 8)
+    vec<float> hg;                 // (8)
+    vec<float> hb;                 // (NB, 16)
+    vec<float> hp;                 // (N, 8)
 
     // GCC state
-    std::vector<float> gcc_Sr, gcc_Si;     // (G_NFFT/2+1)
-    std::vector<float> mic_ring, ref_ring; // G_WIN history for windows
+    vec<float> gcc_Sr, gcc_Si;     // (G_NFFT/2+1)
+    vec<float> mic_ring, ref_ring; // G_WIN history for windows
     long long n_seen = 0;
     float gcc_maxrms = 1e-12f;
     float gcc_conf = 0.0f;                 // confidence of the last gcc_update
@@ -71,11 +71,11 @@ struct daf_frontend {
     static constexpr long long LOCK_AFTER = 56000;  // 3.5 s                     // applied ref delay (samples)
 
     // ref delay line for shift application
-    std::vector<float> ref_dline;          // G_MAXLAG + M
+    vec<float> ref_dline;          // G_MAXLAG + M
     size_t ref_dpos = 0;
 
     // scratch
-    std::vector<float> scratch;
+    vec<float> scratch;
 };
 
 /// Load daf.* tensors from the model. Returns false (and leaves
@@ -88,7 +88,7 @@ bool daf_init_npy(daf_frontend& fe, const localvqe_model& m);
 /// Init directly from a raw NpyArray tensor map — used when a GTCRN gguf embeds
 /// the DAF front-end under daf.* (a self-contained compact-line model). Returns
 /// false if no daf.* tensors are present.
-bool daf_init_tensors(daf_frontend& fe, const std::map<std::string, NpyArray>& tensors);
+bool daf_init_tensors(daf_frontend& fe, const tensor_map& tensors);
 
 /// Reset all online state (new utterance).
 void daf_reset(daf_frontend& fe);

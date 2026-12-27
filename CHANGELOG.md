@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Noise and echo removal notice**: The one-time notice that both are on could be used up without you seeing it, if the PS5 home screen came up at that moment. Now it comes again if it was hardly on screen.
+- **Message when removal switches off**: If noise or echo removal switched itself off in a call, Dcord always blamed a busy PS5, even when that wasn't the reason. Now it only says that it isn't running and how to try again.
+- **Echo removal memory**: Echo removal now needs half as much memory to start. If there is too little, it stays off and your call goes on.
+
 ## [0.9.0-rc.1] - 2026-12-27
 
 Dcord 0.9.0-rc.1 is the release candidate for the next big version of Dcord.

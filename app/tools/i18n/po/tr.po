@@ -731,6 +731,9 @@ msgstr "Yankı giderme (deneysel), görüşmedekilerin TV'den gelen seslerini mi
 msgid "Echo removal is on"
 msgstr "Yankı giderme açık"
 
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "Bu aramada yankı giderme çalışmıyor. Yeniden denemek için kapatıp aç."
+
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "PS5'in yoğun olduğu için yankı giderme duraklatıldı. Kendiliğinden geri gelecek."
 
@@ -1324,6 +1327,9 @@ msgstr "Gürültü giderme (deneysel), fan sesini, oda gürültüsünü ve tuş 
 
 msgid "Noise removal is on"
 msgstr "Gürültü giderme açık"
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "Bu aramada gürültü giderme çalışmıyor. Yeniden denemek için kapatıp aç."
 
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "PS5'in yoğun olduğu için gürültü giderme duraklatıldı. Kendiliğinden geri gelecek."
@@ -2557,12 +2563,6 @@ msgstr "Bu konsoldaki Discord hesabın."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "PS5 oyunun Discord'da. Kapaklar: prosperopatches.com"
-
-msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
-msgstr "PS5'in çok yoğun olduğu için bu aramada yankı giderme kapatıldı. Yeniden denemek için kapatıp aç."
-
-msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
-msgstr "PS5'in çok yoğun olduğu için bu aramada gürültü giderme kapatıldı. Yeniden denemek için kapatıp aç."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Sonrasında PS5'in yeniden başlatılması gerekir."

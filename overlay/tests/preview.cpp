@@ -272,9 +272,9 @@ int main(int argc,char** argv){
                 "R\t11\t21\t3\t%s\t%s\tSovi, Tallow, Ryn\n",from,room,to,room);
             on_chat(people,b);on_pad(kCross,0,0,b);snap(picture);
         };
-        question("General","Kalamadan server","Starcraft's server","rooms-switch-general");
-        question("Weekend tournament planning and practice room","Kalamadan competitive gaming community",
-                 "Starcraft's international strategy club","rooms-switch-long");
+        question("General","Weekend server","Robin's server","rooms-switch-general");
+        question("Weekend tournament planning and practice room","Weekend competitive gaming community",
+                 "Robin's international strategy club","rooms-switch-long");
         on_text("3|c|o|1||0|Ember Run|18:42|720p · 30 fps||0~~|18~~Vexa~t,17~~Orryn~m",b);
         live_rooms(false);on_pad(kCross,0,0,b);
         on_pad(kDown,0,0,b);on_pad(kCross,0,0,b);snap("rooms-h-joining");

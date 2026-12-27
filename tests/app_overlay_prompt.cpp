@@ -47,6 +47,9 @@ struct ToastRecord
     float seconds;
 };
 std::vector<ToastRecord> g_toasts;
+int g_toast_dismissals = 0;
+bool g_toast_waits = false; // others are shown before the newest one
+float g_toast_left = 1.0f;  // of the newest one
 } // namespace
 
 namespace hui::sys
@@ -103,9 +106,19 @@ int ToastStack::push(StatusKind kind, std::string title, std::string body, float
     toast.title = std::move(title);
     toast.body = std::move(body);
     queue_.push_back(std::move(toast));
+    g_toast_left = 1.0f;
     return g_toast_pushes;
 }
-void ToastStack::update(float, Feedback &) {}
+void ToastStack::dismiss(int id)
+{
+    assert(id == g_toast_pushes); // the newest one
+    ++g_toast_dismissals;
+}
+float ToastStack::remaining(int id) const { return id == g_toast_pushes && !g_toast_waits && g_toast_left > 0.0f ? g_toast_left : -1.0f; }
+void ToastStack::update(float dt, Feedback &)
+{
+    if (!g_toast_waits) g_toast_left -= dt / 10.0f;
+}
 void ToastStack::draw(Canvas &) const
 {
     for (const Toast &toast : queue_)
@@ -1259,11 +1272,41 @@ int main()
         app->update({}, 0.25f, feedback);
         assert(g_toasts.size() == 1 && g_toasts[0].title == "Noise and echo removal are on");
         assert(g_toasts[0].body == "These are still experimental. You can turn them off in Settings, under Voice.");
-        assert(told() == 1);
+        assert(!told()); // the PS5 home screen may already be in front
+        const int dismissed = g_toast_dismissals;
+        snapshot.in_background = true;
+        app->update({}, 0.25f, feedback);
+        app->update({}, 4.0f, feedback);
+        assert(g_toasts.size() == 1 && !told() && g_toast_dismissals == dismissed + 1);
+        snapshot.in_background = false;
+        app->update({}, 0.25f, feedback);
+        assert(g_toasts.size() == 2 && !told()); // so it comes once more
+        snapshot.voice.rp_dummy.in_front = true; // the Go Live setup covers it
+        app->update({}, 0.25f, feedback);
+        app->update({}, 12.0f, feedback);
+        assert(g_toasts.size() == 2 && !told() && g_toast_dismissals == dismissed + 2);
+        snapshot.voice.rp_dummy.in_front = false;
+        hui::InputFrame back;
+        back.pressed = hui::action_bit(hui::Action::back);
+        app->update(back, 0.25f, feedback);
+        g_toast_waits = true; // three others are shown first
+        app->update({}, 0.25f, feedback);
+        app->update({}, 7.0f, feedback);
+        assert(g_toasts.size() == 3 && !told());
+        g_toast_waits = false;
+        app->update({}, 1.0f, feedback);
+        app->update({}, 1.0f, feedback);
+        assert(!told());
+        app->update({}, 0.25f, feedback);
+        snapshot.in_background = true;
+        app->update({}, 0.25f, feedback);
+        snapshot.in_background = false;
+        app->update({}, 4.0f, feedback);
+        assert(g_toasts.size() == 3 && told() == 1 && g_toast_dismissals == dismissed + 2);
         snapshot.prefs.user = 8; // somebody else on this PS5; only one of them works: only that one is named
         snapshot.voice.noise_removal_state.clear();
         app->update({}, 0.25f, feedback);
-        assert(g_toasts.size() == 2 && g_toasts[1].title == "Echo removal is on");
+        assert(g_toasts.size() == 4 && g_toasts[3].title == "Echo removal is on");
         snapshot.prefs.user = 9; // told before
         snapshot.prefs.cleaning_notice = true;
         const auto before = g_toasts.size();
