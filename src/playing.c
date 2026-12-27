@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef __PROSPERO__
 #include <sys/types.h>
@@ -336,6 +337,11 @@ static int catalog_name(const char *a, const char *b)
     return !x && !y;
 }
 
+static int icon_hash(const char *hash)
+{
+    return hash && strlen(hash) == 32 && strspn(hash, "0123456789abcdef") == 32;
+}
+
 static void catalog_object(playing_catalog *c)
 {
     c->object[c->used] = 0;
@@ -347,10 +353,13 @@ static void catalog_object(playing_catalog *c)
     if (cJSON_IsArray(aliases))
         cJSON_ArrayForEach(alias, aliases)
             match |= catalog_name(c->name, cJSON_GetStringValue(alias));
-    if (match && id && id[0] && strlen(id) < sizeof c->id && strspn(id, "0123456789") == strlen(id) &&
-        hash && strlen(hash) == 32 && strspn(hash, "0123456789abcdef") == 32) {
-        memcpy(c->id, id, strlen(id) + 1);
-        memcpy(c->hash, hash, sizeof c->hash);
+    if (match && id && id[0] && strlen(id) < sizeof c->id && strspn(id, "0123456789") == strlen(id)) {
+        if (icon_hash(hash)) {
+            memcpy(c->id, id, strlen(id) + 1);
+            memcpy(c->hash, hash, sizeof c->hash);
+        } else if (!c->bare[0]) { // the list goes on: another entry of that name may have one
+            memcpy(c->bare, id, strlen(id) + 1);
+        }
     }
     cJSON_Delete(j);
 }
@@ -421,6 +430,19 @@ int playing_catalog_url(const playing_catalog *c, char *out, size_t cap)
     return 0;
 }
 
+int playing_catalog_icon(playing_catalog *c, const char *app_json)
+{
+    cJSON *j = cJSON_Parse(app_json);
+    const char *hash = cJSON_GetStringValue(cJSON_GetObjectItem(j, "icon"));
+    const int ok = c->bare[0] && icon_hash(hash);
+    if (ok) {
+        memcpy(c->id, c->bare, sizeof c->id);
+        memcpy(c->hash, hash, sizeof c->hash);
+    }
+    cJSON_Delete(j);
+    return ok ? 0 : -1;
+}
+
 int playing_icon_url(const char *lookup_json, char *out, size_t cap)
 {
     cJSON *j = cJSON_Parse(lookup_json);
@@ -443,38 +465,57 @@ int playing_asset(const char *assets_json, char *out, size_t cap)
 static pthread_mutex_t cover_lock = PTHREAD_MUTEX_INITIALIZER;
 // The last few titles' covers: a title in the table was looked up or is being looked up.
 #define COVERS 4
+// After a passing failure (no network, a busy server) the sources are asked again: after 1, 2,
+// 4, 8 and 16 minutes. Not for ever: Discord's list is 13 MB.
+#define COVER_TRIES 5
+#define COVER_RETRY_MS 60000
 static struct {
     char title[16], cover[512];
     unsigned used, gen; // gen: which lookup owns the entry (a stale one never writes)
     int source;         // the pref game_cover_source it was looked up with
+    int tries;          // how often it was asked again after a passing failure
+    int64_t retry;      // when to ask again (now_ms), or 0
 } covers[COVERS];
 static unsigned cover_clock;
+
+static int64_t now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int passing(int status)
+{
+    return status < 0 || status == 429 || status >= 500;
+}
 
 typedef struct {
     char title[16];
     char *token;
     unsigned gen;
     int source;
+    int failed;                 // a source could not be asked, but may answer later
     char icon[400], asset[512]; // the source's picture; what Discord made of it
 } lookup;
 
 // Discord's proxy turns an image URL into an asset ("mp:external/..."). 0 when it did.
-static int to_asset(const char *icon, const char *token, char *asset, size_t cap)
+static void to_asset(lookup *l)
 {
     cJSON *urls = cJSON_CreateObject();
-    cJSON_AddItemToArray(cJSON_AddArrayToObject(urls, "urls"), cJSON_CreateString(icon));
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(urls, "urls"), cJSON_CreateString(l->icon));
     char *body = cJSON_PrintUnformatted(urls);
     cJSON_Delete(urls);
-    http_response a = body ? http_post_json("/applications/" PLAYING_APP_ID "/external-assets", body, token)
+    http_response a = body ? http_post_json("/applications/" PLAYING_APP_ID "/external-assets", body, l->token)
                            : (http_response){.status = -1};
-    int ok = a.status == 200 && playing_asset(a.body, asset, cap) == 0;
+    int ok = a.status == 200 && playing_asset(a.body, l->asset, sizeof l->asset) == 0;
     if (!ok) {
-        asset[0] = 0;
+        l->asset[0] = 0;
+        l->failed |= passing(a.status);
         LOG("playing: no cover from Discord (%d)", a.status);
     }
     free(a.body);
     free(body);
-    return ok ? 0 : -1;
 }
 
 static int catalog_allowed(const char *host)
@@ -499,10 +540,22 @@ static void ask_discord(lookup *l)
     // A matched sink deliberately stops http_get_url (which then returns -1).
     int status = http_get_url("https://discord.com/api/v9/applications/detectable", catalog_allowed,
                               32ULL * 1024 * 1024, catalog_sink, c);
-    if (playing_catalog_url(c, l->icon, sizeof l->icon) == 0)
-        to_asset(l->icon, l->token, l->asset, sizeof l->asset);
-    else // started=0: the reply was not the list (an error page, a timeout)
+    if (!c->id[0]) // a match with an icon ends the list on purpose
+        l->failed |= passing(status);
+    if (!c->id[0] && c->bare[0]) { // listed without an icon (GTA VI), but its application may have one
+        char path[64];
+        snprintf(path, sizeof path, "/applications/%s/rpc", c->bare);
+        http_response r = http_request("GET", path, NULL, NULL);
+        if (r.status != 200 || playing_catalog_icon(c, r.body) != 0)
+            LOG("playing: no icon in Discord for %s (%d)", name, r.status);
+        l->failed |= passing(r.status);
+        free(r.body);
+    }
+    if (playing_catalog_url(c, l->icon, sizeof l->icon) == 0) {
+        to_asset(l);
+    } else if (!c->bare[0]) { // started=0: the reply was not the list (an error page, a timeout)
         LOG("playing: not in Discord catalog: %s (%d, started=%d)", name, status, c->started);
+    }
     free(c);
 }
 
@@ -515,13 +568,15 @@ static void ask_patches(lookup *l)
     snprintf(path, sizeof path, "/api/lookup?titleid=%s", l->title);
     http_response r = http_get(host, path);
     if (r.status == 200 && playing_icon_url(r.body, l->icon, sizeof l->icon) == 0)
-        to_asset(l->icon, l->token, l->asset, sizeof l->asset);
+        to_asset(l);
     else
         LOG("playing: no cover for %s (%d)", l->title, r.status);
+    l->failed |= passing(r.status);
     free(r.body);
 }
 
-// Sony's own store: the console's param file names the game's store page (PS5).
+// Sony's own store: the console's param file names the game's store page (PS5). Blocked on most
+// consoles, so its failure alone is no reason to ask again.
 static void ask_store(lookup *l)
 {
     char concept[16], path[64];
@@ -531,7 +586,7 @@ static void ask_store(lookup *l)
     snprintf(path, sizeof path, "/en-us/concept/%s", concept);
     http_response s = http_get("store.playstation.com", path);
     if (s.status == 200 && playing_store_icon(s.body, l->icon, sizeof l->icon) == 0)
-        to_asset(l->icon, l->token, l->asset, sizeof l->asset);
+        to_asset(l);
     else
         LOG("playing: no store icon for %s (%d)", l->title, s.status);
     free(s.body);
@@ -548,9 +603,14 @@ static void *look_up(void *arg)
         ask[i](l);
 
     pthread_mutex_lock(&cover_lock);
-    for (int i = 0; i < COVERS && l->asset[0]; i++) // nothing found: another source's cover stays
-        if (covers[i].gen == l->gen && strcmp(covers[i].title, l->title) == 0)
+    for (int i = 0; i < COVERS; i++) {
+        if (covers[i].gen != l->gen || strcmp(covers[i].title, l->title) != 0)
+            continue;
+        if (l->asset[0]) // nothing found: another source's cover stays
             snprintf(covers[i].cover, sizeof covers[i].cover, "%s", l->asset);
+        else if (l->failed && covers[i].tries < COVER_TRIES)
+            covers[i].retry = now_ms() + ((int64_t)COVER_RETRY_MS << covers[i].tries++);
+    }
     pthread_mutex_unlock(&cover_lock);
     free(l->token);
     free(l);
@@ -572,14 +632,18 @@ void playing_cover(const char *title, const char *token, char *out, size_t cap)
             oldest = i;
     }
     // A new title, or the user chose another source: its old cover shows until the new one is there.
-    const int start = slot < 0 || covers[slot].source != source;
+    const int other = slot < 0 || covers[slot].source != source;
+    const int start = other || (covers[slot].retry && now_ms() >= covers[slot].retry);
     if (slot < 0) { // the least recently asked title makes room
         slot = oldest;
         snprintf(covers[slot].title, sizeof covers[slot].title, "%s", title);
         covers[slot].cover[0] = 0;
     }
+    if (other)
+        covers[slot].tries = 0;
     if (start) {
         covers[slot].source = source;
+        covers[slot].retry = 0;
         covers[slot].gen = ++cover_clock; // a lookup still under way never writes
     }
     snprintf(out, cap, "%s", covers[slot].cover);
@@ -603,7 +667,7 @@ void playing_cover(const char *title, const char *token, char *out, size_t cap)
         free(l);
         pthread_mutex_lock(&cover_lock);
         if (covers[slot].gen == gen)
-            covers[slot].source = -1; // asked again at the next look
+            covers[slot].retry = 1; // asked again at the next look
         pthread_mutex_unlock(&cover_lock);
         return;
     }

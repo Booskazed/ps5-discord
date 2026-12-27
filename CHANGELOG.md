@@ -12,6 +12,14 @@ All notable changes to this project are documented here. The format follows
   game's cover in Discord's list or on the patch sites first. A change also applies to the game
   you're playing. Thanks to [Saanicc](https://github.com/Saanicc) (#169).
 
+### Fixed
+
+- **Missing game icons**: Games that Discord lists without an icon, such as GTA VI, show their
+  icon again in your status (#177).
+- **Icon search retries**: If the search for a game's icon fails because of the connection, Dcord
+  now tries again a few times during the next half hour. Before, the icon stayed missing until you
+  restarted Dcord.
+
 ## [0.9.1] - 2026-12-27
 
 Dcord 0.9.1 is the first normal release of the 0.9 line, and for people who come from 0.8.3-alpha
