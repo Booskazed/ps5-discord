@@ -111,4 +111,6 @@ extern "C" int aec_step(aec *a, const float *mic, const float *ref, float *out)
     return ok;
 }
 extern "C" int aec_shift(aec *a) { return a->fe.cur_shift; }
+// MODEL_BLOCK stays, as the static scratch vectors live in it. The app opens the model once and never closes it;
+// whoever adds a close and reopen must keep one block for all opens, or each open takes another 8 MB.
 extern "C" void aec_close(aec *a) { delete a; }
