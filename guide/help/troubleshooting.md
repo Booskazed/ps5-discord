@@ -67,10 +67,11 @@ Discord's voice servers. Updates need `api.github.com`, `github.com` and
 
 **The game shows without its icon.** Dcord tries Discord's own game list, then
 prosperopatches (or orbispatches for PS4), then Sony's store. To have Dcord ask the patch
-sites first, change **Game cover source** in Settings, Privacy. A name may not match the list,
-a site may be unreachable, or Discord may refuse the image. Sony hosts are often blocked
-on jailbroken consoles; keeping them blocked is fine. Report the game name and title ID
-with `/data/dcord/logs/` if the icon stays missing.
+sites first, change **Game cover source** in Settings, Privacy. After a connection
+problem, Dcord retries a few times within about half an hour. A name may not match the
+list, a site may be unreachable, or Discord may refuse the image. Sony hosts are often
+blocked on jailbroken consoles; keeping them blocked is fine. Report the game name and
+title ID with `/data/dcord/logs/` if the icon stays missing.
 
 **No game status.** Check Settings, Privacy, **Share game activity**. A linked PlayStation
 account does not stop Dcord from sharing the game.
@@ -188,6 +189,20 @@ If Dcord is on USB or extended storage, use [FTP](../start/install.md#install-by
 instead. In `/data/homebrew`, use FTP only if you can't use the installer. Replace `PPSA99072`
 with the folder from the same version's zip, then open Dcord. Your Dcord sign-in and settings
 stay either way.
+
+**The USB installer says "previous backup needs attention".** An earlier install was cut short
+or couldn't clean up, so the version before it is still in `/data/homebrew/.PPSA99072.old`. Don't
+delete that folder. Run the
+[online or offline installer](../start/install.md#which-installer) instead; it sorts this out itself.
+
+If you can only use the USB installer, do this over FTP first, then run it again:
+
+- `/data/homebrew/PPSA99072` is missing: rename `.PPSA99072.old` to `PPSA99072`.
+- `/data/homebrew/PPSA99072` is there: move `.PPSA99072.old` to `/data/dcord-old`, and keep it until
+  Dcord opens.
+
+If the online or offline installer shows this message, see
+`/data/homebrew/.dcord-installer/installer.log`.
 
 **Roll back.** Settings, About, **Previous version, Roll back** puts back the version you had
 before the last update; the app closes and you open it again. It is there until the next

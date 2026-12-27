@@ -204,10 +204,44 @@ static void *updates(void *arg)
     (void)arg;
     for (unsigned i = 0; i < 1000; i++) {
         ui_step(UI_UNPACK, UI_RUNNING, "Concurrent update");
-        ui_progress(i);
+        ui_progress("Unpacking", i);
         ui_log("Concurrent log");
     }
     return NULL;
+}
+
+static void *presses_retry(void *arg)
+{
+    (void)arg;
+    const char *j = status_json();
+    for (int64_t end = now_ms() + 5000; !strstr(j, "\"retry\":\"Try again\"") && now_ms() < end; j = status_json())
+        poll(NULL, 0, 10);
+    check_json(j);
+    CHECK(strstr(j, "\"retry\":\"Try again\"") && strstr(j, "\"finished\":true,\"ok\":false,\"headline\":\"No network\""));
+    request("GET", "/retry", "HTTP/1.0 404 Not Found\r\n", "text/plain;"); // a press, never a link
+    request("POST", "/retry", "HTTP/1.0 200 OK\r\n", "Content-Type: application/json;");
+    return NULL;
+}
+
+static void check_retry(void)
+{
+    CHECK(ui_start() == 0);
+    // Pressed when nothing asks for it: not kept for later.
+    request("POST", "/retry", "HTTP/1.0 409 Conflict\r\n", "Content-Type: application/json;");
+    int64_t start = now_ms();
+    CHECK(ui_ask_retry("Try again", "No network", "Check it", 150) == 0);
+    CHECK(now_ms() - start >= 120 && now_ms() - start < 1000);
+    pthread_t t;
+    CHECK(pthread_create(&t, NULL, presses_retry, NULL) == 0);
+    CHECK(ui_ask_retry("Try again", "No network", "Check it", 10000) == 1);
+    CHECK(pthread_join(t, NULL) == 0);
+    const char *j = status_json();
+    CHECK(strstr(j, "\"retry\":\"\"") && strstr(j, "\"finished\":false") && strstr(j, "\"headline\":\"\""));
+    request("POST", "/close", "HTTP/1.0 200 OK\r\n", "Content-Type: application/json;");
+    start = now_ms();
+    CHECK(ui_ask_retry("Try again", "No network", "Check it", 10000) == 0);
+    ui_wait_closed(10000);
+    CHECK(now_ms() - start < 1500);
 }
 
 static void check_close(const char *method)
@@ -250,12 +284,13 @@ int main(void)
     ui_step(UI_UNPACK, UI_RUNNING, "Working");
     ui_step((enum ui_step)-1, UI_DONE, "invalid");
     ui_step(UI_FIND, (enum ui_state)-1, "invalid");
-    ui_progress(42);
+    ui_progress("Downloading", 42);
     ui_log(NULL);
     ui_log(special);
     ui_finish(1, special, special);
     j = status_json();
     check_json(j);
+    CHECK(strstr(j, "\"bar\":\"Downloading\"") && strstr(j, "\"retry\":\"\""));
     CHECK(strstr(j, "\"percent\":42") && strstr(j, "\"finished\":true,\"ok\":true"));
     CHECK(strstr(j, "\"state\":\"done\",\"detail\":\"quote"));
     CHECK(strstr(j, "\"state\":\"skipped\",\"detail\":\"\""));
@@ -265,7 +300,7 @@ int main(void)
     while ((p = strstr(p, escaped)) != NULL) { count++; p += strlen(escaped); }
     CHECK(count == 4); // detail, headline, next step, log
     ui_finish(0, "Failed", "Try again");
-    ui_progress(999);
+    ui_progress(NULL, 999);
     for (unsigned i = 0; i < 45; i++) {
         char line[32];
         snprintf(line, sizeof line, "tail-%02u", i);
@@ -274,7 +309,7 @@ int main(void)
     j = status_json();
     check_json(j);
     CHECK(strstr(j, "\"ok\":false,\"headline\":\"Failed\",\"next\":\"Try again\""));
-    CHECK(strstr(j, "\"percent\":100"));
+    CHECK(strstr(j, "\"percent\":100") && !strstr(j, "\"bar\""));
     CHECK(strstr(j, "\"log\":[\"tail-05\",") && strstr(j, "\"tail-44\"]"));
     CHECK(!strstr(j, "tail-04"));
     // Worst-case bounded escaping must still produce complete JSON.
@@ -329,6 +364,7 @@ int main(void)
     ui_wait_closed(0);
     CHECK(ui_start() == 0);
     ui_wait_closed(0);
+    check_retry();
     alarm(0);
     puts("test_ui: all checks passed");
     return 0;

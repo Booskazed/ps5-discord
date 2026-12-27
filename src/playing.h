@@ -34,6 +34,7 @@ void playing_sync_homebrew_db(void);
 // game_cover_source, else Sony's store page named by the console's param file; images go
 // through Discord's proxy) or when there is none. Kept for the last 4 titles asked about;
 // when the pref changes, the old cover stays until the new one is there.
+// A lookup that failed for a passing reason is repeated a few times.
 void playing_cover(const char *title, const char *token, char *out, size_t cap);
 // The two replies, read (for the tests): the lookup's icon URL, Discord's asset path.
 int playing_icon_url(const char *lookup_json, char *out, size_t cap);
@@ -47,11 +48,14 @@ int playing_store_icon(const char *page, char *out, size_t cap);
 typedef struct {
     const char *name;
     char object[65536], id[32], hash[33];
+    char bare[32]; // the first entry of that name without an icon
     size_t used, depth;
     int started, string, escape, collecting, oversized;
 } playing_catalog;
 int playing_catalog_feed(playing_catalog *c, const void *data, size_t len);
 int playing_catalog_url(const playing_catalog *c, char *out, size_t cap);
+// The reply of /applications/<bare>/rpc: takes the icon the list does not have. 0 when it did.
+int playing_catalog_icon(playing_catalog *c, const char *app_json);
 // Sony's concept id (the store's game page) from dir/<title>/param.json. 0 when found.
 int playing_concept_id(const char *dir, const char *title, char out[16]);
 // A title's name from the console's metadata folder: dir/<title>/param.json (PS5), else

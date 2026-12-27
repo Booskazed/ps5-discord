@@ -6,16 +6,19 @@ The repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/
 ## Install by hand once
 
 The updater in 0.5 and 0.6 shows **v0.9.1 must be installed by hand** instead of an Update
-button. Get [0.9.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and use the USB installer if you
-can. If Dcord is on USB or extended storage, use FTP there instead.
+button. Dcord 0.6 or older can't update to 0.9.1 inside the app. Get the files from the
+[0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1). If Dcord is on USB or
+extended storage, use FTP. Otherwise pick one way:
 
-- **[USB installer](install.md#install-from-a-usb-drive) (recommended)**: Put
-  `dcord-app-v0.9.1.zip` in the top folder of a USB drive and send `dcord-installer.elf` to the
-  PS5. It replaces `/data/homebrew/PPSA99072`. If the new version won't start, it tries to put
-  the old one back. After a successful install, it tries to sign the PS5 browser out of Discord
-  for the user on screen.
-- **[FTP](install.md#install-by-ftp)**, if you can't use the installer: Unzip
-  `dcord-app-v0.9.1.zip` and replace the `PPSA99072` folder where you installed the app.
+- **PS5 with internet:** send the [online installer](install.md#online-installer),
+  `dcord-installer-online.elf`.
+- **PS5 without internet:** send the [offline installer](install.md#offline-installer),
+  `dcord-installer-offline.elf`.
+- **With a USB drive:** put `dcord-app-v0.9.1.zip` on it and send `dcord-installer.elf`. See
+  [Install from a USB drive](install.md#install-from-a-usb-drive).
+- **[FTP](install.md#install-by-ftp)**, if you can't use an installer or Dcord is on USB or
+  extended storage: unzip `dcord-app-v0.9.1.zip` and replace the `PPSA99072` folder where you
+  installed the app.
 
 Your Dcord sign-in and settings stay whichever way you install it.
 
@@ -24,7 +27,7 @@ See [Updating](updating.md).
 
 ## What happens on first start
 
-Whether you used the USB installer or FTP, open Dcord and follow these steps once.
+Open Dcord and follow these steps once.
 
 - **Delete the old tile.** Dcord shows **One more step to finish the update**:
     1. Press **OK**. The app closes.
@@ -35,8 +38,9 @@ Whether you used the USB installer or FTP, open Dcord and follow these steps onc
     you normally do. Wait up to a minute for the icon to appear. You do not need to restart your
     PS5 or install Dcord again. A missing icon does not affect your Dcord sign-in or settings.
 - **Your data moves.** Everything moves from `/data/ps5-discord` to `/data/dcord`.
-  A copy stays in `/data/ps5-discord` so an older version still works if you roll back.
-  The copy is one-time: later changes are not synced back.
+  A copy of your sign-in, settings and pairings stays in `/data/ps5-discord`, so an older
+  version still works if you go back. It is made once: later changes don't reach it. If you sign
+  out, your sign-in is removed from the copy too.
 - **Logs move** to `/data/dcord/logs/`.
 
 ## What changed
