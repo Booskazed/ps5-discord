@@ -170,13 +170,13 @@ GitHub page that are signed with the project's keys.
 
 | You see | What to do |
 |---|---|
-| Could not reach GitHub | Check the network and any DNS blocker (see [Connection](#connection)). GitHub sometimes sends only a part of the list, and pressing Check again usually helps. Version 0.9.0-rc.1 asks a second time by itself; older versions do not. Try again later: some networks cannot reach one of GitHub's download servers for a while; the app tries the others. |
+| Could not reach GitHub | Check the network and any DNS blocker (see [Connection](#connection)). GitHub sometimes sends only a part of the list, and pressing Check again usually helps. From 0.9.0-rc.1 on, Dcord asks a second time by itself; older versions do not. Try again later: some networks cannot reach one of GitHub's download servers for a while; the app tries the others. |
 | GitHub is busy; try later | GitHub allows 60 checks an hour from one address. Wait an hour. |
 | Up to date | No newer release is available for your version. Release candidates and alphas get newer pre-releases and stable releases. Stable versions get stable releases only. |
 | Not enough free space | An update needs about three times its size free (around 100 MB) on the console's storage. |
 | Download failed / Download does not match the release | Press Update again. |
 | The app is still open | Restart now closes the app by itself; if you opened it again in the few seconds after, close it and press Restart now again. |
-| vX is not a valid release | On 0.6, 0.8.2-alpha.1 or 0.8.3-alpha, Check says v0.9.0-rc.1 is not a valid release until 0.9.1 is out. That is no fault. Install 0.9.0-rc.1 with the [USB installer](guide/start/install.md#install-from-a-usb-drive), or by FTP if you can't use it. If Dcord is on USB or extended storage, use FTP there instead. |
+| vX is not a valid release | The release isn't signed for updates inside the app (for example a release candidate like v0.9.0-rc.1), or its signed update files didn't check out. Press Check again. If it stays, use the [USB installer](guide/start/install.md#install-from-a-usb-drive), or FTP if you can't use it. If Dcord is on USB or extended storage, use FTP there instead. |
 | vX must be installed by hand | [Install the version shown](guide/start/install.md) by hand. Coming from 0.6 or earlier? See [Moving from 0.6](guide/start/from-0.6.md). |
 | In-app updates need the app in /data/homebrew | Use FTP to replace `PPSA99072` where you installed it, for example on USB or extended storage. |
 | Unpacking failed: ... | Press Update again. If it repeats, install with the [USB installer](guide/start/install.md#install-from-a-usb-drive) (or by FTP) and report the text. |

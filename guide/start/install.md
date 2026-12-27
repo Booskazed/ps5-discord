@@ -31,8 +31,8 @@ If Dcord is already on USB or extended storage, use [FTP](#install-by-ftp) there
 
 **How to install**
 
-1. Download `dcord-app-v0.9.0-rc.1.zip` and `dcord-installer.elf` from the
-   [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1).
+1. Download `dcord-app-v0.9.1.zip` and `dcord-installer.elf` from the
+   [0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1).
    The page also has `SHA256SUMS` if you want to check your downloads.
 2. Copy the zip to the top folder of your USB drive. Leave it zipped. It should be the only
    Dcord zip on the drive.
@@ -63,6 +63,11 @@ After a successful install, it tries to sign the PS5 browser out of Discord for 
 was on screen when the installer started. It leaves other websites alone.
 If that fails, the install is still fine.
 
+If an older Dcord was already loaded since you switched on your console, the PS5's home screen
+may reload once, a few seconds after the new Dcord's first start, while Dcord replaces its older
+version there. This can happen after the USB installer, FTP or an update inside the app. That's
+normal; just open Dcord again.
+
 **If the installation fails**
 
 If the new version won't start, the installer tries to put the previous version back
@@ -75,12 +80,14 @@ You can find the installer log at `/data/homebrew/.dcord-installer/installer.log
 Use FTP if you can't use the [USB installer](#install-from-a-usb-drive), or if Dcord is on
 USB or extended storage.
 
-1. Download `dcord-app-v0.9.0-rc.1.zip` from the
-   [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) and unzip it.
+1. Download `dcord-app-v0.9.1.zip` from the
+   [0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and unzip it.
 2. Copy its `PPSA99072` folder to `/data/homebrew/` on the console over FTP.
    The result must be `/data/homebrew/PPSA99072/eboot.bin`, not one folder deeper.
 3. With kstuff and ShadowMount running, **Dcord** appears on the home screen. Open it.
 4. [Sign in](sign-in.md) if this is your first install.
+
+If the home screen reloads once after the first start, that's normal; just open Dcord again.
 
 If you install on USB or extended storage instead, you'll need to replace `PPSA99072`
 there by hand for each update.

@@ -734,6 +734,9 @@ msgstr "Эхоподавление включено"
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Эхоподавление приостановлено, пока PS5 сильно нагружена. Оно включится само."
 
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "Эхоподавление не работает в этом звонке. Выключи и снова включи его, чтобы попробовать ещё раз."
+
 msgid "Edit"
 msgstr "Изменить"
 
@@ -1327,6 +1330,9 @@ msgstr "Шумоподавление включено"
 
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Шумоподавление приостановлено, пока PS5 сильно нагружена. Оно включится само."
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "Шумоподавление не работает в этом звонке. Выключи и снова включи его, чтобы попробовать ещё раз."
 
 msgid "None"
 msgstr "Нет"
@@ -2555,14 +2561,11 @@ msgstr "Гарнитура Bluetooth не подключена. Подключи
 msgid "Your Discord account on this console."
 msgstr "Твоя учётная запись Discord на этой консоли."
 
+msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
+msgstr "В твоём профиле Discord теперь указано, что ты играешь на PlayStation — над названием игры для PS5 или PS4."
+
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Твоя игра PS5 в Discord. Обложки: prosperopatches.com"
-
-msgid "Your PS5 is too busy, so echo removal is off for this call. Turn it off and on to try again."
-msgstr "PS5 слишком нагружена, поэтому эхоподавление отключено для этого звонка. Выключи и снова включи его, чтобы попробовать ещё раз."
-
-msgid "Your PS5 is too busy, so noise removal is off for this call. Turn it off and on to try again."
-msgstr "PS5 слишком нагружена, поэтому шумоподавление отключено для этого звонка. Выключи и снова включи его, чтобы попробовать ещё раз."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "После этого PS5 потребуется перезагрузить."
