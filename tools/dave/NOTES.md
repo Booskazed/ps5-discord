@@ -6,7 +6,7 @@ for PS5 and host under `.deps/dave/install/{ps5,host}`.
 
 Without those libraries, core builds use a no-DAVE stub and voice joins fail
 with close code 4017. Host checks can run with that stub. Release builds require
-the real PS5 library.
+the real PS5 library, at the commit `build.sh` names: run `make dave` again after an update.
 
 ## Pinned inputs
 
@@ -17,7 +17,7 @@ the real PS5 library.
 - nlohmann/json 3.11.3: SHA-256
   `d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d`.
 - mlspp commit `1cc50a124a3bc4e143a787ec934280dc70c1034d`.
-- libdave `v1.2.1/cpp`, commit `8de72b1f8a2ac3c5a5270755bb8091a62e3c6169`.
+- libdave `v1.2.2/cpp`, commit `6396c90aedbb9a6ee117ea9ce1ce9832af6a3375`.
 
 The script is the source of truth for URLs, pins and build flags.
 

@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   game's cover in Discord's list or on the patch sites first. A change also applies to the game
   you're playing. Thanks to [Saanicc](https://github.com/Saanicc) (#169).
 
+### Changed
+
+- Update libdave to 1.2.2.
+
 ### Fixed
 
 - **Missing game icons**: Games that Discord lists without an icon, such as GTA VI, show their

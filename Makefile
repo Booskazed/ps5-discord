@@ -174,6 +174,7 @@ release:
 	@test -f .deps/firmware/rtl8761bu_fw.bin || { echo "release: the adapter firmware is missing: run make deps first"; exit 1; }
 	@test -f .deps/voice-model/echo.bin || { echo "release: the echo removal file is missing: run make deps first"; exit 1; }
 	@test -f .deps/voice-model/weights.d8.bin || { echo "release: the noise removal files are missing: run make deps first"; exit 1; }
+	@grep -q "^DAVE_COMMIT=$$(cat $(DAVE_PS5)/libdave-commit 2>/dev/null) " tools/dave/build.sh || { echo "release: libdave is not the version tools/dave/build.sh names: run make dave first"; exit 1; }
 	$(MAKE) clean
 	$(MAKE) RELEASE=1 CORE_LAN=0 all
 	$(MAKE) test
@@ -595,10 +596,11 @@ $(HOST_BUILD)/stream-test: tests/stream.c src/stream.c src/stream.h src/broadcas
 		$(patsubst %.c,$(HOST_BUILD)/%.o,$(CJSON)/cJSON.c $(OPUS_SRC) $(wildcard $(MBED)/library/*.c)) -lpthread -lm $(HOST_LDFLAGS)
 
 # The external sender is libdave's test helper (C++, tests/dave): it signs the group's proposals.
-# The media leg links the engine's packet code, Opus and mbedTLS (GCM) as objects.
-DAVE_TEST_LIB = $(VOICE_MODEL_HOST_OBJ) $(HOST_BUILD)/src/console_user.o $(HOST_BUILD)/src/voice_audio.o $(HOST_BUILD)/src/voice_jitter.o $(HOST_BUILD)/src/voice_people.o $(HOST_BUILD)/src/core_key.o $(HOST_BUILD)/src/app_path.o $(HOST_BUILD)/src/prefs.o $(HOST_BUILD)/$(DS5)/pcm_stream.o $(HOST_BUILD)/src/voice_proto.o $(HOST_BUILD)/$(CJSON)/cJSON.o \
+# The test includes the engine (src/voice_audio.c; its object is here only so that a changed header
+# builds the test again). Opus and mbedTLS (GCM) are linked as objects.
+DAVE_TEST_LIB = $(VOICE_MODEL_HOST_OBJ) $(HOST_BUILD)/src/console_user.o $(HOST_BUILD)/src/voice_jitter.o $(HOST_BUILD)/src/voice_people.o $(HOST_BUILD)/src/core_key.o $(HOST_BUILD)/src/app_path.o $(HOST_BUILD)/src/prefs.o $(HOST_BUILD)/$(DS5)/pcm_stream.o $(HOST_BUILD)/src/voice_proto.o $(HOST_BUILD)/$(CJSON)/cJSON.o \
 	$(patsubst %.c,$(HOST_BUILD)/%.o,$(OPUS_SRC) $(wildcard $(MBED)/library/*.c))
-$(HOST_BUILD)/dave-test: tests/dave_session.c tests/dave/external_sender.cpp tests/dave/external_sender_wrapper.cpp \
+$(HOST_BUILD)/dave-test: tests/dave_session.c $(HOST_BUILD)/src/voice_audio.o tests/dave/external_sender.cpp tests/dave/external_sender_wrapper.cpp \
 		$(DAVE_TEST_LIB)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) -Itests -c tests/dave_session.c -o $(HOST_BUILD)/dave_session.o

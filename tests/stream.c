@@ -299,7 +299,7 @@ DAVECommitResultHandle daveSessionProcessCommit(DAVESessionHandle session, const
     (void)commit; (void)length;
     if (fake_commit_fail)
         return &commit_bad;
-    if (session)
+    if (session && !fake_commit_ignored)
         session->epoch++;
     return &commit_ok;
 }
@@ -882,6 +882,46 @@ static void assert_readd_messages(int expected)
     }
 }
 
+// Media through the changes of a group.
+static void test_group_changes(void)
+{
+    conn *c = calloc(1, sizeof *c);
+    assert(c);
+    strcpy(c->server_id, "1000");
+    strcpy(c->user_id, "42");
+    c->healthy = 1;
+    c->enc = daveEncryptorCreate();
+    dave_start(c, 1);
+    assert(c->dave && c->enc);
+    uint8_t welcome[] = {0, 1, 30, 0, 0}, commit[] = {0, 1, 29, 0, 0}, proposals[] = {0, 1, 27, 0, 0};
+    fake_proposals_reply = 1;
+    on_binary(c, proposals, sizeof proposals); // no group yet
+    assert(c->dave_ready && !c->media_ok);
+    on_binary(c, welcome, sizeof welcome);
+    assert(c->media_ok);
+    on_binary(c, proposals, sizeof proposals);
+    assert(!on_text(c, "{\"op\":22,\"d\":{\"transition_id\":7}}"));
+    assert(c->media_ok);
+    on_binary(c, commit, sizeof commit);
+    assert(!on_text(c, "{\"op\":22,\"d\":{\"transition_id\":7}}"));
+    assert(c->media_ok && c->enc->epoch == 2);
+    fake_commit_ignored = 1;
+    on_binary(c, commit, sizeof commit);
+    fake_commit_ignored = 0;
+    assert(c->media_ok && c->enc->epoch == 2 && c->dave->epoch == 2);
+    assert(!on_text(c, "{\"op\":24,\"d\":{\"epoch\":1,\"protocol_version\":1}}"));
+    assert(!c->media_ok);
+    on_binary(c, proposals, sizeof proposals);
+    assert(c->dave_ready && !c->media_ok);
+    on_binary(c, commit, sizeof commit);
+    assert(c->media_ok && c->enc->epoch == 1);
+    fake_proposals_reply = 0;
+    daveEncryptorDestroy(c->enc);
+    daveSessionDestroy(c->dave);
+    free(c);
+    ws_sent_count = 0;
+}
+
 static void test_r13_2_bounded_readds(void)
 {
     for (int code = 29; code <= 30; code++) {
@@ -1410,6 +1450,7 @@ int main(void)
     test_r1_17_pacing_generation();
     test_remote_video_queue();
     test_r14_12_stream_cancel_and_wait();
+    test_group_changes();
     test_r13_2_bounded_readds();
     printf("PASS: stream-test (R1-4, R7-7, R1-17, R14-12, R13-2, Remote Play queue, H264/H265)\n");
     return 0;

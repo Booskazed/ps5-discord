@@ -55,7 +55,7 @@ typedef struct {
     uint8_t key[32];
     int64_t seq_ack, hb_ms, next_hb, hb_sent;
     int hb_acked, healthy, announced;
-    int dave_version, pending_version, dave_ready;
+    int dave_version, pending_version, dave_ready, new_epoch; // new_epoch: key not set yet
     int readds; // consecutive MLS re-add requests, capped at three
     DAVESessionHandle dave;
     DAVEEncryptorHandle enc;
@@ -951,13 +951,14 @@ static void update_media(conn *c)
 {
     int ok = c->healthy;
     if (ok && c->dave_version > 0) {
-        DAVEKeyRatchetHandle r = c->dave_ready ? daveSessionGetKeyRatchet(c->dave, c->user_id) : NULL;
+        DAVEKeyRatchetHandle r = c->dave_ready && c->new_epoch ? daveSessionGetKeyRatchet(c->dave, c->user_id) : NULL;
         if (r) {
             daveEncryptorSetKeyRatchet(c->enc, r);
             daveKeyRatchetDestroy(r);
+            c->new_epoch = 0;
         }
-        // A new group (op 24, epoch 1) clears dave_ready: the old key must not be used.
-        ok = c->dave_ready && (r != NULL || daveEncryptorHasKeyRatchet(c->enc));
+        // Only with the current group's key.
+        ok = c->dave_ready && !c->new_epoch && daveEncryptorHasKeyRatchet(c->enc);
     }
     if (!c->enc)
         ok = 0;
@@ -1177,6 +1178,8 @@ static void on_binary(conn *c, const uint8_t *msg, size_t len)
             if (r)
                 daveWelcomeResultDestroy(r);
         }
+        if (!failed && !ignored)
+            c->new_epoch = 1;
         pthread_mutex_unlock(&mlock);
         LOG("stream: DAVE %s %s", b.op == 29 ? "commit" : "welcome", failed ? "failed" : "ok");
         if (failed) {
@@ -1262,6 +1265,7 @@ static int on_text(conn *c, const char *json)
                 daveSessionDestroy(c->dave);
             c->dave = NULL;
             c->dave_ready = 0;
+            c->new_epoch = 1;
             c->readds = 0; // a new epoch gets its own re-add budget
             dave_start(c, (int)num(d, "protocol_version"));
             update_media(c);
