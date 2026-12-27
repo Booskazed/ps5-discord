@@ -28,6 +28,9 @@ int update_version_cmp(const char *a, const char *b);
 int update_version_ok(const char *v); // 1 when it parses
 int update_prerelease(const char *v);
 
+// 1 for the hosts a release comes from, redirects included.
+int update_github_host(const char *host);
+
 typedef struct {
     char version[64];
     char asset[128];

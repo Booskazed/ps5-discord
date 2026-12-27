@@ -29,7 +29,7 @@
 #define UI_SEND_FLAGS MSG_DONTWAIT
 #endif
 
-static const char *const step_names[] = {
+static const char *step_names[] = {
     "Find package on USB", "Close the Dcord app", "Stop running Dcord", "Unpack",
     "Replace installed app", "Start Dcord", "Register app", "Clean up",
 };
@@ -38,8 +38,10 @@ static const char *const state_names[] = {"waiting", "running", "done", "failed"
 
 static struct {
     struct { enum ui_state state; char detail[UI_TEXT_MAX + 1]; } steps[UI_STEPS];
+    const char *bar; // what the bar measures, a constant; NULL: no bar
     unsigned percent, log_head, log_count;
-    int finished, ok, closed;
+    int finished, ok, closed, retry;
+    const char *retry_label; // the button, while ui_ask_retry waits
     char headline[UI_TEXT_MAX + 1], next[UI_TEXT_MAX + 1], log[UI_LOG_MAX][UI_LOG_LINE + 1];
 } st;
 
@@ -86,10 +88,11 @@ static const char ui_html[] =
     "pre.on{display:block}</style></head><body><div class=\"w\">"
     "<div class=\"h\"><h1>Dcord installer</h1><span id=\"ver\" class=\"v\"></span></div>"
     "<div id=\"ban\" class=\"b\"><div id=\"bh\" class=\"bh\"></div><div id=\"bn\" class=\"bn\"></div></div>"
-    "<div id=\"steps\" class=\"st\"></div><div id=\"pw\" class=\"pw\"><div id=\"pl\" class=\"pl\">Unpacking: 0%</div>"
+    "<div id=\"steps\" class=\"st\"></div><div id=\"pw\" class=\"pw\"><div id=\"pl\" class=\"pl\"></div>"
     "<div class=\"pt\"><div id=\"pf\" class=\"pf\"></div></div></div>"
-    "<div class=\"bar\"><button id=\"cb\" class=\"cl\" type=\"button\">Close</button>"
-    "<button id=\"db\" type=\"button\">Show details</button><span id=\"nt\" class=\"nt\"></span></div>"
+    "<div class=\"bar\">"
+    "<button id=\"cb\" class=\"cl\" type=\"button\">Close</button>"
+    "<button id=\"db\" type=\"button\">Show details</button><button id=\"rb\" class=\"cl\" type=\"button\" style=\"display:none\">Try again</button><span id=\"nt\" class=\"nt\"></span></div>"
     "<pre id=\"lg\"></pre></div><script>(function(){var last=null,show=false,closed=false,rows=[];"
     "function $(i){return document.getElementById(i);}"
     "function ic(s){return s===\"running\"?'<span class=\"sp\"></span>':"
@@ -98,25 +101,30 @@ static const char ui_html[] =
     "function render(s){if(!s)return;$(\"ver\").textContent=s.version||\"\";"
     "var b=$(\"ban\");if(s.finished){b.className=\"b \"+(s.ok?\"ok\":\"err\");"
     "$(\"bh\").textContent=s.headline||(s.ok?\"Install complete\":\"Install failed\");$(\"bn\").textContent=s.next||\"\";}"
-    "else{b.className=\"b\";}var box=$(\"steps\"),a=s.steps||[],ur=false,i;"
+    "else{b.className=\"b\";}var box=$(\"steps\"),a=s.steps||[],i;"
     "if(rows.length!==a.length){while(box.firstChild)box.removeChild(box.firstChild);rows=[];"
     "for(i=0;i<a.length;i++){var r=document.createElement(\"div\"),c=document.createElement(\"div\"),"
     "d=document.createElement(\"div\"),n=document.createElement(\"div\"),t=document.createElement(\"div\");"
     "c.className=\"ic\";d.className=\"bd\";n.className=\"nm\";t.className=\"dt\";d.appendChild(n);d.appendChild(t);"
     "r.appendChild(c);r.appendChild(d);box.appendChild(r);rows.push({r:r,c:c,n:n,t:t,s:\"\"});}}"
-    "for(i=0;i<a.length;i++){var it=a[i],st=it.state||\"waiting\",rw=rows[i];if(i===3&&st===\"running\")ur=true;"
+    "for(i=0;i<a.length;i++){var it=a[i],st=it.state||\"waiting\",rw=rows[i];"
     "if(rw.s!==st){rw.s=st;rw.r.className=\"r s-\"+st;rw.c.innerHTML=ic(st);}"
-    "rw.n.textContent=it.name||\"\";rw.t.textContent=it.detail||\"\";rw.t.style.display=it.detail?\"block\":\"none\";}"
+    "rw.n.textContent=it.name||\"\";var dt=it.detail||\"\";"
+    "if(st===\"running\"&&s.bar)dt+=(dt?\", \":\"\")+(s.percent||0)+\"%\";" // the bar may be below the screen
+    "rw.t.textContent=dt;rw.t.style.display=dt?\"block\":\"none\";}"
     "var p=s.percent||0;if(p>100)p=100;var pw=$(\"pw\");"
-    "if(ur||(p>0&&p<100&&!s.finished)){pw.className=\"pw on\";$(\"pl\").textContent=\"Unpacking: \"+p+\"%\";"
+    "if(s.bar&&!s.finished){pw.className=\"pw on\";$(\"pl\").textContent=s.bar+\": \"+p+\"%\";"
     "$(\"pf\").style.width=p+\"%\";}else{pw.className=\"pw\";}"
+    "var rb=$(\"rb\"),sr=s.retry?\"\":\"none\";if(rb.style.display!==sr){rb.style.display=sr;if(s.retry)rb.textContent=s.retry;}"
     "var lg=s.log||[];$(\"lg\").textContent=lg.length?lg.join(\"\\n\"):\"(no log entries yet)\";}"
     "$(\"db\").onclick=function(){show=!show;$(\"lg\").className=show?\"on\":\"\";"
     "$(\"db\").textContent=show?\"Hide details\":\"Show details\";};"
+    "$(\"rb\").onclick=function(){$(\"rb\").style.display=\"none\";var x=new XMLHttpRequest();"
+    "x.open(\"POST\",\"/retry\",true);x.send(\"\");};"
     "$(\"cb\").onclick=function(){var button=$(\"cb\"),x=new XMLHttpRequest(),done=false,timer;"
     "button.disabled=true;$(\"nt\").textContent=\"Closing...\";"
     "function end(ok){if(done)return;done=true;clearTimeout(timer);button.disabled=ok;closed=ok;"
-    "$(\"nt\").textContent=ok?\"Installer finished\":\"Close failed. Try again.\";"
+    "$(\"nt\").textContent=ok?(last&&!last.finished?\"The install goes on without this page\":\"Installer finished\"):\"Close failed. Try again.\";"
     "if(ok){try{window.close();}catch(e){}}}"
     "timer=setTimeout(function(){end(false);x.abort();},2000);"
     "try{x.open(\"POST\",\"/close\",true);x.onreadystatechange=function(){"
@@ -124,7 +132,7 @@ static const char ui_html[] =
     "function poll(){var x=new XMLHttpRequest();x.open(\"GET\",\"/status?t=\"+(new Date().getTime()),true);"
     "x.timeout=2000;x.onreadystatechange=function(){if(x.readyState!==4)return;"
     "if(x.status===200){try{last=JSON.parse(x.responseText);render(last);if(!closed)$(\"nt\").textContent=\"\";}"
-    "catch(e){}setTimeout(poll,700);}else{if((last&&last.finished)||closed){$(\"nt\").textContent=\"Installer finished\";"
+    "catch(e){}setTimeout(poll,700);}else{if((last&&last.finished&&!last.retry)||closed){if(!closed)$(\"nt\").textContent=\"Installer finished\";"
     "return;}setTimeout(poll,700);}};x.send(null);}poll();})();</script></body></html>";
 
 static int64_t mono_ms(void)
@@ -188,6 +196,10 @@ static size_t build_status_json(void)
     int nn = snprintf(num, sizeof num, "%u", st.percent);
     jb_puts(&b, "],\"percent\":");
     if (nn > 0 && (size_t)nn < sizeof num) jb_add(&b, num, (size_t)nn);
+    if (st.bar) { jb_puts(&b, ",\"bar\":"); jb_str(&b, st.bar); }
+    jb_puts(&b, ",\"retry\":\"");
+    jb_puts(&b, st.retry_label ? st.retry_label : "");
+    jb_puts(&b, "\"");
     jb_puts(&b, st.finished ? ",\"finished\":true" : ",\"finished\":false");
     jb_puts(&b, st.ok ? ",\"ok\":true,\"headline\":" : ",\"ok\":false,\"headline\":");
     jb_str(&b, st.headline); jb_puts(&b, ",\"next\":"); jb_str(&b, st.next); jb_puts(&b, ",\"log\":[");
@@ -281,6 +293,12 @@ static void handle_client(int fd)
         pthread_mutex_lock(&mu);
         st.closed = 1;
         pthread_mutex_unlock(&mu);
+    } else if (strcmp(req, "POST") == 0 && strcmp(path, "/retry") == 0) {
+        pthread_mutex_lock(&mu);
+        const int asked = st.retry = st.retry_label != NULL;
+        pthread_mutex_unlock(&mu);
+        if (asked) send_reply(fd, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", 11, dl);
+        else send_reply(fd, "409 Conflict", "application/json; charset=utf-8", "{\"ok\":false}", 12, dl);
     } else {
         send_reply(fd, "404 Not Found", "text/plain; charset=utf-8", "Not found\n", 10, dl);
     }
@@ -315,6 +333,11 @@ static void *server_main(void *arg)
         close(cfd);
     }
     return NULL;
+}
+
+void ui_package_step(const char *name)
+{
+    step_names[UI_FIND] = name;
 }
 
 int ui_start(void)
@@ -369,9 +392,10 @@ void ui_step(enum ui_step step, enum ui_state state, const char *detail)
     pthread_mutex_unlock(&mu);
 }
 
-void ui_progress(unsigned percent)
+void ui_progress(const char *what, unsigned percent)
 {
     pthread_mutex_lock(&mu);
+    st.bar = what;
     st.percent = percent > 100u ? 100u : percent;
     pthread_mutex_unlock(&mu);
 }
@@ -395,6 +419,33 @@ void ui_finish(int ok, const char *headline, const char *next_step)
     copy_str(st.headline, sizeof st.headline, headline);
     copy_str(st.next, sizeof st.next, next_step);
     pthread_mutex_unlock(&mu);
+}
+
+int ui_ask_retry(const char *button, const char *headline, const char *next_step, unsigned timeout_ms)
+{
+    int64_t deadline = mono_ms() + timeout_ms;
+    pthread_mutex_lock(&mu);
+    st.finished = 1;
+    st.ok = st.retry = 0;
+    st.retry_label = button;
+    copy_str(st.headline, sizeof st.headline, headline);
+    copy_str(st.next, sizeof st.next, next_step);
+    while (started && !st.retry && !st.closed && mono_ms() < deadline) {
+        pthread_mutex_unlock(&mu);
+        (void)poll(NULL, 0, 50);
+        pthread_mutex_lock(&mu);
+    }
+    int again = st.retry && !st.closed;
+    st.retry_label = NULL;
+    st.retry = 0;
+    if (again) {
+        st.finished = 0;
+        st.headline[0] = st.next[0] = '\0';
+        st.bar = NULL;
+        st.percent = 0;
+    }
+    pthread_mutex_unlock(&mu);
+    return again;
 }
 
 void ui_wait_closed(unsigned timeout_ms)
