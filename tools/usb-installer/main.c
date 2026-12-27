@@ -53,7 +53,7 @@ static char last_cause[768];
 // The offline installer's package comes in on the connection that stderr goes out on: a
 // sender that closes with our words unread would cut the package off.
 #ifdef INSTALLER_OFFLINE
-static int quiet = 1;
+static _Atomic int quiet = 1;
 #else
 static int quiet;
 #endif
@@ -852,7 +852,9 @@ static const struct { const char *headline, *next; } online_texts[] = {
 static int ask(const char *button, const char *headline, const char *next)
 {
     if (!browser_mode) report("%s Open " UI_URL " in the browser to go on.", headline);
-    return ui_ask_retry(button, headline, next, (browser_mode ? WATCHDOG_MINUTES - 5 : 3) * 60 * 1000);
+    if (!ui_ask_retry(button, headline, next, (browser_mode ? WATCHDOG_MINUTES - 5 : 3) * 60 * 1000)) return 0;
+    browser_mode = 1; // somebody is at the page
+    return 1;
 }
 
 // The newest release (wanted NULL), or that one, into DOWNLOAD. Nothing of the installed app
@@ -888,26 +890,29 @@ static int download_package(const char *wanted, char version[64], char *headline
 
 #ifdef INSTALLER_OFFLINE
 // The package that belongs to this program (Makefile), read from stdin into DOWNLOAD.
-static enum online_result read_package(void)
+static enum online_result received = ONLINE_STOPPED;
+static void *read_package(void *unused)
 {
+    (void)unused;
     static const char text[] = "ps5-discord-update 1\nversion " OFFLINE_VERSION "\nasset dcord-app-v" OFFLINE_VERSION ".zip\nsize " OFFLINE_SIZE
                                "\nsha256 " OFFLINE_SHA256 "\nmin_from " OFFLINE_VERSION "\n";
     update_manifest m;
-    if (update_manifest_parse(text, &m) != 0) return ONLINE_CHECKSUM;
+    if (update_manifest_parse(text, &m) != 0) return NULL;
     if (remove_tree(STAGE) != 0) detail("Cannot remove old temporary files");
     ui_step(UI_FIND, UI_RUNNING, "Receiving Dcord " OFFLINE_VERSION);
     ui_progress("Receiving", 0);
     report("Receiving Dcord " OFFLINE_VERSION);
     errno = 0;
-    enum online_result r = online_read(0, DOWNLOAD, &m, receiving);
-    if (r == ONLINE_OK) quiet = 0;
+    received = online_read(0, DOWNLOAD, &m, receiving);
+    if (received == ONLINE_OK) quiet = 0;
     else { // the rest is not wanted: hang up, so that the sender does not wait
+        shutdown(0, SHUT_RDWR);
         int null = open("/dev/null", O_RDWR);
         for (int fd = 0; null > 2 && fd <= 2; fd++) dup2(null, fd);
         if (null > 2) close(null);
     }
     ui_progress(NULL, 0);
-    return r;
+    return NULL;
 }
 
 // Asks whether to download the same version when the package did not come. 0 to go on.
@@ -979,10 +984,18 @@ int main(void)
         reason = "could not start progress server";
         goto done;
     }
+#ifdef INSTALLER_OFFLINE
+    // At once, whatever the browser does: the sender is waiting.
+    pthread_t reader;
+    int reading = pthread_create(&reader, NULL, read_package, NULL) == 0;
+    if (!reading) read_package(NULL);
+#endif
     open_browser(0);
+#ifdef INSTALLER_OFFLINE
+    if (reading) pthread_join(reader, NULL);
+#endif
     if (browser_mode) message(3, "follow the progress in the browser");
 #ifdef INSTALLER_OFFLINE
-    enum online_result received = read_package();
     if (received == ONLINE_OK) {
         snprintf(expected, sizeof expected, OFFLINE_VERSION);
         ui_step(UI_FIND, UI_DONE, "Dcord " OFFLINE_VERSION);
