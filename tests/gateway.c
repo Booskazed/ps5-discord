@@ -443,9 +443,19 @@ static void game_presence(void)
         presence_advance(15000);
         assert(send_pending(&g) == 0 && presence_sends == 2); // unchanged
 
-        // Changing games starts a new timer, and stopping clears activities. This one is a PS4 game.
+        // The PS4 edition of the same game: only the platform changes, and that is sent.
         game_title = "CUSA00001";
-        game_name = "Bloo";
+        presence_advance(15000);
+        assert(send_pending(&g) == 0 && presence_sends == 3);
+        assert(presence_is("Astro Bot", game_cover) == start);
+        game_title = "PPSA00001";
+        presence_advance(15000);
+        assert(send_pending(&g) == 0 && presence_sends == 4);
+        assert(presence_is("Astro Bot", game_cover) == start);
+        presence_sends = 2;
+
+        // Changing games starts a new timer, and stopping clears activities.
+        game_name = "PRAGMATA";
         game_cover = "";
         presence_advance(15000);
         assert(send_pending(&g) == 0 && presence_sends == 3);
@@ -457,7 +467,6 @@ static void game_presence(void)
         presence_advance(15000);
         assert(send_pending(&g) == 0 && presence_sends == 4);
 
-        game_title = "PPSA00001";
         game_name = "Astro Bot";
         presence_advance(15000);
         assert(send_pending(&g) == 0 && presence_sends == 5);

@@ -47,6 +47,7 @@ typedef struct {
     int reconnect; // set by handlers: leave the read loop
     char game[128]; // the game Discord shows for this session ("" none)
     char cover[512]; // ... and its picture (playing_cover)
+    int ps4;         // ... and whether it is a PS4 game
     const char *status; // the status Discord has from us
     int64_t presence_next; // monotonic ms: no picked status before it
     int64_t game_check; // monotonic ms of the next look at the console's game
@@ -429,7 +430,9 @@ static int send_game(gateway *g)
         snprintf(g->seen, sizeof g->seen, "%s", name);
         g->since = (int64_t)time(NULL) * 1000;
     }
-    if (strcmp(name, g->game) == 0 && strcmp(cover, g->cover) == 0 && strcmp(status, g->status) == 0) {
+    const int ps4 = name[0] && strncmp(title, "CUS", 3) == 0; // CUSA, CUSB
+    if (strcmp(name, g->game) == 0 && strcmp(cover, g->cover) == 0 && ps4 == g->ps4 &&
+        strcmp(status, g->status) == 0) {
         g->status = status;
         return 0;
     }
@@ -442,7 +445,7 @@ static int send_game(gateway *g)
         cJSON_AddNumberToObject(a, "type", 0);
         cJSON_AddStringToObject(a, "name", name);
         // "Playing on PlayStation" above the game. Not in Discord's own docs; docs.discord.food lists both.
-        cJSON_AddStringToObject(a, "platform", strncmp(title, "CUS", 3) == 0 ? "ps4" : "ps5");
+        cJSON_AddStringToObject(a, "platform", ps4 ? "ps4" : "ps5");
         cJSON_AddNumberToObject(cJSON_AddObjectToObject(a, "timestamps"), "start", (double)g->since);
         if (PLAYING_APP_ID[0]) // its icon when there is no cover
             cJSON_AddStringToObject(a, "application_id", PLAYING_APP_ID);
@@ -460,6 +463,7 @@ static int send_game(gateway *g)
     if (r == 0) { // record what we sent only once it left; a failed send retries next poll
         snprintf(g->game, sizeof g->game, "%s", name);
         snprintf(g->cover, sizeof g->cover, "%s", cover);
+        g->ps4 = ps4;
         g->status = status;
     }
     return r;
