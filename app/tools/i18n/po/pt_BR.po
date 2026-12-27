@@ -731,11 +731,11 @@ msgstr "Remoção de eco (experimental) tira do seu microfone as vozes da chamad
 msgid "Echo removal is on"
 msgstr "Remoção de eco ativada"
 
-msgid "Echo removal isn't running in this call. Turn it off and on to try again."
-msgstr "A remoção de eco não está funcionando nesta chamada. Desative e ative novamente para tentar de novo."
-
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "A remoção de eco está pausada enquanto seu PS5 está ocupado. Ela volta sozinha."
+
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "A remoção de eco não está funcionando nesta chamada. Desative e ative novamente para tentar de novo."
 
 msgid "Edit"
 msgstr "Editar"
@@ -1328,11 +1328,11 @@ msgstr "Remoção de ruído (experimental) remove ruído de ventoinha, som ambie
 msgid "Noise removal is on"
 msgstr "Remoção de ruído ativada"
 
-msgid "Noise removal isn't running in this call. Turn it off and on to try again."
-msgstr "A remoção de ruído não está funcionando nesta chamada. Desative e ative novamente para tentar de novo."
-
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "A remoção de ruído está pausada enquanto seu PS5 está ocupado. Ela volta sozinha."
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "A remoção de ruído não está funcionando nesta chamada. Desative e ative novamente para tentar de novo."
 
 msgid "None"
 msgstr "Nenhum"
@@ -2560,6 +2560,9 @@ msgstr "Seu headset Bluetooth não está conectado. Conecte-o ou escolha outro d
 
 msgid "Your Discord account on this console."
 msgstr "Sua conta do Discord neste console."
+
+msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
+msgstr "Seu perfil do Discord agora mostra que você está jogando no PlayStation, acima do nome do seu jogo de PS5 ou PS4."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Seu jogo de PS5 no Discord. Capas: prosperopatches.com"

@@ -9,8 +9,8 @@ an in-game overlay, all with the controller.
 
 ![Dcord home screen](screenshots/02-home.jpg)
 
-This guide covers the release candidate
-[0.9.0-rc.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1).
+This guide covers
+[Dcord 0.9.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.1).
 
 ## Start here
 
@@ -60,6 +60,7 @@ This guide covers the release candidate
 - **Notifications** for DMs and mentions, even with the app closed.
   [Notifications](guides/notifications.md)
 - **"Playing" status** with the game's icon, so friends see what you play.
+  Your profile shows PlayStation above the game.
 - **Signed updates inside the app**, with roll back, when installed in `/data/homebrew`.
   [Updating](start/updating.md)
 

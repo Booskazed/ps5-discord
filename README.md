@@ -10,7 +10,7 @@ Dcord is not affiliated with Discord or Sony.
 
 Text chat, voice calls, Go Live and a Control Center menu, on a jailbroken PS5.
 
-[![Release](https://img.shields.io/badge/release-v0.9.0--rc.1-blue)](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1)
+[![Release](https://img.shields.io/badge/release-v0.9.1-blue)](https://github.com/abhi245y/dcord/releases/tag/v0.9.1)
 [![Tests](https://github.com/abhi245y/dcord/actions/workflows/test.yml/badge.svg)](https://github.com/abhi245y/dcord/actions/workflows/test.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 ![Go Live on all firmwares](https://img.shields.io/badge/Go_Live-all_firmwares-black)
@@ -72,6 +72,7 @@ Join our [Discord server][discord] to get early updates, try beta releases and g
       stream.
 - [x] **System check**: find problems with sign-in, the app, audio and Go Live.
 - [x] **Notifications** for DMs and mentions, and **"Playing"** status with the game's icon.
+      Your profile shows PlayStation above the game.
 - [x] **Signed updates** inside the app, with roll back, when installed in `/data/homebrew`.
 
 Planned (see the [roadmap](ROADMAP.md)):
@@ -136,8 +137,8 @@ the whole `/data/homebrew/PPSA99072` folder, sets the file permissions the conso
 your sign-in and settings, and tries to put the previous version back if the new one won't start.
 If Dcord is already on USB or extended storage, use FTP there instead.
 
-1. Download `dcord-app-v0.9.0-rc.1.zip` and `dcord-installer.elf` from the
-   [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1).
+1. Download `dcord-app-v0.9.1.zip` and `dcord-installer.elf` from the
+   [0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1).
    `SHA256SUMS` is there too if you want to check your downloads.
 2. Put the zip in the top folder of a USB drive. Leave it zipped and remove any other
    Dcord zips from the drive.
@@ -151,7 +152,7 @@ to sign the PS5 browser out of Discord for the PS5 user who was on screen when i
 
 **FTP, if you can't use the installer**
 
-1. Download and unzip `dcord-app-v0.9.0-rc.1.zip`.
+1. Download and unzip `dcord-app-v0.9.1.zip`.
 2. Copy `PPSA99072` to `/data/homebrew/` on the PS5. Check that `eboot.bin` is directly
    inside `/data/homebrew/PPSA99072/`.
 3. With kstuff and ShadowMount running, open Dcord from the home screen.
@@ -179,25 +180,15 @@ ShellUI reads copied artwork and the boot key from `/user/data/dcord/overlay`, i
 
 ### Updating
 
-**Getting 0.9.0-rc.1 today:** This release candidate can't be installed through the update
-inside the app. Install it from the [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1)
-with the [USB installer](#steps) (recommended). If you can't use it, use FTP.
-This applies if you are new, or on 0.6 or earlier, 0.8.2-alpha.1 or 0.8.3-alpha.
-Your Dcord sign-in and settings stay. Coming from 0.6 or earlier? Follow
-[Moving from 0.6](guide/start/from-0.6.md) to remove the old tile once.
+**Inside the app:** On 0.8.2-alpha.1, 0.8.3-alpha or 0.9.0-rc.1 in `/data/homebrew`, open
+**Settings → About → Updates → Check**. If 0.8.2 or 0.8.3 says **Could not reach GitHub**, press
+**Check** again. Press **Update** to download and unpack the new version in the background. When
+it's ready, press **Restart now**. The app closes. Open it again to use the new version.
+**Previous version → Roll back** restores the version before the last update.
 
-Until 0.9.1 is out, **Check** under **Settings → About → Updates** on 0.6, 0.8.2-alpha.1 or
-0.8.3-alpha says **v0.9.0-rc.1 is not a valid release**. That is no fault. Install rc.1 with
-the USB installer.
-
-**Updating inside the app (0.9.1 and later):** 0.9.1 is the next version that comes as an
-update inside the app. When it is out, open **Settings → About → Updates → Check** on
-0.8.2-alpha.1, 0.8.3-alpha or 0.9.0-rc.1 in `/data/homebrew`. Press **Update** to download and
-unpack the new version in the background. When it's ready, press **Restart now**. The app
-closes. Open it again to use the new version. **Previous version → Roll back** restores the
-version before the last update.
-
-On 0.6 or earlier, Dcord then shows **v0.9.1 must be installed by hand**. Use the USB installer.
+**From 0.6 or earlier:** Dcord shows **v0.9.1 must be installed by hand**. Use the
+[USB installer](#steps) (recommended), or FTP if you can't use it. Your Dcord sign-in and
+settings stay. Follow [Moving from 0.6](guide/start/from-0.6.md) to remove the old tile once.
 
 **On USB or extended storage:** Update by FTP there, because the installer always installs in
 `/data/homebrew`. Replace `PPSA99072` with the folder from the new release zip. The app says

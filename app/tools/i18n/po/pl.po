@@ -731,11 +731,11 @@ msgstr "Redukcja echa (eksperymentalna) usuwa z twojego mikrofonu głosy z rozmo
 msgid "Echo removal is on"
 msgstr "Redukcja echa jest włączona"
 
-msgid "Echo removal isn't running in this call. Turn it off and on to try again."
-msgstr "Redukcja echa nie działa w tej rozmowie. Wyłącz ją i włącz ponownie, aby spróbować jeszcze raz."
-
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Redukcja echa jest wstrzymana, gdy PS5 jest obciążone. Włączy się ponownie sama."
+
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "Redukcja echa nie działa w tej rozmowie. Wyłącz ją i włącz ponownie, aby spróbować jeszcze raz."
 
 msgid "Edit"
 msgstr "Edytuj"
@@ -1328,11 +1328,11 @@ msgstr "Redukcja szumów (eksperymentalna) usuwa szum wentylatora, hałas otocze
 msgid "Noise removal is on"
 msgstr "Redukcja szumów jest włączona"
 
-msgid "Noise removal isn't running in this call. Turn it off and on to try again."
-msgstr "Redukcja szumów nie działa w tej rozmowie. Wyłącz ją i włącz ponownie, aby spróbować jeszcze raz."
-
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Redukcja szumów jest wstrzymana, gdy PS5 jest obciążone. Włączy się ponownie sama."
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "Redukcja szumów nie działa w tej rozmowie. Wyłącz ją i włącz ponownie, aby spróbować jeszcze raz."
 
 msgid "None"
 msgstr "Brak"
@@ -2560,6 +2560,9 @@ msgstr "Słuchawki Bluetooth nie są połączone. Połącz je lub wybierz inne u
 
 msgid "Your Discord account on this console."
 msgstr "Twoje konto Discord na tej konsoli."
+
+msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
+msgstr "Twój profil na Discordzie pokazuje teraz, że grasz na PlayStation, nad nazwą gry na PS5 lub PS4."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Twoja gra PS5 na Discordzie. Okładki: prosperopatches.com"
