@@ -454,6 +454,10 @@ static int send_game(gateway *g)
             cJSON_AddStringToObject(assets, "large_image", cover);
             cJSON_AddStringToObject(assets, "large_text", name);
         }
+
+        const char *detail = playing_detail();
+        cJSON_AddStringToObject(a, "details", detail);
+
         cJSON_AddItemToArray(acts, a);
     }
     cJSON_AddFalseToObject(d, "afk");

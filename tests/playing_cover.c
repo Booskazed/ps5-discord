@@ -29,9 +29,10 @@ static int keep_attached(pthread_t t)
     return 0;
 }
 
-static char meta[64];
+static char meta[64], homebrew_db[128];
 #define APPMETA meta
 #define USER_APPMETA "/nonexistent"
+#define HOMEBREW_DB homebrew_db
 #define pthread_create keep_thread
 #define pthread_detach keep_attached
 #include "../src/playing.c"
@@ -91,9 +92,11 @@ http_response http_get(const char *host, const char *path)
 http_response http_request(const char *method, const char *path, const char *json, const char *token)
 {
     assert(strcmp(method, "POST") == 0 && strstr(path, "/external-assets") && strcmp(token, "t") == 0);
-    return reply(200, strstr(json, "//patch/")     ? "[{\"external_asset_path\":\"patch\"}]"
-                      : strstr(json, "discordapp") ? "[{\"external_asset_path\":\"discord\"}]"
-                                                   : "[{\"external_asset_path\":\"store\"}]");
+    return reply(200, strstr(json, "//patch/")        ? "[{\"external_asset_path\":\"patch\"}]"
+                      : strstr(json, "discordapp")    ? "[{\"external_asset_path\":\"discord\"}]"
+                      : strstr(json, "ps2-covers")    ? "[{\"external_asset_path\":\"ps2\"}]"
+                      : strstr(json, "homebrew.test") ? "[{\"external_asset_path\":\"homebrew\"}]"
+                                                      : "[{\"external_asset_path\":\"store\"}]");
 }
 
 int http_get_url(const char *url, int (*allowed)(const char *host), unsigned long long limit, http_sink sink, void *user)
@@ -130,6 +133,45 @@ int main(void)
     char path[128];
     strcpy(meta, "/tmp/playing-cover-XXXXXX");
     assert(mkdtemp(meta));
+    // Homebrew metadata and PS2 serial covers take priority over remote databases.
+    snprintf(homebrew_db, sizeof homebrew_db, "%s/homebrew_metadata.json", meta);
+    {
+        FILE *f = fopen(homebrew_db, "w");
+        assert(f);
+        fputs("{"
+              "\"PPSA99000\":{\"iconUrl\":\"https://homebrew.test/icon0.png\",\"customDetails\":\"Browsing homebrew apps\"},"
+              "\"PPSA99001\":{\"iconUrl\":\"http://homebrew.test/insecure.png\"},"
+              "\"PPSA99002\":{\"customDetails\":\"\xe3\x81\x82\xe3\x81\x82\"}"
+              "}", f);
+        fclose(f);
+        char icon[400], det[64], small[5];
+        assert(homebrew_lookup("PPSA99000", icon, sizeof icon, det, sizeof det) == 0);
+        assert(strcmp(icon, "https://homebrew.test/icon0.png") == 0);
+        assert(strcmp(det, "Browsing homebrew apps") == 0);
+        assert(homebrew_lookup("PPSA99001", icon, sizeof icon, det, sizeof det) != 0);
+        assert(!icon[0] && !det[0]);
+        assert(homebrew_lookup("PPSA99002", NULL, 0, small, sizeof small) == 0 && strlen(small) == 3);
+        assert(homebrew_lookup("PPSA99999", icon, sizeof icon, det, sizeof det) != 0);
+        assert(ps2_icon("SLUS-20312", icon, sizeof icon) == 0 &&
+               strcmp(icon, PS2_COVERS "SLUS-20312.jpg") == 0);
+        assert(ps2_icon("", icon, sizeof icon) != 0);
+        assert(ps2_icon("../secret", icon, sizeof icon) != 0);
+        assert(ps2_icon("SLUS/20312", icon, sizeof icon) != 0);
+        assert(ps2_icon(".hidden", icon, sizeof icon) != 0);
+    }
+    expect("PPSA99000", 0, 1, 1, 1, "", "mp:homebrew");
+    expect("PS2:SLUS-20312", 0, 1, 1, 1, "", "mp:ps2");
+    expect("PS2:../bad", 0, 1, 1, 1, "", "");
+    unlink(homebrew_db);
+    // playing_now clears detail and custom_activity on every call.
+    {
+        char title[16], name[128];
+        snprintf(detail, sizeof detail, "stale");
+        custom_activity = 1;
+        playing_now(title, name, sizeof name);
+        assert(!playing_detail()[0] && playing_custom_activity() == 0);
+    }
+
     for (size_t i = 0; i < sizeof titles / sizeof *titles; i++) {
         snprintf(path, sizeof path, "%s/%s", meta, titles[i]);
         assert(mkdir(path, 0700) == 0);
@@ -184,6 +226,45 @@ int main(void)
     atomic_store(&hold, 0);
     finish();
     assert(strcmp(ask("PPSA00007"), "mp:discord") == 0);
+
+    // Homebrew metadata and PS2 serial covers take priority over remote databases.
+    snprintf(homebrew_db, sizeof homebrew_db, "%s/homebrew_metadata.json", meta);
+    {
+        FILE *f = fopen(homebrew_db, "w");
+        assert(f);
+        fputs("{"
+              "\"PPSA99000\":{\"iconUrl\":\"https://homebrew.test/icon0.png\",\"customDetails\":\"Browsing homebrew apps\"},"
+              "\"PPSA99001\":{\"iconUrl\":\"http://homebrew.test/insecure.png\"},"
+              "\"PPSA99002\":{\"customDetails\":\"\xe3\x81\x82\xe3\x81\x82\"}"
+              "}", f);
+        fclose(f);
+        char icon[400], det[64], small[5];
+        assert(homebrew_lookup("PPSA99000", icon, sizeof icon, det, sizeof det) == 0);
+        assert(strcmp(icon, "https://homebrew.test/icon0.png") == 0);
+        assert(strcmp(det, "Browsing homebrew apps") == 0);
+        assert(homebrew_lookup("PPSA99001", icon, sizeof icon, det, sizeof det) != 0);
+        assert(!icon[0] && !det[0]);
+        assert(homebrew_lookup("PPSA99002", NULL, 0, small, sizeof small) == 0 && strlen(small) == 3);
+        assert(homebrew_lookup("PPSA99999", icon, sizeof icon, det, sizeof det) != 0);
+        assert(ps2_icon("SLUS-20312", icon, sizeof icon) == 0 &&
+               strcmp(icon, PS2_COVERS "SLUS-20312.jpg") == 0);
+        assert(ps2_icon("", icon, sizeof icon) != 0);
+        assert(ps2_icon("../secret", icon, sizeof icon) != 0);
+        assert(ps2_icon("SLUS/20312", icon, sizeof icon) != 0);
+        assert(ps2_icon(".hidden", icon, sizeof icon) != 0);
+    }
+    expect("PPSA99000", 0, 1, 1, 1, "", "mp:homebrew");
+    expect("PS2:SLUS-20312", 0, 1, 1, 1, "", "mp:ps2");
+    expect("PS2:../bad", 0, 1, 1, 1, "", "");
+    unlink(homebrew_db);
+    // playing_now clears detail and custom_activity on every call.
+    {
+        char title[16], name[128];
+        snprintf(detail, sizeof detail, "stale");
+        custom_activity = 1;
+        playing_now(title, name, sizeof name);
+        assert(!playing_detail()[0] && playing_custom_activity() == 0);
+    }
 
     for (size_t i = 0; i < sizeof titles / sizeof *titles; i++) {
         snprintf(path, sizeof path, "%s/%s/param.json", meta, titles[i]);

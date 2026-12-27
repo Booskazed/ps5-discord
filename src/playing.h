@@ -17,13 +17,19 @@ int playing_game_focused(void);
 int playing_app_info_title(const void *raw, size_t len, int app_id, char title[16]);
 int playing_focus_status(int app_id, const int status[4]);
 // The running game's title and name (empty name when metadata is missing).
-// Gateway thread only: it keeps the last title's name.
+// For PS5SX2 games, title becomes "PS2:<serial>" and name becomes the PS2 game title.
+// Gateway thread only: it keeps the last title's name and detail.
 void playing_now(char title[16], char *name, size_t cap);
+// Detail line and custom-activity flag from the last playing_now call (homebrew metadata
+// or PS5SX2 state). Gateway thread only.
+const char *playing_detail(void);
+int playing_custom_activity(void);
 // The game's cover as a Discord asset ("mp:external/..."), or "" while it is looked up (a
-// thread of its own: Discord's game catalog and prosperopatches.com or orbispatches.com,
-// in the order of the pref game_cover_source, else Sony's store page named by the console's
-// param file; images go through Discord's proxy) or when there is none. Kept for the last 4
-// titles asked about; when the pref changes, the old cover stays until the new one is there.
+// thread of its own: PS2 serial covers or homebrew metadata first, else Discord's game
+// catalog and prosperopatches.com or orbispatches.com in the order of the pref
+// game_cover_source, else Sony's store page named by the console's param file; images go
+// through Discord's proxy) or when there is none. Kept for the last 4 titles asked about;
+// when the pref changes, the old cover stays until the new one is there.
 void playing_cover(const char *title, const char *token, char *out, size_t cap);
 // The two replies, read (for the tests): the lookup's icon URL, Discord's asset path.
 int playing_icon_url(const char *lookup_json, char *out, size_t cap);
