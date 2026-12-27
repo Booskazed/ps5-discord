@@ -7,7 +7,8 @@ The repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/
 
 The updater in 0.5 and 0.6 shows **v0.9.1 must be installed by hand** instead of an Update
 button. Dcord 0.6 or older can't update to 0.9.1 inside the app. Get the files from the
-[0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and pick one way:
+[0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1). If Dcord is on USB or
+extended storage, use FTP. Otherwise pick one way:
 
 - **PS5 with internet:** send the [online installer](install.md#online-installer),
   `dcord-installer-online.elf`.
@@ -38,7 +39,8 @@ Open Dcord and follow these steps once.
     PS5 or install Dcord again. A missing icon does not affect your Dcord sign-in or settings.
 - **Your data moves.** Everything moves from `/data/ps5-discord` to `/data/dcord`.
   A copy of your sign-in, settings and pairings stays in `/data/ps5-discord`, so an older
-  version still works if you go back. It is made once: later changes don't reach it.
+  version still works if you go back. It is made once: later changes don't reach it. If you sign
+  out, your sign-in is removed from the copy too.
 - **Logs move** to `/data/dcord/logs/`.
 
 ## What changed
