@@ -193,7 +193,7 @@ static void open_browser(int quiet)
     int (*foreground)(int *) = lib ? (int (*)(int *))dlsym(lib, "sceUserServiceGetForegroundUser") : NULL;
     int (*terminate)(void) = lib ? (int (*)(void))dlsym(lib, "sceUserServiceTerminate") : NULL;
     if (lib && (!initialize || !foreground || !terminate))
-        detail("UserService symbols unavailable: rc=0x0 errno=%d; retrying browser directly", errno);
+        detail("UserService symbols unavailable: rc=0x0 errno=%d; the browser stays closed", errno);
     // Not linked in: loading this library prints, and before main() that would reach the sender.
     void *system = dlopen("libSceSystemService.sprx", RTLD_NOW);
     int (*launch)(const char *, void *) =
@@ -204,25 +204,24 @@ static void open_browser(int quiet)
     int owned = 0, ready = 0;
     // NULL browser options select the physical foreground user, never the sender.
     int64_t until = now_ms() + 30000;
-    for (int first = 1; launch; first = 0) {
-        int user = -1, can_launch = 1;
-        if (initialize && foreground && terminate) {
-            if (!ready) {
-                errno = 0;
-                int rc = initialize(NULL), error = errno;
-                owned = rc == 0;
-                ready = owned || (unsigned)rc == 0x80960003;
-                if (!ready) launch_error("sceUserServiceInitialize", rc, error, init_seen, &init_count);
-            }
-            can_launch = ready;
-            if (ready) {
-                errno = 0;
-                int rc = foreground(&user), error = errno;
-                can_launch = rc == 0 && user >= 0;
-                if (can_launch && first) screen_user = user; // a retry may see another user
-                if (!can_launch) launch_error("sceUserServiceGetForegroundUser (no foreground user)",
-                                              rc, error, user_seen, &user_count);
-            }
+    // Without the user service the launch call would freeze the whole program (seen on 13.00).
+    for (int first = 1; launch && initialize && foreground && terminate; first = 0) {
+        int user = -1, can_launch;
+        if (!ready) {
+            errno = 0;
+            int rc = initialize(NULL), error = errno;
+            owned = rc == 0;
+            ready = owned || (unsigned)rc == 0x80960003;
+            if (!ready) launch_error("sceUserServiceInitialize", rc, error, init_seen, &init_count);
+        }
+        can_launch = ready;
+        if (ready) {
+            errno = 0;
+            int rc = foreground(&user), error = errno;
+            can_launch = rc == 0 && user >= 0;
+            if (can_launch && first) screen_user = user; // a retry may see another user
+            if (!can_launch) launch_error("sceUserServiceGetForegroundUser (no foreground user)",
+                                          rc, error, user_seen, &user_count);
         }
         if (can_launch) {
             errno = 0;
