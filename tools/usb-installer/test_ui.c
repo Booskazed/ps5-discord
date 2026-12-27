@@ -213,8 +213,9 @@ static void *updates(void *arg)
 static void *presses_retry(void *arg)
 {
     (void)arg;
-    CHECK(poll(NULL, 0, 100) == 0);
     const char *j = status_json();
+    for (int64_t end = now_ms() + 5000; !strstr(j, "\"retry\":\"Try again\"") && now_ms() < end; j = status_json())
+        poll(NULL, 0, 10);
     check_json(j);
     CHECK(strstr(j, "\"retry\":\"Try again\"") && strstr(j, "\"finished\":true,\"ok\":false,\"headline\":\"No network\""));
     request("GET", "/retry", "HTTP/1.0 404 Not Found\r\n", "text/plain;"); // a press, never a link

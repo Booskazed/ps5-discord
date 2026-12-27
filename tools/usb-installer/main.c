@@ -48,7 +48,10 @@
 #define HTTP_CAP (256 * 1024)
 
 static FILE *log_file;
-static int page_started, browser_mode, screen_user = -1;
+static int page_started, screen_user = -1;
+// Also used by the offline installer's reader, which runs beside the browser start.
+static _Atomic int browser_mode;
+static pthread_mutex_t cause_lock = PTHREAD_MUTEX_INITIALIZER; // for writing; read with one thread left
 static char last_cause[768];
 
 #ifdef __PROSPERO__
@@ -65,9 +68,12 @@ static void message(int toast, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(message, sizeof message, fmt, ap);
     va_end(ap);
-    if (!toast)
+    if (!toast) {
+        pthread_mutex_lock(&cause_lock);
         snprintf(last_cause, sizeof last_cause, "%s%s%s",
                  saved_errno ? strerror(saved_errno) : "", saved_errno ? ": " : "", message);
+        pthread_mutex_unlock(&cause_lock);
+    }
     if (page_started) ui_log(message);
     fprintf(stderr, "Dcord installer: %s\n", message);
 #ifdef __PROSPERO__
