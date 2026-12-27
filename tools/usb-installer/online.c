@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -89,7 +90,29 @@ static enum online_result get_small(const char *url, small_file *f)
     return status > 0 ? ONLINE_NOT_READY : status == HTTP_CUT ? ONLINE_STOPPED : unreachable(ONLINE_STOPPED);
 }
 
-static enum online_result get_zip(const char *url, const char *to, const update_manifest *m,
+static int from_fd(int fd, zip_file *z)
+{
+    static char buf[65536];
+    while (z->done < z->total) {
+        // Nothing comes if the loader keeps the rest of the file to itself: the first wait is short.
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        int ready = poll(&p, 1, z->done ? 30000 : 10000);
+        if (ready < 0 && errno == EINTR)
+            continue;
+        const uint64_t left = z->total - z->done;
+        ssize_t n = ready > 0 ? read(fd, buf, left < sizeof buf ? (size_t)left : sizeof buf) : 0;
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return HTTP_CUT;
+        if (!to_zip(z, buf, (size_t)n))
+            break;
+    }
+    return 200;
+}
+
+// From url, or from fd if url is NULL.
+static enum online_result get_zip(const char *url, int fd, const char *to, const update_manifest *m,
                                   void (*progress)(uint64_t, uint64_t))
 {
     zip_file z = {.fd = open(to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600), .total = m->size, .progress = progress};
@@ -97,7 +120,7 @@ static enum online_result get_zip(const char *url, const char *to, const update_
         return ONLINE_WRITE;
     mbedtls_sha256_init(&z.sha);
     mbedtls_sha256_starts(&z.sha, 0);
-    int status = http_get_url(url, update_github_host, m->size, to_zip, &z);
+    int status = url ? http_get_url(url, update_github_host, m->size, to_zip, &z) : from_fd(fd, &z);
     unsigned char sha[32];
     mbedtls_sha256_finish(&z.sha, sha);
     mbedtls_sha256_free(&z.sha);
@@ -171,11 +194,23 @@ enum online_result online_get(const char *version, const char *to, update_manife
         return ONLINE_SPACE;
     snprintf(url, sizeof url, RELEASES "download/v%s/%s", m->version, m->asset);
     for (int tries = 0;; tries++) {
-        r = get_zip(url, to, m, progress);
+        r = get_zip(url, -1, to, m, progress);
         if (r == ONLINE_OK)
             return r;
         unlink(to);
         if (r != ONLINE_STOPPED || tries) // cut off: once more, at once
             return r;
     }
+}
+
+enum online_result online_read(int fd, const char *to, const update_manifest *m,
+                               void (*progress)(uint64_t done, uint64_t total))
+{
+    unlink(to);
+    if (!room_for(to, m->size))
+        return ONLINE_SPACE;
+    enum online_result r = get_zip(NULL, fd, to, m, progress);
+    if (r != ONLINE_OK)
+        unlink(to);
+    return r;
 }

@@ -4,6 +4,8 @@
 #include <mbedtls/ecdsa.h>
 #include <mbedtls/private_access.h>
 #include <mbedtls/sha512.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
 
@@ -226,8 +228,38 @@ static enum online_result get(const char *version)
 // A refusal leaves no file behind.
 static int refused(enum online_result r) { return r == get(NULL) && access(to, F_OK) != 0; }
 
+// The offline installer's package on a pipe: `len` bytes of it, then the end or silence.
+typedef struct { int fd; size_t len; int keep; } sender;
+static void *sends(void *arg)
+{
+    sender *s = arg;
+    for (size_t at = 0; at < s->len;) {
+        size_t n = s->len - at < 7000 ? s->len - at : 7000;
+        ssize_t w = (write)(s->fd, zip + at, n);
+        if (w <= 0) break;
+        at += (size_t)w;
+    }
+    if (!s->keep) close(s->fd);
+    return NULL;
+}
+static enum online_result receive(size_t len, int keep)
+{
+    int p[2];
+    CHECK(pipe(p) == 0);
+    sender s = {p[1], len, keep};
+    pthread_t t;
+    CHECK(pthread_create(&t, NULL, sends, &s) == 0);
+    last_done = 0;
+    enum online_result r = online_read(p[0], to, &m, progress);
+    close(p[0]);
+    pthread_join(t, NULL);
+    if (keep) close(p[1]);
+    return r;
+}
+
 int main(void)
 {
+    signal(SIGPIPE, SIG_IGN);
     char dir[] = "/tmp/test_online.XXXXXX";
     CHECK(mkdtemp(dir));
     snprintf(to, sizeof to, "%s/download.zip", dir);
@@ -342,6 +374,26 @@ int main(void)
     release("0.9.1", ZIP_LEN);
     room = ZIP_LEN / 2;
     CHECK(refused(ONLINE_SPACE));
+    release("0.9.1", ZIP_LEN);
+
+    // The offline installer's package: whole, with nothing after it needed; cut, absent, another one.
+    release("0.9.1", ZIP_LEN);
+    CHECK(update_manifest_parse(text, &m) == 0);
+    CHECK(receive(ZIP_LEN, 1) == ONLINE_OK && last_done == ZIP_LEN);
+    f = fopen(to, "rb");
+    CHECK(f && fread(back, 1, sizeof back, f) == ZIP_LEN && memcmp(back, zip, ZIP_LEN) == 0 && fclose(f) == 0);
+    CHECK(receive(ZIP_LEN - 1, 0) == ONLINE_STOPPED && access(to, F_OK) != 0);
+    CHECK(receive(0, 0) == ONLINE_STOPPED && access(to, F_OK) != 0);
+    CHECK(receive(0, 1) == ONLINE_STOPPED && access(to, F_OK) != 0); // silence: 10 seconds
+    zip[5] ^= 1;
+    CHECK(receive(ZIP_LEN, 0) == ONLINE_CHECKSUM && access(to, F_OK) != 0);
+    zip[5] ^= 1;
+    room = 5000;
+    CHECK(receive(ZIP_LEN, 0) == ONLINE_SPACE && access(to, F_OK) != 0);
+    room = UINT64_MAX, free_bytes = ZIP_LEN;
+    CHECK(receive(ZIP_LEN, 0) == ONLINE_SPACE && last_done == 0);
+    CHECK(!asked_count);
+
     release("0.9.1", ZIP_LEN);
     CHECK(rmdir(dir) == 0 && refused(ONLINE_WRITE)); // the folder is gone
 

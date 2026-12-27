@@ -40,7 +40,15 @@ FW_SHIM := ../../src/platform/kernel_1423_shim.c
 FW_WRAP := -Wl,--wrap=__kernel_init -Wl,--wrap=__crt_syscall
 HARDEN := -fstack-protector-strong -Wformat -Wformat-security
 
-.PHONY: all test clean
+# The offline installer: the online one with a published package behind it. Exactly this one,
+# bit for bit (from the release's update.txt).
+OFFLINE_VERSION := 0.9.1
+OFFLINE_SIZE := 70152813
+OFFLINE_SHA256 := dc4a9f7e8b89c3f5bdeccf3193add88fdf42bb226f40f238bc4e09a9d3161d19
+OFFLINE_FLAGS := -DINSTALLER_OFFLINE '-DOFFLINE_VERSION="$(OFFLINE_VERSION)"' '-DOFFLINE_SIZE="$(OFFLINE_SIZE)"' '-DOFFLINE_SHA256="$(OFFLINE_SHA256)"'
+PACKAGE ?= dcord-app-v$(OFFLINE_VERSION).zip
+
+.PHONY: all offline test clean
 all: dcord-installer.elf dcord-installer-online.elf
 
 build-ps5/%.o: %.c
@@ -66,9 +74,21 @@ build-ps5/ca_bundle.c: ../../$(CA_PEM) ../embed.py
 dcord-installer.elf: main.c ui.c ui.h cookies.c cookies.h pkg.h $(PKG_SRC) $(PS5_DEP_OBJ) ../../src/update_guard.h $(FW_SHIM) Makefile
 	PS5_PAYLOAD_SDK=$(SDK) $(PS5_CC) $(WARN) $(HARDEN) -O2 $(SECTIONS) $(INCLUDES) $(FW_WRAP) -o $@ main.c ui.c cookies.c $(FW_SHIM) $(PKG_SRC) $(PS5_DEP_OBJ) -lkernel_sys -lpthread -lSceSystemService
 
-dcord-installer-online.elf: main.c ui.c ui.h cookies.c cookies.h pkg.h $(PKG_SRC) $(ONLINE_SRC) $(ONLINE_DEPS) build-ps5/ca_bundle.c $(PS5_DEP_OBJ) $(PS5_MBED_OBJ) ../../src/update_guard.h $(FW_SHIM) Makefile
-	PS5_PAYLOAD_SDK=$(SDK) $(PS5_CC) $(WARN) $(HARDEN) -O2 $(SECTIONS) $(INCLUDES) $(PS5_MBED_FLAGS) $(FW_WRAP) -DINSTALLER_ONLINE -o $@ main.c ui.c cookies.c $(FW_SHIM) \
-		$(PKG_SRC) $(ONLINE_SRC) build-ps5/ca_bundle.c ../../src/platform/entropy_ps5.c $(PS5_DEP_OBJ) $(PS5_MBED_OBJ) -lkernel_sys -lpthread -lSceSystemService
+INSTALLER_DEPS := main.c ui.c ui.h cookies.c cookies.h pkg.h $(PKG_SRC) $(ONLINE_SRC) $(ONLINE_DEPS) build-ps5/ca_bundle.c $(PS5_DEP_OBJ) $(PS5_MBED_OBJ) ../../src/update_guard.h $(FW_SHIM) Makefile
+define build_online
+PS5_PAYLOAD_SDK=$(SDK) $(PS5_CC) $(WARN) $(HARDEN) -O2 $(SECTIONS) $(INCLUDES) $(PS5_MBED_FLAGS) $(FW_WRAP) -DINSTALLER_ONLINE $(1) -o $@ main.c ui.c cookies.c $(FW_SHIM) \
+	$(PKG_SRC) $(ONLINE_SRC) build-ps5/ca_bundle.c ../../src/platform/entropy_ps5.c $(PS5_DEP_OBJ) $(PS5_MBED_OBJ) -lkernel_sys -lpthread -lSceSystemService
+endef
+dcord-installer-online.elf: $(INSTALLER_DEPS)
+	$(call build_online,)
+
+build-ps5/offline.elf: $(INSTALLER_DEPS)
+	$(call build_online,$(OFFLINE_FLAGS))
+
+# make offline PACKAGE=<the published zip>
+offline: dcord-installer-offline.elf
+dcord-installer-offline.elf: build-ps5/offline.elf append.py $(PACKAGE)
+	python3 append.py $< $(PACKAGE) $(OFFLINE_SIZE) $(OFFLINE_SHA256) $@
 
 # test_online.c includes online.c and stands in for tls.c.
 TEST_ONLINE_SRC := test_online.c ../../src/http.c ../../src/props.c ../../src/update_verify.c
@@ -91,4 +111,4 @@ test: test_pkg test_ui test_cookies test_online
 	./test_online
 
 clean:
-	rm -rf dcord-installer.elf dcord-installer-online.elf test_pkg test_ui test_cookies test_online build-ps5 build-host
+	rm -rf dcord-installer.elf dcord-installer-online.elf dcord-installer-offline.elf test_pkg test_ui test_cookies test_online build-ps5 build-host

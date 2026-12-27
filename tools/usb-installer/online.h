@@ -25,3 +25,9 @@ enum online_result {
 enum online_result online_get(const char *version, const char *to, update_manifest *m,
                               void (*found)(const update_manifest *m),
                               void (*progress)(uint64_t done, uint64_t total));
+
+// The same from a file descriptor: the offline installer's package, which comes after the
+// program itself on the connection elfldr hands over as stdin. m says what it must be.
+// ONLINE_STOPPED: it did not come, or not all of it.
+enum online_result online_read(int fd, const char *to, const update_manifest *m,
+                               void (*progress)(uint64_t done, uint64_t total));

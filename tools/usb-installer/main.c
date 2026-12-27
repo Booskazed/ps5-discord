@@ -50,6 +50,13 @@
 static FILE *log_file;
 static int page_started, browser_mode, screen_user = -1;
 static char last_cause[768];
+// The offline installer's package comes in on the connection that stderr goes out on: a
+// sender that closes with our words unread would cut the package off.
+#ifdef INSTALLER_OFFLINE
+static int quiet = 1;
+#else
+static int quiet;
+#endif
 
 #ifdef __PROSPERO__
 int sceSystemServiceLaunchWebBrowser(const char *, void *);
@@ -70,7 +77,7 @@ static void message(int toast, const char *fmt, ...)
         snprintf(last_cause, sizeof last_cause, "%s%s%s",
                  saved_errno ? strerror(saved_errno) : "", saved_errno ? ": " : "", message);
     if (page_started) ui_log(message);
-    fprintf(stderr, "Dcord installer: %s\n", message);
+    if (!quiet) fprintf(stderr, "Dcord installer: %s\n", message);
 #ifdef __PROSPERO__
     klog_printf("Dcord installer: %s\n", message);
 #endif
@@ -797,15 +804,19 @@ static void release_found(const update_manifest *m)
     report("Downloading Dcord %s", m->version);
 }
 
-static void downloaded(uint64_t done, uint64_t total)
+static void transferred(const char *what, uint64_t done, uint64_t total)
 {
     static unsigned last;
     unsigned percent = total ? (unsigned)(done * 100 / total) : 0;
     watchdog_renew();
-    ui_progress("Downloading", percent);
-    if (percent / 25 != last / 25) detail("Downloading: %u%%", percent);
+    ui_progress(what, percent);
+    if (percent / 25 != last / 25) detail("%s: %u%%", what, percent);
     last = percent;
 }
+static void downloaded(uint64_t done, uint64_t total) { transferred("Downloading", done, total); }
+#ifdef INSTALLER_OFFLINE
+static void receiving(uint64_t done, uint64_t total) { transferred("Receiving", done, total); }
+#endif
 
 static const struct { const char *headline, *next; } online_texts[] = {
     [ONLINE_NETWORK] = {"Couldn't reach GitHub.", "Check the PS5's internet connection, then try again."},
@@ -818,18 +829,18 @@ static const struct { const char *headline, *next; } online_texts[] = {
     [ONLINE_WRITE] = {"The download couldn't be saved.", "Try again."},
 };
 
-// The newest release into DOWNLOAD. Nothing of the installed app is touched here, so a
+// The newest release (wanted NULL), or that one, into DOWNLOAD. Nothing of the installed app is touched here, so a
 // failure can be tried again from the page. 0, or -1 with the page's text in headline.
-static int download_package(char version[64], char *headline, size_t cap)
+static int download_package(const char *wanted, char version[64], char *headline, size_t cap)
 {
     for (;;) {
-        ui_step(UI_FIND, UI_RUNNING, "Asking GitHub for the latest version");
-        detail("Asking GitHub for the latest version");
+        ui_step(UI_FIND, UI_RUNNING, wanted ? "Asking GitHub for this version" : "Asking GitHub for the latest version");
+        detail("Asking GitHub for %s", wanted ? wanted : "the latest version");
         update_manifest m;
         watchdog_renew(); // the wait for "Try again" used some of it
         if (remove_tree(STAGE) != 0) detail("Cannot remove old temporary files"); // room for the download
         errno = 0;
-        enum online_result r = online_get(NULL, DOWNLOAD, &m, release_found, downloaded);
+        enum online_result r = online_get(wanted, DOWNLOAD, &m, release_found, downloaded);
         watchdog_renew();
         if (r == ONLINE_OK) {
             ui_progress(NULL, 0);
@@ -846,9 +857,42 @@ static int download_package(char version[64], char *headline, size_t cap)
         detail("%s", text);
         ui_step(UI_FIND, UI_FAILED, text);
         // The page may stay open while the network is repaired.
-        if (!browser_mode || !ui_ask_retry(headline, online_texts[r].next, (WATCHDOG_MINUTES - 5) * 60 * 1000)) return -1;
+        if (!browser_mode || !ui_ask_retry("Try again", headline, online_texts[r].next, (WATCHDOG_MINUTES - 5) * 60 * 1000)) return -1;
     }
 }
+
+#ifdef INSTALLER_OFFLINE
+// The package that belongs to this program (Makefile), read from stdin into DOWNLOAD.
+static enum online_result read_package(void)
+{
+    static const char text[] = "ps5-discord-update 1\nversion " OFFLINE_VERSION "\nasset dcord-app-v" OFFLINE_VERSION ".zip\nsize " OFFLINE_SIZE
+                               "\nsha256 " OFFLINE_SHA256 "\nmin_from " OFFLINE_VERSION "\n";
+    update_manifest m;
+    if (update_manifest_parse(text, &m) != 0) return ONLINE_CHECKSUM;
+    if (remove_tree(STAGE) != 0) detail("Cannot remove old temporary files");
+    ui_step(UI_FIND, UI_RUNNING, "Receiving Dcord " OFFLINE_VERSION);
+    ui_progress("Receiving", 0);
+    report("Receiving Dcord " OFFLINE_VERSION);
+    errno = 0;
+    enum online_result r = online_read(0, DOWNLOAD, &m, receiving);
+    quiet = 0;
+    ui_progress(NULL, 0);
+    return r;
+}
+
+// Asks whether to download the same version when the package did not come. 0 to go on.
+static int no_package(enum online_result r, char *headline, size_t cap)
+{
+    const int space = r == ONLINE_SPACE || r == ONLINE_WRITE;
+    const char *text = space ? online_texts[r].headline : "The package inside the installer didn't arrive.";
+    snprintf(headline, cap, "%s Nothing was changed.", text);
+    errno = 0;
+    detail("%s", text);
+    ui_step(UI_FIND, UI_FAILED, text);
+    return browser_mode && ui_ask_retry("Download", headline, space ? "Free up some space and send the installer again, or download Dcord " OFFLINE_VERSION " now."
+        : "Send the installer to port 9021 from your computer, or download Dcord " OFFLINE_VERSION " now.", (WATCHDOG_MINUTES - 5) * 60 * 1000) ? 0 : -1;
+}
+#endif
 #endif
 
 int main(void)
@@ -884,7 +928,10 @@ int main(void)
         return 1;
     }
     errno = 0;
-#ifdef INSTALLER_ONLINE
+#if defined(INSTALLER_OFFLINE)
+    detail("Starting offline installer");
+    ui_package_step("Receive Dcord");
+#elif defined(INSTALLER_ONLINE)
     detail("Starting online installer");
     ui_package_step("Download Dcord");
 #else
@@ -902,10 +949,20 @@ int main(void)
         reason = "could not start progress server";
         goto done;
     }
+#ifdef INSTALLER_OFFLINE
+    enum online_result received = read_package(); // at once: the sender is waiting
+#endif
     open_browser(0);
     if (browser_mode) message(3, "follow the progress in the browser");
-#ifdef INSTALLER_ONLINE
-    if (download_package(expected, headline, sizeof headline) != 0) { failure = DOWNLOAD_FAILED; goto done; }
+#ifdef INSTALLER_OFFLINE
+    if (received == ONLINE_OK) {
+        snprintf(expected, sizeof expected, OFFLINE_VERSION);
+        ui_step(UI_FIND, UI_DONE, "Dcord " OFFLINE_VERSION);
+    } else if (no_package(received, headline, sizeof headline) != 0 ||
+               download_package(OFFLINE_VERSION, expected, headline, sizeof headline) != 0) { failure = DOWNLOAD_FAILED; goto done; }
+    snprintf(zip, sizeof zip, "%s", DOWNLOAD);
+#elif defined(INSTALLER_ONLINE)
+    if (download_package(NULL, expected, headline, sizeof headline) != 0) { failure = DOWNLOAD_FAILED; goto done; }
     snprintf(zip, sizeof zip, "%s", DOWNLOAD);
 #else
     ui_step(UI_FIND, UI_RUNNING, NULL);

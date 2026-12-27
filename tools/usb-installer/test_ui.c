@@ -216,7 +216,7 @@ static void *presses_retry(void *arg)
     CHECK(poll(NULL, 0, 100) == 0);
     const char *j = status_json();
     check_json(j);
-    CHECK(strstr(j, "\"retry\":true") && strstr(j, "\"finished\":true,\"ok\":false,\"headline\":\"No network\""));
+    CHECK(strstr(j, "\"retry\":\"Try again\"") && strstr(j, "\"finished\":true,\"ok\":false,\"headline\":\"No network\""));
     request("GET", "/retry", "HTTP/1.0 404 Not Found\r\n", "text/plain;"); // a press, never a link
     request("POST", "/retry", "HTTP/1.0 200 OK\r\n", "Content-Type: application/json;");
     return NULL;
@@ -228,17 +228,17 @@ static void check_retry(void)
     // Pressed when nothing asks for it: not kept for later.
     request("POST", "/retry", "HTTP/1.0 200 OK\r\n", "Content-Type: application/json;");
     int64_t start = now_ms();
-    CHECK(ui_ask_retry("No network", "Check it", 150) == 0);
+    CHECK(ui_ask_retry("Try again", "No network", "Check it", 150) == 0);
     CHECK(now_ms() - start >= 120 && now_ms() - start < 1000);
     pthread_t t;
     CHECK(pthread_create(&t, NULL, presses_retry, NULL) == 0);
-    CHECK(ui_ask_retry("No network", "Check it", 10000) == 1);
+    CHECK(ui_ask_retry("Try again", "No network", "Check it", 10000) == 1);
     CHECK(pthread_join(t, NULL) == 0);
     const char *j = status_json();
-    CHECK(strstr(j, "\"retry\":false") && strstr(j, "\"finished\":false") && strstr(j, "\"headline\":\"\""));
+    CHECK(strstr(j, "\"retry\":\"\"") && strstr(j, "\"finished\":false") && strstr(j, "\"headline\":\"\""));
     request("POST", "/close", "HTTP/1.0 200 OK\r\n", "Content-Type: application/json;");
     start = now_ms();
-    CHECK(ui_ask_retry("No network", "Check it", 10000) == 0);
+    CHECK(ui_ask_retry("Try again", "No network", "Check it", 10000) == 0);
     ui_wait_closed(10000);
     CHECK(now_ms() - start < 1500);
 }
@@ -289,7 +289,7 @@ int main(void)
     ui_finish(1, special, special);
     j = status_json();
     check_json(j);
-    CHECK(strstr(j, "\"bar\":\"Downloading\"") && strstr(j, "\"retry\":false"));
+    CHECK(strstr(j, "\"bar\":\"Downloading\"") && strstr(j, "\"retry\":\"\""));
     CHECK(strstr(j, "\"percent\":42") && strstr(j, "\"finished\":true,\"ok\":true"));
     CHECK(strstr(j, "\"state\":\"done\",\"detail\":\"quote"));
     CHECK(strstr(j, "\"state\":\"skipped\",\"detail\":\"\""));

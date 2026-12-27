@@ -40,7 +40,8 @@ static struct {
     struct { enum ui_state state; char detail[UI_TEXT_MAX + 1]; } steps[UI_STEPS];
     const char *bar; // what the bar measures, a constant; NULL: no bar
     unsigned percent, log_head, log_count;
-    int finished, ok, closed, can_retry, retry;
+    int finished, ok, closed, retry;
+    const char *retry_label; // the button, while ui_ask_retry waits
     char headline[UI_TEXT_MAX + 1], next[UI_TEXT_MAX + 1], log[UI_LOG_MAX][UI_LOG_LINE + 1];
 } st;
 
@@ -112,7 +113,7 @@ static const char ui_html[] =
     "var p=s.percent||0;if(p>100)p=100;var pw=$(\"pw\");"
     "if(s.bar&&!s.finished){pw.className=\"pw on\";$(\"pl\").textContent=s.bar+\": \"+p+\"%\";"
     "$(\"pf\").style.width=p+\"%\";}else{pw.className=\"pw\";}"
-    "var rb=$(\"rb\"),sr=s.retry?\"\":\"none\";if(rb.style.display!==sr){rb.style.display=sr;if(s.retry)rb.focus();}"
+    "var rb=$(\"rb\"),sr=s.retry?\"\":\"none\";if(rb.style.display!==sr){rb.style.display=sr;if(s.retry){rb.textContent=s.retry;rb.focus();}}"
     "var lg=s.log||[];$(\"lg\").textContent=lg.length?lg.join(\"\\n\"):\"(no log entries yet)\";}"
     "$(\"db\").onclick=function(){show=!show;$(\"lg\").className=show?\"on\":\"\";"
     "$(\"db\").textContent=show?\"Hide details\":\"Show details\";};"
@@ -194,7 +195,9 @@ static size_t build_status_json(void)
     jb_puts(&b, "],\"percent\":");
     if (nn > 0 && (size_t)nn < sizeof num) jb_add(&b, num, (size_t)nn);
     if (st.bar) { jb_puts(&b, ",\"bar\":"); jb_str(&b, st.bar); }
-    jb_puts(&b, st.can_retry ? ",\"retry\":true" : ",\"retry\":false");
+    jb_puts(&b, ",\"retry\":\"");
+    jb_puts(&b, st.retry_label ? st.retry_label : "");
+    jb_puts(&b, "\"");
     jb_puts(&b, st.finished ? ",\"finished\":true" : ",\"finished\":false");
     jb_puts(&b, st.ok ? ",\"ok\":true,\"headline\":" : ",\"ok\":false,\"headline\":");
     jb_str(&b, st.headline); jb_puts(&b, ",\"next\":"); jb_str(&b, st.next); jb_puts(&b, ",\"log\":[");
@@ -291,7 +294,7 @@ static void handle_client(int fd)
     } else if (strcmp(req, "POST") == 0 && strcmp(path, "/retry") == 0) {
         send_reply(fd, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", 11, dl);
         pthread_mutex_lock(&mu);
-        st.retry = st.can_retry;
+        st.retry = st.retry_label != NULL;
         pthread_mutex_unlock(&mu);
     } else {
         send_reply(fd, "404 Not Found", "text/plain; charset=utf-8", "Not found\n", 10, dl);
@@ -415,13 +418,13 @@ void ui_finish(int ok, const char *headline, const char *next_step)
     pthread_mutex_unlock(&mu);
 }
 
-int ui_ask_retry(const char *headline, const char *next_step, unsigned timeout_ms)
+int ui_ask_retry(const char *button, const char *headline, const char *next_step, unsigned timeout_ms)
 {
     int64_t deadline = mono_ms() + timeout_ms;
     pthread_mutex_lock(&mu);
     st.finished = 1;
     st.ok = st.retry = 0;
-    st.can_retry = 1;
+    st.retry_label = button;
     copy_str(st.headline, sizeof st.headline, headline);
     copy_str(st.next, sizeof st.next, next_step);
     while (started && !st.retry && !st.closed && mono_ms() < deadline) {
@@ -430,7 +433,8 @@ int ui_ask_retry(const char *headline, const char *next_step, unsigned timeout_m
         pthread_mutex_lock(&mu);
     }
     int again = st.retry && !st.closed;
-    st.can_retry = st.retry = 0;
+    st.retry_label = NULL;
+    st.retry = 0;
     if (again) {
         st.finished = 0;
         st.headline[0] = st.next[0] = '\0';

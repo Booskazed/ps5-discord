@@ -36,7 +36,7 @@ void ui_finish(int ok, const char *headline, const char *next_step);
 // The package step failed and nothing was changed: shows headline and next_step with a
 // Try again button. 1 when it was pressed (the page is then as before), 0 when the page was
 // closed or timeout_ms passed.
-int ui_ask_retry(const char *headline, const char *next_step, unsigned timeout_ms);
+int ui_ask_retry(const char *button, const char *headline, const char *next_step, unsigned timeout_ms);
 // After ui_finish: keeps serving until the page's Close button calls /close or timeout_ms
 // passes, then stops the server. Returns when stopped.
 void ui_wait_closed(unsigned timeout_ms);
