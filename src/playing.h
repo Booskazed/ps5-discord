@@ -20,10 +20,10 @@ int playing_focus_status(int app_id, const int status[4]);
 // Gateway thread only: it keeps the last title's name.
 void playing_now(char title[16], char *name, size_t cap);
 // The game's cover as a Discord asset ("mp:external/..."), or "" while it is looked up (a
-// thread of its own: Discord's game catalog, else prosperopatches.com or orbispatches.com,
-// else Sony's store page named by the console's param file; images go through Discord's
-// proxy) or when there is none.
-// Kept for the last 4 titles asked about.
+// thread of its own: Discord's game catalog and prosperopatches.com or orbispatches.com,
+// in the order of the pref game_cover_source, else Sony's store page named by the console's
+// param file; images go through Discord's proxy) or when there is none. Kept for the last 4
+// titles asked about; when the pref changes, the old cover stays until the new one is there.
 void playing_cover(const char *title, const char *token, char *out, size_t cap);
 // The two replies, read (for the tests): the lookup's icon URL, Discord's asset path.
 int playing_icon_url(const char *lookup_json, char *out, size_t cap);

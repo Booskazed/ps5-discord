@@ -774,6 +774,16 @@ voice-jitter-test: $(HOST_BUILD)/voice-jitter-test
 .PHONY: voice-jitter-test
 test: voice-jitter-test
 
+# Where a game's cover comes from, with a made-up network (tests/playing_cover.c).
+$(HOST_BUILD)/tests/playing_cover.o: src/playing.c src/playing.h
+$(HOST_BUILD)/playing-cover-test: $(HOST_BUILD)/tests/playing_cover.o $(HOST_BUILD)/$(CJSON)/cJSON.o
+	@mkdir -p $(@D)
+	@$(HOST_CC) -o $@ $^ -lpthread -lm $(HOST_LDFLAGS)
+playing-cover-test: $(HOST_BUILD)/playing-cover-test
+	./$<
+.PHONY: playing-cover-test
+test: playing-cover-test
+
 # Call sound through a simulated network, as numbers (tests/voice_bench.c). -O3: it compares waveforms.
 $(HOST_BUILD)/tests/voice_bench.o: src/voice_audio.c src/mic_owner.h src/voice_relay.h
 $(HOST_BUILD)/tests/voice_bench.o: HOST_CFLAGS += -O3 -ffast-math
@@ -807,7 +817,7 @@ clean:
 # Header dependencies written by -MMD.
 HOST_TEST_OBJ = $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/tests/web-lan.o $(HOST_BUILD)/tests/web.o $(HOST_BUILD)/tests/gateway.o \
 	$(HOST_BUILD)/tests/update.o $(HOST_BUILD)/tests/capture_backend.o $(HOST_BUILD)/tests/pcm_engine.o $(HOST_BUILD)/tests/crash_hook.o \
-	$(HOST_BUILD)/$(ZLIB)/deflate.o $(HOST_BUILD)/$(ZLIB)/trees.o
+	$(HOST_BUILD)/tests/playing_cover.o $(HOST_BUILD)/$(ZLIB)/deflate.o $(HOST_BUILD)/$(ZLIB)/trees.o
 -include $(PS5_OBJ:.o=.d) $(HOST_OBJ:.o=.d) $(HOST_TEST_OBJ:.o=.d) $(HOST_BUILD)/overlay-account-test.d $(HOST_BUILD)/encoder-check-test.d
 
 # Analyze first-party translation units with console flags so __PROSPERO__ paths
