@@ -226,7 +226,7 @@ static void check_retry(void)
 {
     CHECK(ui_start() == 0);
     // Pressed when nothing asks for it: not kept for later.
-    request("POST", "/retry", "HTTP/1.0 200 OK\r\n", "Content-Type: application/json;");
+    request("POST", "/retry", "HTTP/1.0 409 Conflict\r\n", "Content-Type: application/json;");
     int64_t start = now_ms();
     CHECK(ui_ask_retry("Try again", "No network", "Check it", 150) == 0);
     CHECK(now_ms() - start >= 120 && now_ms() - start < 1000);

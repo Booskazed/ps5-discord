@@ -134,8 +134,8 @@ Dcord**, because loading it afterwards can freeze the PS5.
 
 | Your situation | Send this file | Also needed |
 | --- | --- | --- |
-| The PS5 has internet | `dcord-installer-online.elf` (about 2 MB) | About 200 MB of free space |
-| The PS5 has no internet | `dcord-installer-offline.elf` (about 72 MB) | Nothing else |
+| The PS5 has internet | `dcord-installer-online.elf` (about 2 MB) | About 210 MB of free space |
+| The PS5 has no internet | `dcord-installer-offline.elf` (about 72 MB) | About 210 MB of free space |
 | You prefer a USB drive | `dcord-installer.elf` | `dcord-app-v0.9.1.zip` on the drive |
 
 The online installer installs the latest release, so you can use the same file for later releases.
@@ -153,8 +153,9 @@ one back. If Dcord is on USB or extended storage, use FTP there instead.
 3. Follow the progress page in the PS5 browser. When it says Dcord is installed, open Dcord from
    the home screen.
 
-If the offline installer says its package didn't arrive, your payload sender may have passed on only
-part of the file. The page then offers to download 0.9.1, which needs internet.
+The offline installer needs a loader that passes on the whole file. Port `9021` and Payload Manager
+0.6.6 do. If yours doesn't, the page says so and offers to download 0.9.1 instead, which needs
+internet.
 
 **USB installer**
 

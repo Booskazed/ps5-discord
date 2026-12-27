@@ -30,9 +30,13 @@ Build:
 - `make offline PACKAGE=<the published zip>` builds the offline installer. The build refuses any
   other zip.
 
-The backup of the previous version is `/data/homebrew/.PPSA99072.old`, or `.PPSA99072.old2` when an
-earlier backup is still there. Both are removed after the new core runs. An old backup no longer
-blocks an install.
+The offline installer writes nothing to stdout or stderr until the package is in: a sender that
+hangs up with unread data would cut the package off. Payload Manager 0.6.6 and elfldr on port
+9021 pass the package on. A loader that keeps it back makes the page offer the download.
+
+The backup of the previous version is `/data/homebrew/.PPSA99072.old`, or `.old2`, `.old3` and so
+on while earlier backups are still there. All of them are removed after the new core runs. An old
+backup no longer blocks an install.
 
 ## Browser progress and fallback notifications
 

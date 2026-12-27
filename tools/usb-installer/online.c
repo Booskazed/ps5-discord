@@ -93,7 +93,8 @@ static enum online_result get_small(const char *url, small_file *f)
 static int from_fd(int fd, zip_file *z)
 {
     static char buf[65536];
-    while (z->done < z->total) {
+    const int64_t end = tls_now_ms() + 15 * 60 * 1000; // 70 MB at 80 KB/s
+    while (z->done < z->total && tls_now_ms() < end) {
         // Nothing comes if the loader keeps the rest of the file to itself: the first wait is short.
         struct pollfd p = {.fd = fd, .events = POLLIN};
         int ready = poll(&p, 1, z->done ? 30000 : 10000);
@@ -108,7 +109,7 @@ static int from_fd(int fd, zip_file *z)
         if (!to_zip(z, buf, (size_t)n))
             break;
     }
-    return 200;
+    return z->done < z->total && !z->error ? HTTP_CUT : 200;
 }
 
 // From url, or from fd if url is NULL.

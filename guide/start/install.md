@@ -32,7 +32,7 @@ Use it when the PS5 has internet. No USB drive is needed. It downloads the lates
 from GitHub, so you can send the same file again to install a later release.
 
 1. Download `dcord-installer-online.elf`.
-2. Check that the PS5 has about 200 MB of free space.
+2. Check that the PS5 has about 210 MB of free space.
 3. With `elfldr` running, send the file to port `9021` on your PS5.
 4. Follow the progress page. It shows the percentage of the download.
 
@@ -45,11 +45,15 @@ has a **Try again** button.
 Use it when the PS5 has no internet. Dcord 0.9.1 is inside the file, so no USB drive is needed.
 
 1. On your computer, download `dcord-installer-offline.elf`.
-2. With `elfldr` running, send the file to port `9021` on your PS5.
-3. Follow the progress page.
+2. Check that the PS5 has about 210 MB of free space.
+3. With `elfldr` running, send the file to port `9021` on your PS5, or start it from
+   Payload Manager.
+4. Follow the progress page.
 
-Some payload loaders pass on only the first part of a file. The package then doesn't arrive, and the
-page offers to download 0.9.1 instead. That download needs internet.
+This installer needs a payload loader that passes on the whole file. Port `9021` and Payload Manager
+0.6.6 do. With a loader that passes on only the first part, the page says that Dcord didn't fully
+arrive. Select **Close** and send the file from a computer to port `9021`, or select **Download**
+if the PS5 has internet.
 
 ## Install from a USB drive
 

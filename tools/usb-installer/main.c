@@ -39,8 +39,8 @@
 
 #define INSTALL "/data/homebrew/" PKG_TITLE
 #define STAGE "/data/homebrew/." PKG_TITLE ".install"
-#define OLD "/data/homebrew/." PKG_TITLE ".old"
-#define SPARE "/data/homebrew/." PKG_TITLE ".old2" // the backup when OLD is taken
+#define OLD "/data/homebrew/." PKG_TITLE ".old" // then .old2, .old3 ... while earlier ones are there
+#define BACKUPS 9
 #define STATE_DIR "/data/homebrew/.dcord-installer"
 #define LOG_PATH STATE_DIR "/installer.log"
 #define DOWNLOAD STATE_DIR "/download.zip"
@@ -549,28 +549,46 @@ static int stop_core(char *reply)
     return -1;
 }
 
-// OLD or SPARE before an install means an earlier one was cut short (power, a blocked
-// rollback) or could not clean up. INSTALL is always whole, as it only ever gets there by a
-// rename; a backup may be half removed. So a backup goes back only when INSTALL is missing,
-// SPARE first (it was INSTALL last), and nothing is removed that could still be the last
-// version that worked: OLD stays until the new version runs. Dcord is closed here.
+static const char *backup_name(int n) // from 1
+{
+    static char name[64];
+    if (n == 1) return OLD;
+    snprintf(name, sizeof name, OLD "%d", n);
+    return name;
+}
+
+// A backup before an install means an earlier one was cut short (power, a blocked rollback)
+// or could not clean up. INSTALL is always whole, as it only ever gets there by a rename; a
+// backup may be half removed, but the last one was INSTALL just before. So that one goes back
+// when INSTALL is missing, and the others stay until the new version runs: any of them may be
+// the last that worked. Dcord is closed here. 0, with the name for this run's backup.
 static int recover(const char **backup)
 {
     struct stat st;
-    int installed = FS_CALL(lstat(INSTALL, &st)) == 0;
-    if (!installed && !data_path_absent_error(errno)) return -1;
-    if (!installed) {
-        const char *from = FS_CALL(lstat(SPARE, &st)) == 0 ? SPARE : OLD;
-        if (FS_CALL(rename(from, INSTALL)) == 0) {
-            if (sync_dir("/data/homebrew") != 0) return -1;
+    int last = BACKUPS;
+    while (last && FS_CALL(lstat(backup_name(last), &st)) != 0) {
+        if (!data_path_absent_error(errno)) return -1;
+        last--;
+    }
+    if (FS_CALL(lstat(INSTALL, &st)) != 0) {
+        if (!data_path_absent_error(errno)) return -1;
+        if (last) {
+            if (FS_CALL(rename(backup_name(last), INSTALL)) != 0 || sync_dir("/data/homebrew") != 0) return -1;
+            last--;
             errno = 0;
             detail("An earlier install was cut short; the version before it is back in place");
-        } else if (!data_path_absent_error(errno)) return -1;
+        }
     }
-    *backup = OLD;
-    if (FS_CALL(lstat(OLD, &st)) != 0) return data_path_absent_error(errno) ? 0 : -1;
-    *backup = SPARE;
-    return remove_tree(SPARE);
+    if (last == BACKUPS) return -1;
+    *backup = backup_name(last + 1);
+    return 0;
+}
+
+static int remove_backups(void)
+{
+    int r = 0;
+    for (int n = BACKUPS; n; n--) r |= remove_tree(backup_name(n));
+    return r;
 }
 
 static unsigned next_percent = 25, next_toast_percent = 25;
@@ -826,8 +844,16 @@ static const struct { const char *headline, *next; } online_texts[] = {
     [ONLINE_SPACE] = {"The PS5 doesn't have enough free space.", "Free up space on the PS5, then select Try again."},
     [ONLINE_STOPPED] = {"The download stopped before it finished.", "Check the PS5's internet connection, then select Try again."},
     [ONLINE_CHECKSUM] = {"The downloaded file is damaged.", "Select Try again to download it again."},
-    [ONLINE_WRITE] = {"The Dcord package couldn't be saved on the PS5.", "Select Try again. If it fails again, resend the installer."},
+    [ONLINE_WRITE] = {"The Dcord package couldn't be saved on the PS5.", "Select Try again. If it fails again, select Close and resend the installer."},
 };
+
+// The page may stay open while the network is repaired. If the browser did not open by
+// itself, a notification says what happened and there is less time to open it by hand.
+static int ask(const char *button, const char *headline, const char *next)
+{
+    if (!browser_mode) report("%s Open " UI_URL " in the browser to go on.", headline);
+    return ui_ask_retry(button, headline, next, (browser_mode ? WATCHDOG_MINUTES - 5 : 3) * 60 * 1000);
+}
 
 // The newest release (wanted NULL), or that one, into DOWNLOAD. Nothing of the installed app
 // is touched here, so a failure can be tried again from the page. 0, or -1 with the page's text in headline.
@@ -856,8 +882,7 @@ static int download_package(const char *wanted, char version[64], char *headline
         errno = 0;
         detail("%s", text);
         ui_step(UI_FIND, UI_FAILED, text);
-        // The page may stay open while the network is repaired.
-        if (!browser_mode || !ui_ask_retry("Try again", headline, online_texts[r].next, (WATCHDOG_MINUTES - 5) * 60 * 1000)) return -1;
+        if (!ask("Try again", headline, online_texts[r].next)) return -1;
     }
 }
 
@@ -875,7 +900,12 @@ static enum online_result read_package(void)
     report("Receiving Dcord " OFFLINE_VERSION);
     errno = 0;
     enum online_result r = online_read(0, DOWNLOAD, &m, receiving);
-    quiet = 0;
+    if (r == ONLINE_OK) quiet = 0;
+    else { // the rest is not wanted: hang up, so that the sender does not wait
+        int null = open("/dev/null", O_RDWR);
+        for (int fd = 0; null > 2 && fd <= 2; fd++) dup2(null, fd);
+        if (null > 2) close(null);
+    }
     ui_progress(NULL, 0);
     return r;
 }
@@ -889,8 +919,8 @@ static int no_package(enum online_result r, char *headline, size_t cap)
     errno = 0;
     detail("%s", text);
     ui_step(UI_FIND, UI_FAILED, text);
-    return browser_mode && ui_ask_retry("Download", headline, space ? "Free up space and resend the installer, or select Download to get Dcord " OFFLINE_VERSION "."
-        : "Resend from a computer to port 9021, or select Download to get Dcord " OFFLINE_VERSION ".", (WATCHDOG_MINUTES - 5) * 60 * 1000) ? 0 : -1;
+    return ask("Download", headline, space ? "Free up space, select Close and resend the installer, or select Download to get Dcord " OFFLINE_VERSION "."
+        : "Select Close and send the installer from a computer to port 9021, or select Download to get Dcord " OFFLINE_VERSION ".") ? 0 : -1;
 }
 #endif
 #endif
@@ -949,12 +979,10 @@ int main(void)
         reason = "could not start progress server";
         goto done;
     }
-#ifdef INSTALLER_OFFLINE
-    enum online_result received = read_package(); // at once: the sender is waiting
-#endif
     open_browser(0);
     if (browser_mode) message(3, "follow the progress in the browser");
 #ifdef INSTALLER_OFFLINE
+    enum online_result received = read_package();
     if (received == ONLINE_OK) {
         snprintf(expected, sizeof expected, OFFLINE_VERSION);
         ui_step(UI_FIND, UI_DONE, "Dcord " OFFLINE_VERSION);
@@ -999,7 +1027,7 @@ int main(void)
     ui_step(UI_UNPACK, UI_RUNNING, NULL);
     struct stat st;
     if (recover(&backup) != 0) {
-        detail("Cannot sort out the files of an unfinished install: " OLD ", " SPARE);
+        detail("Cannot sort out the files of an unfinished install: " OLD "*");
         reason = "previous backup needs attention";
         goto done;
     }
@@ -1109,7 +1137,7 @@ int main(void)
         detail("Installed; old files stay until the next install, as Dcord is open");
         ui_step(UI_CLEANUP, UI_SKIPPED, last_cause);
         kept_files = 1;
-    } else if (remove_tree(OLD) || remove_tree(SPARE) || remove_tree(STAGE)) {
+    } else if (remove_backups() || remove_tree(STAGE)) {
         detail("Installed; some old files stay until the next install");
         ui_step(UI_CLEANUP, UI_FAILED, last_cause);
         kept_files = 1;

@@ -7,6 +7,8 @@ elf_path, zip_path, size, sha256, out = sys.argv[1:]
 elf, package = open(elf_path, "rb").read(), open(zip_path, "rb").read()
 if len(package) != int(size) or hashlib.sha256(package).hexdigest() != sha256:
     sys.exit(f"{zip_path} is not the published package (size {size}, sha256 {sha256})")
+if sha256.encode() not in elf:
+    sys.exit(f"{elf_path} was built for another package: make clean first")
 
 SHT_NOBITS = 8
 table, = struct.unpack_from("<Q", elf, 40)

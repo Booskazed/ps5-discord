@@ -122,7 +122,7 @@ static const char ui_html[] =
     "$(\"cb\").onclick=function(){var button=$(\"cb\"),x=new XMLHttpRequest(),done=false,timer;"
     "button.disabled=true;$(\"nt\").textContent=\"Closing...\";"
     "function end(ok){if(done)return;done=true;clearTimeout(timer);button.disabled=ok;closed=ok;"
-    "$(\"nt\").textContent=ok?\"Installer finished\":\"Close failed. Try again.\";"
+    "$(\"nt\").textContent=ok?(last&&!last.finished?\"The install goes on without this page\":\"Installer finished\"):\"Close failed. Try again.\";"
     "if(ok){try{window.close();}catch(e){}}}"
     "timer=setTimeout(function(){end(false);x.abort();},2000);"
     "try{x.open(\"POST\",\"/close\",true);x.onreadystatechange=function(){"
@@ -130,7 +130,7 @@ static const char ui_html[] =
     "function poll(){var x=new XMLHttpRequest();x.open(\"GET\",\"/status?t=\"+(new Date().getTime()),true);"
     "x.timeout=2000;x.onreadystatechange=function(){if(x.readyState!==4)return;"
     "if(x.status===200){try{last=JSON.parse(x.responseText);render(last);if(!closed)$(\"nt\").textContent=\"\";}"
-    "catch(e){}setTimeout(poll,700);}else{if((last&&last.finished&&!last.retry)||closed){$(\"nt\").textContent=\"Installer finished\";"
+    "catch(e){}setTimeout(poll,700);}else{if((last&&last.finished&&!last.retry)||closed){if(!closed)$(\"nt\").textContent=\"Installer finished\";"
     "return;}setTimeout(poll,700);}};x.send(null);}poll();})();</script></body></html>";
 
 static int64_t mono_ms(void)
@@ -292,10 +292,11 @@ static void handle_client(int fd)
         st.closed = 1;
         pthread_mutex_unlock(&mu);
     } else if (strcmp(req, "POST") == 0 && strcmp(path, "/retry") == 0) {
-        send_reply(fd, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", 11, dl);
         pthread_mutex_lock(&mu);
-        st.retry = st.retry_label != NULL;
+        const int asked = st.retry = st.retry_label != NULL;
         pthread_mutex_unlock(&mu);
+        if (asked) send_reply(fd, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}", 11, dl);
+        else send_reply(fd, "409 Conflict", "application/json; charset=utf-8", "{\"ok\":false}", 12, dl);
     } else {
         send_reply(fd, "404 Not Found", "text/plain; charset=utf-8", "Not found\n", 10, dl);
     }
