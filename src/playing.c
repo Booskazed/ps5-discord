@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "playing.h"
+#include "prefs.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -22,6 +23,11 @@
 #define APPMETA "/system_data/priv/appmeta" // the console's copy of each title's param file
 #define USER_APPMETA "/user/appmeta"
 #define OWN_TITLE "PPSA99072"
+
+enum {
+    GAME_COVER_DISCORD_FIRST = 0,
+    GAME_COVER_PATCHES_FIRST = 1,
+};
 
 static char *slurp(const char *path, size_t *len)
 {
@@ -441,6 +447,7 @@ static pthread_mutex_t cover_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     char title[16], cover[512];
     unsigned used, gen; // gen: which lookup owns the entry (a stale one never writes)
+    int source;
 } covers[COVERS];
 static unsigned cover_clock;
 
@@ -448,6 +455,7 @@ typedef struct {
     char title[16];
     char *token;
     unsigned gen;
+    int source;
 } lookup;
 
 // Discord's proxy turns an image URL into an asset ("mp:external/..."). 0 when it did.
@@ -479,48 +487,114 @@ static int catalog_sink(void *user, const void *data, size_t len)
     return playing_catalog_feed(user, data, len);
 }
 
-static void *look_up(void *arg)
-{
-    lookup *l = arg;
-    char path[64], icon[400] = "", asset[512] = "", concept[16];
-    // Discord's own game list first: Sony's hosts are blocked by DNS on most jailbroken consoles.
+// Discord's own game list
+static int lookup_discord(lookup *l,
+                          char *icon, size_t icon_cap,
+                          char *asset, size_t asset_cap) {
+    if (asset[0])
+        return 0;
+
     char name[128] = "";
-    if (!asset[0] && l->title[0] && game_name(l->title, name, sizeof name) == 0 && name[0]) {
+    
+    if (l->title[0] && game_name(l->title, name, sizeof name) == 0 && name[0]) {
         playing_catalog *c = calloc(1, sizeof *c); // 64 KiB: not on this thread's stack
         if (c) {
             c->name = name;
             // A matched sink deliberately stops http_get_url (which then returns -1).
-            int status = http_get_url("https://discord.com/api/v9/applications/detectable", catalog_allowed,
-                                      32ULL * 1024 * 1024, catalog_sink, c);
-            if (playing_catalog_url(c, icon, sizeof icon) == 0)
-                to_asset(icon, l->token, asset, sizeof asset);
+            int status = http_get_url(
+                "https://discord.com/api/v9/applications/detectable",
+                catalog_allowed, 32ULL * 1024 * 1024, catalog_sink, c);
+
+            if (playing_catalog_url(c, icon, icon_cap) == 0)
+                to_asset(icon, l->token, asset, asset_cap);
             else // started=0: the reply was not the list (an error page, a timeout)
-                LOG("playing: not in Discord catalog: %s (%d, started=%d)", name, status, c->started);
+                LOG("playing: not in Discord catalog: %s (%d, started=%d)",
+                    name, status, c->started);
+            
             free(c);
         }
     }
-    // Then PS5 titles on prosperopatches, PS4 (CUSA) on orbispatches: the same API.
-    if (!asset[0]) {
-        const char *host = strncmp(l->title, "CUSA", 4) == 0 ? "orbispatches.com" : "prosperopatches.com";
-        snprintf(path, sizeof path, "/api/lookup?titleid=%s", l->title);
-        http_response r = http_get(host, path);
-        if (r.status == 200 && playing_icon_url(r.body, icon, sizeof icon) == 0)
-            to_asset(icon, l->token, asset, sizeof asset);
-        else
-            LOG("playing: no cover for %s (%d)", l->title, r.status);
-        free(r.body);
+
+    return asset[0] ? 0 : -1;
+};
+
+// PS5 titles on prosperopatches, PS4 (CUSA) on orbispatches: the same API.
+static int lookup_patches(lookup *l,
+                          char *path, size_t path_cap,
+                          char *icon, size_t icon_cap,
+                          char *asset, size_t asset_cap)
+{
+    if (asset[0])
+        return 0;
+
+    const char *host = strncmp(l->title, "CUSA", 4) == 0
+        ? "orbispatches.com" : "prosperopatches.com";
+
+    snprintf(path, path_cap, "/api/lookup?titleid=%s", l->title);
+
+    http_response r = http_get(host, path);
+
+    if (r.status == 200 &&
+        playing_icon_url(r.body, icon, icon_cap) == 0)
+        to_asset(icon, l->token, asset, asset_cap);
+    else
+        LOG("playing: no cover for %s (%d)", l->title, r.status);
+
+    free(r.body);
+    return asset[0] ? 0 : -1;
+}
+
+// Sony's own store: the console's param file names the game's store page (PS5).
+static int lookup_store(lookup *l,
+                        char *path, size_t path_cap,
+                        char *icon, size_t icon_cap,
+                        char *asset, size_t asset_cap,
+                        char *concept)
+{
+    if (asset[0])
+        return 0;
+
+    if (playing_concept_id(APPMETA, l->title, concept) != 0 &&
+        playing_concept_id(USER_APPMETA, l->title, concept) != 0)
+        return -1;
+
+    snprintf(path, path_cap, "/en-us/concept/%s", concept);
+
+    http_response s = http_get("store.playstation.com", path);
+
+    if (s.status == 200 &&
+        playing_store_icon(s.body, icon, icon_cap) == 0)
+        to_asset(icon, l->token, asset, asset_cap);
+    else
+        LOG("playing: no store icon for %s (%d)", l->title, s.status);
+
+    free(s.body);
+    return asset[0] ? 0 : -1;
+}
+
+static void *look_up(void *arg)
+{
+    lookup *l = arg;
+    char path[64], icon[400] = "", asset[512] = "", concept[16] = "";
+    
+    int source = l->source;;
+
+    if (source == GAME_COVER_PATCHES_FIRST) {
+        lookup_patches(l, path, sizeof path,
+                    icon, sizeof icon, asset, sizeof asset);
+        lookup_discord(l, icon, sizeof icon,
+                    asset, sizeof asset);
+        lookup_store(l, path, sizeof path,
+                    icon, sizeof icon, asset, sizeof asset, concept);
+    } else {
+        lookup_discord(l, icon, sizeof icon,
+                    asset, sizeof asset);
+        lookup_patches(l, path, sizeof path,
+                    icon, sizeof icon, asset, sizeof asset);
+        lookup_store(l, path, sizeof path,
+                    icon, sizeof icon, asset, sizeof asset, concept);
     }
-    // Last Sony's own store: the console's param file names the game's store page (PS5).
-    if (!asset[0] && (playing_concept_id(APPMETA, l->title, concept) == 0 ||
-                      playing_concept_id(USER_APPMETA, l->title, concept) == 0)) {
-        snprintf(path, sizeof path, "/en-us/concept/%s", concept);
-        http_response s = http_get("store.playstation.com", path);
-        if (s.status == 200 && playing_store_icon(s.body, icon, sizeof icon) == 0)
-            to_asset(icon, l->token, asset, sizeof asset);
-        else
-            LOG("playing: no store icon for %s (%d)", l->title, s.status);
-        free(s.body);
-    }
+
     pthread_mutex_lock(&cover_lock);
     for (int i = 0; i < COVERS; i++)
         if (covers[i].gen == l->gen && strcmp(covers[i].title, l->title) == 0)
@@ -534,39 +608,76 @@ static void *look_up(void *arg)
 void playing_cover(const char *title, const char *token, char *out, size_t cap)
 {
     out[0] = 0;
+
     if (!PLAYING_APP_ID[0] || !title[0])
         return;
+
+    // Get the currently selected cover source.
+    int source = prefs_get("game_cover_source");
+
     pthread_mutex_lock(&cover_lock);
-    int slot = -1, oldest = 0;
+
+    int slot = -1;
+    int oldest = 0;
+
     for (int i = 0; i < COVERS; i++) {
         if (strcmp(covers[i].title, title) == 0)
             slot = i;
+
         if (covers[i].used < covers[oldest].used)
             oldest = i;
     }
+
+    // Start a lookup if this is a new game or its source changed.
     int start = slot < 0;
-    if (start) { // the least recently asked title makes room
-        slot = oldest;
-        snprintf(covers[slot].title, sizeof covers[slot].title, "%s", title);
+
+    if (slot >= 0 && covers[slot].source != source)
+        start = 1;
+
+    if (start) {
+        // Reuse the existing slot if the source changed.
+        // Otherwise, make room using the least recently used slot.
+        if (slot < 0) {
+            slot = oldest;
+            snprintf(covers[slot].title,
+                     sizeof covers[slot].title, "%s", title);
+        }
+
+        // Clear the old cover and invalidate any previous lookup.
         covers[slot].cover[0] = 0;
-        covers[slot].gen = cover_clock + 1;
+        covers[slot].source = source;
+        covers[slot].gen = ++cover_clock;
     } else {
+        // Same source: use the cached cover.
         snprintf(out, cap, "%s", covers[slot].cover);
     }
+
     covers[slot].used = ++cover_clock;
+
     unsigned gen = covers[slot].gen;
+
     pthread_mutex_unlock(&cover_lock);
-    lookup *l = start ? malloc(sizeof *l) : NULL;
+
+    // No new lookup needed.
+    if (!start)
+        return;
+
+    lookup *l = malloc(sizeof *l);
     if (!l)
         return;
+
     snprintf(l->title, sizeof l->title, "%s", title);
     l->gen = gen;
+    l->source = source;
     l->token = strdup(token);
+
     pthread_t t;
+
     if (!l->token || pthread_create(&t, NULL, look_up, l) != 0) {
         free(l->token);
         free(l);
         return;
     }
+
     pthread_detach(t);
 }

@@ -459,6 +459,7 @@ struct Prefs
     bool notify_live = false;  // ... also while Go Live is on
     int quiet_hours = 0;       // 0 off, else a preset (screens/settings.cpp kQuiet)
     bool share_game = true;    // Discord shows the game in front on this console
+    int game_cover_source = 0; // Default source for game cover lookup
     bool bt_handsfree = false; // the headset's hands-free link for calls, even on AirPods
     bool overlay = true;      // the in-game overlay (overlay/, in the system UI)
     int overlay_glance = 1;    // its talking card: 0 off, 1 while someone talks, 2 always
@@ -545,6 +546,8 @@ struct Prefs
             quiet_hours = value;
         else if (key == "share_game")
             share_game = value != 0;
+        else if (key == "game_cover_source")
+            game_cover_source = value;
         else if (key == "bt_handsfree")
             bt_handsfree = value != 0;
         else if (key == "overlay")

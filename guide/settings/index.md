@@ -115,6 +115,7 @@ The languages other than Spanish, and the Spanish texts added since the first co
 | Setting | Choices | Default | What it does |
 |---|---|---|---|
 | **Share game activity** | On, Off | On | Shows the PS5 game you are playing on your Discord profile, with its cover. |
+| **Game cover source** | Discord first, Patch sites first | Discord first | Choose which source Dcord checks first when fetching game covers. |
 | **Data on this console** | Info | | Dcord keeps your sign-in (encrypted, per PS5 user), your settings and its logs in `/data/dcord`. Share only the logs folder when reporting a bug. |
 
 ## Appearance
