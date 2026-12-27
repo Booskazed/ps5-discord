@@ -105,7 +105,9 @@ This can happen after an installer, FTP or an update inside the app. It's normal
 
 The page says what went wrong. The log is at `/data/homebrew/.dcord-installer/installer.log`.
 
-If power is lost during an install, run an installer again to finish the job.
+If power is lost during an install, run the online or offline installer to finish the job. The USB
+installer may stop with **previous backup needs attention**; see
+[Updates](../help/troubleshooting.md#updates).
 
 ## Install by FTP
 
