@@ -41,6 +41,12 @@ Open Dcord and follow these steps once.
   A copy of your sign-in, settings and pairings stays in `/data/ps5-discord`, so an older
   version still works if you go back. It is made once: later changes don't reach it. If you sign
   out, your sign-in is removed from the copy too.
+
+  In rare cases your old sign-in could not be moved. You can tell because Dcord shows the QR code
+  after the update although you were signed in before. Signing out then does not remove the old
+  sign-in: it stays in a file named `token` in `/data/ps5-discord`, and may also be in a file named
+  `token` in `/data/dcord`. After you sign out, delete the file named exactly `token` over FTP in
+  both folders where it exists. Don't delete any other file.
 - **Logs move** to `/data/dcord/logs/`.
 
 ## What changed
