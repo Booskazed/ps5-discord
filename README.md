@@ -19,7 +19,7 @@ Text chat, voice calls, Go Live and a Control Center menu, on a jailbroken PS5.
 
 Join our [Discord server][discord] to get early updates, try beta releases and get faster support.
 
-[discord]: https://discord.gg/b6w3jfPrk
+[discord]: https://discord.gg/khgDKpG7tZ
 
 ![Home](screenshots/02-home.jpg)
 
