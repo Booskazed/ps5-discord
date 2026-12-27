@@ -50,13 +50,6 @@
 static FILE *log_file;
 static int page_started, browser_mode, screen_user = -1;
 static char last_cause[768];
-// The offline installer's package comes in on the connection that stderr goes out on: a
-// sender that closes with our words unread would cut the package off.
-#ifdef INSTALLER_OFFLINE
-static _Atomic int quiet = 1;
-#else
-static int quiet;
-#endif
 
 #ifdef __PROSPERO__
 int sceSystemServiceLaunchWebBrowser(const char *, void *);
@@ -77,7 +70,7 @@ static void message(int toast, const char *fmt, ...)
         snprintf(last_cause, sizeof last_cause, "%s%s%s",
                  saved_errno ? strerror(saved_errno) : "", saved_errno ? ": " : "", message);
     if (page_started) ui_log(message);
-    if (!quiet) fprintf(stderr, "Dcord installer: %s\n", message);
+    fprintf(stderr, "Dcord installer: %s\n", message);
 #ifdef __PROSPERO__
     klog_printf("Dcord installer: %s\n", message);
 #endif
@@ -891,6 +884,28 @@ static int download_package(const char *wanted, char version[64], char *headline
 #ifdef INSTALLER_OFFLINE
 // The package that belongs to this program (Makefile), read from stdin into DOWNLOAD.
 static enum online_result received = ONLINE_STOPPED;
+// The package comes in on the connection that stdout and stderr go out on: a sender that hangs
+// up with our words unread cuts the package off. System libraries print there too (opening the
+// browser does), so both go to /dev/null until the package is here.
+static int sender_out[2] = {-1, -1};
+static void hold_output(void)
+{
+    int null = open("/dev/null", O_WRONLY);
+    if (null < 0) return;
+    for (int i = 0; i < 2; i++) { sender_out[i] = dup(i + 1); dup2(null, i + 1); }
+    if (null > 2) close(null);
+}
+static void release_output(int restore)
+{
+    fflush(stdout);
+    for (int i = 0; i < 2; i++) {
+        if (sender_out[i] < 0) continue;
+        if (restore) dup2(sender_out[i], i + 1);
+        close(sender_out[i]);
+        sender_out[i] = -1;
+    }
+}
+
 static void *read_package(void *unused)
 {
     (void)unused;
@@ -904,8 +919,8 @@ static void *read_package(void *unused)
     report("Receiving Dcord " OFFLINE_VERSION);
     errno = 0;
     received = online_read(0, DOWNLOAD, &m, receiving);
-    if (received == ONLINE_OK) quiet = 0;
-    else { // the rest is not wanted: hang up, so that the sender does not wait
+    release_output(received == ONLINE_OK);
+    if (received != ONLINE_OK) { // the rest is not wanted: hang up, so that the sender does not wait
         shutdown(0, SHUT_RDWR);
         int null = open("/dev/null", O_RDWR);
         for (int fd = 0; null > 2 && fd <= 2; fd++) dup2(null, fd);
@@ -938,6 +953,9 @@ int main(void)
     sceKernelSetProcessName("dcord-installer.elf");
 #endif
     signal(SIGPIPE, SIG_IGN);
+#ifdef INSTALLER_OFFLINE
+    hold_output();
+#endif
     pthread_t watchdog_thread;
     watchdog_renew();
     if (pthread_create(&watchdog_thread, NULL, watchdog, NULL) == 0)

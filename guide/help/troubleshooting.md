@@ -189,8 +189,10 @@ instead. In `/data/homebrew`, use FTP only if you can't use the installer. Repla
 with the folder from the same version's zip, then open Dcord. Your Dcord sign-in and settings
 stay either way.
 
-If an installer says **previous backup needs attention**, many installs in a row were cut short.
-Delete the folder `/data/homebrew/.PPSA99072.old9` over FTP, then run the installer again.
+If an installer says **previous backup needs attention**, old copies of Dcord
+are in the way. If `/data/homebrew/PPSA99072` is there, move the folder
+`/data/homebrew/.PPSA99072.old9` to `/data/dcord-old9` over FTP and run the installer again.
+Keep the moved folder until Dcord opens.
 
 **Roll back.** Settings, About, **Previous version, Roll back** puts back the version you had
 before the last update; the app closes and you open it again. It is there until the next
