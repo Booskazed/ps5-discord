@@ -819,18 +819,18 @@ static void receiving(uint64_t done, uint64_t total) { transferred("Receiving", 
 #endif
 
 static const struct { const char *headline, *next; } online_texts[] = {
-    [ONLINE_NETWORK] = {"Couldn't reach GitHub.", "Check the PS5's internet connection, then try again."},
-    [ONLINE_CLOCK] = {"The PS5's date is wrong, so GitHub can't be checked.", "Set the date and time in the PS5's settings, then try again."},
-    [ONLINE_NOT_READY] = {"GitHub doesn't have the latest Dcord ready.", "Try again in a few minutes."},
-    [ONLINE_SIGNATURE] = {"The release isn't signed by Dcord.", "Try again later."},
-    [ONLINE_SPACE] = {"There isn't enough free space on the PS5.", "Free up some space, then try again."},
-    [ONLINE_STOPPED] = {"The download stopped before it was complete.", "Check the PS5's internet connection, then try again."},
-    [ONLINE_CHECKSUM] = {"The download is damaged.", "Try again."},
-    [ONLINE_WRITE] = {"The download couldn't be saved.", "Try again."},
+    [ONLINE_NETWORK] = {"The PS5 couldn't connect to GitHub.", "Check the PS5's internet connection, then select Try again."},
+    [ONLINE_CLOCK] = {"The PS5's date is wrong, so GitHub can't be verified.", "Set the date and time in the PS5's settings, then select Try again."},
+    [ONLINE_NOT_READY] = {"GitHub didn't provide a usable Dcord release.", "Wait a few minutes, then select Try again."},
+    [ONLINE_SIGNATURE] = {"The installer couldn't verify the release's signature.", "Wait a while, then select Try again."},
+    [ONLINE_SPACE] = {"The PS5 doesn't have enough free space.", "Free up space on the PS5, then select Try again."},
+    [ONLINE_STOPPED] = {"The download stopped before it finished.", "Check the PS5's internet connection, then select Try again."},
+    [ONLINE_CHECKSUM] = {"The downloaded file is damaged.", "Select Try again to download it again."},
+    [ONLINE_WRITE] = {"The Dcord package couldn't be saved on the PS5.", "Select Try again. If it fails again, resend the installer."},
 };
 
-// The newest release (wanted NULL), or that one, into DOWNLOAD. Nothing of the installed app is touched here, so a
-// failure can be tried again from the page. 0, or -1 with the page's text in headline.
+// The newest release (wanted NULL), or that one, into DOWNLOAD. Nothing of the installed app
+// is touched here, so a failure can be tried again from the page. 0, or -1 with the page's text in headline.
 static int download_package(const char *wanted, char version[64], char *headline, size_t cap)
 {
     for (;;) {
@@ -884,13 +884,13 @@ static enum online_result read_package(void)
 static int no_package(enum online_result r, char *headline, size_t cap)
 {
     const int space = r == ONLINE_SPACE || r == ONLINE_WRITE;
-    const char *text = space ? online_texts[r].headline : "The package inside the installer didn't arrive.";
+    const char *text = space ? online_texts[r].headline : "Dcord didn't fully arrive with the installer.";
     snprintf(headline, cap, "%s Nothing was changed.", text);
     errno = 0;
     detail("%s", text);
     ui_step(UI_FIND, UI_FAILED, text);
-    return browser_mode && ui_ask_retry("Download", headline, space ? "Free up some space and send the installer again, or download Dcord " OFFLINE_VERSION " now."
-        : "Send the installer to port 9021 from your computer, or download Dcord " OFFLINE_VERSION " now.", (WATCHDOG_MINUTES - 5) * 60 * 1000) ? 0 : -1;
+    return browser_mode && ui_ask_retry("Download", headline, space ? "Free up space and resend the installer, or select Download to get Dcord " OFFLINE_VERSION "."
+        : "Resend from a computer to port 9021, or select Download to get Dcord " OFFLINE_VERSION ".", (WATCHDOG_MINUTES - 5) * 60 * 1000) ? 0 : -1;
 }
 #endif
 #endif
@@ -1018,7 +1018,7 @@ int main(void)
         else if (!strcmp(why, "cannot write") || strstr(why, "staging") ||
                  strstr(why, "Staging")) reason = "could not write temporary files";
         else if (errno == ENOSPC || errno == EDQUOT) reason = "not enough free space";
-        else if (expected[0]) reason = "could not unpack the download"; // its checksum was right
+        else if (expected[0]) reason = "could not unpack the download, check the free space"; // its checksum was right; a short write sets no errno
         else if (!strcmp(why, "Zip file missing or not a regular file")) reason = "could not read USB zip";
         else if (!strncmp(why, "Cannot read ", 12)) reason = "could not read package files";
         else failure = INVALID_ZIP;

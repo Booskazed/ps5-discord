@@ -10,9 +10,29 @@ User data and logins in `/data/dcord` are never removed or replaced. Installer l
 
 After a successful install, the installer tries to sign the PS5 browser out of Discord for the PS5 user who was on screen when it started. It removes only Discord's cookies and saved page data, leaving other websites, other PS5 users and Dcord's own login in `/data/dcord` untouched. This gives "Browser login" in Dcord a clean start. If the installer cannot do this, the install still counts as successful and the log says so.
 
-Staging uses `/data/homebrew/.PPSA99072.install`; backup uses `/data/homebrew/.PPSA99072.old`. Both are cleaned only after the new core reports the installed version and no app sandbox is mounted; otherwise backup remains for recovery. Later failures attempt rollback, retaining staging for inspection. If an app/core cannot stop or rollback fails, folders remain for recovery; inspect notifications and logs before retrying. An existing `.old` backup blocks another install so it cannot be overwritten.
+Staging uses `/data/homebrew/.PPSA99072.install`; backup uses `/data/homebrew/.PPSA99072.old`. Both are cleaned only after the new core reports the installed version and no app sandbox is mounted; otherwise backup remains for recovery. Later failures attempt rollback, retaining staging for inspection. If an app/core cannot stop or rollback fails, folders remain for recovery; inspect notifications and logs before retrying.
 
 Logs: `/data/homebrew/.dcord-installer/installer.log`, mirrored to the kernel log from startup. Single instance protection uses the progress server port, not filesystem locks. An already occupied port reopens the existing page and exits quietly with status zero. Exit status: zero on success, nonzero on failure.
+
+## Online and offline installers
+
+Both do the same install as the USB installer. Only the source of the package differs. Send either
+to port 9021 with elfldr running.
+
+- `dcord-installer-online.elf` downloads the latest Dcord release from GitHub. It checks the
+  release signature and that the download is complete before it changes the installed app.
+- `dcord-installer-offline.elf` carries the 0.9.1 package, appended behind the ELF, and reads it
+  from stdin. If the package doesn't arrive, the progress page offers to download 0.9.1 instead.
+
+Build:
+
+- `make` builds the USB and online installers.
+- `make offline PACKAGE=<the published zip>` builds the offline installer. The build refuses any
+  other zip.
+
+The backup of the previous version is `/data/homebrew/.PPSA99072.old`, or `.PPSA99072.old2` when an
+earlier backup is still there. Both are removed after the new core runs. An old backup no longer
+blocks an install.
 
 ## Browser progress and fallback notifications
 
