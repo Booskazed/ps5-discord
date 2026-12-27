@@ -731,11 +731,11 @@ msgstr "Suppression de l'écho (expérimentale) retire de ton micro les voix de 
 msgid "Echo removal is on"
 msgstr "Suppression de l'écho activée"
 
-msgid "Echo removal isn't running in this call. Turn it off and on to try again."
-msgstr "La suppression de l'écho ne fonctionne pas pour cet appel. Désactive-la puis réactive-la pour réessayer."
-
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "La suppression de l'écho est en pause pendant que ta PS5 est sollicitée. Elle reprendra d'elle-même."
+
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "La suppression de l'écho ne fonctionne pas pour cet appel. Désactive-la puis réactive-la pour réessayer."
 
 msgid "Edit"
 msgstr "Modifier"
@@ -1328,11 +1328,11 @@ msgstr "Suppression du bruit (expérimentale) réduit le bruit des ventilateurs,
 msgid "Noise removal is on"
 msgstr "Suppression du bruit activée"
 
-msgid "Noise removal isn't running in this call. Turn it off and on to try again."
-msgstr "La suppression du bruit ne fonctionne pas pour cet appel. Désactive-la puis réactive-la pour réessayer."
-
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "La suppression du bruit est en pause pendant que ta PS5 est sollicitée. Elle reprendra d'elle-même."
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "La suppression du bruit ne fonctionne pas pour cet appel. Désactive-la puis réactive-la pour réessayer."
 
 msgid "None"
 msgstr "Aucun"
@@ -2560,6 +2560,9 @@ msgstr "Ton casque Bluetooth n'est pas connecté. Connecte-le ou choisis un autr
 
 msgid "Your Discord account on this console."
 msgstr "Ton compte Discord sur cette console."
+
+msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
+msgstr "Ton profil Discord indique maintenant que tu joues sur PlayStation, au-dessus du nom de ton jeu PS5 ou PS4."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Ton jeu PS5 sur Discord. Jaquettes : prosperopatches.com"

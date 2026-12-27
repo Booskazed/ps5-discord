@@ -5,23 +5,21 @@ The repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/
 
 ## Install by hand once
 
-Install [0.9.0-rc.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) by hand. It can't be
-installed through the update inside the app. Until 0.9.1 is out, **Check** says
-**v0.9.0-rc.1 is not a valid release**. That is no fault. When 0.9.1 is out, the updater shows
-**v0.9.1 must be installed by hand** instead of an Update button. Use the USB installer if you
-can:
+The updater in 0.5 and 0.6 shows **v0.9.1 must be installed by hand** instead of an Update
+button. Get [0.9.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and use the USB installer if you
+can. If Dcord is on USB or extended storage, use FTP there instead.
 
 - **[USB installer](install.md#install-from-a-usb-drive) (recommended)**: Put
-  `dcord-app-v0.9.0-rc.1.zip` in the top folder of a USB drive and send `dcord-installer.elf` to the
+  `dcord-app-v0.9.1.zip` in the top folder of a USB drive and send `dcord-installer.elf` to the
   PS5. It replaces `/data/homebrew/PPSA99072`. If the new version won't start, it tries to put
   the old one back. After a successful install, it tries to sign the PS5 browser out of Discord
   for the user on screen.
 - **[FTP](install.md#install-by-ftp)**, if you can't use the installer: Unzip
-  `dcord-app-v0.9.0-rc.1.zip` and replace the `PPSA99072` folder where you installed the app.
+  `dcord-app-v0.9.1.zip` and replace the `PPSA99072` folder where you installed the app.
 
 Your Dcord sign-in and settings stay whichever way you install it.
 
-After that, new versions from 0.9.1 on come as updates inside the app if Dcord is in `/data/homebrew`.
+After that, new versions come as updates inside the app if Dcord is in `/data/homebrew`.
 See [Updating](updating.md).
 
 ## What happens on first start
@@ -52,4 +50,4 @@ Whether you used the USB installer or FTP, open Dcord and follow these steps onc
   [one-time setup](../guides/go-live.md).
 - **TV / Controller** replaces USB controller audio.
 
-Full list: [CHANGELOG](https://github.com/abhi245y/dcord/blob/v0.9.0-rc.1/CHANGELOG.md).
+Full list: [CHANGELOG](https://github.com/abhi245y/dcord/blob/v0.9.1/CHANGELOG.md).

@@ -731,11 +731,11 @@ msgstr "Echounterdrückung (experimentell) entfernt die Stimmen aus deinem Anruf
 msgid "Echo removal is on"
 msgstr "Echounterdrückung ist an"
 
-msgid "Echo removal isn't running in this call. Turn it off and on to try again."
-msgstr "Die Echounterdrückung läuft in diesem Anruf nicht. Schalte sie aus und wieder ein, um es erneut zu versuchen."
-
 msgid "Echo removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Die Echounterdrückung ist pausiert, während deine PS5 ausgelastet ist. Sie schaltet sich von selbst wieder ein."
+
+msgid "Echo removal isn't running in this call. Turn it off and on to try again."
+msgstr "Die Echounterdrückung läuft in diesem Anruf nicht. Schalte sie aus und wieder ein, um es erneut zu versuchen."
 
 msgid "Edit"
 msgstr "Bearbeiten"
@@ -1328,11 +1328,11 @@ msgstr "Geräuschunterdrückung (experimentell) entfernt Lüftergeräusche, Raum
 msgid "Noise removal is on"
 msgstr "Geräuschunterdrückung ist an"
 
-msgid "Noise removal isn't running in this call. Turn it off and on to try again."
-msgstr "Die Geräuschunterdrückung läuft in diesem Anruf nicht. Schalte sie aus und wieder ein, um es erneut zu versuchen."
-
 msgid "Noise removal is paused while your PS5 is busy. It'll come back by itself."
 msgstr "Die Geräuschunterdrückung ist pausiert, während deine PS5 ausgelastet ist. Sie schaltet sich von selbst wieder ein."
+
+msgid "Noise removal isn't running in this call. Turn it off and on to try again."
+msgstr "Die Geräuschunterdrückung läuft in diesem Anruf nicht. Schalte sie aus und wieder ein, um es erneut zu versuchen."
 
 msgid "None"
 msgstr "Keine"
@@ -2560,6 +2560,9 @@ msgstr "Dein Bluetooth-Headset ist nicht verbunden. Verbinde es oder wähle ein 
 
 msgid "Your Discord account on this console."
 msgstr "Dein Discord-Konto auf dieser Konsole."
+
+msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
+msgstr "In deinem Discord-Profil steht jetzt über dem Namen deines PS5- oder PS4-Spiels, dass du auf PlayStation spielst."
 
 msgid "Your PS5 game on Discord. Covers: prosperopatches.com"
 msgstr "Dein PS5-Spiel auf Discord. Cover: prosperopatches.com"

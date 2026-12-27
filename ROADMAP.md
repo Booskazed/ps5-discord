@@ -2,8 +2,7 @@
 
 ## Current status
 
-[0.9.0-rc.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1), a release candidate, is the newest release.
-0.9.1 follows with fixes from the first reports.
+[0.9.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) is the newest release.
 The app, core, overlay and capture helper ship together as one release.
 
 Text chat, calls, Go Live, notifications and signed updates work. Calls can use USB or

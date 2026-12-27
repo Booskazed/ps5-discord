@@ -31,8 +31,8 @@ If Dcord is already on USB or extended storage, use [FTP](#install-by-ftp) there
 
 **How to install**
 
-1. Download `dcord-app-v0.9.0-rc.1.zip` and `dcord-installer.elf` from the
-   [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1).
+1. Download `dcord-app-v0.9.1.zip` and `dcord-installer.elf` from the
+   [0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1).
    The page also has `SHA256SUMS` if you want to check your downloads.
 2. Copy the zip to the top folder of your USB drive. Leave it zipped. It should be the only
    Dcord zip on the drive.
@@ -80,8 +80,8 @@ You can find the installer log at `/data/homebrew/.dcord-installer/installer.log
 Use FTP if you can't use the [USB installer](#install-from-a-usb-drive), or if Dcord is on
 USB or extended storage.
 
-1. Download `dcord-app-v0.9.0-rc.1.zip` from the
-   [0.9.0-rc.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.0-rc.1) and unzip it.
+1. Download `dcord-app-v0.9.1.zip` from the
+   [0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and unzip it.
 2. Copy its `PPSA99072` folder to `/data/homebrew/` on the console over FTP.
    The result must be `/data/homebrew/PPSA99072/eboot.bin`, not one folder deeper.
 3. With kstuff and ShadowMount running, **Dcord** appears on the home screen. Open it.

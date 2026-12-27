@@ -59,7 +59,7 @@ static void diagnostic_notes(void)
 static int fake_clock, share_game = 1;
 static int64_t clock_ms;
 static time_t wall_time;
-static const char *game_name = "", *game_cover = "";
+static const char *game_title = "PPSA00001", *game_name = "", *game_cover = "";
 
 static int fake_clock_gettime(clockid_t clock, struct timespec *t)
 {
@@ -81,13 +81,13 @@ static time_t fake_time(time_t *t)
 
 static void fake_playing_now(char title[16], char *name, size_t cap)
 {
-    snprintf(title, 16, "%s", "PPSA00001");
+    snprintf(title, 16, "%s", game_title);
     snprintf(name, cap, "%s", game_name);
 }
 
 static void fake_playing_cover(const char *title, const char *token, char *out, size_t cap)
 {
-    assert(strcmp(title, "PPSA00001") == 0 && token && token[0]);
+    assert(strcmp(title, game_title) == 0 && token && token[0]);
     snprintf(out, cap, "%s", game_cover);
 }
 
@@ -399,6 +399,8 @@ static int64_t presence_is(const char *name, const char *cover)
     assert(json_int(a, "type", -1) == 0);
     const char *sent_name = cJSON_GetStringValue(cJSON_GetObjectItem(a, "name"));
     assert(sent_name && strcmp(sent_name, name) == 0);
+    const char *platform = cJSON_GetStringValue(cJSON_GetObjectItem(a, "platform"));
+    assert(platform && strcmp(platform, game_title[0] == 'C' ? "ps4" : "ps5") == 0);
     cJSON *assets = cJSON_GetObjectItem(a, "assets");
     if (cover[0]) {
         const char *image = cJSON_GetStringValue(cJSON_GetObjectItem(assets, "large_image"));
@@ -440,6 +442,17 @@ static void game_presence(void)
         assert(presence_is("Astro Bot", game_cover) == start);
         presence_advance(15000);
         assert(send_pending(&g) == 0 && presence_sends == 2); // unchanged
+
+        // The PS4 edition of the same game: only the platform changes, and that is sent.
+        game_title = "CUSA00001";
+        presence_advance(15000);
+        assert(send_pending(&g) == 0 && presence_sends == 3);
+        assert(presence_is("Astro Bot", game_cover) == start);
+        game_title = "PPSA00001";
+        presence_advance(15000);
+        assert(send_pending(&g) == 0 && presence_sends == 4);
+        assert(presence_is("Astro Bot", game_cover) == start);
+        presence_sends = 2;
 
         // Changing games starts a new timer, and stopping clears activities.
         game_name = "PRAGMATA";
