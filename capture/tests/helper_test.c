@@ -20,6 +20,7 @@
 #define WATCHDOG_SOFT_MS 50u
 #define WATCHDOG_HARD_MS 100u
 #define TERM_GRACE_MS 50u
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <time.h>
@@ -1458,11 +1459,29 @@ static void encoder_fact_cases(void)
     }
 }
 
+// A failed assertion says where the helper stood: the test has failed on a busy machine without a trace (2026-12-28).
+static void explain(int sig)
+{
+    signal(sig, SIG_DFL);
+    fprintf(stderr, "scenario %d: sessions %u, unregistered %u, video stopped %u, closed %u, opened %u times, "
+                    "keyframes %u, terminated %u; the end of its log:\n", (int)scenario, sessions, unregistered, vstop,
+            vclose, calls[OPEN_VIDEO], calls[KEYFRAME], calls[TERMINATE]);
+    FILE *f = fopen(LOG_PATH, "r");
+    char text[4001];
+    if (f) {
+        if (fseek(f, -4000, SEEK_END)) rewind(f);
+        text[fread(text, 1, sizeof text - 1, f)] = 0;
+        fputs(text, stderr);
+    }
+    raise(sig);
+}
+
 int main(void)
 {
     char dir[] = "/tmp/capture-helper-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     FILE *initial_log = fopen(LOG_PATH, "w"); assert(initial_log && !fclose(initial_log));
+    signal(SIGABRT, explain);
     direct_cases();
     encoder_fact_cases();
     hevc_cases();
