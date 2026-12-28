@@ -1,4 +1,4 @@
-# The wireless Go Live helper (dcord-capture.elf). Build-only: run on arlp-pc; nothing here
+# The wireless Go Live helper (dcord-capture.elf). Build-only: run on a Linux build machine; nothing here
 # sends anything to a console. SPDX GPL-3.0-only (see LICENSE and README.md).
 #   make all                       build/dcord-capture.elf (PS5_PAYLOAD_SDK=<sdk>)
 #   make test CC=clang             host lifecycle/recovery tests (fake Avcap2/RA, loopback socket)

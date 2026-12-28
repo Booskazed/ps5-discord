@@ -585,7 +585,7 @@ static void api_status(int c, const char *body)
         reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
 }
 
-// Voice (docs/voice-api.md). Each refusal is kept for GET /api/voice ("refused") and
+// Voice. Each refusal is kept for GET /api/voice ("refused") and
 // the next accepted command clears it.
 static void reply_ok(int c)
 {
