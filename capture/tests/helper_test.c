@@ -124,7 +124,8 @@ enum scenario { OK, VIDEO_OPEN_FAIL, VIDEO_START_FAIL, BAD_HEADERS, VIDEO_OVERSI
                 RECOVER_NOTHING_ALWAYS, RECOVER_WINDOW_ELAPSED, RECOVER_WINDOW_EXHAUSTED,
                 RECOVER_LAST = RECOVER_WINDOW_EXHAUSTED, RA_TIMEOUT, RA_REFUSED, RA_REVOKED, REVOKE_STREAM, RA_RUNNING_FAIL, RA_LIST_FAIL, INIT_FAIL, REVOKE_MODE, REVOKE_KEY };
 static enum scenario scenario;
-static unsigned trace[4096], trace_count, calls[FUNCTION_COUNT];
+static unsigned trace[4096], trace_count;
+static _Atomic unsigned calls[FUNCTION_COUNT]; // the made-up core reads it while the helper runs
 static unsigned vstop, vclose, unregistered, sessions, mode_samples, reads_in_session, mode_calls_in_session;
 static uint64_t pause_zero_since;
 static unsigned pause_trans_samples;
