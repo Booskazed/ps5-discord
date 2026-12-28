@@ -36,6 +36,8 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   Dcord and sign in again. The browser then asks for your password again.
 - **New sign-in page**: When you're signed out, the sign-in page now shows two large choices,
   **Browser login** and **Scan a QR code**.
+- **Quit on the sign-in pages**: You could not quit Dcord while you were signed out. Every sign-in
+  page now shows **Quit**: press Triangle and confirm.
 - **Two internet connections**: If Discord refuses a browser login because your network uses two
   internet connections at once, Dcord now sends the PS5's browser back to Discord for a new sign-in
   code up to twice without you having to type anything again. If it still fails, Dcord explains what

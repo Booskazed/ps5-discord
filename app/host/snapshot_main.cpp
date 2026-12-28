@@ -755,6 +755,14 @@ int main(int argc, char **argv)
         snapshot.login_link = true;
         settle();
         render("00-signin-choice");
+        hui::InputFrame quit = idle, no = idle;
+        quit.pressed = hui::action_bit(hui::Action::north);
+        no.pressed = hui::action_bit(hui::Action::back);
+        shell.update(quit, kDt);
+        settle();
+        render("00-signin-quit");
+        shell.update(no, kDt); // the choice again
+        settle();
         hui::InputFrame other = idle;
         other.nav = hui::Direction::right;
         shell.update(other, kDt);

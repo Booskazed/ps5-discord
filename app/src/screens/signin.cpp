@@ -40,12 +40,12 @@ void draw_account_question(DrawList &list, const Ink &ink, const discord::Snapsh
     const Rect button{box.x + 60.0f, box.y + 370.0f, box.w - 120.0f, 66.0f};
     list.rounded_rect(button, 18.0f, kAccent);
     ui::text(list, ink.fonts.semibold, keep, button.cx(), button.y + 44.0f, 32.0f, kOnAccent, gfx::Align::center);
-    const ui::Hint hints[] = {{ui::Button::cross, keep}, {ui::Button::square, other}};
+    const ui::Hint hints[] = {{ui::Button::cross, keep}, {ui::Button::square, other}, {ui::Button::triangle, T("Quit")}};
     ui::HintLayout layout;
     layout.size = 34.0f;
     layout.text_size = 23.0f;
     layout.cy = kHintsBaseline;
-    ui::draw_hints(list, ink.fonts, hint_glyphs(), hints, 2, 1920.0f - kMargin, true, layout);
+    ui::draw_hints(list, ink.fonts, hint_glyphs(), hints, 3, 1920.0f - kMargin, true, layout);
 }
 
 // A browser window with a sign-in form.
@@ -93,12 +93,13 @@ void draw_browser_wait(DrawList &list, const Ink &ink, const discord::Snapshot &
     const Rect button{box.x + 60.0f, box.y + 580.0f, box.w - 120.0f, 70.0f};
     list.rounded_rect(button, 18.0f, kAccent);
     ui::text(list, ink.fonts.semibold, open, button.cx(), button.y + 46.0f, 32.0f, kOnAccent, gfx::Align::center);
-    const ui::Hint hints[] = {{ui::Button::cross, T("Open again")}, {ui::Button::circle, T("Back")}};
+    const ui::Hint hints[] = {
+        {ui::Button::cross, T("Open again")}, {ui::Button::triangle, T("Quit")}, {ui::Button::circle, T("Back")}};
     ui::HintLayout layout;
     layout.size = 34.0f;
     layout.text_size = 23.0f;
     layout.cy = kHintsBaseline;
-    ui::draw_hints(list, ink.fonts, hint_glyphs(), hints, 2, 1920.0f - kMargin, true, layout);
+    ui::draw_hints(list, ink.fonts, hint_glyphs(), hints, 3, 1920.0f - kMargin, true, layout);
 }
 
 } // namespace
@@ -137,12 +138,12 @@ void draw_sign_in_choice(DrawList &list, const Ink &ink, const discord::Snapshot
             focus_outline(list, r, 32.0f, 1.0f);
     }
     ui::text(list, ink.fonts.regular, T("Unofficial client  ·  sign in directly with Discord"), left, 1000.0f, 25.0f, kFaint);
-    const ui::Hint hints[] = {{ui::Button::cross, T("Select")}};
+    const ui::Hint hints[] = {{ui::Button::cross, T("Select")}, {ui::Button::triangle, T("Quit")}};
     ui::HintLayout layout;
     layout.size = 34.0f;
     layout.text_size = 23.0f;
     layout.cy = kHintsBaseline;
-    ui::draw_hints(list, ink.fonts, hint_glyphs(), hints, 1, 1920.0f - kMargin, true, layout);
+    ui::draw_hints(list, ink.fonts, hint_glyphs(), hints, 2, 1920.0f - kMargin, true, layout);
 }
 
 void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &s, float time)
@@ -229,10 +230,11 @@ void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &s, fl
     }
 
     const ui::Hint qr_hints[] = {
-        {ui::Button::cross, T("Browser login")}, {ui::Button::square, T("New QR")}, {ui::Button::circle, T("Back")}};
-    const ui::Hint scanned_hint[] = {{ui::Button::circle, T("New QR")}};
+        {ui::Button::cross, T("Browser login")}, {ui::Button::square, T("New QR")}, {ui::Button::triangle, T("Quit")},
+        {ui::Button::circle, T("Back")}};
+    const ui::Hint scanned_hint[] = {{ui::Button::triangle, T("Quit")}, {ui::Button::circle, T("New QR")}};
     const ui::Hint *hints = s.login_scanned ? scanned_hint : qr_hints;
-    const int hint_count = s.login_scanned ? 1 : 3;
+    const int hint_count = s.login_scanned ? 2 : 4;
     ui::HintLayout layout;
     layout.size = 34.0f;
     layout.text_size = 23.0f;

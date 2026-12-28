@@ -813,7 +813,14 @@ class DiscordApp final : public app::Concept
             const auto &s = context_.snapshot;
             if (s.connection == discord::Connection::signing_in)
                 route_ = Route::home; // signed out: the next account starts at Home
-            if (s.connection == discord::Connection::signing_in && browser_cooldown_ == 0.0f)
+            if (quitting_)
+                answer_quit(input, feedback, requests);
+            else if (s.connection == discord::Connection::signing_in && input.is_pressed(Action::north))
+            {
+                quitting_ = true; // Triangle on every sign-in page: Settings are out of reach there
+                feedback.play(hui::audio::Cue::modal_open);
+            }
+            else if (s.connection == discord::Connection::signing_in && browser_cooldown_ == 0.0f)
                 update_sign_in(s, input, feedback, requests);
         }
         else if (update_voice_wait(input, dt, feedback, requests))
