@@ -1428,8 +1428,15 @@ int chat_call_people(const char *channel_id, char *name, size_t name_cap, char s
     {
         if (!str(c, "id") || strcmp(str(c, "id"), channel_id) != 0)
             continue;
-        cJSON *r = cJSON_GetArrayItem(cJSON_GetObjectItem(c, "recipient_ids"), 0);
-        room_name(name, name_cap, str(c, "name") ? str(c, "name") : display_name(cJSON_GetStringValue(r)), name_cap - 1);
+        cJSON *r, *all = cJSON_GetObjectItem(c, "recipient_ids");
+        if (*room_title(c, ""))
+            room_name(name, name_cap, room_title(c, ""), name_cap - 1);
+        else // a friend, or a group without a title: everybody in it, as in Rooms
+            cJSON_ArrayForEach(r, all)
+                if (cJSON_IsString(r) && (!me || strcmp(r->valuestring, me)))
+                    room_name(name, name_cap, display_name(r->valuestring), cJSON_GetArraySize(all) > 1 ? 30 : name_cap - 1);
+        if (!name[0])
+            room_name(name, name_cap, display_name(NULL), name_cap - 1);
     }
     n = seated(channel_id, me, out, max);
     pthread_mutex_unlock(&lock);

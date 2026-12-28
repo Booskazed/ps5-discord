@@ -2233,7 +2233,8 @@ static void test_overlay_feed(void)
         "\"channels\":[{\"id\":\"11\",\"name\":\"raid-night\",\"type\":0},{\"id\":\"12\",\"name\":\"Raid Voice\",\"type\":2}]}],"
         "\"merged_members\":[[{\"user_id\":\"1\",\"roles\":[\"77\"]}]],"
         "\"private_channels\":[{\"id\":\"20\",\"type\":1,\"recipient_ids\":[\"2\"]},"
-        "{\"id\":\"21\",\"type\":3,\"name\":\"Crew\",\"recipient_ids\":[\"2\",\"3\"]}]}");
+        "{\"id\":\"21\",\"type\":3,\"name\":\"Crew\",\"recipient_ids\":[\"2\",\"3\"]},"
+        "{\"id\":\"22\",\"type\":3,\"recipient_ids\":[\"2\",\"3\"]}]}");
     chat_dispatch("READY", ready);
     cJSON_Delete(ready);
     chat_place p;
@@ -2257,6 +2258,8 @@ static void test_overlay_feed(void)
     assert(chat_call_people("12", call, sizeof call, server, people, 8, &self) == 8);
     assert(!strcmp(server, "Night Shift"));
     assert(!chat_call_people("21", call, sizeof call, server, people, 8, &self) && !server[0]);
+    assert(!strcmp(call, "Crew") && !chat_call_people("20", call, sizeof call, server, people, 8, &self) && !strcmp(call, "Bob"));
+    assert(!chat_call_people("22", call, sizeof call, server, people, 8, &self) && !strcmp(call, "Bob, cy")); // no title: everybody in it
     chat_msg cm;
     cJSON *j = cJSON_Parse("{\"id\":\"900\",\"channel_id\":\"11\",\"type\":0,\"content\":\"<@1> hi <@2>!\","
                            "\"timestamp\":\"2026-11-06T18:14:03.123000+00:00\",\"mentions\":[{\"id\":\"1\"}],"
