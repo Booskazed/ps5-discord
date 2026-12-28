@@ -178,7 +178,23 @@ int main()
             });
             chat.handle(open);
             server.join();
-            assert(ack.starts_with("POST /api/ack ") && ack.ends_with("{\"channel\":\"5\",\"message\":\"501\"}"));
+            assert(ack.starts_with("POST /api/ack ") && ack.ends_with("{\"channel\":\"5\",\"me\":\"\",\"message\":\"501\"}"));
+        }
+        // What is typed or pressed says under which account, as known at that moment.
+        open.message_id = open.user_id = "7";
+        open.content = open.emoji = "x";
+        using K = discord::Request::Kind;
+        for (const K kind : {K::send, K::react, K::edit, K::remove, K::open_dm})
+        {
+            open.kind = kind;
+            chat.snapshot_.me.id = "1";
+            chat.submit(open);
+            chat.snapshot_.me.id = "2"; // before the client thread comes to it
+            std::string sent;
+            std::thread server([&] { serve_one("{\"status\":200}", 200, &sent); });
+            chat.handle(chat.queue_.back());
+            server.join();
+            assert(sent.find("\"me\":\"1\"") != std::string::npos);
         }
         open.kind = discord::Request::Kind::prefetch; // nobody opened it
         exchange(page("501", "400"), 200, [&] { chat.handle(open); });

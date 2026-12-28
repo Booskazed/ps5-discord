@@ -285,6 +285,19 @@ static http_response rest(const char *method, const char *path, const char *json
     return rest_as(&who, method, path, json);
 }
 
+// What somebody typed or pressed. in: the request of the app or the menu; "me" there is the account it was
+// done under (older ones do not say), and it never goes out through another one.
+static http_response rest_from(const cJSON *in, const char *method, const char *path, const char *json)
+{
+    struct rest_caller who = {0};
+    who.session = chat_token(who.token, sizeof who.token); // first: rest_as sees a change after it
+    const cJSON *from = cJSON_GetObjectItem(in, "me");
+    char me[32];
+    if (from && (!chat_me_id(me, sizeof me) || !cJSON_IsString(from) || strcmp(from->valuestring, me) != 0))
+        return (http_response){.status = 409};
+    return rest_as(&who, method, path, json);
+}
+
 // newest: the channel's newest message, or NULL when that was not the question.
 static void reply_page(int c, http_response res, const char *newest)
 {
@@ -406,12 +419,8 @@ static void api_ack(int c, const char *body)
     if (flags >= 0)
         snprintf(json, sizeof json, "{\"token\":null,\"flags\":%d}", flags);
     snprintf(path, sizeof path, "/channels/%s/messages/%s/ack", channel, upto);
+    reply_rest(c, unread ? rest_from(in, "POST", path, json) : (http_response){.status = 204});
     cJSON_Delete(in);
-    if (!unread) {
-        reply_rest(c, (http_response){.status = 204});
-        return;
-    }
-    reply_rest(c, rest("POST", path, json));
 }
 
 static void api_send(int c, const char *body)
@@ -435,8 +444,8 @@ static void api_send(int c, const char *body)
                                    reply_to && is_id(reply_to) ? reply_to : NULL),
          path[64];
     snprintf(path, sizeof path, "/channels/%s/messages", channel);
+    reply_rest(c, rest_from(in, "POST", path, json));
     cJSON_Delete(in);
-    reply_rest(c, rest("POST", path, json));
     free(json);
 }
 
@@ -498,8 +507,8 @@ static void api_react(int c, const char *body)
     for (const unsigned char *e = (const unsigned char *)emoji; *e && n < (int)sizeof path - 16; e++)
         n += snprintf(path + n, sizeof path - n, "%%%02X", *e);
     snprintf(path + n, sizeof path - n, "/@me?location=Message");
+    reply_rest(c, rest_from(in, remove ? "DELETE" : "PUT", path, NULL));
     cJSON_Delete(in);
-    reply_rest(c, rest(remove ? "DELETE" : "PUT", path, NULL));
 }
 
 // Edits or deletes one of the account's messages: {channel, message[, content]}.
@@ -524,8 +533,8 @@ static void api_change(int c, const char *body, int remove)
         json = cJSON_PrintUnformatted(out);
         cJSON_Delete(out);
     }
+    reply_rest(c, rest_from(in, remove ? "DELETE" : "PATCH", path, json));
     cJSON_Delete(in);
-    reply_rest(c, rest(remove ? "DELETE" : "PATCH", path, json));
     free(json);
 }
 
@@ -541,8 +550,8 @@ static void api_dm(int c, const char *body)
     }
     char json[96];
     snprintf(json, sizeof json, "{\"recipients\":[\"%s\"]}", user);
+    reply_rest(c, rest_from(in, "POST", "/users/@me/channels", json));
     cJSON_Delete(in);
-    reply_rest(c, rest("POST", "/users/@me/channels", json));
 }
 
 // Read and write of one pick go to the same sign-in, and stop once a newer pick came.

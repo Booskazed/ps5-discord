@@ -2245,7 +2245,9 @@ static int answer_of(void (*route)(int, const char *), const char *body)
     return status;
 }
 
-static void read_mark(void)
+static void api_edit(int c, const char *body) { api_change(c, body, 0); }
+static void api_delete(int c, const char *body) { api_change(c, body, 1); }
+static void whose_words(void)
 {
     chat_reset();
     chat_set_token("first");
@@ -2267,6 +2269,25 @@ static void read_mark(void)
     }
     assert(answer_of(api_ack, "{\"channel\":\"11\",\"message\":\"7\"}") == 200);
     assert(!strcmp(asked, "POST /channels/11/messages/7/ack {\"token\":null} first"));
+
+    // Typed or pressed under an account: never sent through another one, nor before we know whose it is.
+    static const struct { void (*route)(int, const char *); const char *body; } ways[] = {
+        {api_send, "\"channel\":\"11\",\"content\":\"hi\"}"}, {api_react, "\"channel\":\"11\",\"message\":\"5\",\"emoji\":\"x\"}"},
+        {api_edit, "\"channel\":\"11\",\"message\":\"5\",\"content\":\"hi\"}"}, {api_delete, "\"channel\":\"11\",\"message\":\"5\"}"},
+        {api_dm, "\"user\":\"7\"}"}, {api_ack, "\"channel\":\"11\",\"message\":\"8\"}"}};
+    for (int signed_in = 1; signed_in >= 0; signed_in--) {
+        for (size_t i = 0; i < sizeof ways / sizeof *ways; i++) {
+            char body[256];
+            static const char *const from[] = {"\"me\":\"1\",", "", "\"me\":\"2\",", "\"me\":1,", "\"me\":\"\","};
+            for (int k = 0; k < 5; k++) {
+                const int before = asks, sent = k == 1 || (k == 0 && signed_in);
+                snprintf(body, sizeof body, "{%s%s", from[k], ways[i].body);
+                assert(answer_of(ways[i].route, body) == (sent ? 200 : 409) && asks == before + sent);
+            }
+        }
+        chat_reset(); // the next account's token is there, but not yet who it is
+        chat_set_token("second");
+    }
     status_discord = NULL;
     chat_reset();
 }
@@ -2376,7 +2397,7 @@ int main(void)
 
     health_api(disk);
     menu_api(disk);
-    read_mark();
+    whose_words();
     rp_setup_api(disk, 0);
     rp_setup_api(disk, 1);
     qr_restart_auth(disk);

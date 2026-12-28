@@ -1446,6 +1446,7 @@ void Client::submit(const Request &incoming)
         return;
     }
     Request request = incoming;
+    request.me = snapshot_.me.id;
     // Show a sent message at once; the gateway's echo (same nonce) replaces it.
     if (request.kind == Request::Kind::send)
     {
@@ -2730,6 +2731,10 @@ void Client::poll_mentions()
 
 void Client::handle(const Request &request)
 {
+    const auto ours = [&](json body) { // the core sends it through no other account, and not when we do not know
+        body["me"] = request.me;
+        return body.dump();
+    };
     switch (request.kind)
     {
     case Request::Kind::recheck_health:
@@ -2908,7 +2913,7 @@ void Client::handle(const Request &request)
         if (const std::string known = text(r, "newest"); newer_id(known, newest))
             newest = known;
         if (request.kind == Request::Kind::open_channel && !newest.empty())
-            http(port_, "POST", "/api/ack", json{{"channel", request.channel_id}, {"message", newest}}.dump());
+            http(port_, "POST", "/api/ack", ours({{"channel", request.channel_id}, {"message", newest}}));
         break;
     }
     case Request::Kind::send: {
@@ -2917,7 +2922,7 @@ void Client::handle(const Request &request)
             body["reply_to"] = request.reply_to;
         if (!request.sticker_id.empty())
             body["sticker"] = request.sticker_id;
-        const Reply reply = http(port_, "POST", "/api/send", body.dump());
+        const Reply reply = http(port_, "POST", "/api/send", ours(body));
         const json r = json::parse(reply.body, nullptr, false);
         const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
         // No answer in time (the core may be waiting out a rate limit): it may still go out,
@@ -2943,7 +2948,7 @@ void Client::handle(const Request &request)
     case Request::Kind::react: {
         json body{{"channel", request.channel_id}, {"message", request.message_id}, {"emoji", request.emoji},
                   {"remove", request.remove}};
-        const Reply reply = http(port_, "POST", "/api/react", body.dump());
+        const Reply reply = http(port_, "POST", "/api/react", ours(body));
         if (reply.status != 200)
             hui::sys::log("[CLIENT] react failed (%d)", reply.status);
         break;
@@ -2967,7 +2972,7 @@ void Client::handle(const Request &request)
         if (request.kind == Request::Kind::edit)
             body["content"] = request.content;
         const Reply reply = http(port_, "POST", request.kind == Request::Kind::edit ? "/api/edit" : "/api/delete",
-                                 body.dump());
+                                 ours(body));
         const json r = json::parse(reply.body, nullptr, false);
         const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
         if (reply.status != 200 || discord_status < 200 || discord_status >= 300)
@@ -3235,7 +3240,7 @@ void Client::handle(const Request &request)
         break;
     }
     case Request::Kind::open_dm: {
-        const Reply reply = http(port_, "POST", "/api/dm", json{{"user", request.user_id}}.dump());
+        const Reply reply = http(port_, "POST", "/api/dm", ours({{"user", request.user_id}}));
         const json r = json::parse(reply.body, nullptr, false);
         if (reply.status == 200 && !r.is_discarded() && r.contains("body") && r["body"].is_object())
         {
