@@ -995,6 +995,9 @@ msgstr "Uygulamanın sesleri ve hareketleri."
 msgid "How you open the overlay menu in a game: hold Options, or a combo of 2 or more buttons. Record a combo in the overlay: Settings, Overlay, Record button combo."
 msgstr "Oyunda kaplama menüsünü nasıl açtığın: OPTIONS'ı basılı tut veya 2 ya da daha fazla tuşlu bir kombinasyon kullan. Kombinasyonu kaplamada kaydet: Ayarlar, Kaplama, Tuş kombinasyonu kaydet."
 
+msgid "If Discord asks for a captcha after you approve a QR sign-in, Dcord now shows it for you to complete."
+msgstr "QR ile girişi onayladıktan sonra Discord captcha isterse, Dcord artık tamamlaman için onu gösteriyor."
+
 msgid "If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it."
 msgstr "Dcord başladığında kaplama yüklü değilse, yüklemek için ana ekran bir kez yeniden yüklenir."
 
@@ -2617,6 +2620,9 @@ msgstr "Bluetooth kulaklığın bağlı değil. Bağla veya başka bir cihaz se�
 
 msgid "Your Discord account on this console."
 msgstr "Bu konsoldaki Discord hesabın."
+
+msgid "Your Discord status can now show covers for homebrew apps, and the name and cover of PS2 games in PS5SX2."
+msgstr "Discord durumun artık homebrew uygulamalarının kapaklarını ve PS5SX2'deki PS2 oyunlarının adını ve kapağını gösterebilir."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Sonrasında PS5'in yeniden başlatılması gerekir."

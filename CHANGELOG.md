@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.9.2] - 2026-12-28
+## [0.9.2] - 2026-12-29
 
 Dcord is unofficial and is not affiliated with Discord or Sony.
 
@@ -28,7 +28,7 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
 - **QR sign-in**: If Discord asks for a captcha after you approve the login on your phone,
   Dcord now shows it in a window over the app. Before, you had to use **Browser login**.
   You complete the check yourself. Sometimes it passes without a puzzle. Dcord does not
-  solve or skip captchas. Tested on one PS5 with firmware 14.42 so far.
+  solve or skip captchas. Tested with a real captcha on one PS5 with firmware 14.42 so far.
 - **Game cover source**: In **Settings → Privacy** you can now choose whether Dcord looks for your
   game's cover in Discord's list or on the patch sites first. A change also applies to the game
   you're playing. Thanks to [Saanicc](https://github.com/Saanicc) (#169).
@@ -110,6 +110,8 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
 - **"Voice lost" after a failed join**: Closing the "Couldn't join" card now also removes "Voice
   lost" from the top of the screen. Before, it stayed until you joined another room, pressed Leave
   or quit Dcord, even though you had never been in a call.
+- **Empty frame on Home**: When the last online friend went offline while a friend was selected, an
+  empty selection frame stayed on the friends row. The selection now moves to the tabs at the top.
 - **Calls in group chats without a title**: In a call in a group chat without a title, Dcord named
   only one person of the group. It now names everybody in it.
 - **Styled letters in the Control Center menu**: Names of channels, servers, categories and games,
