@@ -1479,8 +1479,10 @@ static void explain(int sig)
 
 int main(void)
 {
-    char dir[] = "/tmp/capture-helper-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    // In memory where possible: a log write that waits for a busy disk outlasts the short limits above.
+    char dir[] = "/dev/shm/capture-helper-XXXXXX", disk[] = "/tmp/capture-helper-XXXXXX";
+    const char *home = mkdtemp(dir) ? dir : mkdtemp(disk);
+    assert(home && !chdir(home));
     FILE *initial_log = fopen(LOG_PATH, "w"); assert(initial_log && !fclose(initial_log));
     signal(SIGABRT, explain);
     direct_cases();
@@ -1898,7 +1900,7 @@ int main(void)
     unlink(LAYOUT_CACHE_PATH); unlink(LAYOUT_CACHE_PATH ".tmp");
     unlink(CONN_FILE); unlink(LOCK_PATH); unlink(LOG_PATH);
     unlink(LOG_PREV_PATH); unlink(LOG_PATH ".lock");
-    assert(!chdir("/") && !rmdir(dir));
+    assert(!chdir("/") && !rmdir(home));
     printf("PASS: %d helper lifecycle/recovery cases (4 profiles, failures, recovery, mode guard); no hardware calls performed\n", cases);
     return 0;
 }
