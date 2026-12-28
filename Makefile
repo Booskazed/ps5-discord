@@ -246,7 +246,7 @@ $(HOST_BUILD)/%.o: %.c
 
 test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUILD)/console-user-test $(HOST_BUILD)/core-key-path-test $(HOST_BUILD)/app-path-test $(HOST_BUILD)/login-error-test $(HOST_BUILD)/health-model-test $(HOST_BUILD)/tls-resolver-test $(HOST_BUILD)/bt-radio-test $(HOST_BUILD)/bt-storage-test $(HOST_BUILD)/aacp-decoder-test $(HOST_BUILD)/bt-session-test $(HOST_BUILD)/overlay-launch-test $(HOST_BUILD)/app-mic-owner-test $(HOST_BUILD)/sce-module-test $(HOST_BUILD)/mic-owner-test $(HOST_BUILD)/relay-mic-test $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/overlay-account-test $(HOST_BUILD)/controller-holds-test \
 		$(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/web-lan-test $(HOST_BUILD)/health-test $(HOST_BUILD)/remote-auth-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/gif-frames-test \
-		$(HOST_BUILD)/golive-setup-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/app-voice-buffer-test $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/client-core-launch-test $(HOST_BUILD)/app-overlay-prompt-test \
+		$(HOST_BUILD)/golive-setup-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/app-voice-buffer-test $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/client-core-launch-test $(HOST_BUILD)/app-overlay-prompt-test $(HOST_BUILD)/props-test \
 		$(HOST_BUILD)/uac-review-test $(HOST_BUILD)/pcm-clients-test $(HOST_BUILD)/pcm-engine-test $(HOST_BUILD)/controller-prefs-test $(HOST_BUILD)/usb-owner-test $(HOST_BUILD)/headset-volume-test \
 		$(HOST_BUILD)/mic-agc-test $(HOST_BUILD)/bt-profile-test $(HOST_BUILD)/resample-test $(HOST_BUILD)/usb-headset-test $(HOST_BUILD)/usb-headset-driver-test $(HOST_BUILD)/call-mix-test $(HOST_BUILD)/uac-desc-test $(HOST_BUILD)/ds5-usb-test \
 		$(HOST_BUILD)/web-test $(HOST_BUILD)/account-status-test $(HOST_BUILD)/ws-http-test $(HOST_BUILD)/gateway-test $(HOST_BUILD)/update-test $(HOST_DAVE_TEST) $(HOST_BUILD)/golive-opus-test $(HOST_BUILD)/game-audio-test $(HOST_BUILD)/game-audio-tsan-test \
@@ -326,6 +326,7 @@ test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUIL
 	./$(HOST_BUILD)/app-overlay-prompt-test
 	./$(HOST_BUILD)/chat-actions-test
 	./$(HOST_BUILD)/server-page-test
+	./$(HOST_BUILD)/props-test
 	$(if $(HOST_DAVE_TEST),./$(HOST_BUILD)/dave-test)
 
 # Controller audio: ownership, preference persistence, and physical-input forwarding.
@@ -700,6 +701,11 @@ $(HOST_BUILD)/browser-storage-test: tests/browser_storage.c src/browser_storage.
 	$(HOST_CC) $(HOST_CFLAGS) -o $@ $^ -lm $(HOST_LDFLAGS)
 # Your status in the account's settings, against a made-up Discord.
 $(HOST_BUILD)/account-status-test: tests/account_status.c src/account_status.c src/account_status.h \
+		$(patsubst %.c,$(HOST_BUILD)/%.o,$(CJSON)/cJSON.c $(wildcard $(MBED)/library/*.c))
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_LEGACY_ASAN) -Werror -o $@ $(filter-out src/%,$^) $(HOST_LDFLAGS)
+# The client identity: PS5 browser fields, shared by REST and gateway IDENTIFY.
+$(HOST_BUILD)/props-test: tests/props.c src/props.c src/props.h \
 		$(patsubst %.c,$(HOST_BUILD)/%.o,$(CJSON)/cJSON.c $(wildcard $(MBED)/library/*.c))
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_LEGACY_ASAN) -Werror -o $@ $(filter-out src/%,$^) $(HOST_LDFLAGS)

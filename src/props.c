@@ -8,8 +8,8 @@
 cJSON *props_create(void)
 {
     cJSON *p = cJSON_CreateObject();
-    cJSON_AddStringToObject(p, "os", "Linux");
-    cJSON_AddStringToObject(p, "browser", "Chrome");
+    cJSON_AddStringToObject(p, "os", "");
+    cJSON_AddStringToObject(p, "browser", "Mozilla");
     cJSON_AddStringToObject(p, "device", "");
     cJSON_AddStringToObject(p, "system_locale", "en-US");
     cJSON_AddFalseToObject(p, "has_client_mods");

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Staying signed in**: Dcord now sends the PS5 browser's Discord client identity.
+  Discord ends a session when later requests present a different identity than the
+  one that signed in, which was signing you out a few seconds after every sign-in.
+  A sign-in made with an older version may need to be made once more after updating.
+
 ## [0.9.1] - 2026-12-27
 
 Dcord 0.9.1 is the first normal release of the 0.9 line, and for people who come from 0.8.3-alpha
