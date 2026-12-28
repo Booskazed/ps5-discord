@@ -8,10 +8,9 @@ Open Dcord. On **System check**, press **Continue**. If you are a new user, you 
 **Welcome**. Press **Get started** there.
 
 **Sign in to Discord** shows two large cards: **Browser login** (**Recommended**) and
-**Scan a QR code**. Below them is a small button: **Use the PS5 browser's sign-in**.
+**Scan a QR code**.
 
-Use <kbd>Left</kbd> and <kbd>Right</kbd> to choose a card. Press <kbd>Down</kbd> to move to
-the small button or <kbd>Up</kbd> to return to the cards. Press <kbd>Cross</kbd> (**Select**).
+Use <kbd>Left</kbd> and <kbd>Right</kbd> to choose a card. Press <kbd>Cross</kbd> (**Select**).
 On any sign-in page, press <kbd>Triangle</kbd> (**Quit**) to quit.
 
 ## With the browser
@@ -29,18 +28,6 @@ you try again.
 Closed the browser too soon? Dcord shows **Finish signing in**. Press <kbd>Cross</kbd>
 (**Open again**) to reopen the browser or <kbd>Circle</kbd> (**Back**) to return to the
 sign-in page.
-
-## With the PS5 browser's own sign-in
-
-Try this option if Discord keeps signing you out.
-
-1. Choose **Use the PS5 browser's sign-in**. The PS5's browser opens Discord.
-2. Sign in if you are not already signed in there. Then close the browser.
-3. Dcord asks **Is this your account?**. Choose **Continue** or **Use another account**
-   as described above.
-
-With this option, signing out of Discord in Dcord also signs you out in the PS5's browser.
-Signing out in the browser also signs you out in Dcord.
 
 ## With the QR code
 

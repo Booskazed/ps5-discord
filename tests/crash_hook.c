@@ -510,7 +510,7 @@ static void name_cases(void)
     // Damaged: the old one, and no sign-out.
     notes[1][2] ^= 1;
     assert(ran(0, 4013, 0, 1, 0) == 4013 && !strcmp(ran_as, DCORD_AGENT) && run.runs == 1);
-    // Ended soon after the sign-in: the second way is named, unless it was the one; an hour later it is the plain text.
+    // Ended soon after the sign-in: the ways that are left are named; an hour later it is the plain text.
     for (int way = SIGN_IN_LINK; way <= SIGN_IN_THEIRS; way++) {
         dropped_user = INT32_MIN;
         pick = (char)way;

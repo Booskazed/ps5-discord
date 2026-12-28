@@ -67,7 +67,7 @@ static pthread_mutex_t name_lock = PTHREAD_MUTEX_INITIALIZER; // core_quit runs 
 static _Atomic int32_t session_user = -1;
 static const char *refused; // for the next sign-in page: Discord did not take the sign-in just made, else NULL
 static int32_t dropped_user = INT32_MIN; // whose saved sign-in Discord refused: not used again, even if it could not be deleted
-static const char ended_soon[] = "Discord ended or didn't accept that sign-in. Try \"Use the PS5 browser's sign-in\".";
+static const char ended_soon[] = "Discord didn't accept that sign-in. Try again, or scan the QR code.";
 #define ENDED_SOON_MS (10 * 60 * 1000)
 static int signed_in_way;    // how the last new sign-in was made
 static int64_t signed_in_at; // and when
@@ -212,7 +212,7 @@ static int login(char *token, size_t cap)
             } else
                 SIGN_IN_LOG("a new one is saved");
             signed_in_way = way;
-            refused = way == SIGN_IN_THEIRS ? "Discord didn't accept that sign-in. Try again, or scan the QR code." : ended_soon;
+            refused = ended_soon;
             return 0;
         }
         status_state(way == SIGN_IN_QR ? "login" : "link_wait");

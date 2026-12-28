@@ -42,7 +42,6 @@ Discord did not confirm the voice channel.
 Discord didn't accept that sign-in. Try again, or scan the QR code.
 Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord.
 Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code.
-Discord ended or didn't accept that sign-in. Try "Use the PS5 browser's sign-in".
 Discord ended your saved sign-in. Choose how to sign in again.
 Discord rate limited the voice connection. Wait a minute and try again.
 Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again.

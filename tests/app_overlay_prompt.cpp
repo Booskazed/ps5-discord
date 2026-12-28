@@ -1585,7 +1585,7 @@ int main()
         snapshot.connection = discord::Connection::signing_in;
         app->update(hui::InputFrame{}, 0.016f, feedback);
         assert(choice_up() && submitted.size() == 5);
-        // The third choice, below: the core is told first, and the browser opens once it waits for that sign-in.
+        // Below the two there is nothing: the browser's own sign-in is not offered.
         hui::InputFrame down, up, left;
         down.nav = hui::Direction::down, up.nav = hui::Direction::up, left.nav = hui::Direction::left;
         const auto press = [&](const hui::InputFrame &frame) { app->update(frame, 0.016f, feedback); wait(); };
@@ -1597,47 +1597,20 @@ int main()
         };
         wait();
         submitted.clear();
-        for (const auto &move : {to_qr, down, left, to_qr})
+        for (const auto &move : {to_qr, down, left, down})
             press(move);
         press(cross);
-        assert(asked({Kind::browser_login}) && !choice_up());
+        assert(asked({Kind::link_browser}) && !choice_up());
+        press(circle);
+        assert(asked({}) && choice_up());
+        // A core that still waits for that sign-in is told to stop.
         snapshot.login_theirs = true;
-        wait();
-        assert(asked({Kind::link_browser}));
-        app->update(circle, 0.016f, feedback); // nothing goes on behind the choice
-        assert(submitted.empty() && choice_up());
         app->update(hui::InputFrame{}, 0.016f, feedback);
         assert(asked({Kind::link_login}));
-        app->update(hui::InputFrame{}, 0.6f, feedback); // the core did not hear it: again, soon
-        app->update(hui::InputFrame{}, 0.016f, feedback);
-        assert(asked({Kind::link_login}));
-        app->update(cross, 0.6f, feedback); // the third one again, before the core has changed over
-        assert(asked({Kind::browser_login}));
-        wait();
-        assert(asked({Kind::link_browser}));
-        press(circle);
-        submitted.clear();
-        snapshot.login_theirs = false;
-        wait();
-        assert(asked({}) && choice_up());
-        press(up);
-        press(cross);
-        wait();
-        assert(asked({Kind::link_browser}));
-        // The core did not hear the choice: Cross tells it again, Back takes it back.
-        press(circle);
-        press(down);
-        assert(asked({}));
-        press(cross);
-        press(cross);
-        assert(asked({Kind::browser_login, Kind::browser_login}));
-        press(circle);
-        assert(asked({}) && choice_up());
-        snapshot.login_theirs = true; // it did, late
+        app->update(hui::InputFrame{}, 0.6f, feedback); // it did not hear it: again, soon
         app->update(hui::InputFrame{}, 0.016f, feedback);
         assert(asked({Kind::link_login}));
         snapshot.login_theirs = false;
-        press(hui::InputFrame{});
         press(up);
         submitted.resize(5);
         // The browser comes back at once: the question listens after its own short pause.

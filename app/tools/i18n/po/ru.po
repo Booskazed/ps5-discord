@@ -404,11 +404,17 @@ msgstr "Закрыть"
 msgid "Closed the browser too soon? Open it again."
 msgstr "Слишком рано закрыл браузер? Открой снова."
 
+msgid "Closed the check too soon?"
+msgstr "Закрыл проверку слишком рано?"
+
 msgid "Colour blends"
 msgstr "Переходы цветов"
 
 msgid "Compact"
 msgstr "Компактный"
+
+msgid "Complete the check"
+msgstr "Пройди проверку"
 
 msgid "Connect"
 msgstr "Подключить"
@@ -500,8 +506,14 @@ msgstr "Не удалось присоединиться: {0}"
 msgid "Couldn't load messages. Switch channels to try again."
 msgstr "Не удалось загрузить сообщения. Переключи канал и попробуй снова."
 
+msgid "Couldn't open the browser. Scan the code with your phone's camera."
+msgstr "Не удалось открыть браузер. Сканируй код камерой телефона."
+
 msgid "Couldn't save audio settings"
 msgstr "Не удалось сохранить настройки звука"
+
+msgid "Couldn't show Discord's check. Try browser login instead."
+msgstr "Не удалось показать проверку Discord. Выбери «Войти через браузер»."
 
 msgid "Couldn’t confirm the request. Check the selected source."
 msgstr "Не удалось подтвердить запрос. Проверь выбранный источник."
@@ -593,6 +605,9 @@ msgstr "Dcord теперь поддерживает девять языков и
 msgid "Dcord restored the previous settings."
 msgstr "Dcord восстановил прежние настройки."
 
+msgid "Dcord signs you in automatically"
+msgstr "Dcord автоматически выполнит вход"
+
 msgid "Dcord uses your PS5's language. You can change it in Settings."
 msgstr "Dcord использует язык твоей PS5. Его можно сменить в Настройках."
 
@@ -653,6 +668,15 @@ msgstr "Discord отклонил вход. Попробуй снова или о
 msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
 msgstr "Discord отклонил вход. Возможно, твой браузер и Dcord использовали разные подключения к интернету. Попробуй снова или отсканируй QR-код."
 
+msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
+msgstr "Discord отклонил сеанс браузера. Войди снова в браузере PS5, а затем вернись в Dcord."
+
+msgid "Discord didn't accept the check. Try browser login instead."
+msgstr "Discord не принял результат проверки. Выбери «Войти через браузер»."
+
+msgid "Discord didn't accept the check. Try the new one."
+msgstr "Discord не принял результат проверки. Попробуй пройти новую."
+
 msgid "Discord ended your saved sign-in. Choose how to sign in again."
 msgstr "Discord завершил сохранённый сеанс. Выбери способ повторного входа."
 
@@ -662,8 +686,14 @@ msgstr "Discord завершит сеанс на этой консоли, а п�
 msgid "Discord first"
 msgstr "Сначала Discord"
 
+msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
+msgstr "Discord должен убедиться, что ты человек. Чтобы пройти проверку на телефоне, подключи его к той же сети, что и PS5, и отсканируй код камерой."
+
 msgid "Discord rate limited the voice connection. Wait a minute and try again."
 msgstr "Discord ограничил частоту голосовых подключений. Подожди минуту и попробуй снова."
+
+msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+msgstr "Discord отклонил эту попытку входа. Подожди несколько часов, прежде чем попробовать снова. Новые попытки сейчас могут затруднить вход."
 
 msgid "Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again."
 msgstr "Discord отклоняет вход, поэтому сообщения не загружаются. Выйди из учётной записи в настройках и войди снова."
@@ -1421,6 +1451,9 @@ msgstr "Вкл."
 msgid "On this message"
 msgstr "К этому сообщению"
 
+msgid "One more check"
+msgstr "Ещё одна проверка"
+
 msgid "One more step to finish the update"
 msgstr "Ещё один шаг до конца обновления"
 
@@ -1448,11 +1481,17 @@ msgstr "Открыть снова"
 msgid "Open call"
 msgstr "Открыть звонок"
 
+msgid "Open check"
+msgstr "Открыть"
+
 msgid "Open guide"
 msgstr "Открыть инструкцию"
 
 msgid "Open the Getting started page again."
 msgstr "Снова открыть страницу Начало работы."
+
+msgid "Open the check"
+msgstr "Открыть проверку"
 
 msgid "Open {0}"
 msgstr "Открой {0}"
@@ -1955,6 +1994,9 @@ msgstr "Вход выполнен, но сохранить его не удал�
 msgid "Signed out. Open the app to sign in again."
 msgstr "Выход выполнен. Открой приложение, чтобы войти снова."
 
+msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
+msgstr "Если выйти из Discord в Dcord, ты выйдешь и в браузере PS5, и наоборот."
+
 msgid "Signing out…"
 msgstr "Выход из системы…"
 
@@ -2191,6 +2233,9 @@ msgstr "Модуль захвата отсутствует."
 
 msgid "The capture helper stopped responding."
 msgstr "Модуль захвата перестал отвечать."
+
+msgid "The check timed out. Scan the QR code to try again."
+msgstr "Время проверки истекло. Сканируй QR-код, чтобы попробовать ещё раз."
 
 msgid "The console can't tell how your controller is connected. If USB call audio used it since it was plugged in, unplug and replug it first, or the PS button may end the stream."
 msgstr "Консоль не может определить, как подключён контроллер. Если после подключения через него шёл звук звонка по USB, сначала отключи и подключи его снова, иначе кнопка PS может завершить трансляцию."
@@ -2434,6 +2479,9 @@ msgstr "Использовать"
 
 msgid "Use lowercase letters."
 msgstr "Используй строчные буквы."
+
+msgid "Use the PS5 browser's sign-in"
+msgstr "Использовать сеанс браузера PS5"
 
 msgid "Use the encoder"
 msgstr "Использовать кодировщик"
@@ -3659,54 +3707,3 @@ msgstr "Ты в эфире"
 msgctxt "overlay"
 msgid "your call"
 msgstr "твой звонок"
-
-msgid "Use the PS5 browser's sign-in"
-msgstr "Использовать сеанс браузера PS5"
-
-msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
-msgstr "Если выйти из Discord в Dcord, ты выйдешь и в браузере PS5, и наоборот."
-
-msgid "Discord ended or didn't accept that sign-in. Try \"Use the PS5 browser's sign-in\"."
-msgstr "Discord завершил сеанс или отклонил вход. Попробуй «Использовать сеанс браузера PS5»."
-
-msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
-msgstr "Discord отклонил сеанс браузера. Войди снова в браузере PS5, а затем вернись в Dcord."
-
-msgid "Closed the check too soon?"
-msgstr "Закрыл проверку слишком рано?"
-
-msgid "Complete the check"
-msgstr "Пройди проверку"
-
-msgid "Couldn't open the browser. Scan the code with your phone's camera."
-msgstr "Не удалось открыть браузер. Сканируй код камерой телефона."
-
-msgid "Couldn't show Discord's check. Try browser login instead."
-msgstr "Не удалось показать проверку Discord. Выбери «Войти через браузер»."
-
-msgid "Dcord signs you in automatically"
-msgstr "Dcord автоматически выполнит вход"
-
-msgid "Discord didn't accept the check. Try browser login instead."
-msgstr "Discord не принял результат проверки. Выбери «Войти через браузер»."
-
-msgid "Discord didn't accept the check. Try the new one."
-msgstr "Discord не принял результат проверки. Попробуй пройти новую."
-
-msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
-msgstr "Discord должен убедиться, что ты человек. Чтобы пройти проверку на телефоне, подключи его к той же сети, что и PS5, и отсканируй код камерой."
-
-msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
-msgstr "Discord отклонил эту попытку входа. Подожди несколько часов, прежде чем попробовать снова. Новые попытки сейчас могут затруднить вход."
-
-msgid "One more check"
-msgstr "Ещё одна проверка"
-
-msgid "Open check"
-msgstr "Открыть"
-
-msgid "Open the check"
-msgstr "Открыть проверку"
-
-msgid "The check timed out. Scan the QR code to try again."
-msgstr "Время проверки истекло. Сканируй QR-код, чтобы попробовать ещё раз."

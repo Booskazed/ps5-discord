@@ -404,11 +404,17 @@ msgstr "Kapat"
 msgid "Closed the browser too soon? Open it again."
 msgstr "Tarayıcıyı çok mu erken kapattın? Tekrar aç."
 
+msgid "Closed the check too soon?"
+msgstr "Kontrolü çok erken mi kapattın?"
+
 msgid "Colour blends"
 msgstr "Renk geçişleri"
 
 msgid "Compact"
 msgstr "Kompakt"
+
+msgid "Complete the check"
+msgstr "Kontrolü tamamla"
 
 msgid "Connect"
 msgstr "Bağlan"
@@ -500,8 +506,14 @@ msgstr "{0} kanalına katılınamadı"
 msgid "Couldn't load messages. Switch channels to try again."
 msgstr "Mesajlar yüklenemedi. Tekrar denemek için kanal değiştir."
 
+msgid "Couldn't open the browser. Scan the code with your phone's camera."
+msgstr "Tarayıcı açılamadı. Kodu telefonunun kamerasıyla tara."
+
 msgid "Couldn't save audio settings"
 msgstr "Ses ayarları kaydedilemedi"
+
+msgid "Couldn't show Discord's check. Try browser login instead."
+msgstr "Discord kontrolü gösterilemedi. “Tarayıcıyla girişi dene” seçeneğini seç."
 
 msgid "Couldn’t confirm the request. Check the selected source."
 msgstr "İstek doğrulanamadı. Seçili kaynağı kontrol et."
@@ -593,6 +605,9 @@ msgstr "Dcord artık dokuz dili destekliyor ve PS5'inin dilini kullanıyor."
 msgid "Dcord restored the previous settings."
 msgstr "Dcord önceki ayarları geri yükledi."
 
+msgid "Dcord signs you in automatically"
+msgstr "Dcord otomatik olarak giriş yapar"
+
 msgid "Dcord uses your PS5's language. You can change it in Settings."
 msgstr "Dcord PS5'inin dilini kullanır. Bunu Ayarlar'dan değiştirebilirsin."
 
@@ -653,6 +668,15 @@ msgstr "Discord bu girişi kabul etmedi. Tekrar dene veya QR kodunu tara."
 msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
 msgstr "Discord bu girişi kabul etmedi. Tarayıcın ve Dcord farklı internet bağlantıları kullanmış olabilir. Tekrar dene veya QR kodunu tara."
 
+msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
+msgstr "Discord tarayıcıdaki oturumu kabul etmedi. PS5 tarayıcısında yeniden giriş yap, sonra Dcord'a dön."
+
+msgid "Discord didn't accept the check. Try browser login instead."
+msgstr "Discord doğrulamayı kabul etmedi. “Tarayıcıyla girişi dene” seçeneğini seç."
+
+msgid "Discord didn't accept the check. Try the new one."
+msgstr "Discord kontrolü kabul etmedi. Yenisini dene."
+
 msgid "Discord ended your saved sign-in. Choose how to sign in again."
 msgstr "Discord kayıtlı oturumunu sonlandırdı. Tekrar nasıl giriş yapacağını seç."
 
@@ -662,8 +686,14 @@ msgstr "Discord bu konsoldaki oturumu sonlandırır ve uygulama oturumu unutur. 
 msgid "Discord first"
 msgstr "Önce Discord"
 
+msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
+msgstr "Discord insan olduğunu doğrulamalı. Telefonunu kullanmak istersen onu PS5’inle aynı ağa bağla ve kamerayla kodu tara."
+
 msgid "Discord rate limited the voice connection. Wait a minute and try again."
 msgstr "Discord ses bağlantısını hız sınırına taktı. Bir dakika bekleyip tekrar dene."
+
+msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+msgstr "Discord bu giriş denemesini reddetti. Tekrar denemeden önce birkaç saat bekle. Şimdi tekrar denemek giriş yapmanı zorlaştırabilir."
 
 msgid "Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again."
 msgstr "Discord bu girişi reddettiği için mesajlar yüklenemiyor. Ayarlar'dan çıkış yapıp tekrar giriş yap."
@@ -1421,6 +1451,9 @@ msgstr "Açık"
 msgid "On this message"
 msgstr "Bu mesajda"
 
+msgid "One more check"
+msgstr "Bir kontrol daha"
+
 msgid "One more step to finish the update"
 msgstr "Güncellemeyi bitirmek için bir adım kaldı"
 
@@ -1448,11 +1481,17 @@ msgstr "Yeniden aç"
 msgid "Open call"
 msgstr "Aramayı aç"
 
+msgid "Open check"
+msgstr "Kontrolü aç"
+
 msgid "Open guide"
 msgstr "Rehberi aç"
 
 msgid "Open the Getting started page again."
 msgstr "Başlarken sayfasını yeniden aç."
+
+msgid "Open the check"
+msgstr "Kontrolü aç"
 
 msgid "Open {0}"
 msgstr "{0} aç"
@@ -1955,6 +1994,9 @@ msgstr "Giriş başarılı ama kaydedilemedi."
 msgid "Signed out. Open the app to sign in again."
 msgstr "Çıkış yapıldı. Tekrar giriş yapmak için uygulamayı aç."
 
+msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
+msgstr "Dcord'da Discord'dan çıkış yaparsan PS5 tarayıcısında da çıkış yapılır; tersi de geçerli."
+
 msgid "Signing out…"
 msgstr "Çıkış yapılıyor…"
 
@@ -2191,6 +2233,9 @@ msgstr "Yakalama yardımcısı eksik."
 
 msgid "The capture helper stopped responding."
 msgstr "Yakalama yardımcısı yanıt vermeyi bıraktı."
+
+msgid "The check timed out. Scan the QR code to try again."
+msgstr "Kontrol süresi doldu. Tekrar denemek için QR kodunu tara."
 
 msgid "The console can't tell how your controller is connected. If USB call audio used it since it was plugged in, unplug and replug it first, or the PS button may end the stream."
 msgstr "Konsol, oyun kumandanın nasıl bağlı olduğunu anlayamıyor. Takıldığından beri USB arama sesi onu kullandıysa önce çıkarıp tekrar tak, yoksa PS tuşu yayını sonlandırabilir."
@@ -2434,6 +2479,9 @@ msgstr "Bunu kullan"
 
 msgid "Use lowercase letters."
 msgstr "Küçük harf kullan."
+
+msgid "Use the PS5 browser's sign-in"
+msgstr "PS5 tarayıcısındaki oturumu kullan"
 
 msgid "Use the encoder"
 msgstr "Kodlayıcıyı kullan"
@@ -3646,54 +3694,3 @@ msgstr "Yayındasın"
 msgctxt "overlay"
 msgid "your call"
 msgstr "araman"
-
-msgid "Use the PS5 browser's sign-in"
-msgstr "PS5 tarayıcısındaki oturumu kullan"
-
-msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
-msgstr "Dcord'da Discord'dan çıkış yaparsan PS5 tarayıcısında da çıkış yapılır; tersi de geçerli."
-
-msgid "Discord ended or didn't accept that sign-in. Try \"Use the PS5 browser's sign-in\"."
-msgstr "Discord bu oturumu sonlandırdı veya girişi kabul etmedi. \"PS5 tarayıcısındaki oturumu kullan\" seçeneğini dene."
-
-msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
-msgstr "Discord tarayıcıdaki oturumu kabul etmedi. PS5 tarayıcısında yeniden giriş yap, sonra Dcord'a dön."
-
-msgid "Closed the check too soon?"
-msgstr "Kontrolü çok erken mi kapattın?"
-
-msgid "Complete the check"
-msgstr "Kontrolü tamamla"
-
-msgid "Couldn't open the browser. Scan the code with your phone's camera."
-msgstr "Tarayıcı açılamadı. Kodu telefonunun kamerasıyla tara."
-
-msgid "Couldn't show Discord's check. Try browser login instead."
-msgstr "Discord kontrolü gösterilemedi. “Tarayıcıyla girişi dene” seçeneğini seç."
-
-msgid "Dcord signs you in automatically"
-msgstr "Dcord otomatik olarak giriş yapar"
-
-msgid "Discord didn't accept the check. Try browser login instead."
-msgstr "Discord doğrulamayı kabul etmedi. “Tarayıcıyla girişi dene” seçeneğini seç."
-
-msgid "Discord didn't accept the check. Try the new one."
-msgstr "Discord kontrolü kabul etmedi. Yenisini dene."
-
-msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
-msgstr "Discord insan olduğunu doğrulamalı. Telefonunu kullanmak istersen onu PS5’inle aynı ağa bağla ve kamerayla kodu tara."
-
-msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
-msgstr "Discord bu giriş denemesini reddetti. Tekrar denemeden önce birkaç saat bekle. Şimdi tekrar denemek giriş yapmanı zorlaştırabilir."
-
-msgid "One more check"
-msgstr "Bir kontrol daha"
-
-msgid "Open check"
-msgstr "Kontrolü aç"
-
-msgid "Open the check"
-msgstr "Kontrolü aç"
-
-msgid "The check timed out. Scan the QR code to try again."
-msgstr "Kontrol süresi doldu. Tekrar denemek için QR kodunu tara."

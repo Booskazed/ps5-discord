@@ -768,13 +768,11 @@ int main(int argc, char **argv)
         shell.update(other, kDt);
         settle();
         render("00-signin-choice-qr");
-        other.nav = hui::Direction::down;
-        shell.update(other, kDt);
-        snapshot.login_note = "Discord ended or didn't accept that sign-in. Try \"Use the PS5 browser's sign-in\".";
+        snapshot.login_note = "Discord didn't accept that sign-in. Try again, or scan the QR code.";
         settle();
-        render("00-signin-choice-theirs");
+        render("00-signin-choice-refused");
         snapshot.login_note.clear();
-        other.nav = hui::Direction::up;
+        other.nav = hui::Direction::left;
         shell.update(other, kDt);
         shell.update(proceed, kDt); // the browser
         render("00-signin-link");

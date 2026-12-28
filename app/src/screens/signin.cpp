@@ -138,15 +138,18 @@ void draw_sign_in_choice(DrawList &list, const Ink &ink, const discord::Snapshot
             focus_outline(list, r, 32.0f, 1.0f);
     }
     // For whom the first way does not last: the sign-in of the browser itself, as in older versions.
-    const char *other = T("Use the PS5 browser's sign-in");
-    const Rect small{left, 872.0f, ink.fonts.semibold.measure(other, 25.0f) + 56.0f, 52.0f};
-    list.rounded_rect(small, 16.0f, focus == 2 ? kRaisedHigh : kRaised);
-    ui::text(list, ink.fonts.semibold, other, small.cx(), small.cy() + 9.0f, 25.0f, focus == 2 ? kText : kDim, gfx::Align::center);
-    if (focus == 2)
+    if constexpr (kTheirsOffered)
     {
-        focus_outline(list, small, 16.0f, 1.0f);
-        const char *both = T("Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round.");
-        ui::text(list, ink.fonts.regular, both, left, 962.0f, fit_size(ink.fonts.regular, both, 24.0f, 1920.0f - 2 * left), kDim);
+        const char *other = T("Use the PS5 browser's sign-in");
+        const Rect small{left, 872.0f, ink.fonts.semibold.measure(other, 25.0f) + 56.0f, 52.0f};
+        list.rounded_rect(small, 16.0f, focus == 2 ? kRaisedHigh : kRaised);
+        ui::text(list, ink.fonts.semibold, other, small.cx(), small.cy() + 9.0f, 25.0f, focus == 2 ? kText : kDim, gfx::Align::center);
+        if (focus == 2)
+        {
+            focus_outline(list, small, 16.0f, 1.0f);
+            const char *both = T("Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round.");
+            ui::text(list, ink.fonts.regular, both, left, 962.0f, fit_size(ink.fonts.regular, both, 24.0f, 1920.0f - 2 * left), kDim);
+        }
     }
     ui::text(list, ink.fonts.regular, T("Unofficial client  ·  sign in directly with Discord"), left, 1010.0f, 25.0f, kFaint);
     const ui::Hint hints[] = {{ui::Button::cross, T("Select")}, {ui::Button::triangle, T("Quit")}};

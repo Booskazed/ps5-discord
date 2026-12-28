@@ -404,11 +404,17 @@ msgstr "Fechar"
 msgid "Closed the browser too soon? Open it again."
 msgstr "Fechou o navegador cedo demais? Abra de novo."
 
+msgid "Closed the check too soon?"
+msgstr "Fechou a verificação cedo demais?"
+
 msgid "Colour blends"
 msgstr "Misturas de cores"
 
 msgid "Compact"
 msgstr "Compacto"
+
+msgid "Complete the check"
+msgstr "Conclua a verificação"
 
 msgid "Connect"
 msgstr "Conectar"
@@ -500,8 +506,14 @@ msgstr "Não foi possível entrar em {0}"
 msgid "Couldn't load messages. Switch channels to try again."
 msgstr "Não foi possível carregar as mensagens. Troque de canal para tentar de novo."
 
+msgid "Couldn't open the browser. Scan the code with your phone's camera."
+msgstr "Não foi possível abrir o navegador. Escaneie o código com a câmera do celular."
+
 msgid "Couldn't save audio settings"
 msgstr "Não foi possível salvar as configurações de áudio"
+
+msgid "Couldn't show Discord's check. Try browser login instead."
+msgstr "Não foi possível mostrar a verificação. Selecione “Tentar login pelo navegador”."
 
 msgid "Couldn’t confirm the request. Check the selected source."
 msgstr "Não foi possível confirmar o pedido. Verifique a fonte selecionada."
@@ -593,6 +605,9 @@ msgstr "O Dcord agora está disponível em nove idiomas e usa o do seu PS5."
 msgid "Dcord restored the previous settings."
 msgstr "O Dcord restaurou as configurações anteriores."
 
+msgid "Dcord signs you in automatically"
+msgstr "O Dcord faz login por você"
+
 msgid "Dcord uses your PS5's language. You can change it in Settings."
 msgstr "O Dcord usa o idioma do seu PS5. Você pode mudar em Configurações."
 
@@ -653,6 +668,15 @@ msgstr "O Discord não aceitou o login. Tente de novo ou escaneie o código QR."
 msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
 msgstr "O Discord não aceitou o login. Seu navegador e o Dcord podem ter usado conexões de internet diferentes. Tente de novo ou escaneie o código QR."
 
+msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
+msgstr "O Discord não aceitou a sessão do navegador. Entre de novo no navegador do PS5 e depois volte ao Dcord."
+
+msgid "Discord didn't accept the check. Try browser login instead."
+msgstr "O Discord não aceitou a verificação. Selecione “Tentar login pelo navegador”."
+
+msgid "Discord didn't accept the check. Try the new one."
+msgstr "O Discord não aceitou a verificação. Tente a nova."
+
 msgid "Discord ended your saved sign-in. Choose how to sign in again."
 msgstr "O Discord encerrou sua sessão salva. Escolha como entrar de novo."
 
@@ -662,8 +686,14 @@ msgstr "O Discord encerra a sessão deste console e o app esquece os dados da se
 msgid "Discord first"
 msgstr "Discord primeiro"
 
+msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
+msgstr "O Discord precisa confirmar que você é humano. Se preferir usar o celular, conecte-o à mesma rede do PS5 e escaneie o código com a câmera."
+
 msgid "Discord rate limited the voice connection. Wait a minute and try again."
 msgstr "O Discord limitou a conexão de voz. Espere um minuto e tente de novo."
+
+msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+msgstr "O Discord recusou este login. Espere algumas horas antes de tentar de novo. Insistir agora pode dificultar o acesso."
 
 msgid "Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again."
 msgstr "O Discord recusou este login, então as mensagens não serão carregadas. Saia da conta em Configurações e entre de novo."
@@ -1421,6 +1451,9 @@ msgstr "Ativado"
 msgid "On this message"
 msgstr "Nesta mensagem"
 
+msgid "One more check"
+msgstr "Mais uma verificação"
+
 msgid "One more step to finish the update"
 msgstr "Falta um passo para concluir a atualização"
 
@@ -1448,11 +1481,17 @@ msgstr "Abrir de novo"
 msgid "Open call"
 msgstr "Abrir chamada"
 
+msgid "Open check"
+msgstr "Abrir"
+
 msgid "Open guide"
 msgstr "Abrir guia"
 
 msgid "Open the Getting started page again."
 msgstr "Abra de novo a página Primeiros passos."
+
+msgid "Open the check"
+msgstr "Abrir a verificação"
 
 msgid "Open {0}"
 msgstr "Abra {0}"
@@ -1955,6 +1994,9 @@ msgstr "O login funcionou, mas não pôde ser salvo."
 msgid "Signed out. Open the app to sign in again."
 msgstr "Você saiu da conta. Abra o app para entrar de novo."
 
+msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
+msgstr "Sair do Discord no Dcord também desconecta você no navegador do PS5, e vice-versa."
+
 msgid "Signing out…"
 msgstr "Saindo da conta…"
 
@@ -2191,6 +2233,9 @@ msgstr "O auxiliar de captura está ausente."
 
 msgid "The capture helper stopped responding."
 msgstr "O auxiliar de captura parou de responder."
+
+msgid "The check timed out. Scan the QR code to try again."
+msgstr "O tempo acabou. Escaneie o código QR para tentar de novo."
 
 msgid "The console can't tell how your controller is connected. If USB call audio used it since it was plugged in, unplug and replug it first, or the PS button may end the stream."
 msgstr "O console não consegue saber como o controle está conectado. Se o áudio de chamada USB o usou desde que foi conectado, desconecte e reconecte antes, ou o botão PS pode encerrar a transmissão."
@@ -2434,6 +2479,9 @@ msgstr "Usar"
 
 msgid "Use lowercase letters."
 msgstr "Use letras minúsculas."
+
+msgid "Use the PS5 browser's sign-in"
+msgstr "Usar a sessão do navegador do PS5"
 
 msgid "Use the encoder"
 msgstr "Usar o codificador"
@@ -3646,54 +3694,3 @@ msgstr "Você está ao vivo"
 msgctxt "overlay"
 msgid "your call"
 msgstr "sua call"
-
-msgid "Use the PS5 browser's sign-in"
-msgstr "Usar a sessão do navegador do PS5"
-
-msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
-msgstr "Sair do Discord no Dcord também desconecta você no navegador do PS5, e vice-versa."
-
-msgid "Discord ended or didn't accept that sign-in. Try \"Use the PS5 browser's sign-in\"."
-msgstr "O Discord encerrou a sessão ou não aceitou o login. Tente \"Usar a sessão do navegador do PS5\"."
-
-msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
-msgstr "O Discord não aceitou a sessão do navegador. Entre de novo no navegador do PS5 e depois volte ao Dcord."
-
-msgid "Closed the check too soon?"
-msgstr "Fechou a verificação cedo demais?"
-
-msgid "Complete the check"
-msgstr "Conclua a verificação"
-
-msgid "Couldn't open the browser. Scan the code with your phone's camera."
-msgstr "Não foi possível abrir o navegador. Escaneie o código com a câmera do celular."
-
-msgid "Couldn't show Discord's check. Try browser login instead."
-msgstr "Não foi possível mostrar a verificação. Selecione “Tentar login pelo navegador”."
-
-msgid "Dcord signs you in automatically"
-msgstr "O Dcord faz login por você"
-
-msgid "Discord didn't accept the check. Try browser login instead."
-msgstr "O Discord não aceitou a verificação. Selecione “Tentar login pelo navegador”."
-
-msgid "Discord didn't accept the check. Try the new one."
-msgstr "O Discord não aceitou a verificação. Tente a nova."
-
-msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
-msgstr "O Discord precisa confirmar que você é humano. Se preferir usar o celular, conecte-o à mesma rede do PS5 e escaneie o código com a câmera."
-
-msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
-msgstr "O Discord recusou este login. Espere algumas horas antes de tentar de novo. Insistir agora pode dificultar o acesso."
-
-msgid "One more check"
-msgstr "Mais uma verificação"
-
-msgid "Open check"
-msgstr "Abrir"
-
-msgid "Open the check"
-msgstr "Abrir a verificação"
-
-msgid "The check timed out. Scan the QR code to try again."
-msgstr "O tempo acabou. Escaneie o código QR para tentar de novo."

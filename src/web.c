@@ -1870,7 +1870,8 @@ static void handle(int c, int local)
         reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
     } else if (post && (strcmp(path, "/api/link-login") == 0 || strcmp(path, "/api/qr-login") == 0 ||
                         strcmp(path, "/api/browser-login") == 0)) {
-        if (browser_auth_choose(path[5] == 'q' ? SIGN_IN_QR : path[5] == 'b' ? SIGN_IN_THEIRS : SIGN_IN_LINK) == 0)
+        if ((path[5] != 'b' || THEIRS_OFFERED) &&
+            browser_auth_choose(path[5] == 'q' ? SIGN_IN_QR : path[5] == 'b' ? SIGN_IN_THEIRS : SIGN_IN_LINK) == 0)
             reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
         else
             reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);

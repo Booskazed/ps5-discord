@@ -29,9 +29,6 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   Dcord now shows it in a window over the app. Before, you had to use **Browser login**.
   You complete the check yourself. Sometimes it passes without a puzzle. Dcord does not
   solve or skip captchas. Tested on one PS5 with firmware 14.42 so far.
-- **Use the PS5 browser's sign-in**: If Discord keeps signing you out, you can try this new button
-  on the sign-in page. If you use it, signing out of Discord in Dcord also signs you out in the
-  PS5's browser, and the other way round.
 - **Game cover source**: In **Settings → Privacy** you can now choose whether Dcord looks for your
   game's cover in Discord's list or on the patch sites first. A change also applies to the game
   you're playing. Thanks to [Saanicc](https://github.com/Saanicc) (#169).
@@ -49,8 +46,7 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   alone. Thanks to [skrimming](https://github.com/skrimming) for finding this and sending a change
   for it (#185).
 - **New sign-in page**: When you're signed out, the sign-in page now shows two large choices,
-  **Browser login** and **Scan a QR code**, with a small button below them, **Use the PS5 browser's
-  sign-in**.
+  **Browser login** and **Scan a QR code**.
 - **Quit on the sign-in pages**: You could not quit Dcord while you were signed out. Every sign-in
   page now shows **Quit**: press Triangle and confirm.
 - **Two internet connections**: If Discord refuses a browser login because your network uses two

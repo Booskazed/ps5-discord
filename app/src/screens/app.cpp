@@ -1308,7 +1308,7 @@ class DiscordApp final : public app::Concept
         {
             // 0 and 1 side by side, 2 below them.
             const int to = way_focus_ == 2                             ? (input.nav == hui::Direction::up ? 0 : 2)
-                           : input.nav == hui::Direction::down         ? 2
+                           : kTheirsOffered && input.nav == hui::Direction::down ? 2
                            : input.nav == hui::Direction::left         ? 0
                            : input.nav == hui::Direction::right        ? 1
                                                                        : way_focus_;
