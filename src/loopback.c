@@ -61,7 +61,7 @@ static void drop(struct client *c)
 
 static void answer(struct client *c, const char *status, const char *type, const char *body)
 {
-    char head[512];
+    char head[1024];
     size_t len = strlen(body);
     int n = snprintf(head, sizeof head,
                      "HTTP/1.1 %s\r\nContent-Type: %s; charset=utf-8\r\nContent-Length: %zu\r\n"
@@ -86,6 +86,7 @@ static void answer(struct client *c, const char *status, const char *type, const
         }
     shutdown(c->fd, SHUT_WR);
 done:
+    storage_wipe(head, sizeof head); // it may hold the next key
     drop(c);
 }
 
@@ -117,7 +118,12 @@ static int serve(struct client *c, const char *(*take)(const char *target, void 
     *end = 0;
     const char *why = take(c->buf + 4, ctx);
     *end = ' '; // drop() wipes all of it
-    if (why)
+    if (why && strncmp(why, "https://", 8) == 0) {
+        char to[512];
+        snprintf(to, sizeof to, "302 Found\r\nLocation: %s", why);
+        answer(c, to, "text/plain", "");
+        storage_wipe(to, sizeof to);
+    } else if (why)
         answer(c, "400 Bad Request", "text/plain", why);
     else
         answer(c, "200 OK", "text/html", done);

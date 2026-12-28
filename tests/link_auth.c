@@ -19,7 +19,8 @@
 
 static char state[16], asked[256];
 static const char *last_note, *reply;
-static int reply_status, exchanges, me_status, signed_out, tries_needed;
+static int reply_status, exchanges, me_status, signed_out, tries_needed, expired; // how many codes are too old
+static unsigned keys, later_keys; // every key after the first of an attempt differs
 static const char *me;
 static char person[64];
 static atomic_int up, stop_now;
@@ -28,7 +29,8 @@ int tls_random(void *unused, unsigned char *out, size_t len)
 {
     (void)unused;
     for (size_t i = 0; i < len; i++)
-        out[i] = (unsigned char)(i * 37 + 5);
+        out[i] = (unsigned char)(i * 37 + 5 + (later_keys ? keys * 16 : 0));
+    keys++;
     return 0;
 }
 int64_t tls_now_ms(void)
@@ -74,6 +76,9 @@ http_response http_request(const char *method, const char *path, const char *jso
     assert(!strcmp(method, "POST") && !strcmp(path, "/auth/handoff/exchange"));
     snprintf(asked, sizeof asked, "%s", json);
     ++exchanges;
+    if (expired && expired--)
+        return (http_response){.status = 400, .body = strdup("{\"code\":50035,\"errors\":{\"handoff_token\":{\"_errors\":["
+                                                             "{\"code\":\"TOKEN_EXPIRED\",\"message\":\"m\"}]}}}")};
     return (http_response){.status = reply_status, .body = reply ? strdup(reply) : NULL,
                            .body_len = reply ? strlen(reply) : 0};
 }
@@ -151,9 +156,9 @@ static int port_told(void) // to Discord's page, in the address the browser was 
     return port;
 }
 
+static char got[16384]; // the last answer
 static void expect(int fd, const char *want)
 {
-    static char got[16384];
     size_t len = 0;
     for (ssize_t r; len < sizeof got - 1 && (r = recv(fd, got + len, sizeof got - 1 - len, 0)) > 0;)
         len += (size_t)r;
@@ -268,6 +273,77 @@ int main(void)
     ask("GET", GOOD, "400 Bad Request");
     assert(end(t) == -1 && strstr(logged, "answered 400, code 50035") && strstr(logged, "field handoff_token: SOME_REASON"));
     assert(!strstr(logged, "field key"));
+
+    // A code from this network's other internet line: the browser goes back for a new one with a new key, twice at most.
+    static const char *codes[] = {GOOD, LINK("%22handoffToken%22%3A%22co.de2%22"), LINK("%22handoffToken%22%3A%22co.de3%22")};
+    static const char back[] = "302 Found\r\nLocation: https://discord.com/login?rpc=6463&redirect_to=%2Fhandoff%3Frpc%3D6463%26key%3D";
+    for (int too_old = 1; too_old <= 3; too_old++) {
+        reply_status = 200;
+        reply = "{\"token\":\"user.token\"}";
+        expired = too_old, later_keys = 1, keys = exchanges = 0;
+        t = begin(1);
+        char old_asked[256] = "", promised[37] = "";
+        for (int i = 0; i < too_old && i < 2; i++) {
+            ask("GET", codes[i], back);
+            char next[37], used[37]; // the key it goes back with is the one the next code is used with
+            assert(sscanf(strstr(got, "%26key%3D") + 9, "%36s", next) == 1);
+            assert(!asked[0] || sscanf(asked, "{\"key\":\"%36[^\"]", used) == 1);
+            assert(strcmp(next, used) && (!i || !strcmp(used, promised)));
+            snprintf(promised, sizeof promised, "%s", next);
+            for (int j = 0; j <= i; j++) { // loaded again, also the first one: Discord is not asked again
+                ask("GET", codes[j], back);
+                assert(!strncmp(strstr(got, "%26key%3D") + 9, promised, 36));
+            }
+            assert(exchanges == i + 1 && strncmp(asked, old_asked, 46) && !last_note && !strcmp(state, "link"));
+            snprintf(old_asked, sizeof old_asked, "%s", asked);
+        }
+        ask("GET", codes[too_old < 3 ? too_old : 2], too_old < 3 ? "200 OK" : two_lines);
+        assert(end(t) == (too_old < 3 ? 0 : -1) && exchanges == (too_old < 3 ? too_old + 1 : 3) && strncmp(asked, old_asked, 46));
+        assert(strstr(asked, promised));
+        assert(!!token[0] == (too_old < 3) && (too_old < 3 ? !last_note : last_note == two_lines));
+    }
+    // While the browser is on its way back: Browser login opens it again with the new key, and a stop ends it.
+    expired = 1, keys = exchanges = 0;
+    t = begin(1);
+    for (int i = 0; i <= RELOADS; i++)
+        ask("GET", GOOD, back);
+    char next[256];
+    assert(sscanf(strstr(got, "Location: ") + 10, "%255s", next) == 1);
+    ask("GET", GOOD, not_accepted); // a browser that keeps loading it is not sent round for ever
+    char first[256];
+    snprintf(first, sizeof first, "%s", opened);
+    browser_up = 0;
+    assert(link_auth_open() == 0);
+    while (!browser_up)
+        usleep(1000);
+    assert(strcmp(first, opened) && !strcmp(next, opened));
+    stop_now = 1;
+    assert(end(t) == -1 && exchanges == 1 && !token[0]);
+    later_keys = 0;
+    // Any other answer ends it: a word like it elsewhere, another number, a captcha, too many requests.
+    static const char *others[] = {
+        "{\"code\":50035,\"errors\":{\"key\":{\"_errors\":[{\"code\":\"TOKEN_EXPIRED\"}]}}}",
+        "{\"code\":50014,\"errors\":{\"handoff_token\":{\"_errors\":[{\"code\":\"TOKEN_EXPIRED\"}]}}}",
+        "{\"captcha_key\":[\"x\"],\"code\":50035,\"errors\":{\"handoff_token\":{\"_errors\":[{\"code\":\"TOKEN_EXPIRED\"}]}}}",
+        "{\"code\":50035,\"errors\":{\"handoff_token\":{\"_errors\":[{\"code\":\"TOKEN_EXPIRED\"}]}}}"};
+    for (int i = 0; i < 4; i++) {
+        reply_status = i == 3 ? 429 : 400;
+        reply = others[i];
+        exchanges = 0;
+        t = begin(1);
+        ask("GET", GOOD, "400 Bad Request");
+        assert(end(t) == -1 && exchanges == 1 && last_note && last_note != two_lines);
+    }
+    // Dcord's own browser wants a yes or a no.
+    own_there = 1, expired = 1, exchanges = 0;
+    t = begin(1);
+    ask("GET", GOOD, two_lines);
+    assert(end(t) == -1 && exchanges == 1);
+    own_there = own_browser = returning = 0;
+    reply_status = 404, reply = "{}";
+    t = begin(1);
+    ask("GET", GOOD, not_accepted);
+    assert(end(t) == -1);
 
     // No browser opens by itself, and cancelling asks nothing and leaves the last refusal's reason.
     exchanges = 0;

@@ -110,8 +110,8 @@ void draw_sign_in_choice(DrawList &list, const Ink &ink, const discord::Snapshot
     ui::text(list, ink.fonts.display, T("Sign in to Discord"), left, 170.0f, 66.0f, kText);
     // The refusal or network problem of the last try.
     if (!s.login_note.empty())
-        ui::text(list, ink.fonts.regular, fit(ink.fonts.regular, T(s.login_note), 28.0f, 1920.0f - 2 * left), left, 222.0f, 28.0f,
-                 kAccentInk);
+        ui::text(list, ink.fonts.regular, T(s.login_note), left, 222.0f,
+                 fit_size(ink.fonts.regular, T(s.login_note), 28.0f, 1920.0f - 2 * left), kAccentInk);
     const char *titles[] = {T("Browser login"), T("Scan a QR code")};
     const char *texts[] = {T("Type your email and password on Discord's website, here on your TV."),
                            T("Scan with the Discord app on your phone, then approve. No typing needed.")};

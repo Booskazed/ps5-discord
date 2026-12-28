@@ -650,6 +650,9 @@ msgstr "Discord hat den Sprachkanal nicht bestätigt."
 msgid "Discord didn't accept that sign-in. Try again, or scan the QR code."
 msgstr "Discord hat die Anmeldung abgelehnt. Versuch es erneut oder scanne den QR-Code."
 
+msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
+msgstr "Discord hat die Anmeldung abgelehnt. Dein Browser und Dcord haben vielleicht unterschiedliche Internetverbindungen genutzt. Versuch es erneut oder scanne den QR-Code."
+
 msgid "Discord ended your saved sign-in. Choose how to sign in again."
 msgstr "Discord hat deine gespeicherte Sitzung beendet. Wähle, wie du dich erneut anmelden möchtest."
 

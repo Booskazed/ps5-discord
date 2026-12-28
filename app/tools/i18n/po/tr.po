@@ -650,6 +650,9 @@ msgstr "Discord ses kanalını onaylamadı."
 msgid "Discord didn't accept that sign-in. Try again, or scan the QR code."
 msgstr "Discord bu girişi kabul etmedi. Tekrar dene veya QR kodunu tara."
 
+msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
+msgstr "Discord bu girişi kabul etmedi. Tarayıcın ve Dcord farklı internet bağlantıları kullanmış olabilir. Tekrar dene veya QR kodunu tara."
+
 msgid "Discord ended your saved sign-in. Choose how to sign in again."
 msgstr "Discord kayıtlı oturumunu sonlandırdı. Tekrar nasıl giriş yapacağını seç."
 

@@ -16,8 +16,12 @@
 #include <cJSON.h>
 
 #define ANSWER_MS (10 * 60 * 1000) // for the account question
+#define NEW_CODES 2 // after a code that Discord calls expired
+#define RELOADS 5 // of a page whose code was refused
 
 static const char not_accepted[] = "Discord didn't accept that sign-in. Try again, or scan the QR code.";
+static const char two_lines[] = "Discord didn't accept that sign-in. Your browser and Dcord may have used different "
+                                "internet connections. Try again, or scan the QR code.";
 static const char sign_out_here[] = "Sign out of Discord in the browser and close it. Then choose Browser login.";
 static const char sign_out_there[] = "Sign out of Discord in your browser, then try again.";
 static const char not_opened[] = "Could not open Discord. Try browser login again.";
@@ -139,6 +143,21 @@ static void log_errors(const cJSON *errors, const char *field, int depth)
     }
 }
 
+// Exactly Discord's answer to a code that is too old or was made from another internet address.
+static int code_expired(const http_response *res, const cJSON *j)
+{
+    const cJSON *e, *list = cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(j, "errors"), "handoff_token"), "_errors");
+    const cJSON *number = cJSON_GetObjectItem(j, "code");
+    if (res->status != 400 || !cJSON_IsNumber(number) || number->valueint != 50035 || cJSON_GetObjectItem(j, "captcha_key"))
+        return 0;
+    cJSON_ArrayForEach(e, list) {
+        const char *code = cJSON_GetStringValue(cJSON_GetObjectItem(e, "code"));
+        if (code && strcmp(code, "TOKEN_EXPIRED") == 0)
+            return 1;
+    }
+    return 0;
+}
+
 struct attempt {
     char key[37];
     int port;
@@ -147,6 +166,10 @@ struct attempt {
     char *out; // the token, cap bytes
     size_t cap;
     int asked, result; // Discord was asked: 0 signed in
+    int new_codes; // how often the browser went back for one
+    char refused[NEW_CODES][1024]; // the codes that sent it back
+    int reloads; // how often they came again
+    char url[160];
     int (*stop)(void);
 };
 
@@ -154,13 +177,17 @@ struct attempt {
 // The handoff page alone would not ask anyone to sign in. rpc is there twice: Discord's script reads the
 // port once, from the address of the first page it runs on.
 // Dcord's own browser gets only the port and the key, makes the same address and brings the answer back.
+static const char *login_url(struct attempt *a)
+{
+    snprintf(a->url, sizeof a->url, "https://discord.com/login?rpc=%d&redirect_to=%%2Fhandoff%%3Frpc%%3D%d%%26key%%3D%s",
+             a->port, a->port, a->key);
+    return a->url;
+}
+
 static void open_browser(struct attempt *a)
 {
-    char url[160];
-    snprintf(url, sizeof url, "https://discord.com/login?rpc=%d&redirect_to=%%2Fhandoff%%3Frpc%%3D%d%%26key%%3D%s",
-             a->port, a->port, a->key);
     own_browser = browser_auth_open_own(a->port, a->key, a->user) == 0;
-    if (own_browser || browser_auth_open(url, a->user) == 0) {
+    if (own_browser || browser_auth_open(login_url(a), a->user) == 0) {
         a->opened = tls_now_ms();
         if (own_browser)
             status_login_returning();
@@ -201,7 +228,7 @@ static int make_key(char out[37]) // a random UUID, like the desktop app's
     return 0;
 }
 
-// The code and its key for the user token. Asked once: Discord gets stricter with repeats.
+// The code and its key for the user token. Asked once for each code: Discord gets stricter with repeats.
 static const char *exchange(const char *key, const char *code, char *out, size_t cap)
 {
     cJSON *b = cJSON_CreateObject();
@@ -232,6 +259,8 @@ static const char *exchange(const char *key, const char *code, char *out, size_t
         snprintf(out, cap, "%s", token);
     else if (res.status < 0)
         why = "Can't reach Discord.";
+    else if (code_expired(&res, j))
+        why = two_lines;
     else if (cJSON_GetObjectItem(j, "captcha_key"))
         why = "Discord wants to check that you're human, and Dcord can't show that check. Try the QR code.";
     else
@@ -254,12 +283,25 @@ static const char *take(const char *target, void *ctx)
     const char *why = read_code(target, code, sizeof code);
     if (!why && (!a->opened || a->stop())) // from a browser that an earlier attempt opened
         why = "This sign-in has ended. Start again in Dcord.";
+    for (int i = 0; !why && i < a->new_codes; i++)
+        if (strcmp(code, a->refused[i]) == 0) // that page was loaded again: not worth asking Discord
+            why = a->reloads++ < RELOADS ? login_url(a) : not_accepted;
     if (!why) {
         status_note(NULL);
         status_state("connecting");
         LOG("link login: a code %d s after the browser opened", a->opened ? (int)((tls_now_ms() - a->opened) / 1000) : -1);
         a->asked = 1;
         why = exchange(a->key, code, a->out, a->cap);
+        // A code counts only for the internet address it was made from (docs.discord.food). A network with two lines
+        // may give the browser one address and us the other. The browser is signed in by now: it gets a new code by itself.
+        if (why == two_lines && !own_browser && a->new_codes < NEW_CODES && !a->stop() && make_key(a->key) == 0) {
+            snprintf(a->refused[a->new_codes++], sizeof a->refused[0], "%s", code);
+            storage_wipe(code, sizeof code);
+            LOG("link login: back for new code %d of %d", a->new_codes, NEW_CODES);
+            a->asked = 0;
+            status_state("link");
+            return login_url(a);
+        }
         a->result = why ? -1 : 0;
         status_note(why);
     }
@@ -277,6 +319,8 @@ int link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void))
     if (r == -2)
         status_note(not_opened);
     storage_wipe(a.key, sizeof a.key);
+    storage_wipe(a.url, sizeof a.url);
+    storage_wipe(a.refused, sizeof a.refused);
     return a.result;
 }
 

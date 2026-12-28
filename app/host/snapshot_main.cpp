@@ -764,7 +764,8 @@ int main(int argc, char **argv)
         shell.update(other, kDt);
         shell.update(proceed, kDt); // the browser
         render("00-signin-link");
-        snapshot.login_note = "Discord didn't accept that sign-in. Try again, or scan the QR code.";
+        snapshot.login_note = "Discord didn't accept that sign-in. Your browser and Dcord may have used different "
+                              "internet connections. Try again, or scan the QR code."; // the longest
         settle();
         render("00-signin-link-refused");
         snapshot.login_link = false;

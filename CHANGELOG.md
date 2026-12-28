@@ -36,6 +36,10 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   Dcord and sign in again. The browser then asks for your password again.
 - **New sign-in page**: When you're signed out, the sign-in page now shows two large choices,
   **Browser login** and **Scan a QR code**.
+- **Two internet connections**: If Discord refuses a browser login because your network uses two
+  internet connections at once, Dcord now sends the PS5's browser back to Discord for a new sign-in
+  code up to twice without you having to type anything again. If it still fails, Dcord explains what
+  may have gone wrong and suggests **Scan a QR code**.
 - **Sign-in notices**: Dcord now tells you when Discord ended your saved sign-in, when Discord refuses
   everything Dcord asks for, and when the PS5's clock is off by more than five minutes.
 - Update libdave to 1.2.2.

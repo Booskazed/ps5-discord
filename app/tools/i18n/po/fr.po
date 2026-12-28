@@ -650,6 +650,9 @@ msgstr "Discord n'a pas confirmé le salon vocal."
 msgid "Discord didn't accept that sign-in. Try again, or scan the QR code."
 msgstr "Discord a refusé cette connexion. Réessaie ou scanne le code QR."
 
+msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
+msgstr "Discord a refusé cette connexion. Ton navigateur et Dcord ont peut-être utilisé des connexions Internet différentes. Réessaie ou scanne le code QR."
+
 msgid "Discord ended your saved sign-in. Choose how to sign in again."
 msgstr "Discord a mis fin à ta session enregistrée. Choisis comment te reconnecter."
 

@@ -650,6 +650,9 @@ msgstr "Discord не подтвердил голосовой канал."
 msgid "Discord didn't accept that sign-in. Try again, or scan the QR code."
 msgstr "Discord отклонил вход. Попробуй снова или отсканируй QR-код."
 
+msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
+msgstr "Discord отклонил вход. Возможно, твой браузер и Dcord использовали разные подключения к интернету. Попробуй снова или отсканируй QR-код."
+
 msgid "Discord ended your saved sign-in. Choose how to sign in again."
 msgstr "Discord завершил сохранённый сеанс. Выбери способ повторного входа."
 
