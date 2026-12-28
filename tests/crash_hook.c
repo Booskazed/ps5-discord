@@ -33,6 +33,9 @@
 #define link_auth_login account_link_auth_login
 #define link_auth_confirm account_link_auth_confirm
 #define gateway_run account_gateway_run
+#define link_auth_end account_link_auth_end
+#define console_effective_user account_effective_user
+#define console_user_poll account_user_poll
 #define chat_me_id account_chat_me_id
 #define log_printf account_log_printf
 #define web_leaving account_web_leaving
@@ -82,6 +85,9 @@
 #undef link_auth_login
 #undef link_auth_confirm
 #undef gateway_run
+#undef link_auth_end
+#undef console_effective_user
+#undef console_user_poll
 #undef chat_me_id
 #undef log_printf
 #undef web_leaving
@@ -341,6 +347,8 @@ static char said[2048];
 static char notes[2][PROPS_NOTE_MAX]; // what is saved as the name of each user's sign-in, "" nothing
 static char ran_as[AGENT_MAX], took_theirs, pick, full_disk;
 static int64_t held_for;
+static int32_t on_screen = -1, comes = -1; // seen at the next look
+static int ended;
 void account_log_printf(const char *fmt, ...)
 {
     va_list ap;
@@ -388,6 +396,17 @@ int account_link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(voi
     assert(!stop());
     snprintf(out, cap, "a-secret");
     return 0;
+}
+int32_t account_effective_user(void) { return on_screen; }
+void account_user_poll(void)
+{
+    if (comes >= 0)
+        on_screen = comes;
+}
+void account_link_auth_end(const char *token, int (*stop)(void))
+{
+    assert(!strcmp(token, "a-secret") && stop());
+    ended++;
 }
 int account_link_auth_confirm(const char *token, int32_t user, int (*stop)(void))
 {
@@ -494,6 +513,15 @@ static void name_cases(void)
         assert(ran(SESSION_NONE, 4004, 4004, 0, 0) == 4004 && run.runs == 2);
         assert(way == SIGN_IN_THEIRS ? strstr(refused, "didn't accept that sign-in. Try again") != NULL : refused == ended_soon);
         took_theirs = 0;
+    }
+    // Another person came on screen just before the sign-in was done: it is not saved as theirs or as anyone's.
+    for (int way = SIGN_IN_LINK; way <= SIGN_IN_THEIRS; way++) {
+        dropped_user = INT32_MIN;
+        memset(notes, 0, sizeof notes);
+        pick = (char)way, comes = 2, ended = 0;
+        assert(ran(SESSION_NONE, 4013, 0, 0, 0) == GATEWAY_SWITCH && !run.runs && !run.saves && !notes[1][0]);
+        assert(ended == (way != SIGN_IN_THEIRS));
+        comes = on_screen = -1;
     }
     dropped_user = INT32_MIN;
 }

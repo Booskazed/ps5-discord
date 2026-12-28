@@ -467,6 +467,22 @@ int main(void)
         assert(end(t) == -1 && signed_out == (i == 2) && !opened[0]);
         other_user = 0;
     }
+    // Dcord quits at the question: the new session is ended once and no browser opens; the browser's own one stays.
+    for (int own = 0; own < 2; own++) {
+        taken_over = own;
+        signed_out = stop_now = confirming = opened[0] = 0;
+        last_note = NULL;
+        unkept = 1; // as link_auth_login() leaves it
+        assert(pthread_create(&t, NULL, confirm_account, NULL) == 0);
+        while (!confirming)
+            usleep(1000);
+        link_auth_quit();
+        assert(!unkept && signed_out == !own); // it waited for that
+        assert(end(t) == -1 && !opened[0]);
+        quitting = 0;
+    }
+    link_auth_quit(); // nothing to end: no wait
+    quitting = taken_over = 0;
     stop_now = 0;
 
     // The browser's own sign-in: it says its name on the way to Discord, then what it saves is taken.

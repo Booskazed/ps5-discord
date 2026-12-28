@@ -820,7 +820,8 @@ class DiscordApp final : public app::Concept
                 quitting_ = true; // Triangle on every sign-in page: Settings are out of reach there
                 feedback.play(hui::audio::Cue::modal_open);
             }
-            else if (s.connection == discord::Connection::signing_in && browser_cooldown_ == 0.0f)
+            else if (s.connection == discord::Connection::signing_in &&
+                     (browser_cooldown_ == 0.0f || (s.login_confirm && !asked_whose_))) // the question has a pause of its own
                 update_sign_in(s, input, feedback, requests);
         }
         else if (update_voice_wait(input, dt, feedback, requests))

@@ -10,6 +10,7 @@
 #include "tls.h"
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +44,8 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int running, open_asked;
 static int taken_over; // the last sign-in is the PS5 browser's own
 static int own_browser; // the last one opened was Dcord's, which forgets its sign-in when it closes
+static atomic_int unkept;   // a sign-in is made, and link_auth_confirm() is not done with it
+static atomic_int quitting; // link_auth_quit()
 static int asking, answer; // link_auth_confirm(); 1 keep, 2 another account
 
 int link_auth_open(void)
@@ -389,10 +392,32 @@ int link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void), int 
     storage_wipe(a.url, sizeof a.url);
     storage_wipe(a.refused, sizeof a.refused);
     storage_wipe(a.rejected, sizeof a.rejected);
+    unkept = a.result == 0;
     return a.result;
 }
 
-int link_auth_confirm(const char *token, int32_t user, int (*stop)(void))
+void link_auth_end(const char *token, int (*stop)(void))
+{
+    for (int i = 0, ended = 0; i < 3 && !ended && (i == 0 || !(quitting || stop())); i++) { // the next user does not wait for more than one
+        http_response end = http_post_json("/auth/logout", "{\"provider\":null,\"voip_provider\":null}", token);
+        LOG("link login: account not kept, sign out answered %d", end.status);
+        ended = (end.status >= 200 && end.status < 300) || end.status == 401; // 401: gone already
+        free(end.body);
+        if (!ended && !quitting)
+            sleep(1);
+    }
+}
+
+void link_auth_quit(void)
+{
+    quitting = 1;
+    for (int i = 0; i < 50 && unkept; i++)
+        usleep(100000);
+    if (unkept)
+        LOG("link login: quit before Discord answered the sign out");
+}
+
+static int confirm(const char *token, int32_t user, int (*stop)(void))
 {
     http_response me = http_request("GET", "/users/@me", NULL, token);
     cJSON *j = me.status == 200 && me.body ? cJSON_Parse(me.body) : NULL;
@@ -408,7 +433,7 @@ int link_auth_confirm(const char *token, int32_t user, int (*stop)(void))
         status_user(name, 0, 0);
         status_state("confirm");
         const int64_t deadline = tls_now_ms() + ANSWER_MS;
-        while (!set_asking(1) && !stop() && tls_now_ms() < deadline)
+        while (!set_asking(1) && !stop() && !quitting && tls_now_ms() < deadline)
             usleep(100000);
         given = set_asking(0);
     } else {
@@ -425,16 +450,16 @@ int link_auth_confirm(const char *token, int32_t user, int (*stop)(void))
     status_user("", 0, 0);
     // Discord made this session for Dcord, and nobody wants it. The browser's own one stays; if it is this one, only
     // "Use another account" ends it: a lost network, no answer or another user is no wish to sign out there.
-    // ponytail: quitting at the question leaves it open, with its token gone; end it from core_quit() if that matters
-    for (int i = 0, ended = taken_over && (given != 2 || stop()); i < 3 && !ended && (i == 0 || !stop()); i++) { // the next user does not wait for more than one
-        http_response end = http_post_json("/auth/logout", "{\"provider\":null,\"voip_provider\":null}", token);
-        LOG("link login: account not kept, sign out answered %d", end.status);
-        ended = (end.status >= 200 && end.status < 300) || end.status == 401; // 401: gone already
-        free(end.body);
-        if (!ended)
-            sleep(1);
-    }
-    if (given == 2 && !own_browser && !taken_over && !stop()) // the login page would go straight on with the same account
+    if (!taken_over || (given == 2 && !stop()))
+        link_auth_end(token, stop);
+    if (given == 2 && !own_browser && !taken_over && !quitting && !stop()) // the login page would go straight on with the same account
         status_note(browser_auth_open("https://discord.com/channels/@me", user) == 0 ? sign_out_here : sign_out_there);
     return -1;
+}
+
+int link_auth_confirm(const char *token, int32_t user, int (*stop)(void))
+{
+    const int r = confirm(token, user, stop);
+    unkept = 0;
+    return r;
 }

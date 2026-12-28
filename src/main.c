@@ -179,9 +179,15 @@ static int login(char *token, size_t cap)
         }
         if (result == 0 && way != SIGN_IN_QR)
             result = link_auth_confirm(token, session_user, link_stop);
-        if (result == 0 && gateway_switching()) {
-            browser_auth_allow(0);
-            return -1; // signed in on the page of a user who left: not theirs to keep
+        if (result == 0) {
+            console_user_poll(); // the last look may be two seconds old
+            const int32_t user = console_effective_user();
+            if (gateway_switching() || (user >= 0 && user != session_user)) {
+                browser_auth_allow(0);
+                if (way != SIGN_IN_THEIRS) // that one is the browser's
+                    link_auth_end(token, link_stop);
+                return -1; // signed in on the page of a user who left: not theirs to keep
+            }
         }
         if (result == 0) {
             browser_auth_allow(0);
@@ -332,6 +338,7 @@ void core_end_calls(void)
 
 void core_quit(int forget_token)
 {
+    link_auth_quit();
     bc_encoder_shutdown();
     core_end_calls();
     if (cv_shutdown(3000) != 0)

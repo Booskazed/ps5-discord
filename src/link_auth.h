@@ -13,4 +13,8 @@ int link_auth_open(void);
 // Whose account it is, before anything is saved: the browser may be signed in to someone else's. 0 when the
 // person keeps it. Else the session is ended at Discord, -1 with a note.
 int link_auth_confirm(const char *token, int32_t user, int (*stop)(void));
+// Ends a session Discord made for Dcord that nobody keeps. Up to three tries; one when stop() says so.
+void link_auth_end(const char *token, int (*stop)(void));
+// Dcord quits: a sign-in that is not confirmed yet is ended first, for a few seconds at most.
+void link_auth_quit(void);
 int link_auth_answer(int keep); // the person's answer; -1 when nothing is asked. Any thread.

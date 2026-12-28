@@ -1640,6 +1640,23 @@ int main()
         press(hui::InputFrame{});
         press(up);
         submitted.resize(5);
+        // The browser comes back at once: the question listens after its own short pause.
+        {
+            auto quick = make_app();
+            quick->update(hui::InputFrame{}, 0.016f, feedback);
+            acknowledge(*quick);
+            submitted.clear();
+            quick->update(cross, 0.016f, feedback);
+            assert(asked({Kind::link_browser}));
+            snapshot.login_confirm = true;
+            quick->update(cross, 0.016f, feedback); // meant for the page before
+            quick->update(hui::InputFrame{}, 0.9f, feedback);
+            assert(asked({}));
+            quick->update(cross, 0.016f, feedback);
+            assert(asked({Kind::login_keep}));
+            snapshot.login_confirm = false;
+        }
+        submitted.resize(5);
         // Another person's turn while the browser was still wanted: it does not open for them.
         wait();
         snapshot.login_link_ready = false;
