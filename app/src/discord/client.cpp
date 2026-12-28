@@ -1406,6 +1406,12 @@ void Client::submit(const Request &incoming)
         Request volume = incoming;
         volume.kind = Request::Kind::set_pref;
         volume.content = "stream_volume";
+        volume.user_id.clear(); // a setting belongs to who plays here, not to whose stream it is
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (snapshot_.prefs.user >= -1)
+                volume.user_id = std::to_string(snapshot_.prefs.user);
+        }
         return submit(volume);
     }
     std::lock_guard<std::mutex> lock(mutex_);

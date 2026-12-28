@@ -684,6 +684,19 @@ int main()
     client.submit(stale);
     assert(client.queue_.size() == 1);
     client.queue_.clear();
+    // A stream's volume is a setting of the console's user, not of the friend whose stream it is.
+    {
+        discord::Request volume;
+        volume.kind = discord::Request::Kind::watch_volume;
+        volume.account = client.account_;
+        volume.user_id = "987654321012345678";
+        volume.value = 70;
+        client.snapshot_.prefs.user = 3;
+        client.submit(volume);
+        assert(client.queue_.size() == 1 && client.queue_.front().kind == discord::Request::Kind::set_pref);
+        assert(client.queue_.front().content == "stream_volume" && client.queue_.front().user_id == "3" && client.queue_.front().value == 70);
+        client.queue_.clear();
+    }
     discord::Snapshot snapshot;
     assert(client.take(snapshot));
     assert(snapshot.connection == discord::Connection::ready);

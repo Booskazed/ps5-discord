@@ -67,6 +67,8 @@ typedef struct {
     int video;                   // this connection may carry cameras (`cameras` when it was made)
     struct { char user[IDS]; uint32_t ssrc; } pictures[PICTURES]; // op 12: every size of every camera that is on
     int n_pictures;
+    uint32_t voices[PICTURES];   // numbers known as voices, also after a resume, when the engine has to learn them again
+    unsigned n_voices;
     uint32_t said[PICTURES], wanted; // what op 15 said last: the pictures' numbers, and which one is wanted, 0 none
     int size; // and how large
     int n_said;
@@ -1439,6 +1441,26 @@ static void on_camera(vthread *t, const char *user, cJSON *d)
     pthread_mutex_unlock(&lock);
 }
 
+static void know_voice(vthread *t, uint32_t ssrc)
+{
+    for (unsigned i = 0; i < t->n_voices && i < PICTURES; i++)
+        if (t->voices[i] == ssrc)
+            return;
+    // ponytail: PICTURES voices in one connection, then in place of the oldest; by person, forgotten when they leave,
+    // if calls ever see more
+    t->voices[t->n_voices++ % PICTURES] = ssrc;
+}
+
+static int is_voice(vthread *t, uint32_t ssrc)
+{
+    if (vau_is_voice(ssrc))
+        know_voice(t, ssrc);
+    for (unsigned i = 0; i < t->n_voices && i < PICTURES; i++)
+        if (t->voices[i] == ssrc)
+            return 1;
+    return 0;
+}
+
 // Says which pictures are wanted, whenever that or the list of them changes. A call where nobody shows one says nothing:
 // the voices come without it, and a wrong word here silences them (voice_json_want).
 static int want_camera(vthread *t)
@@ -1458,7 +1480,7 @@ static int want_camera(vthread *t)
         int at = 0;
         while (at < n && all[at] < one)
             at++;
-        if ((at < n && all[at] == one) || vau_is_voice(one))
+        if ((at < n && all[at] == one) || is_voice(t, one))
             continue;
         memmove(all + at + 1, all + at, (size_t)(n++ - at) * sizeof *all);
         all[at] = one;
@@ -1527,6 +1549,7 @@ static int on_text(vthread *t, const char *json)
     }
     case 5: // SPEAKING: who an ssrc belongs to
         vau_map_ssrc((uint32_t)num(d, "ssrc"), str(d, "user_id"));
+        know_voice(t, (uint32_t)num(d, "ssrc"));
         break;
     case 12: // VIDEO: whose camera has which numbers
         if (!t->video)
@@ -1570,6 +1593,7 @@ static int run_session(vthread *t)
         cameras_gone(t); // a new session has other numbers, and says them
         t->video = cameras;
         t->n_pictures = t->n_said = 0;
+        t->n_voices = 0;
         t->wanted = 0;
         t->size = 0;
         t->want_ms = 0;

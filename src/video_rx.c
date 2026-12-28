@@ -256,6 +256,10 @@ static void av1_close(buf *o, size_t *obu)
 {
     if (*obu == (size_t)-1)
         return;
+    if (o->bad || *obu >= o->n) {
+        o->bad = 1;
+        return;
+    }
     // The OBU came without its size: put it back, as the decoder wants it.
     const size_t head = (o->b[*obu] & 4) ? 2 : 1, len = o->n - *obu;
     if (len < head) {
@@ -343,7 +347,8 @@ size_t video_rx_get(video_rx *r, uint8_t *out, size_t cap, uint32_t *ts, int *ke
             r->next++;
             continue;
         }
-        int64_t s = r->next, last = -1, hole = -1;
+        const int64_t none = INT64_MIN; // -1 is a packet, when the first one seen had number 0
+        int64_t s = r->next, last = none, hole = none;
         for (; s <= r->newest; s++) {
             vrx_slot *x = have(r, s);
             if (!x) {
@@ -359,8 +364,8 @@ size_t video_rx_get(video_rx *r, uint8_t *out, size_t cap, uint32_t *ts, int *ke
                 break;
             }
         }
-        if (last < 0) {
-            if (hole < 0 || now - at(r, hole)->missed_ms < VRX_WAIT_MS)
+        if (last == none) {
+            if (hole == none || now - at(r, hole)->missed_ms < VRX_WAIT_MS)
                 return 0;
             r->n.given_up++;
             r->want_key = 1;

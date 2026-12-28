@@ -205,6 +205,11 @@ int main(void)
     t = call();
     assert(run(t, strange, NULL) == -1);
     assert(told(NOTHING) == 1 && told("{\"op\":15,\"d\":{\"any\":100,\"20\":0,\"555\":0,\"560\":0}}") == 1 && !strstr(said[n_said - 1], "\"9\""));
+    assert(run(t, again, NULL) == -1 && !told(NOTHING)); // resumed: the engine knows no voice yet, and none is silenced (fake_send looks)
+    for (int i = 0; i < n_said; i++)
+        assert(!strstr(said[i], "\"op\":15"));
+    static const char *const claims[] = {HELLO, "{\"op\":9,\"d\":null}", "{\"op\":12,\"d\":{\"user_id\":\"456\",\"video_ssrc\":9,\"streams\":[{\"ssrc\":9},{\"ssrc\":21}]}}", NULL, ""};
+    assert(run(t, claims, NULL) == -1 && told("{\"op\":15,\"d\":{\"any\":100,\"21\":0,\"555\":0,\"560\":0}}") == 1); // claimed again before that voice spoke
     for (int turn = 0; turn < 2; turn++)
         for (int i = 0; i < 2 * PICTURES; i++) {
             char id[12], text[60];

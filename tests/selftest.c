@@ -2645,6 +2645,24 @@ static void test_video_rx_requests(void)
     free(r);
 }
 
+static size_t turn_packet(uint8_t *p, uint16_t seq, int key, unsigned profile, const uint8_t *ext, size_t n);
+
+// The first packet seen has number 0 and the whole picture before it ends with 65535: both come out, in order.
+static void test_video_rx_wrap(void)
+{
+    video_rx *r = calloc(1, sizeof *r);
+    assert(r);
+    video_rx_init(r, VRX_H264);
+    uint8_t p[64], out[64];
+    uint32_t ts;
+    int key;
+    assert(video_rx_put(r, p, turn_packet(p, 0, 0, 0, NULL, 0), 0, 1000));
+    assert(video_rx_put(r, p, turn_packet(p, 65535, 1, 0, NULL, 0), 0, 1000));
+    assert(video_rx_get(r, out, sizeof out, &ts, &key, 1000) == 7 && key && ts == 255);
+    assert(video_rx_get(r, out, sizeof out, &ts, &key, 1000) == 7 && !key && ts == 0);
+    free(r);
+}
+
 // A frame in one packet, with a header extension `ext` (n bytes, a multiple of 4; NULL: none) of that profile.
 static size_t turn_packet(uint8_t *p, uint16_t seq, int key, unsigned profile, const uint8_t *ext, size_t n)
 {
@@ -2727,6 +2745,7 @@ int main(void)
 {
     test_pick_live();
     test_video_rx_requests();
+    test_video_rx_wrap();
     test_video_rx_turn();
     test_status_session();
     test_reinstall();

@@ -46,6 +46,7 @@
 #ifndef WATCH_ANSWER_MS     // a test takes less
 #define WATCH_ANSWER_MS 15000 // from the request to the server's address
 #define WATCH_BLIND_MS 45000  // so long without a usable picture ends it
+#define UNREAD_MS 10000       // nobody looks: closed, a stream or a camera
 #endif
 #define KEEPALIVE_MS 5000
 #define LINK_BYTES (16u << 20)
@@ -53,7 +54,7 @@
 
 typedef struct {
     char endpoint[256], token[256], server_id[IDS], channel_id[IDS], user_id[IDS], session_id[64], owner[IDS];
-    unsigned call;
+    unsigned call, number;
     ws_conn ws;
     int udp;
     uint32_t self_ssrc;
@@ -74,6 +75,7 @@ typedef struct {
     DAVEDecryptorHandle dec;
     // rx_main only:
     video_in in;
+    int64_t read_ms; // when the app last read along
     uint32_t counter, frame;
     unsigned opened, bad_seal, other, heard, refused, unkeyed, rtcp_sent, shown, repairs_told;
     uint8_t sealed[WATCH_FRAME_MAX], plain[WATCH_FRAME_MAX];
@@ -91,7 +93,7 @@ static int cam_want, cam_running;
 static pthread_mutex_t cam_life = PTHREAD_MUTEX_INITIALIZER; // opening and stopping one; before every other lock, never in cam_sink
 static unsigned cam_shown;  // the camera's thread, once it runs; so are the pictures' numbers
 static int64_t cam_read_ms; // when the app last read along
-#define CAM_UNREAD_MS 10000 // nobody looks: closed
+static unsigned stream_number, cam_number; // `lock`; which watch it is: a link that ends stops only the one it served
 static unsigned want_call; // the call it belongs to
 static int asked;   // op 20 went to the gateway and its end did not yet: Discord must hear that too
 static int sending; // the gateway thread has one of our ops in hand
@@ -107,6 +109,7 @@ typedef struct {
     uint8_t *p;
     uint32_t n, ts, number;
     uint8_t codec, flags;
+    unsigned watch; // whose it is
 } link_frame;
 typedef struct {
     pthread_mutex_t lock;
@@ -119,6 +122,7 @@ typedef struct {
     int ask;       // tell the sender so
     int mixed;     // this sender's pictures come out of order (h264_order.h)
     int told;      // the app has a header that says they do not
+    unsigned served; // the watch it brought a picture of last, or was opened for; link_main only
 } app_link;
 // One for the stream and one for the camera: neither waits for the other, and one ending empties only its own.
 static app_link links[2] = {{.lock = PTHREAD_MUTEX_INITIALIZER, .fd = -1, .port = WATCH_PORT},
@@ -164,7 +168,7 @@ static void link_empty(app_link *l)
     }
 }
 
-static void link_push(app_link *l, const uint8_t *p, size_t n, uint32_t ts, uint32_t number, int codec, int key, int turn)
+static void link_push(app_link *l, unsigned watch, const uint8_t *p, size_t n, uint32_t ts, uint32_t number, int codec, int key, int turn)
 {
     pthread_mutex_lock(&l->lock);
     if (!number)
@@ -192,7 +196,7 @@ static void link_push(app_link *l, const uint8_t *p, size_t n, uint32_t ts, uint
                 l->told = m != 0;
             l->queue[(l->head + l->n++) % LINK_FRAMES] =
                 (link_frame){copy, (uint32_t)n, ts, number, (uint8_t)codec,
-                             (uint8_t)((key ? WATCH_KEY : 0) | turn << WATCH_TURN_SHIFT)};
+                             (uint8_t)((key ? WATCH_KEY : 0) | turn << WATCH_TURN_SHIFT), watch};
             l->wants_key = 0;
             pthread_cond_signal(&l->cond);
         } else { // the app does not keep up: go on from a whole picture
@@ -299,11 +303,13 @@ static void link_serve(app_link *l, int fd)
         free(f.p);
         if (!ok)
             return;
+        if (f.watch)
+            l->served = f.watch;
     }
 }
 
-static void stop_stream(const char *whose);
-static void stop_camera(const char *whose);
+static void stop_stream(const char *whose, unsigned number);
+static void stop_camera(const char *whose, unsigned number);
 
 static void *link_main(void *arg)
 {
@@ -325,6 +331,9 @@ static void *link_main(void *arg)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &most, sizeof most);
         if (link_key(fd)) {
             LOG("watch: app connected (%s)", what);
+            pthread_mutex_lock(&lock);
+            l->served = l == stream_link ? stream_number : cam_number;
+            pthread_mutex_unlock(&lock);
             pthread_mutex_lock(&l->lock);
             l->on = l->wants_key = l->ask = 1;
             pthread_mutex_unlock(&l->lock);
@@ -335,7 +344,8 @@ static void *link_main(void *arg)
             link_empty(l);
             pthread_mutex_unlock(&l->lock);
             LOG("watch: app gone (%s)", what);
-            l == stream_link ? stop_stream(NULL) : stop_camera(NULL); // nobody sees it any more
+            if (l->served) // 0: opened before the first watch, and it brought nothing
+                l == stream_link ? stop_stream(NULL, l->served) : stop_camera(NULL, l->served); // nobody sees it any more
             pthread_mutex_unlock(&cam_life);
         }
         close(fd);
@@ -467,7 +477,7 @@ static int rx_frames(conn *c, int64_t now)
             video_rx_broken(&c->in.rx);
             continue;
         }
-        link_push(stream_link, c->plain, got, ts, c->frame++, 0, key, 0);
+        link_push(stream_link, c->number, c->plain, got, ts, c->frame++, 0, key, 0);
         good++;
     }
     return good;
@@ -479,6 +489,7 @@ static void *rx_main(void *arg)
     int64_t next_alive = 0, next_log = mono_ms() + 5000;
     uint32_t alive = 0;
     video_in_init(&c->in, VRX_H264, mono_ms());
+    c->read_ms = mono_ms();
     for (;;) {
         pthread_mutex_lock(&mlock);
         const int stop = c->stop;
@@ -514,11 +525,18 @@ static void *rx_main(void *arg)
             video_in_good(&c->in, now);
         }
         pthread_mutex_lock(&stream_link->lock);
-        const int ask = stream_link->ask;
+        const int ask = stream_link->ask, read = stream_link->on;
         stream_link->ask = 0;
         pthread_mutex_unlock(&stream_link->lock);
         if (ask)
             video_rx_broken(&c->in.rx);
+        if (read)
+            c->read_ms = now;
+        else if (now - c->read_ms > UNREAD_MS) { // the app ended before it opened its side: the call would hear it for ever
+            LOG("watch: nobody looks");
+            stop_stream(NULL, c->number);
+            return NULL;
+        }
         if (now - c->in.seen_ms > WATCH_BLIND_MS) { // no use in asking for ever
             pthread_mutex_lock(&mlock);
             c->blind = 1;
@@ -1083,6 +1101,7 @@ int watch_start(const char *owner, const char **why)
     else if (!no) {
         running = want = 1; // nobody else starts one from here on; a stop from here on counts, if it is for this person
         copy(owner_, sizeof owner_, owner);
+        c->number = ++stream_number;
     }
     pthread_mutex_unlock(&lock);
     if (!no && stream_hold(1) != 0) {
@@ -1141,7 +1160,8 @@ int watch_start(const char *owner, const char **why)
 static int cam_sink(const uint8_t *p, size_t n, uint32_t ts, int key, int turn)
 {
     if (p) {
-        link_push(cam_link, p, n, ts, cam_shown, 0, key, turn);
+        link_push(cam_link, cam_number, p, n, // the number stands while this camera runs
+                  ts, cam_shown, 0, key, turn);
         if (!cam_shown++) {
             pthread_mutex_lock(&lock);
             if (cam_want)
@@ -1157,7 +1177,7 @@ static int cam_sink(const uint8_t *p, size_t n, uint32_t ts, int key, int turn)
         const int64_t now = mono_ms();
         if (read)
             cam_read_ms = now;
-        return now - cam_read_ms < CAM_UNREAD_MS;
+        return now - cam_read_ms < UNREAD_MS;
     }
     link_end(cam_link); // the last picture goes, whatever the reason
     stream_hold(0);
@@ -1186,7 +1206,7 @@ int watch_camera(const char *owner, const char **why)
     if (!no && cam_running)
         no = "Close the other camera first.";
     else if (!no)
-        cam_running = cam_want = 1;
+        cam_running = cam_want = 1, cam_number++;
     pthread_mutex_unlock(&lock);
     if (!no) {
         const int held = stream_hold(1) == 0; // other people's cameras are never on screen while we are live
@@ -1219,10 +1239,11 @@ int watch_camera(const char *owner, const char **why)
 }
 
 // Only whom the user meant: a close that comes late must not end the next one's picture. NULL: whoever it is.
-static void stop_stream(const char *whose)
+// number: only that watch, 0 any.
+static void stop_stream(const char *whose, unsigned number)
 {
     pthread_mutex_lock(&lock);
-    if (whose && strcmp(whose, owner_)) {
+    if ((whose && strcmp(whose, owner_)) || (number && number != stream_number)) {
         pthread_mutex_unlock(&lock);
         return;
     }
@@ -1235,10 +1256,10 @@ static void stop_stream(const char *whose)
 }
 
 // cam_life held: a camera is open or it is not, never half.
-static void stop_camera(const char *whose)
+static void stop_camera(const char *whose, unsigned number)
 {
     pthread_mutex_lock(&lock);
-    if (whose && strcmp(whose, cam_owner)) {
+    if ((whose && strcmp(whose, cam_owner)) || (number && number != cam_number)) {
         pthread_mutex_unlock(&lock);
         return;
     }
@@ -1252,14 +1273,14 @@ static void stop_camera(const char *whose)
 void watch_stop_stream(const char *whose)
 {
     pthread_once(&once, make_conds);
-    stop_stream(whose);
+    stop_stream(whose, 0);
 }
 
 void watch_stop_camera(const char *whose)
 {
     pthread_once(&once, make_conds);
     pthread_mutex_lock(&cam_life);
-    stop_camera(whose);
+    stop_camera(whose, 0);
     pthread_mutex_unlock(&cam_life);
 }
 
