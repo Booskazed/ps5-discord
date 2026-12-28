@@ -1273,7 +1273,8 @@ void apply_tree(Snapshot &s, const json &t)
         std::vector<VoiceSeat> &seats = s.seats[channel];
         if (states.is_array())
             for (const json &st : states)
-                seats.push_back({text(st, "user_id"), flag(st, "self_mute", false), flag(st, "self_deaf", false)});
+                seats.push_back({text(st, "user_id"), flag(st, "self_mute", false), flag(st, "self_deaf", false), false,
+                                 flag(st, "self_stream", false), flag(st, "self_video", false)});
     }
     // DM calls going on or ringing; a ring lists the people it still rings.
     s.calls.clear();
@@ -1391,7 +1392,7 @@ static bool account_owned(Request::Kind kind)
     case K::open_channel: case K::load_older: case K::send: case K::react: case K::open_dm:
     case K::prefetch: case K::edit: case K::remove: case K::voice_join: case K::voice_call:
     case K::voice_answer: case K::voice_decline: case K::voice_broadcast: case K::sign_out:
-    case K::voice_person:
+    case K::voice_person: case K::watch_open: case K::watch_close:
         return true;
     default:
         return false; // console-side work (headset, prefs, updates, quit) stays
@@ -1400,6 +1401,13 @@ static bool account_owned(Request::Kind kind)
 
 void Client::submit(const Request &incoming)
 {
+    if (incoming.kind == Request::Kind::watch_volume) // one stream at a time: its volume is a setting
+    {
+        Request volume = incoming;
+        volume.kind = Request::Kind::set_pref;
+        volume.content = "stream_volume";
+        return submit(volume);
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     if (account_owned(incoming.kind) && incoming.account != account_)
         return;
@@ -2229,6 +2237,11 @@ void Client::poll_voice()
                                                  text(d, "name"), flag(d, "play", false), flag(d, "record", false),
                                                  flag(d, "ps5", false), flag(d, "active", false), text(d, "reason"),
                                                  flag(d, "active_out", false), flag(d, "active_in", false)});
+        if (v.contains("watch") && v["watch"].is_object())
+            voice.watch = {text(v["watch"], "state"), text(v["watch"], "user"), hui::i18n::tr(text(v["watch"], "error"))};
+        if (v.contains("watch_camera") && v["watch_camera"].is_object())
+            voice.watch_camera = {text(v["watch_camera"], "state"), text(v["watch_camera"], "user"), hui::i18n::tr(text(v["watch_camera"], "error"))};
+        voice.cameras = flag(v, "cameras", false);
         if (v.contains("broadcast") && v["broadcast"].is_object())
         {
             voice.broadcast = text(v["broadcast"], "state");
@@ -2305,6 +2318,7 @@ void Client::poll_voice()
             const json &p = v["prefs"];
             Prefs &prefs = snapshot_.prefs;
             prefs.user = clamp_num(num(p, "user", -2.0), -2, -2);
+            prefs.stream_volume = clamp_num(num(p, "stream_volume", 60.0), 60, 0, 200);
             prefs.golive_quality = clamp_num(num(p, "golive_quality", 0.0), 0, 0, 3);
             prefs.golive_method = clamp_num(num(p, "golive_method", 0.0), 0, 0, 1);
             prefs.golive_h265 = clamp_num(num(p, "golive_h265", 0.0), 0, 0, 1);
@@ -2316,6 +2330,7 @@ void Client::poll_voice()
             prefs.headset_volume = clamp_num(num(p, "headset_volume", 10.0), 10, 0, 10);
             prefs.voice_chat_audio = num(p, "voice_chat_audio", 0.0) != 0.0;
             prefs.call_game_audio = clamp_num(num(p, "call_game_audio", 1.0), 1, 0, 2);
+            prefs.call_big_picture = clamp_num(num(p, "call_big_picture", 0.0), 0, 0, 2);
             prefs.controller_audio = num(p, "controller_audio", 0.0) != 0.0;
             prefs.has_echo_removal = p.contains("echo_removal");
             prefs.echo_removal = num(p, "echo_removal", 0.0) != 0.0;
@@ -2720,6 +2735,9 @@ void Client::handle(const Request &request)
     case Request::Kind::recheck_health:
         update_health();
         break;
+    case Request::Kind::watch_volume: // it became a setting
+    case Request::Kind::watch_listen: // ponytail: for several streams; the one there is, is always heard
+        break;
     case Request::Kind::browser_login:
     case Request::Kind::qr_restart:
     case Request::Kind::browser_cancel: {
@@ -3021,6 +3039,38 @@ void Client::handle(const Request &request)
         if (reply.status != 202)
             hui::sys::log("[CLIENT] %s answered %d", path, reply.status);
         last_voice_ms_ = 0; // the new state comes on the next poll
+        break;
+    }
+    case Request::Kind::watch_open:
+    case Request::Kind::watch_close: {
+        const bool on = request.kind == Request::Kind::watch_open, camera = request.content == "camera";
+        json body = {{"on", on}, {"camera", camera}};
+        if (!request.user_id.empty()) // also on closing: only this person's
+            body["user"] = request.user_id;
+        Reply reply = http(port_, "POST", "/api/voice/watch", body.dump());
+        // One takes the place of another: the core needs a moment to end that one. Only our own core is asked again.
+        // ponytail: the other requests wait meanwhile, 2 s at most; a queue of its own if that is ever felt
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (on && reply.status == 409 && (reply.body == "Stop the other stream first." || reply.body == "Close the other camera first."))
+        {
+            usleep(100000);
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+            if (left < 100)
+                break;
+            reply = http(port_, "POST", "/api/voice/watch", body.dump(), kReplyMax, static_cast<int>(left));
+        }
+        last_voice_ms_ = 0;
+        std::lock_guard<std::mutex> lock(mutex_);
+        const bool taken = reply.status == 202;
+        if (on && !taken)
+        {
+            ++snapshot_.watch_refusals;
+            snapshot_.watch_refused = reply.status == 409 && !reply.body.empty() ? hui::i18n::tr(reply.body) : T("Dcord core is not responding.");
+        }
+        auto &shown = camera ? snapshot_.voice.watch_camera : snapshot_.voice.watch;
+        if (taken && (on || request.user_id.empty() || shown.user == request.user_id)) // the last poll is older than this; a late close is not for the next one
+            shown = {on ? "starting" : "off", on ? request.user_id : "", ""};
+        publish();
         break;
     }
     case Request::Kind::remoteplay_activate: {

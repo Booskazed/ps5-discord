@@ -25,6 +25,9 @@ size_t voice_gcm_open(const uint8_t key[32], const uint8_t *pkt, size_t len, uin
 // RTCP from the media server (rtpsize): the first 8 bytes (header, sender SSRC) are the clear
 // additional data. Returns the plain length, 0 on bad tag or size.
 size_t voice_gcm_open_rtcp(const uint8_t key[32], const uint8_t *pkt, size_t len, uint8_t *out, size_t cap);
+// The inverse, for a viewer's reports and requests: cap >= len + 20.
+size_t voice_gcm_seal_rtcp(const uint8_t key[32], uint32_t counter, const uint8_t *pkt, size_t len,
+                           uint8_t *out, size_t cap);
 
 // What viewers report about one sent SSRC, summed over the RTCP packets given to rtcp_parse.
 typedef struct {
@@ -75,6 +78,22 @@ int voice_ip_discovery_parse(const uint8_t *in, size_t len, char address[64], ui
 char *voice_json_identify(const char *server_id, const char *user_id, const char *session_id,
                           const char *token, int dave_max_version);
 char *voice_json_resume(const char *server_id, const char *session_id, const char *token, int64_t seq_ack);
+// The same two for a connection with pictures, as Discord's own client writes them: a call names one layer of type
+// "video", a stream's connection one of type "screen", whoever sends. H.264 is the only format we offer.
+#define VOICE_PT_OPUS 120
+#define VOICE_PT_H264 101
+#define VOICE_PT_H264_RTX 102
+char *voice_json_identify_video(const char *server_id, const char *channel_id, const char *user_id, const char *session_id,
+                                const char *token, int dave_max_version, const char *type);
+char *voice_json_select_video(const char *address, uint16_t port, const char *mode);
+// Op 15 in a call. "any" also covers the voices: at 0 nobody is heard any more. So it stays at 100, as in Discord's app,
+// and every picture somebody sends is named: `size` (1 to 100, camera_wanted) for the one we want (0: none), 0 for the others.
+char *voice_json_want(const uint32_t *pictures, int n, uint32_t want, int size);
+struct cJSON;
+// Op 12: the numbers of a person's picture, the best layer. 1 when it is on.
+int voice_video_numbers(const struct cJSON *d, uint32_t *ssrc, uint32_t *rtx_ssrc);
+// The numbers of all its sizes, also those that rest now; returns how many.
+int voice_video_all(const struct cJSON *d, uint32_t *out, int max);
 char *voice_json_heartbeat(int64_t nonce, int64_t seq_ack);
 char *voice_json_select_udp(const char *address, uint16_t port, const char *mode);
 // SPEAKING (op 5): {speaking: 1 voice | 2 soundshare | 0, delay: 0, ssrc}.

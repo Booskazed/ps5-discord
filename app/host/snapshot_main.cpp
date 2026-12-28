@@ -29,9 +29,12 @@
 #include "gfx/gl_program.hpp"
 #include "gfx/renderer.hpp"
 #include "manifest.hpp"
+#include "third_party/stb/stb_image.h"
 #include "ui/fonts.hpp"
 
 #include <cstring>
+#include <functional>
+#include <map>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GL/glcorearb.h>
@@ -190,6 +193,77 @@ class Recorder
     FILE *pipe_ = nullptr;
     int frames_ = 0;
 };
+
+// The call screen with made-up people: one picture for each number, then a stream made large.
+// Pictures: <user>-stream.jpg and <user>-camera.jpg in the folder; a plain colour where there is none.
+void draw_stage(const std::string &folder, hui::app::Shell &shell, discord::Snapshot &snapshot, hui::gfx::Renderer &renderer,
+                const std::function<void(const std::string &)> &render)
+{
+    using hui::Action;
+    using hui::Direction;
+    constexpr float kStep = 1.0f / 60.0f;
+    std::map<std::string, std::uint32_t> pictures;
+    const auto step = [&](const hui::InputFrame &given) {
+        hui::InputFrame input = given;
+        input.connected = true;
+        shell.update(input, kStep);
+        for (discord::WatchPicture &p : snapshot.watching)
+        {
+            const std::string name = p.user_id + (p.camera ? "-camera" : "-stream");
+            const auto [picture, fresh] = pictures.try_emplace(name, 0);
+            std::string data;
+            int w = 0, h = 0, n = 0;
+            if (fresh)
+            {
+                stbi_uc *px = hui::save::read_file(folder + "/" + name + ".jpg", &data)
+                                  ? stbi_load_from_memory(reinterpret_cast<const stbi_uc *>(data.data()), static_cast<int>(data.size()), &w, &h, &n, 4)
+                                  : nullptr;
+                if (px)
+                    picture->second = renderer.batch().create_texture(w, h, px);
+                else
+                {
+                    const bool upright = p.aspect < 1.0f;
+                    const unsigned char shade = static_cast<unsigned char>(90 + 40 * (pictures.size() % 4));
+                    std::vector<unsigned char> flat;
+                    for (int i = 0; i < 90 * 160; ++i)
+                        flat.insert(flat.end(), {shade, 120, static_cast<unsigned char>(230 - shade), 255});
+                    picture->second = renderer.batch().create_texture(upright ? 90 : 160, upright ? 160 : 90, flat.data());
+                }
+                stbi_image_free(px);
+            }
+            p.texture = picture->second;
+            p.state = discord::WatchPicture::State::playing;
+        }
+    };
+    const auto settle = [&] {
+        for (int i = 0; i < 60; ++i)
+            step({});
+    };
+    const auto press = [&](Action action) {
+        hui::InputFrame input;
+        input.pressed = hui::action_bit(action);
+        step(input);
+        settle();
+    };
+    for (const int people : {1, 2, 3, 4, 6, 10})
+    {
+        discord::sample_call(snapshot, people, false);
+        settle();
+        render("stage-" + std::to_string(people) + "-people");
+    }
+    discord::sample_call(snapshot, 4, true);
+    settle();
+    hui::InputFrame up; // from Mute onto the tile above it: Mira
+    up.nav = Direction::up;
+    step(up);
+    press(Action::confirm);
+    render("stage-stream-large");
+    press(Action::menu);
+    render("stage-stream-menu");
+    press(Action::back);
+    press(Action::confirm);
+    render("stage-stream-full");
+}
 
 } // namespace
 
@@ -498,6 +572,34 @@ int main(int argc, char **argv)
         snapshot.voice.room_name = "Friday Night Raid Planning and Leftovers";
         settle();
         render("00-home-tight-call");
+        snapshot = ready;
+        // Square opens the room we are in. Whoever has the focus is live: their panel, their stream before the first
+        // picture, and why it cannot be shown.
+        snapshot.voice.state = discord::VoiceState::connected;
+        for (discord::VoiceSeat &seat : snapshot.seats[snapshot.voice.channel_id])
+            seat.streaming = true;
+        snapshot.watch_limit = 2, snapshot.watch_each = 1;
+        step(hui::Direction::none, hui::action_bit(hui::Action::west));
+        step(hui::Direction::up);
+        step(hui::Direction::none, hui::action_bit(hui::Action::menu));
+        render("00-voice-person-live");
+        for (int i = 0; i < 2; ++i) // the panel, the tile
+            step(hui::Direction::none, hui::action_bit(hui::Action::back));
+        // Their stream before the first picture, one that cannot be shown, and a camera beside it. No textures here: tour HUI_STAGE has them.
+        const std::string them = snapshot.seats[snapshot.voice.channel_id].front().user_id == snapshot.me.id
+                                     ? snapshot.seats[snapshot.voice.channel_id].back().user_id
+                                     : snapshot.seats[snapshot.voice.channel_id].front().user_id;
+        snapshot.watching = {{them}};
+        settle();
+        render("00-voice-stream-wait");
+        snapshot.watching.push_back({them, true});
+        snapshot.watching[0].state = discord::WatchPicture::State::ended;
+        snapshot.watching[0].error = TN("This stream is larger than 1080p, which Dcord can't show yet.");
+        settle();
+        render("00-voice-stream-problem");
+        snapshot.watching.clear();
+        step(hui::Direction::none);
+        step(hui::Direction::none, hui::action_bit(hui::Action::back)); // the room
         snapshot = ready;
         // A server's page with nothing new, then with one card and as much text as there can be.
         snapshot.voice = {};
@@ -981,6 +1083,12 @@ int main(int argc, char **argv)
             render(tour.capture());
             if (tour.capture() == "01-Dcord-voice-room")
             {
+                // HUI_STAGE=<folder>: the call with more and more people, and a stream large (draw_stage).
+                if (const char *folder = std::getenv("HUI_STAGE"))
+                {
+                    draw_stage(folder, shell, snapshot, renderer, render);
+                    return ok ? 0 : 1;
+                }
                 const auto before_golive = snapshot;
                 const auto step = [&](hui::Direction nav, std::uint32_t pressed = 0) {
                     hui::InputFrame input;
@@ -1012,7 +1120,7 @@ int main(int argc, char **argv)
                     seats.push_back({user.id});
                 }
                 snapshot.voice.member_count = static_cast<int>(seats.size());
-                for (int i = 0; i < 3; ++i) step(hui::Direction::down);
+                step(hui::Direction::none, hui::action_bit(hui::Action::page_next));
                 render("01-Dcord-voice-19-scrolled");
                 step(hui::Direction::none, back);
                 snapshot = before_golive;

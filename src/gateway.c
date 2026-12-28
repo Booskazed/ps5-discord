@@ -22,6 +22,7 @@
 #include "status.h"
 #include "voice.h"
 #include "stream.h"
+#include "watch.h"
 #include "ws.h"
 #include "zstream.h"
 
@@ -183,6 +184,7 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
     } else if (strncmp(t, "STREAM_", 7) == 0) {
         LOG("gateway: %s", t);
         stream_on_dispatch(t, d);
+        watch_on_dispatch(t, d);
     } else {
         // Event names only; message contents stay out of the console log.
         status_event();
@@ -506,6 +508,15 @@ static int send_pending(gateway *g)
             stream_return_gateway(kept);
             return -1;
         }
+        cJSON_Delete(kept);
+    }
+    while ((op = watch_take_gateway())) {
+        cJSON *kept = cJSON_Duplicate(op, 1);
+        if (send_json(g, op) != 0) { // watching, ops 20 and 19
+            watch_return_gateway(kept);
+            return -1;
+        }
+        watch_sent_gateway();
         cJSON_Delete(kept);
     }
     char guild[32];

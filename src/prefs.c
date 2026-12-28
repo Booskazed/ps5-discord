@@ -36,6 +36,7 @@ static pref prefs[] = {
     {"cleaning_notice", 0, 1, 0, 0}, // the app has said that the microphone is cleaned, and where to turn that off
     {"mute_tv", 0, 1, 1, 1},        // TV silent while a Bluetooth or USB-audio headset has the game sound (game_audio.cpp)
     {"call_game_audio", 0, 2, 1, 1}, // Bluetooth in calls: off, duck, full
+    {"call_big_picture", 0, 2, 0, 0}, // app/src/screens/stage_order.hpp: streams first, who is talking, by hand
     {"controller_audio", 0, 1, 0, 0}, // opt-in automatic USB mic/speaker capture during calls
     {"speaker", 0, 4, 0, 0},       // Automatic, console/app, USB controller, Bluetooth, USB audio
     {"microphone", 0, 4, 0, 0},
@@ -47,6 +48,7 @@ static pref prefs[] = {
     {"usb_in_vid", 0, 65535, 0, 0},
     {"usb_in_pid", 0, 65535, 0, 0},
     {"notify_live", 0, 1, 0, 0},    // PS5 alerts while Go Live is on (they would be on the stream)
+    {"stream_volume", 0, 200, 60, 60}, // the sound of a stream we watch, in percent, below the voices (voice_audio.c)
     {"share_game", 0, 1, 1, 1},     // Discord shows the game in front on this console (gateway.c)
     {"game_cover_source", 0, 1, 0, 0}, // 0 Discord, 1 patch sites
     {"overlay", 0, 1, 1, 1},        // in-game overlay (overlay/, loaded into the system UI): enabled by default

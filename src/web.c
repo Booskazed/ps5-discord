@@ -52,6 +52,7 @@
 #include "rp_activate.h"
 #include "rp_pair.h"
 #include "stream.h"
+#include "watch.h"
 #include "browser_auth.h"
 #include "remote_auth.h"
 #include "notify.h"
@@ -821,6 +822,46 @@ static void api_voice_broadcast(int c, const char *body)
         reply_ok(c);
 }
 
+// Watching (watch.h): {"on": true|false, "user": "id"?}. Without a user: the only person in the call who is live.
+#define CALL_PEOPLE 99 // a voice channel's limit
+static void api_voice_watch(int c, const char *body)
+{
+    cJSON *in = cJSON_Parse(body ? body : "");
+    cJSON *on = cJSON_GetObjectItem(in, "on");
+    const cJSON *who = cJSON_GetObjectItem(in, "user");
+    const char *user = cJSON_GetStringValue(who);
+    const int ok = cJSON_IsBool(on) && (!who || user), start = cJSON_IsTrue(on);
+    const cJSON *camera = cJSON_GetObjectItem(in, "camera"); // off without it: whatever is watched
+    if (ok && !start)
+        !camera ? watch_stop() : cJSON_IsTrue(camera) ? watch_stop_camera(user) : watch_stop_stream(user);
+    if (ok && start && cJSON_IsTrue(camera)) {
+        const char *no = "";
+        if (watch_camera(user, &no) != 0)
+            refuse(c, "409 Conflict", no);
+        else
+            reply_ok(c);
+        cJSON_Delete(in);
+        return;
+    }
+    char guild[32], channel[32], me[32], session[64], name[64], server[64];
+    chat_person self, *others = ok && start ? calloc(CALL_PEOPLE, sizeof *others) : NULL;
+    const chat_person *one = NULL;
+    const char *why = "Not enough memory.";
+    if (!ok)
+        refuse(c, "400 Bad Request", "on must be true or false, user a text.");
+    else if (start && !voice_current(guild, channel, me, session))
+        refuse(c, "409 Conflict", "Join a call first.");
+    else if (start && (!others || !(one = chat_pick_live(others, chat_call_people(channel, name, sizeof name, server, others,
+                                                                                   CALL_PEOPLE, &self), user, &why))))
+        refuse(c, "409 Conflict", why);
+    else if (start && watch_start(one->id, &why) != 0)
+        refuse(c, "409 Conflict", why);
+    else
+        reply_ok(c);
+    free(others);
+    cJSON_Delete(in);
+}
+
 // Remote Play pairing for Go Live, per console user (rp_pair.h). Users are hex ids.
 //   pair   {"user": "15c5b66e"?, "pin": "12345678"?}  no pin: the core gets one itself
 //   unpair {"user": ...}    use {"user": ...} (the user Go Live runs as)
@@ -1336,6 +1377,8 @@ static char *menu_json(int with_rooms, int with_settings, const char *query)
         cJSON_AddStringToObject(p, "avatar", avatar);
         cJSON_AddBoolToObject(p, "mute", people[i].muted); // their own mic
         cJSON_AddBoolToObject(p, "deaf", people[i].deaf);
+        cJSON_AddBoolToObject(p, "stream", people[i].streaming);
+        cJSON_AddBoolToObject(p, "camera", people[i].video);
         cJSON_AddNumberToObject(p, "volume", local.volume); // here only
         cJSON_AddBoolToObject(p, "silenced", local.muted);
         cJSON_AddItemToArray(list, p);
@@ -1385,6 +1428,8 @@ static char *menu_json(int with_rooms, int with_settings, const char *query)
             cJSON *f = cJSON_CreateObject();
             cJSON_AddStringToObject(f, "name", who[k].name);
             cJSON_AddStringToObject(f, "avatar", avatar);
+            cJSON_AddBoolToObject(f, "stream", who[k].streaming);
+            cJSON_AddBoolToObject(f, "camera", who[k].video);
             cJSON_AddItemToArray(faces, f);
         }
         cJSON_AddItemToArray(list, r);
@@ -1421,6 +1466,9 @@ static char *voice_json(void)
     uint32_t generation;
     console_effective_snapshot(&console_user, &generation);
     cJSON_AddNumberToObject(o, "console_user", console_user);
+    cJSON_AddItemToObject(o, "watch", watch_json(0));
+    cJSON_AddItemToObject(o, "watch_camera", watch_json(1));
+    cJSON_AddBoolToObject(o, "cameras", voice_cameras());
     cJSON_AddNumberToObject(o, "console_generation", generation);
     int loaded = prefs_loaded(); // before the routes and prefs: never vouches for defaults
     vau_route_status speaker, microphone;
@@ -1935,6 +1983,8 @@ static void handle(int c, int local)
             api_voice_output(c, body);
         else if (strcmp(path, "/api/voice/broadcast") == 0)
             api_voice_broadcast(c, body);
+        else if (strcmp(path, "/api/voice/watch") == 0)
+            api_voice_watch(c, body);
         else
             reply(c, "404 Not Found", "text/plain", "not found", 9);
     } else if (post && strcmp(path, "/api/remoteplay/activate") == 0) {

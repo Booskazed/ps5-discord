@@ -212,6 +212,9 @@ msgstr "Abwesend"
 msgid "Back"
 msgstr "Zurück"
 
+msgid "Back to all"
+msgstr "Zurück zu allen"
+
 msgid "Back to chat"
 msgstr "Zurück zum Chat"
 
@@ -223,6 +226,9 @@ msgstr "Deckkraft des Hintergrunds"
 
 msgid "Banners and PS5 notifications for direct messages and @mentions. Chats you muted in Discord stay quiet."
 msgstr "Banner und PS5-Benachrichtigungen für Direktnachrichten und @Erwähnungen. In Discord stummgeschaltete Chats bleiben still."
+
+msgid "Big picture"
+msgstr "Großes Bild"
 
 msgid "Bitrate"
 msgstr "Bitrate"
@@ -311,11 +317,23 @@ msgstr "Bei Anrufen wechselt es zu Freisprechen"
 msgid "Calls, banners and other cues."
 msgstr "Anrufe, Banner und andere Signale."
 
+msgid "Camera hidden while you're live"
+msgstr "Kamera ausgeblendet, solange du live bist"
+
 msgid "Can't reach Discord."
 msgstr "Discord ist nicht erreichbar."
 
 msgid "Can't reach Discord. Check your network or DNS blocker."
 msgstr "Discord ist nicht erreichbar. Prüfe dein Netzwerk oder deinen DNS-Blocker."
+
+msgid "Can't reach the app. Restart Dcord."
+msgstr "Die App ist nicht erreichbar. Starte Dcord neu."
+
+msgid "Can't show this camera's picture."
+msgstr "Das Bild dieser Kamera lässt sich nicht anzeigen."
+
+msgid "Can't show this stream's video format."
+msgstr "Das Videoformat dieses Streams kann nicht angezeigt werden."
 
 msgid "Cancel"
 msgstr "Abbrechen"
@@ -398,17 +416,26 @@ msgstr "Wähle, was auf der Sprecherkarte erscheint. Oben und unten in der Mitte
 msgid "Choose which alerts show banners and when to mute them."
 msgstr "Wähle, welche Hinweise als Banner erscheinen und wann du sie stummschaltest."
 
+msgid "Choose whose stream to watch."
+msgstr "Wähle, wessen Stream du ansehen möchtest."
+
 msgid "Choose your menus"
 msgstr "Wähle deine Menüs"
 
 msgid "Choose {0}"
 msgstr "{0} wählen"
 
+msgid "Chooses which picture in a call is the big one. Streams first shows a live stream, or whoever is talking when nobody streams. Who is talking follows the voice, not short replies. A picture you pick with Cross stays big until it ends or you turn off Keep it big."
+msgstr "Legt fest, welches Bild im Anruf groß ist. Streams zuerst zeigt einen Live-Stream oder, wenn niemand streamt, wer gerade spricht. Wer spricht folgt der Stimme, nicht kurzen Antworten. Ein mit Kreuz gewähltes Bild bleibt groß, bis es endet oder du Groß lassen ausschaltest."
+
 msgid "Circle selects and Cross goes back, as on some PS5 setups."
 msgstr "Kreis wählt aus und Kreuz geht zurück, wie bei manchen PS5-Einstellungen."
 
 msgid "Circle selects, Cross goes back."
 msgstr "Kreis wählt aus, Kreuz geht zurück."
+
+msgid "Circle to return"
+msgstr "Kreis: zurück"
 
 msgid "Clear all"
 msgstr "Alle löschen"
@@ -418,6 +445,9 @@ msgstr "Schließen"
 
 msgid "Close browser to return here"
 msgstr "Schließe den Browser, um zurückzukehren"
+
+msgid "Close the other camera first."
+msgstr "Schließe zuerst die andere Kamera."
 
 msgid "Closed the browser too soon? Open it again."
 msgstr "Browser zu früh geschlossen? Öffne ihn erneut."
@@ -527,8 +557,14 @@ msgstr "Beitritt zu {0} nicht möglich"
 msgid "Couldn't load messages. Switch channels to try again."
 msgstr "Nachrichten konnten nicht geladen werden. Wechsle den Kanal, um es erneut zu versuchen."
 
+msgid "Couldn't open the stream."
+msgstr "Der Stream konnte nicht geöffnet werden."
+
 msgid "Couldn't save audio settings"
 msgstr "Audioeinstellungen konnten nicht gespeichert werden"
+
+msgid "Couldn't set up the stream's encryption."
+msgstr "Die Verschlüsselung des Streams konnte nicht eingerichtet werden."
 
 msgid "Couldn’t confirm the request. Check the selected source."
 msgstr "Die Anfrage konnte nicht bestätigt werden. Prüfe die ausgewählte Quelle."
@@ -638,9 +674,6 @@ msgstr "Das eigene Bluetooth von Dcord, über einen an der PS5 eingesteckten USB
 msgid "Deafen"
 msgstr "Ton aus"
 
-msgid "Deafened"
-msgstr "Taub geschaltet"
-
 msgid "Decline"
 msgstr "Ablehnen"
 
@@ -677,6 +710,9 @@ msgstr "Discord hat diesen Kanal nicht bestätigt. Du bist noch in {0}."
 msgid "Discord did not confirm the voice channel."
 msgstr "Discord hat den Sprachkanal nicht bestätigt."
 
+msgid "Discord didn't answer."
+msgstr "Discord hat nicht geantwortet."
+
 msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, scan the QR code again."
 msgstr "Discord beendet die Sitzung dieser Konsole und die App vergisst sie. Ein Anruf oder Live gehen wird beendet. Um zurückzukommen, scanne den QR-Code erneut."
 
@@ -697,6 +733,9 @@ msgstr "Der Stream-Server von Discord bot keine Konfiguration an, die dieser Bui
 
 msgid "Discord's stream server sent a bad key."
 msgstr "Der Stream-Server von Discord hat einen ungültigen Schlüssel gesendet."
+
+msgid "Discord's stream server sent an unexpected reply. Try again."
+msgstr "Der Stream-Server von Discord hat unerwartet geantwortet. Versuche es erneut."
 
 msgid "Dismiss"
 msgstr "Verwerfen"
@@ -824,6 +863,9 @@ msgstr "Ab dem nächsten Live gehen. Über 720p · 30 fps ist eventuell Nitro n�
 msgid "Full"
 msgstr "Voll"
 
+msgid "Full screen"
+msgstr "Vollbild"
+
 msgid "Game cover source"
 msgstr "Quelle für das Spiel-Cover"
 
@@ -938,6 +980,9 @@ msgstr "Hör die Stimmen deiner Freunde im Headset am Controller, der Spielton b
 msgid "Hide"
 msgstr "Ausblenden"
 
+msgid "Hide camera"
+msgstr "Kamera ausblenden"
+
 msgid "High quality"
 msgstr "Hohe Qualität"
 
@@ -979,6 +1024,9 @@ msgstr "Wie die App klingt und sich bewegt."
 
 msgid "How you open the overlay menu in a game: hold Options, or a combo of 2 or more buttons. Record a combo in the overlay: Settings, Overlay, Record button combo."
 msgstr "Wie du das Overlay-Menü im Spiel öffnest: OPTIONS halten oder eine Kombination aus 2 oder mehr Tasten. Eine Kombination nimmst du im Overlay auf: Einstellungen, Overlay, Tastenkombination aufnehmen."
+
+msgid "I choose"
+msgstr "Ich wähle"
 
 msgid "If GitHub cuts off the list of releases, Dcord checks again by itself."
 msgstr "Schneidet GitHub die Liste der Versionen ab, prüft Dcord von selbst noch einmal."
@@ -1049,6 +1097,12 @@ msgstr "Beitritt läuft…"
 msgid "Jump"
 msgstr "Springen"
 
+msgid "Keep all"
+msgstr "Alle behalten"
+
+msgid "Keep it big"
+msgstr "Groß lassen"
+
 msgid "Keep theme"
 msgstr "Design behalten"
 
@@ -1057,6 +1111,9 @@ msgstr "Lass deine PS5 eingeschaltet und wechsle nicht den Benutzer."
 
 msgid "Keeps the TV silent while a USB or Bluetooth headset plays the game. Turn it off to hear the game on both."
 msgstr "Hält den Fernseher stumm, während ein USB- oder Bluetooth-Headset das Spiel wiedergibt. Schalte es aus, um das Spiel auf beiden zu hören."
+
+msgid "LIVE"
+msgstr "LIVE"
 
 msgid "Language"
 msgstr "Sprache"
@@ -1094,6 +1151,9 @@ msgstr "Wenn du einen Anruf verlässt, wird das Mikrofon sofort geschlossen."
 msgid "Leaving the call"
 msgstr "Anruf wird verlassen"
 
+msgid "Let go to return"
+msgstr "Loslassen: zurück"
+
 msgid "Lets Go Live stream through the PS5's own Remote Play when the hardware encoder can't be used. It runs as a second local user, dcord-live-dummy, so your controller stays yours. The guide takes you through it, with one PS5 restart."
 msgstr "Ermöglicht Live gehen über das Remote Play der PS5, wenn der Hardware-Encoder nicht nutzbar ist. Es läuft als zweiter lokaler Benutzer, dcord-live-dummy, sodass dein Controller bei dir bleibt. Die Anleitung führt dich hindurch, mit einem PS5-Neustart."
 
@@ -1102,6 +1162,9 @@ msgstr "Lizenz"
 
 msgid "Light theme"
 msgstr "Helles Design"
+
+msgid "Listen to this one"
+msgstr "Diesen Stream hören"
 
 msgid "Live"
 msgstr "Live"
@@ -1168,6 +1231,9 @@ msgstr "Geringe Latenz"
 
 msgid "Lowered while talking"
 msgstr "Beim Sprechen leiser"
+
+msgid "Make it big"
+msgstr "Groß zeigen"
 
 msgid "Making sure everything is ready."
 msgstr "Es wird geprüft, ob alles bereit ist."
@@ -1241,9 +1307,6 @@ msgstr "Fernseher bei Headset stummschalten"
 msgid "Mute for me"
 msgstr "Für mich stummschalten"
 
-msgid "Muted"
-msgstr "Stummgeschaltet"
-
 msgid "Navigation sounds"
 msgstr "Navigationstöne"
 
@@ -1295,6 +1358,9 @@ msgstr "Keine Benachrichtigungen"
 msgid "No one is in voice right now"
 msgstr "Gerade ist niemand in einem Sprachkanal"
 
+msgid "No picture came from the stream."
+msgstr "Vom Stream kam kein Bild."
+
 msgid "No previous version to roll back to"
 msgstr "Keine frühere Version für ein Rollback"
 
@@ -1315,6 +1381,9 @@ msgstr "Kein Update zum Starten"
 
 msgid "No voice rooms you can see"
 msgstr "Keine Sprachräume sichtbar"
+
+msgid "Nobody in the call is live."
+msgstr "Niemand im Anruf ist live."
 
 msgid "Noise and echo removal"
 msgstr "Geräusch- und Echounterdrückung"
@@ -1357,6 +1426,9 @@ msgstr "Nicht verbunden"
 
 msgid "Not enough free space"
 msgstr "Nicht genug freier Speicherplatz"
+
+msgid "Not enough memory."
+msgstr "Nicht genug Arbeitsspeicher."
 
 msgid "Not in a call."
 msgstr "Nicht in einem Anruf."
@@ -1580,8 +1652,8 @@ msgstr "Wird gekoppelt…"
 msgid "Patch sites first"
 msgstr "Zuerst Patch-Seiten"
 
-msgid "People"
-msgstr "Personen"
+msgid "Peek"
+msgstr "Kurz ansehen"
 
 msgid "Pick"
 msgstr "Wählen"
@@ -1733,6 +1805,9 @@ msgstr "Kopplung entfernen"
 msgid "Removing a pairing here leaves the PS5's own list of linked devices as it is."
 msgstr "Wenn du hier eine Kopplung entfernst, bleibt die Liste der verknüpften Geräte der PS5 unverändert."
 
+msgid "Replace"
+msgstr "Ersetzen"
+
 msgid "Replug your controller"
 msgstr "Steck deinen Controller neu ein"
 
@@ -1750,6 +1825,9 @@ msgstr "Auflösung und Bildrate deines Streams. Über 720p 30 fps ist eventuell 
 
 msgid "Rest mode isn't enough."
 msgstr "Der Ruhemodus reicht nicht."
+
+msgid "Restart Dcord to watch another stream."
+msgstr "Starte Dcord neu, um einen anderen Stream anzusehen."
 
 msgid "Restart PS5"
 msgstr "PS5 neu starten"
@@ -1994,6 +2072,9 @@ msgstr "Etwas ist schiefgelaufen."
 msgid "Sound and mic in high quality"
 msgstr "Ton und Mikrofon in hoher Qualität"
 
+msgid "Sound and more"
+msgstr "Ton und mehr"
+
 msgid "Sound in Dcord"
 msgstr "Ton in Dcord"
 
@@ -2030,9 +2111,6 @@ msgstr "Sprecherkarte und Anruf-Audio funktionieren auch ohne Menüs."
 msgid "Speaker card position"
 msgstr "Position der Sprecherkarte"
 
-msgid "Speaking"
-msgstr "Spricht"
-
 msgid "Staged files are not ready"
 msgstr "Vorbereitete Dateien sind nicht bereit"
 
@@ -2060,6 +2138,9 @@ msgstr "Beende Live gehen, bevor du den Benutzer aktivierst."
 msgid "Stop Go Live before turning on Remote Play."
 msgstr "Beende Live gehen, bevor du Remote Play aktivierst."
 
+msgid "Stop Go Live first."
+msgstr "Beende zuerst Live gehen."
+
 msgid "Stop live"
 msgstr "Live beenden"
 
@@ -2069,17 +2150,29 @@ msgstr "Einrichtung abbrechen und Hilfe holen"
 msgid "Stop streaming and leave the call."
 msgstr "Stream beenden und Anruf verlassen."
 
+msgid "Stop the other stream first."
+msgstr "Beende zuerst den anderen Stream."
+
+msgid "Stop watching"
+msgstr "Nicht mehr ansehen"
+
 msgid "Stops calls and alerts. To keep them on, start a game or press PS, then Close app on Dcord in the console menu."
 msgstr "Stoppt Anrufe und Hinweise. Damit sie weiterlaufen, starte ein Spiel oder drücke PS und dann im Konsolenmenü bei Dcord App schließen."
 
 msgid "Stream quality"
 msgstr "Streamqualität"
 
+msgid "Stream volume"
+msgstr "Stream-Lautstärke"
+
 msgid "Stream your game to the call and choose the picture quality."
 msgstr "Streame dein Spiel in den Anruf und wähle die Bildqualität."
 
 msgid "Streaming your game to the call."
 msgstr "Dein Spiel wird in den Anruf gestreamt."
+
+msgid "Streams first"
+msgstr "Streams zuerst"
 
 msgid "Streams no longer get stuck on Starting after a call has ended."
 msgstr "Streams bleiben nach dem Ende eines Anrufs nicht mehr beim Starten hängen."
@@ -2150,6 +2243,9 @@ msgstr "Der Tab „Erwähnungen“ und die Serverseiten sehen jetzt anders aus, 
 msgid "The PIN has 8 digits."
 msgstr "Die PIN hat 8 Ziffern."
 
+msgid "The PS5 couldn't show this stream."
+msgstr "Die PS5 konnte diesen Stream nicht anzeigen."
+
 msgid "The PS5 home screen restarts to load it. Your call stays connected and open games keep running; reopen this app from the home screen."
 msgstr "Der Startbildschirm der PS5 wird neu gestartet, um es zu laden. Dein Anruf bleibt verbunden und geöffnete Spiele laufen weiter; öffne diese App wieder über den Startbildschirm."
 
@@ -2197,6 +2293,9 @@ msgstr "Der Aufnahmehelfer fehlt."
 
 msgid "The capture helper stopped responding."
 msgstr "Der Aufnahmehelfer reagiert nicht mehr."
+
+msgid "The connection to Discord was lost."
+msgstr "Verbindung zu Discord verloren."
 
 msgid "The console can't tell how your controller is connected. If USB call audio used it since it was plugged in, unplug and replug it first, or the PS button may end the stream."
 msgstr "Die Konsole kann nicht erkennen, wie dein Controller verbunden ist. Wenn USB-Anruf-Audio ihn seit dem Einstecken genutzt hat, zieh ihn zuerst ab und steck ihn neu ein, sonst beendet die PS-Taste eventuell den Stream."
@@ -2294,6 +2393,9 @@ msgstr "Diese App benötigt die Core-API {0}, der laufende Core hat {1}. Aktuali
 msgid "This build and where it comes from."
 msgstr "Dieser Build und woher er stammt."
 
+msgid "This camera sends no picture."
+msgstr "Diese Kamera sendet kein Bild."
+
 msgid "This channel needs end-to-end encryption, which this build does not support yet."
 msgstr "Dieser Kanal erfordert Ende-zu-Ende-Verschlüsselung, die dieser Build noch nicht unterstützt."
 
@@ -2305,6 +2407,15 @@ msgstr "Das ist noch experimentell. Du kannst es in den Einstellungen unter Spra
 
 msgid "This is the start of {0}."
 msgstr "Das ist der Anfang von {0}."
+
+msgid "This person isn't live."
+msgstr "Diese Person ist nicht live."
+
+msgid "This person's camera is off."
+msgstr "Die Kamera dieser Person ist aus."
+
+msgid "This stream is larger than 1080p, which Dcord can't show yet."
+msgstr "Dieser Stream ist größer als 1080p, das kann Dcord noch nicht anzeigen."
 
 msgid "This takes a few seconds."
 msgstr "Das dauert ein paar Sekunden."
@@ -2477,6 +2588,9 @@ msgstr "Sprachraum"
 msgid "Voice rooms"
 msgstr "Sprachräume"
 
+msgid "Voice volume"
+msgstr "Stimmlautstärke"
+
 msgid "Voices break up less: late pieces of a voice are put back in order and short gaps are filled."
 msgstr "Stimmen brechen seltener ab: Späte Teile werden richtig sortiert und kurze Lücken gefüllt."
 
@@ -2503,6 +2617,15 @@ msgstr "Warte auf den Scan…"
 
 msgid "Waiting for the console user."
 msgstr "Warte auf den Konsolenbenutzer."
+
+msgid "Watch"
+msgstr "Ansehen"
+
+msgid "Watch camera"
+msgstr "Kamera ansehen"
+
+msgid "Watch stream"
+msgstr "Stream ansehen"
 
 msgid "Welcome to Dcord"
 msgstr "Willkommen bei Dcord"
@@ -2540,11 +2663,17 @@ msgstr "Wo die Sprecherkarte auf dem Bildschirm sitzt. Oben und unten in der Mit
 msgid "Where you hear the call. Automatic picks for you. TV / Controller uses the PS5's own audio: the TV, or headphones in the controller."
 msgstr "Wo du den Anruf hörst. Automatisch wählt für dich. Fernseher / Controller nutzt den PS5-Ton: Fernseher oder Kopfhörer am Controller."
 
+msgid "Which one should make room for {0}?"
+msgstr "Welches Bild soll {0} Platz machen?"
+
 msgid "While someone talks"
 msgstr "Wenn jemand spricht"
 
 msgid "Who is signed in on this console."
 msgstr "Wer auf dieser Konsole angemeldet ist."
+
+msgid "Who is talking"
+msgstr "Wer spricht"
 
 msgid "You"
 msgstr "Du"
@@ -2721,15 +2850,32 @@ msgid_plural "{0} people"
 msgstr[0] "{0} Person"
 msgstr[1] "{0} Personen"
 
+msgid "{0} picture is the limit"
+msgid_plural "{0} pictures are the limit"
+msgstr[0] "Mehr als {0} Bild geht nicht"
+msgstr[1] "Mehr als {0} Bilder gehen nicht"
+
+msgid "{0} stopped streaming"
+msgstr "{0} streamt nicht mehr"
+
 msgid "{0} talking"
 msgid_plural "{0} talking"
 msgstr[0] "{0} spricht"
 msgstr[1] "{0} sprechen"
 
+msgid "{0} turned the camera off"
+msgstr "{0} hat die Kamera ausgeschaltet"
+
 msgid "{0} unread"
 msgid_plural "{0} unread"
 msgstr[0] "{0} ungelesen"
 msgstr[1] "{0} ungelesen"
+
+msgid "{0}’s camera"
+msgstr "Kamera von {0}"
+
+msgid "{0}’s stream"
+msgstr "Stream von {0}"
 
 msgid "↪ Forwarded"
 msgstr "↪ Weitergeleitet"
@@ -2781,6 +2927,10 @@ msgstr "Dcord läuft nicht. Öffne die Dcord-App, um es zu starten."
 msgctxt "menu"
 msgid "Deafen"
 msgstr "Ton aus"
+
+msgctxt "menu"
+msgid "Deafened"
+msgstr "Taub geschaltet"
 
 msgctxt "menu"
 msgid "Direct call"
@@ -2853,6 +3003,10 @@ msgstr "Mikro aus"
 msgctxt "menu"
 msgid "Mute Mic"
 msgstr "Mikro aus"
+
+msgctxt "menu"
+msgid "Muted"
+msgstr "Stummgeschaltet"
 
 msgctxt "menu"
 msgid "No answer. It may have been sent: check before you send it again."

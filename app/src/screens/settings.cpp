@@ -233,6 +233,8 @@ std::vector<Row> build_rows(int section, const discord::Snapshot &s, const hui::
                 toggle_row(T("Chat audio to headphones"), "", "voice_chat_audio", s.prefs.voice_chat_audio),
                 choice_row(T("Game sound during calls"), "", "call_game_audio", kCallGameAudio, s.prefs.call_game_audio),
                 toggle_row(T("Mute TV when using a headset"), "", "mute_tv", s.prefs.mute_tv)};
+        if (s.watch_limit > 1) // with one picture there is nothing to choose
+            rows.push_back(choice_row(T("Big picture"), "", "call_big_picture", kBigPictures, s.prefs.call_big_picture));
         if (s.prefs.has_noise_removal) {
             const std::string &state = s.voice.noise_removal_state;
             rows.insert(rows.begin() + 2, toggle_row(T("Noise removal (experimental)"),

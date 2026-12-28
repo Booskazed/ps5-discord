@@ -24,3 +24,5 @@ const char *stream_state(void); // "off", "starting", "live", "error"
 const char *stream_error(void);
 void stream_forget_error(void); // a call was joined or left: clear an old Go Live error
 int stream_viewers(void);
+// Watching (watch.h) and Go Live shut each other out: 1 holds Go Live off, 0 lets go. -1 when a stream of ours is there.
+int stream_hold(int on);

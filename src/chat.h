@@ -47,6 +47,7 @@ typedef struct {
     char name[64];
     char avatar[40]; // the avatar hash, "" for Discord's default picture
     int muted, deaf; // self or server
+    int streaming, video; // Go Live on, camera on (only from chat_room_people and chat_call_people)
 } chat_person;
 // Up to max people in a voice room or call, without you. Returns how many.
 int chat_room_people(const char *channel_id, chat_person *out, int max);
@@ -54,6 +55,8 @@ int chat_room_people(const char *channel_id, chat_person *out, int max);
 int chat_dm_friend(const char *channel_id, chat_person *out);
 int chat_call_people(const char *channel_id, char *name, size_t name_cap, char server[64],
                      chat_person *out, int max, chat_person *self);
+// Whose Go Live to watch: `user`, or without one the only person who is live. NULL with *why.
+const chat_person *chat_pick_live(const chat_person *people, int n, const char *user, const char **why);
 // Where a message worth an alert goes (not quiet, not muted), and a ring: who and where,
 // what, the sender's avatar URL, urgent for a ring. main.c: app_alert (notify.h).
 void chat_set_alert(void (*sink)(const char *context, const char *text, const char *icon, int urgent));

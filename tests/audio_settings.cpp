@@ -1134,6 +1134,9 @@ int main()
     }
     const auto preview = screens::settings_layout(false), focused = screens::settings_layout(true);
     assert(focused.section_width == 96 && focused.row_width > preview.row_width);
+    s.watch_limit = 2; // several pictures in a call: which one is big is a setting then
+    assert(std::string(screens::rows_for(1, s, app, "test").back().key) == "call_big_picture");
+    s.watch_limit = 0;
     auto voice_rows = screens::rows_for(1, s, app, "test");
     const char *voice[] = {"Microphone volume", "Microphone sensitivity", "Call volume", "Headset volume",
                           "Chat audio to headphones", "Game sound during calls", "Mute TV when using a headset"};

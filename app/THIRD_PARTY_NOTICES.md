@@ -12,6 +12,10 @@ projects named below keep their GPL-3.0-or-later headers (`LICENSE.GPL-3.0`); GP
 section 13 lets them be combined with AGPL code, so the app as a whole is distributed
 under AGPL-3.0-or-later.
 
+The hardware video decoder's interface in `src/platform/ps5/stream_player.cpp` (struct layouts, codec numbers, call
+order) follows [PS5 React](https://github.com/half144/ps5-react), created by half144 and PS5 React contributors
+(GPL-3.0-or-later with an attribution term), who credit ProsperoLight and EVO Player.
+
 Linked libraries fetched by `tools/build-deps.sh` (pinned by SHA-256): HarfBuzz 11.2.1
 (MIT, "Old MIT"), libwebp 1.4.0 decoder (BSD-3-Clause), nlohmann/json 3.11.3 (MIT).
 

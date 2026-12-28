@@ -35,6 +35,7 @@ void voice_mute_shutdown(void); // after capture/controller teardown; retries ow
 void voice_console_unmuted(int32_t user); // controller lock held; cancel obsolete releases
 // 1 while a call is wanted (joining, in it, or rejoining after a drop).
 int voice_wanted(void);
+int voice_cameras(void); // calls may carry friends' cameras (CORE_CAMERAS)
 // Nonzero call identity, stable across reconnects; zero after leaving.
 unsigned voice_call_id(void);
 // The connected call (for Go Live): guild ("" in a DM call), channel, our user id and the

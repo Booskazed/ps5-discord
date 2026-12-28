@@ -9,6 +9,7 @@
 
 #include "discord/request.hpp"
 #include "screens/draw.hpp"
+#include "screens/watch_stage.hpp"
 #include "ui/components/toast.hpp"
 
 namespace discord
@@ -50,7 +51,7 @@ inline bool request_voice(const discord::Snapshot &s, const std::string &guild, 
 class VoiceRoom
 {
   public:
-    explicit VoiceRoom(const Ink &ink) : ink_(ink) {}
+    explicit VoiceRoom(const Ink &ink) : ink_(ink), stage_(ink) {}
 
     // The room to show: a server room or DM call, joined or being joined.
     void open(const std::string &channel_id);
@@ -75,13 +76,20 @@ class VoiceRoom
     const Ink &ink_;
     std::string channel_;
     int focus_ = 0; // index into the controls: Mute, Deafen, Audio, Go Live, Leave
-    struct FaceFocus
+    enum class PersonRow
+    {
+        watch,
+        camera,
+        volume,
+        mute,
+    };
+    struct PersonPanel
     {
         std::string id;
-        int at = 0, first_row = 0;
-        bool active = false;
-        int panel = -1; // -1 closed, 0 volume, 1 mute
-    } face_;
+        int at = -1; // -1 closed, else the row in person_rows()
+        PersonRow row = PersonRow::volume; // and what it is: the rows may change under it
+    } person_;
+    std::uint64_t watch_refusals_ = 0;
     struct Edit
     {
         discord::PersonAudio audio;
@@ -92,8 +100,12 @@ class VoiceRoom
     unsigned account_ = 0;
     hui::ui::ToastStack toasts_;
     discord::PersonAudio playback(const discord::Snapshot &s, const std::string &id) const;
-    bool update_faces(const discord::Snapshot &s, const hui::InputFrame &input, hui::ui::Feedback &feedback,
-                      std::vector<discord::Request> &requests);
+    void update_panel(const discord::Snapshot &s, const hui::InputFrame &input, hui::ui::Feedback &feedback,
+                      std::vector<discord::Request> &requests); // the open panel takes every press
+    std::vector<PersonRow> person_rows(const discord::Snapshot &s, const std::string &id) const;
+    // The open panel (audio, or a person), questions and notes: over the call screen.
+    void draw_panels(const discord::Snapshot &s, DrawList &list, const discord::User *person, const hui::ui::HintLayout &layout) const;
+    WatchStage stage_;
     bool need_pair_ = false;     // the note: Go Live is not paired yet
     bool need_replug_ = false;   // the question: the controller should be replugged first
     bool open_setup_ = false;

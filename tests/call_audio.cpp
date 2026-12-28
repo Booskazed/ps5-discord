@@ -5,7 +5,7 @@
 #include <cassert>
 #include <cstdio>
 
-static int save_errors;
+static int save_errors, refused;
 namespace hui::ui
 {
 const Theme &default_theme()
@@ -17,9 +17,16 @@ void ToastStack::update(float, Feedback &) {}
 void ToastStack::clear(bool) {}
 int ToastStack::push(StatusKind kind, std::string title, std::string, float)
 {
+    if (title == "This person's camera is off.")
+        return ++refused;
     assert(kind == StatusKind::danger && title == "Couldn't save audio settings");
     return ++save_errors;
 }
+}
+
+namespace discord
+{
+const User *find_user(const Snapshot &, const std::string &) { return nullptr; } // Someone
 }
 
 namespace screens
@@ -28,11 +35,19 @@ namespace style
 {
 hui::ui::Theme widget_theme() { return hui::ui::default_theme(); }
 } // namespace style
+struct WatchStageTestAccess
+{
+    static const std::string &at(const WatchStage &s) { return s.at_; }
+    static std::size_t page(const WatchStage &s) { return s.page_; }
+};
 struct VoiceRoomTestAccess
 {
-    static const auto &face(const VoiceRoom &room) { return room.face_; }
+    using Row = VoiceRoom::PersonRow;
+    static void watch(VoiceRoom &room, const discord::Snapshot &s, const std::string &user, bool camera, std::vector<discord::Request> &out) { room.stage_.watch(s, user, camera, out); }
+    static const auto &person(const VoiceRoom &room) { return room.person_; }
+    static const WatchStage &stage(const VoiceRoom &room) { return room.stage_; }
     static int control(const VoiceRoom &room) { return room.focus_; }
-    static auto audio(const VoiceRoom &room, const discord::Snapshot &s) { return room.playback(s, room.face_.id); }
+    static auto audio(const VoiceRoom &room, const discord::Snapshot &s) { return room.playback(s, room.person_.id); }
     static bool pairing(const VoiceRoom &room) { return room.need_pair_; }
     static bool replug(const VoiceRoom &room) { return room.need_replug_; }
     static bool waiting(const VoiceRoom &room) { return room.relay_wait_; }
@@ -453,25 +468,25 @@ int main()
         seats = {{"1"}};
         room.open("call");
         requests.clear();
-        const auto &face = Relay::face(room);
+        using Look = screens::WatchStageTestAccess;
+        const auto &stage = Relay::stage(room);
+        const auto &person = Relay::person(room);
         move(Direction::up); // only self and a ringing invitee
-        assert(!face.active && Relay::control(room) == 0);
+        assert(!stage.active() && Relay::control(room) == 0);
         for (int i = 2; i <= 19; ++i) seats.push_back({std::to_string(i)});
         move(Direction::right);
         move(Direction::up);
-        assert(face.active && face.id == "9"); // bottom visible row, nearest Deafen
+        assert(stage.active() && Look::at(stage) == "8"); // bottom row of the page, nearest Deafen
         move(Direction::down);
-        assert(face.id == "15" && face.first_row == 1);
-        move(Direction::down);
-        assert(face.id == "19" && face.first_row == 2);
-        move(Direction::down);
-        assert(!face.active && Relay::control(room) == 1 && requests.empty());
+        assert(!stage.active() && Relay::control(room) == 1 && requests.empty());
         move(Direction::up);
-        assert(face.id == "19");
+        assert(Look::at(stage) == "8");
+        assert(press(Action::page_next) && Look::page(stage) == 1 && Look::at(stage) == "17");
+        assert(press(Action::page_next) && Look::page(stage) == 2 && Look::at(stage) == "19"); // beside who still rings
         assert(press(Action::west) && requests.back().kind == discord::Request::Kind::voice_set);
         requests.clear();
         s.people["19"] = {80, false};
-        assert(press(Action::confirm) && face.panel == 0);
+        assert(press(Action::confirm) && person.at == 0);
         assert(press(Action::west) && press(Action::north) && press(Action::confirm) && requests.empty());
         move(Direction::left);
         assert(requests.back().kind == discord::Request::Kind::voice_person);
@@ -479,7 +494,7 @@ int main()
         ++s.voice_seq; // an earlier GET still has 80
         std::swap(seats.front(), seats.back());
         move(Direction::left);
-        assert(face.first_row == 0 && requests.back().user_id == "19" && requests.back().value == 60);
+        assert(Look::page(stage) == 0 && Look::at(stage) == "19" && requests.back().user_id == "19" && requests.back().value == 60);
         s.person_reply = requests.front().person_seq;
         s.people["19"].volume = 70;
         move(Direction::down);
@@ -493,11 +508,11 @@ int main()
         assert(press(Action::confirm) && !requests.back().mute && requests.back().value == 0);
         s.person_failed = s.person_reply = requests.back().person_seq;
         s.person_failed_id = "19";
-        assert(press(Action::back) && face.active && face.panel == -1);
+        assert(press(Action::back) && stage.active() && person.at == -1);
         assert(save_errors == 1 && Relay::audio(room, s).volume == 70 && !Relay::audio(room, s).muted);
-        assert(press(Action::back) && !face.active && Relay::control(room) == 1);
+        assert(press(Action::back) && !stage.active() && Relay::control(room) == 1);
         move(Direction::up);
-        assert(press(Action::confirm));
+        assert(press(Action::confirm) && person.id == "19");
         requests.clear();
         s.people["19"] = {190, true};
         move(Direction::right);
@@ -507,28 +522,90 @@ int main()
         requests.clear();
         seats.erase(seats.begin());
         move(Direction::right); // input for 19 cannot edit its replacement
-        assert(face.active && face.id == "2" && face.panel == -1 && requests.empty() && save_errors == 1);
-        seats = {{"2"}, {"1"}, {"3"}, {"4"}, {"5"}, {"6"}, {"7"}, {"8"}};
+        assert(stage.active() && Look::at(stage) == "2" && person.at == -1 && requests.empty() && save_errors == 1);
+        s.calls.clear();
+        seats = {{"2"}, {"1"}, {"3"}};
         move(Direction::right);
-        assert(face.id == "3"); // skip self
+        assert(Look::at(stage) == "3"); // skip self
         move(Direction::down);
+        assert(!stage.active());
         move(Direction::up);
-        assert(face.id == "2"); // tie around self goes left
+        assert(Look::at(stage) == "3"); // the tile that had the focus
+        move(Direction::up);
+        assert(Look::at(stage) == "2");
         assert(press(Action::confirm));
         seats = {{"1"}};
-        assert(press(Action::confirm) && !face.active && face.id.empty() && requests.empty());
+        assert(press(Action::confirm) && !stage.active() && person.at == -1 && requests.empty());
         seats.push_back({"2"});
         move(Direction::up);
-        assert(press(Action::confirm));
+        assert(press(Action::confirm) && person.at == 0);
         s.voice.channel_id = "other";
         s.seats["other"] = {{"2"}};
         move(Direction::right);
-        assert(!face.active && face.id.empty() && face.panel == -1 && requests.empty());
+        assert(!stage.active() && person.at == -1 && requests.empty());
         move(Direction::up);
-        assert(press(Action::confirm) && face.panel == 0);
+        assert(press(Action::confirm) && person.at == 0);
         s.voice = {};
         move(Direction::left);
-        assert(!face.active && face.id.empty() && face.panel == -1 && requests.empty());
+        assert(!stage.active() && person.at == -1 && requests.empty());
+    }
+    // A person's stream and camera: rows of their panel (what the pictures do then is watch_stage's test).
+    {
+        using hui::Action; using hui::Direction;
+        using Kind = discord::Request::Kind;
+        using Row = Relay::Row;
+        const auto &face = Relay::person(room);
+        s = {};
+        s.me.id = "1";
+        s.voice.state = discord::VoiceState::connected;
+        s.voice.channel_id = "call";
+        auto &seats = s.seats["call"];
+        seats = {{"1"}, {"2"}, {"3"}};
+        seats[2].streaming = seats[2].camera = true;
+        const auto person = [&] {
+            requests.clear();
+            room.open("call");
+            move(Direction::up);
+            assert(screens::WatchStageTestAccess::at(Relay::stage(room)) == "3" && press(Action::menu)); // Options: their panel
+        };
+        person();
+        assert(face.row == Row::volume && face.at == 0); // this core shows nothing: volume and mute only
+        s.watch_limit = s.watch_each = 1;
+        person();
+        assert(face.row == Row::watch);
+        move(Direction::down);
+        assert(face.row == Row::volume); // streams, but no cameras
+        s.voice.cameras = true, s.watch_limit = 2;
+        person();
+        move(Direction::down);
+        assert(face.row == Row::camera && press(Action::confirm) && requests.size() == 1 && requests[0].kind == Kind::watch_open &&
+               requests[0].content == "camera" && requests[0].user_id == "3" && face.at == -1);
+        person();
+        assert(press(Action::confirm) && requests.size() == 1 && requests[0].content == "stream");
+        // It ends under the focus: the press does nothing.
+        person();
+        seats[2].streaming = false;
+        assert(press(Action::confirm) && face.row == Row::volume && requests.empty());
+        seats[2].streaming = true;
+        person();
+        seats[2].streaming = false;
+        move(Direction::right);
+        assert(face.row == Row::volume && requests.empty()); // nor does Left or Right change the volume
+        // Another camera takes the place of the one there is.
+        s.watching = {{"2", true}};
+        seats[1].camera = true;
+        Relay::watch(room, s, "3", true, requests);
+        assert(requests.size() == 2 && requests[0].kind == Kind::watch_close && requests[0].user_id == "2" && requests[0].content == "camera" &&
+               requests[1].kind == Kind::watch_open && requests[1].user_id == "3");
+        requests.clear();
+        Relay::watch(room, s, "3", false, requests); // a stream has a place of its own
+        assert(requests.size() == 1 && requests[0].kind == Kind::watch_open && requests[0].content == "stream");
+        s.watching.clear();
+        // Refused: said once.
+        const int told = refused;
+        s.watch_refusals = 1, s.watch_refused = "This person's camera is off.";
+        move(Direction::none); move(Direction::none);
+        assert(refused == told + 1);
     }
     puts("Call audio: person playback, panel/list back, input/output requests, USB ordering, hot unplug, identity focus, reopen, relay dialog/ignore/directions/pending guard passed");
 }

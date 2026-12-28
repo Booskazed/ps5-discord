@@ -35,7 +35,7 @@ OPUS_INCLUDES := -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/
 
 DS5 := tools/ds5-usb-bridge
 APP_SRC := src/main.c src/data_paths.c src/log.c src/status.c src/health.c src/web.c src/chat.c src/gateway.c src/account_status.c src/remote_auth.c src/browser_auth.c src/browser_storage.c src/http.c src/props.c src/ws.c src/tls.c src/zstream.c src/ratelimit.c \
-	src/core_key.c src/app_path.c src/voice.c src/voice_proto.c src/voice_audio.c src/voice_jitter.c src/voice_people.c src/controller_voice.c src/broadcast.c src/encoder_check.c src/capture_bc.c src/capture_layouts.c src/golive_opus.c src/rp_pair.c src/rp_activate.c src/console_user.c src/prefs.c src/welcome.c src/notify.c src/stream.c src/playing.c src/update.c src/update_verify.c src/update_zip.c src/resample.c src/overlay.c src/overlay_paint.c src/png_circle.c $(DS5)/pcm_stream.c
+	src/core_key.c src/app_path.c src/voice.c src/voice_proto.c src/voice_audio.c src/voice_jitter.c src/voice_people.c src/controller_voice.c src/broadcast.c src/encoder_check.c src/capture_bc.c src/capture_layouts.c src/golive_opus.c src/rp_pair.c src/rp_activate.c src/console_user.c src/prefs.c src/welcome.c src/notify.c src/stream.c src/video_rx.c src/camera.c src/watch.c src/h264_order.c src/playing.c src/update.c src/update_verify.c src/update_zip.c src/resample.c src/overlay.c src/overlay_paint.c src/png_circle.c $(DS5)/pcm_stream.c
 # Go Live (console only): a loopback Remote Play session (vendored chiaki-ng,
 # third_party/README.md) and the DualSense USB runtime from tools/ds5-usb-bridge.
 CHIAKI := third_party/chiaki-ng
@@ -119,12 +119,15 @@ include tools/host-sanitizers.mk
 # build/build_config.h, rewritten only when it changes (so the files using it rebuild then):
 # - CORE_VERSION: VERSION, or VERSION-dev+g<commit> unless RELEASE=1 (GIT_COMMIT where the
 #   tree is no checkout, as on the build PC);
+# - CORE_CAMERAS: 1 lets calls carry friends' cameras (a test build). It changes what the call's connection says to
+#   Discord, so it stays 0 until calls with and without it have been compared on a console;
 # - CORE_LAN: the core answers only the app on the console; CORE_LAN=1 (development: make
 #   stop, the deploy's restart) also lets the LAN read /api/state and POST /api/quit (with the key).
 VERSION := $(shell cat VERSION)
 GIT_COMMIT ?= $(or $(shell git rev-parse --short HEAD 2>/dev/null),unknown)
 CORE_VERSION := $(if $(RELEASE),$(VERSION),$(VERSION)-dev+g$(GIT_COMMIT))
 CORE_LAN ?= 0
+CORE_CAMERAS ?= 0
 PS5_CFLAGS += -Ibuild
 HOST_CFLAGS += -Ibuild
 
@@ -156,10 +159,10 @@ HOST_OBJ = $(patsubst %.c,$(HOST_BUILD)/%.o,$(APP_SRC) src/headset_stub.c src/us
 
 build/build_config.h: FORCE
 	@mkdir -p $(@D)
-	@printf '#define CORE_VERSION "%s"\n#define CORE_LAN %s\n' '$(CORE_VERSION)' '$(CORE_LAN)' > $@.new
+	@printf '#define CORE_VERSION "%s"\n#define CORE_LAN %s\n#define CORE_CAMERAS %s\n' '$(CORE_VERSION)' '$(CORE_LAN)' '$(CORE_CAMERAS)' > $@.new
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
-build/ps5/src/main.o build/ps5/src/status.o build/ps5/src/web.o $(HOST_BUILD)/src/main.o $(HOST_BUILD)/src/status.o \
-	$(HOST_BUILD)/src/web.o: build/build_config.h
+build/ps5/src/main.o build/ps5/src/status.o build/ps5/src/web.o build/ps5/src/voice.o $(HOST_BUILD)/src/main.o $(HOST_BUILD)/src/status.o \
+	$(HOST_BUILD)/src/web.o $(HOST_BUILD)/src/voice.o: build/build_config.h
 build/ffmpeg_config.h: FORCE
 	@mkdir -p $(@D)
 	@printf '#define BUILD_HAVE_FFMPEG %s\n/* %s */\n' '$(FFMPEG_ENABLED)' '$(FFMPEG_FLAGS)' > $@.new
@@ -246,7 +249,7 @@ $(HOST_BUILD)/%.o: %.c
 
 test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUILD)/console-user-test $(HOST_BUILD)/core-key-path-test $(HOST_BUILD)/app-path-test $(HOST_BUILD)/login-error-test $(HOST_BUILD)/health-model-test $(HOST_BUILD)/tls-resolver-test $(HOST_BUILD)/bt-radio-test $(HOST_BUILD)/bt-storage-test $(HOST_BUILD)/aacp-decoder-test $(HOST_BUILD)/bt-session-test $(HOST_BUILD)/overlay-launch-test $(HOST_BUILD)/app-mic-owner-test $(HOST_BUILD)/sce-module-test $(HOST_BUILD)/mic-owner-test $(HOST_BUILD)/relay-mic-test $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/overlay-account-test $(HOST_BUILD)/controller-holds-test \
 		$(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/web-lan-test $(HOST_BUILD)/health-test $(HOST_BUILD)/remote-auth-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/gif-frames-test \
-		$(HOST_BUILD)/golive-setup-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/app-voice-buffer-test $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/client-core-launch-test $(HOST_BUILD)/app-overlay-prompt-test \
+		$(HOST_BUILD)/golive-setup-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/h264-size-test $(HOST_BUILD)/watch-stage-test $(HOST_BUILD)/stage-order-test $(HOST_BUILD)/watching-test $(HOST_BUILD)/app-voice-buffer-test $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/client-core-launch-test $(HOST_BUILD)/app-overlay-prompt-test \
 		$(HOST_BUILD)/uac-review-test $(HOST_BUILD)/pcm-clients-test $(HOST_BUILD)/pcm-engine-test $(HOST_BUILD)/controller-prefs-test $(HOST_BUILD)/usb-owner-test $(HOST_BUILD)/headset-volume-test \
 		$(HOST_BUILD)/mic-agc-test $(HOST_BUILD)/bt-profile-test $(HOST_BUILD)/resample-test $(HOST_BUILD)/usb-headset-test $(HOST_BUILD)/usb-headset-driver-test $(HOST_BUILD)/call-mix-test $(HOST_BUILD)/uac-desc-test $(HOST_BUILD)/ds5-usb-test \
 		$(HOST_BUILD)/web-test $(HOST_BUILD)/account-status-test $(HOST_BUILD)/ws-http-test $(HOST_BUILD)/gateway-test $(HOST_BUILD)/update-test $(HOST_DAVE_TEST) $(HOST_BUILD)/golive-opus-test $(HOST_BUILD)/game-audio-test $(HOST_BUILD)/game-audio-tsan-test \
@@ -322,6 +325,10 @@ test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUIL
 	./$(HOST_BUILD)/golive-setup-test
 	./$(HOST_BUILD)/audio-settings-test
 	./$(HOST_BUILD)/call-audio-test
+	./$(HOST_BUILD)/h264-size-test
+	./$(HOST_BUILD)/watch-stage-test
+	./$(HOST_BUILD)/stage-order-test
+	./$(HOST_BUILD)/watching-test
 	./$(HOST_BUILD)/app-voice-buffer-test
 	./$(HOST_BUILD)/app-overlay-prompt-test
 	./$(HOST_BUILD)/chat-actions-test
@@ -660,10 +667,28 @@ $(HOST_BUILD)/audio-settings-test: tests/audio_settings.cpp src/settings_help.h 
 	$(CXX) $(HOST_LDFLAGS) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -ffunction-sections -fdata-sections \
 		-Iapp/src -isystem .deps/src -Wl,--gc-sections -o $@ $< $(AUDIO_SETTINGS_TEST_SUPPORT) $(I18N_TEST_SRC)
 
-$(HOST_BUILD)/call-audio-test: tests/call_audio.cpp app/src/screens/voice.cpp app/src/screens/voice.hpp app/src/discord/audio_devices.hpp app/src/discord/model.hpp app/src/discord/golive_health.hpp $(I18N_TEST_SRC)
+$(HOST_BUILD)/call-audio-test: tests/call_audio.cpp app/src/screens/voice.cpp app/src/screens/voice.hpp app/src/discord/audio_devices.hpp app/src/discord/model.hpp app/src/discord/golive_health.hpp app/src/screens/watch_stage.cpp app/src/screens/watch_stage.hpp app/src/screens/stage_order.hpp app/src/screens/call_tiles.hpp $(I18N_TEST_SRC)
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_LDFLAGS) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -ffunction-sections -fdata-sections \
+		-Iapp/src -isystem .deps/src -Wl,--gc-sections -o $@ $< app/src/screens/watch_stage.cpp $(I18N_TEST_SRC)
+
+$(HOST_BUILD)/watch-stage-test: tests/watch_stage.cpp app/src/screens/voice.cpp app/src/screens/voice.hpp app/src/screens/watch_stage.cpp app/src/screens/watch_stage.hpp app/src/screens/stage_order.hpp app/src/screens/call_tiles.hpp app/src/discord/sample.cpp app/src/discord/model.hpp app/src/discord/request.hpp $(I18N_TEST_SRC)
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_LDFLAGS) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-unknown-pragmas -g $(HOST_LEGACY_ASAN) -ffunction-sections -fdata-sections \
+		-Iapp/src -isystem .deps/src -Wl,--gc-sections -o $@ $< app/src/screens/watch_stage.cpp app/src/discord/sample.cpp app/src/discord/emoji.cpp $(I18N_TEST_SRC)
+
+$(HOST_BUILD)/watching-test: tests/watching.cpp app/src/discord/watching.hpp app/src/discord/model.hpp app/src/discord/request.hpp $(I18N_TEST_SRC)
 	@mkdir -p $(@D)
 	$(CXX) $(HOST_LDFLAGS) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -ffunction-sections -fdata-sections \
 		-Iapp/src -isystem .deps/src -Wl,--gc-sections -o $@ $< $(I18N_TEST_SRC)
+
+$(HOST_BUILD)/stage-order-test: tests/stage_order.cpp app/src/screens/stage_order.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_LDFLAGS) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g -O1 $(HOST_LEGACY_ASAN) -o $@ $<
+
+$(HOST_BUILD)/h264-size-test: tests/h264_size.cpp app/src/core/h264_size.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_LDFLAGS) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -o $@ $<
 
 $(HOST_BUILD)/app-voice-buffer-test: tests/app_voice_buffer.cpp app/src/audio/mixer.cpp app/src/audio/mixer.hpp app/src/audio/stream_ring.hpp
 	@mkdir -p $(@D)
@@ -683,7 +708,7 @@ CHAT_ACTIONS_TEST_SUPPORT = app/src/core/save_file.cpp app/src/discord/emoji.cpp
 	app/src/screens/home.cpp app/src/screens/home_tabs.cpp app/src/screens/draw.cpp app/src/screens/theme.cpp
 
 # The themes reach every screen through style.hpp.
-$(HOST_BUILD)/ime-reset-test $(HOST_BUILD)/golive-setup-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/app-overlay-prompt-test $(HOST_BUILD)/chat-actions-test $(HOST_BUILD)/server-page-test: src/themes.h app/src/screens/style.hpp app/src/screens/theme_picker.hpp
+$(HOST_BUILD)/ime-reset-test $(HOST_BUILD)/golive-setup-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/watch-stage-test $(HOST_BUILD)/app-overlay-prompt-test $(HOST_BUILD)/chat-actions-test $(HOST_BUILD)/server-page-test: src/themes.h app/src/screens/style.hpp app/src/screens/theme_picker.hpp
 $(HOST_BUILD)/chat-actions-test: tests/chat_actions.cpp app/src/screens/chat.cpp app/src/screens/chat.hpp app/src/screens/home.hpp app/src/discord/model.hpp $(CHAT_ACTIONS_TEST_SUPPORT) $(I18N_TEST_SRC)
 	@mkdir -p $(@D)
 	$(CXX) $(HOST_LDFLAGS) $(HOST_CXXFLAGS) -std=c++20 -Wall -Wextra -Werror -g $(HOST_LEGACY_ASAN) -ffunction-sections -fdata-sections \
@@ -751,7 +776,7 @@ $(HOST_BUILD)/ds5-usb-test: $(DS5)/test_usb.c $(DS5)/pcm_stream.c $(DS5)/ds5_usb
 	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g -Itests/ds5_usb_stubs -I$(DS5) -o $@ $(DS5)/test_usb.c $(DS5)/pcm_stream.c tests/ds5_usb_runtime.c $(HOST_LDFLAGS) -lm
 # From the same objects as the host build: our sources with -Werror, the libraries quiet.
 SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/overlay_paint.c src/png_circle.c src/ws.c src/tls.c src/zstream.c src/log.c src/status.c src/chat.c src/ratelimit.c src/http.c src/props.c \
-	src/core_key.c src/app_path.c src/console_user.c src/voice.c src/voice_proto.c src/voice_audio.c $(VOICE_MODEL_SRC) src/voice_jitter.c src/voice_people.c src/prefs.c src/notify.c $(DS5)/pcm_stream.c $(OPUS_SRC) \
+	src/core_key.c src/app_path.c src/console_user.c src/voice.c src/voice_proto.c src/voice_audio.c $(VOICE_MODEL_SRC) src/voice_jitter.c src/voice_people.c src/video_rx.c src/camera.c src/h264_order.c src/prefs.c src/notify.c $(DS5)/pcm_stream.c $(OPUS_SRC) \
 	$(HOST_DAVE_SRC) $(CJSON)/cJSON.c $(QRGEN)/qrcodegen.c $(ZLIB_SRC) $(ZLIB)/deflate.c $(ZLIB)/trees.c \
 	$(wildcard $(MBED)/library/*.c) build/ca_bundle.c
 $(HOST_BUILD)/selftest: $(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC)) $(VOICE_MODEL_ECHO_OBJ) | build/build_config.h
@@ -765,6 +790,24 @@ $(HOST_BUILD)/tests/pcm_engine.o: tests/socket_deadline.h src/voice_audio.c src/
 $(HOST_BUILD)/pcm-engine-test: $(HOST_BUILD)/tests/pcm_engine.o $(filter-out $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/src/voice_audio.o,$(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC))) $(VOICE_MODEL_ECHO_OBJ) | build/build_config.h
 	@mkdir -p $(@D)
 	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm $(HOST_LDFLAGS)
+
+$(HOST_BUILD)/h264-order-test: tests/h264_order.c src/h264_order.c src/h264_order.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_LEGACY_ASAN) -o $@ tests/h264_order.c src/h264_order.c
+h264-order-test: $(HOST_BUILD)/h264-order-test
+	./$<
+.PHONY: h264-order-test
+test: h264-order-test
+
+# What a call says to Discord, with and without friends' cameras: tests/voice_cameras.c includes voice.c.
+$(HOST_BUILD)/tests/voice_cameras.o: src/voice.c src/voice_proto.h src/camera.h | build/build_config.h
+$(HOST_BUILD)/voice-cameras-test: $(HOST_BUILD)/tests/voice_cameras.o $(filter-out $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/src/voice.o,$(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC))) $(VOICE_MODEL_ECHO_OBJ) | build/build_config.h
+	@mkdir -p $(@D)
+	@$(HOST_CC) -o $@ $^ $(HOST_DAVE_LINK) -lm $(HOST_LDFLAGS)
+voice-cameras-test: $(HOST_BUILD)/voice-cameras-test
+	./$<
+.PHONY: voice-cameras-test
+test: voice-cameras-test
 
 $(HOST_BUILD)/voice-jitter-test: $(HOST_BUILD)/tests/voice_jitter.o $(HOST_BUILD)/src/voice_jitter.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(OPUS_SRC))
 	@mkdir -p $(@D)
@@ -818,7 +861,7 @@ clean:
 
 # Header dependencies written by -MMD.
 HOST_TEST_OBJ = $(HOST_BUILD)/tests/selftest.o $(HOST_BUILD)/tests/web-lan.o $(HOST_BUILD)/tests/web.o $(HOST_BUILD)/tests/gateway.o \
-	$(HOST_BUILD)/tests/update.o $(HOST_BUILD)/tests/capture_backend.o $(HOST_BUILD)/tests/pcm_engine.o $(HOST_BUILD)/tests/crash_hook.o \
+	$(HOST_BUILD)/tests/update.o $(HOST_BUILD)/tests/capture_backend.o $(HOST_BUILD)/tests/pcm_engine.o $(HOST_BUILD)/tests/voice_cameras.o $(HOST_BUILD)/tests/crash_hook.o \
 	$(HOST_BUILD)/tests/playing_cover.o $(HOST_BUILD)/$(ZLIB)/deflate.o $(HOST_BUILD)/$(ZLIB)/trees.o
 -include $(PS5_OBJ:.o=.d) $(HOST_OBJ:.o=.d) $(HOST_TEST_OBJ:.o=.d) $(HOST_BUILD)/overlay-account-test.d $(HOST_BUILD)/encoder-check-test.d
 

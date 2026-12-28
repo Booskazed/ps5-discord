@@ -16,11 +16,15 @@ Browser login timed out. Try again when ready.
 Browser session was rejected. Sign in again in Discord, then return here.
 Can't reach Discord.
 Can't reach Discord. Check your network or DNS blocker.
+Can't reach the app. Restart Dcord.
+Can't show this camera's picture.
+Can't show this stream's video format.
 Cannot write next to the app
 Capture cleanup failed.
 Capture could not start.
 Capture did not start.
 Capture stopped.
+Choose whose stream to watch.
 Control Center menu is coming back. Ready within a minute.
 Controller audio is still releasing. Try Go Live again.
 Could not connect. Is the headset on and close by?
@@ -35,6 +39,8 @@ Could not save the pairing.
 Could not save this person's voice settings.
 Could not start the video sender.
 Could not start the voice connection.
+Couldn't open the stream.
+Couldn't set up the stream's encryption.
 Create the user dcord-live-dummy first.
 Dcord can't find its install folder. Reinstall Dcord.
 Dcord can't save to its data folder, so sign-in won't be remembered.
@@ -44,11 +50,13 @@ Dcord couldn't turn on Remote Play.
 Discord asked for end-to-end encryption the stream did not set up.
 Discord did not accept H.265; turn it off in Settings.
 Discord did not confirm the voice channel.
+Discord didn't answer.
 Discord rate limited the voice connection. Wait a minute and try again.
 Discord would not stop the ring.
 Discord's stream server did not take H.264.
 Discord's stream server offered no setup this build supports.
 Discord's stream server sent a bad key.
+Discord's stream server sent an unexpected reply. Try again.
 Download does not match the release
 Download failed
 Go Live is stopping, try again.
@@ -65,10 +73,13 @@ No console user is signed in.
 No installed version to update
 No internet connection, or DNS is blocked.
 No internet connection.
+No picture came from the stream.
 No previous version to roll back to
 No such pairing.
 No update to start
+Nobody in the call is live.
 Not enough free space
+Not enough memory.
 Not in a call.
 Nothing staged
 Open Settings > System > Remote Play > Link Device on the PS5 and enter its PIN.
@@ -103,6 +114,9 @@ Signed out. Open the app to sign in again.
 Staged files are not ready
 Stop Go Live before activating the user.
 Stop Go Live before turning on Remote Play.
+Stop Go Live first.
+Stop the other stream first.
+Close the other camera first.
 Switch back to your console user to open Discord.
 Switch to your own console account.
 System checks couldn't start. Try again.
@@ -115,6 +129,7 @@ The capture helper could not be loaded.
 The capture helper could not receive a command.
 The capture helper is missing.
 The capture helper stopped responding.
+The connection to Discord was lost.
 The console did not answer.
 The console is almost out of space.
 The console refused the pairing. Is Remote Play on for this user?
@@ -127,6 +142,9 @@ The voice server chose an encryption mode this build does not use.
 The voice server sent a bad encryption key.
 This channel needs end-to-end encryption, which this build does not support yet.
 This console user has no PSN account id: sign in to PSN once on it.
+This camera sends no picture.
+This person isn't live.
+This person's camera is off.
 This voice server offers no encryption mode this build supports.
 Unknown setting or value out of range.
 Update recovery required; backup kept

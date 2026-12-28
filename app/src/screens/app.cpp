@@ -641,6 +641,7 @@ class DiscordApp final : public app::Concept
             if (route_ == Route::voice)
             {
                 route_ = voice_from_;
+                opened = true; // this press was meant for the call
                 fade_.snap(0.0f);
             }
             if (settings_from_ == Route::voice)

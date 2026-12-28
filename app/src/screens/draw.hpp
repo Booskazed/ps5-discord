@@ -66,6 +66,9 @@ void text_veil(DrawList &list, const Rect &r, float radius, float text_end);
 // Three or more rounded bars: someone is talking.
 void speaking_bars(DrawList &list, float cx, float cy, float height, Color color);
 
+// Prefs::call_big_picture, in the call and in the settings.
+inline constexpr const char *kBigPictures[] = {TN("Streams first"), TN("Who is talking"), TN("I choose")};
+
 // A count pill ("7", "99+") whose right edge is at right; returns its width.
 float count_badge(DrawList &list, const Ink &ink, int count, float right, float cy, float height = 34.0f);
 // The width count_badge will take, for laying out around it.
@@ -99,6 +102,7 @@ void mic_off(DrawList &list, float cx, float cy, float s, Color c);
 void mic(DrawList &list, float cx, float cy, float s, Color c);
 void speaker(DrawList &list, float cx, float cy, float s, Color c);
 void broadcast(DrawList &list, float cx, float cy, float s, Color c);
+void camera(DrawList &list, float cx, float cy, float s, Color c);
 void shield(DrawList &list, float cx, float cy, float s, Color c);
 // Sound that has been cleaned: a waveform with a sparkle.
 void clean_sound(DrawList &list, float cx, float cy, float s, Color c);

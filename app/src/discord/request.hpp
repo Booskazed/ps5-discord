@@ -43,6 +43,10 @@ struct Request
         voice_person, // local playback: user_id, value (0..200 percent), mute
         voice_output, // the call's audio while the app is on screen: tv, or the USB controller
         voice_broadcast, // Go Live on or off: on
+        watch_open,      // show user_id's picture: content = "stream" or "camera"
+        watch_close,     // and stop: as watch_open
+        watch_listen,    // hear user_id's stream, and no other: on
+        watch_volume,    // user_id's stream: value (0..200 percent)
         welcome_seen, // user_id: the console user; value: 1 the welcome or "What's new", 2 this version's system check
         set_pref,     // a console-side setting (Prefs): content = its key, value
         sign_out,     // end the session with Discord and forget it on the console
@@ -62,18 +66,18 @@ struct Request
     std::string reply_to; // message id this answers, or empty
     std::string message_id;
     std::string emoji;    // a Unicode emoji, for react
-    std::string user_id;  // open_dm, voice_person
+    std::string user_id;  // open_dm, voice_person, voice_watch
     std::string nonce;    // set by the client for send: matches the gateway's echo
     bool mute = false;    // voice_set, voice_person
     bool deaf = false;    // voice_set
     bool tv = false;      // voice_output
-    bool on = false;      // voice_broadcast
+    bool on = false;      // voice_broadcast, voice_watch
     bool remove = false;  // react: take this account's reaction off
     std::string sticker_id;   // send: a sticker instead of text
     std::string sticker_name;
     int sticker_format = 1;
     int value = 0;        // set_pref, voice_person
-    std::uint64_t person_seq = 0; // voice_person: match a local edit to its reply
+    std::uint64_t person_seq = 0; // voice_person: match the press to its reply
     bool join_only = false; // voice_call from Live rooms must never start a call
 };
 

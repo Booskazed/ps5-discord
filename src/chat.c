@@ -192,6 +192,8 @@ static void set_voice(cJSON *state)
     copy(s, state, "self_deaf");
     copy(s, state, "mute");
     copy(s, state, "deaf");
+    copy(s, state, "self_stream"); // Go Live
+    copy(s, state, "self_video");  // camera
     cJSON_AddItemToArray(list, s);
 }
 
@@ -228,6 +230,16 @@ static void set_string(cJSON *o, const char *key, const char *value)
 {
     cJSON_DeleteItemFromObject(o, key);
     cJSON_AddItemToObject(o, key, value ? cJSON_CreateString(value) : cJSON_CreateNull());
+}
+
+// A channel's seats go (its call ended, or its server left or came anew), our own with them. Otherwise their Live and
+// camera marks would stand there again with the next call.
+static void drop_seats(const char *channel)
+{
+    const char *mine = str(tree, "my_voice");
+    if (mine && strcmp(mine, channel) == 0)
+        set_string(tree, "my_voice", NULL);
+    cJSON_DeleteItemFromObject(cJSON_GetObjectItem(tree, "voice"), channel);
 }
 
 // Discord permission bits used here.
@@ -438,6 +450,14 @@ static void guild_changed(cJSON *d, int created)
             break;
         }
         ++i;
+    }
+    // Its voice seats too: a new copy of the server brings its own.
+    cJSON *seats = cJSON_GetObjectItem(tree, "voice"), *next;
+    for (cJSON *list = id && seats ? seats->child : NULL; list; list = next) {
+        next = list->next;
+        const char *gid = str(list->child, "guild_id");
+        if (gid && strcmp(gid, id) == 0)
+            drop_seats(list->string);
     }
     if (!created || cJSON_IsTrue(cJSON_GetObjectItem(d, "unavailable")))
         return;
@@ -663,7 +683,9 @@ static void call_changed(cJSON *d, int gone)
     if (!gone && !was_ringing && has_ringing(d, me))
         ring_alert(d);
     cJSON_DeleteItemFromObject(calls, cid);
-    if (!gone) {
+    if (gone)
+        drop_seats(cid);
+    else {
         cJSON *c = cJSON_AddObjectToObject(calls, cid), *r, *vs;
         cJSON *ringing = cJSON_AddArrayToObject(c, "ringing");
         cJSON_ArrayForEach(r, cJSON_GetObjectItem(d, "ringing"))
@@ -1348,6 +1370,8 @@ static int seated(const char *channel_id, const char *me, chat_person *out, int 
         person_of(id, out + n);
         out[n].muted = cJSON_IsTrue(cJSON_GetObjectItem(s, "self_mute")) || cJSON_IsTrue(cJSON_GetObjectItem(s, "mute"));
         out[n].deaf = cJSON_IsTrue(cJSON_GetObjectItem(s, "self_deaf")) || cJSON_IsTrue(cJSON_GetObjectItem(s, "deaf"));
+        out[n].streaming = cJSON_IsTrue(cJSON_GetObjectItem(s, "self_stream"));
+        out[n].video = cJSON_IsTrue(cJSON_GetObjectItem(s, "self_video"));
         n++;
     }
     return n;
@@ -1377,6 +1401,19 @@ int chat_dm_friend(const char *channel_id, chat_person *out)
     }
     pthread_mutex_unlock(&lock);
     return found;
+}
+
+const chat_person *chat_pick_live(const chat_person *people, int n, const char *user, const char **why)
+{
+    const chat_person *found = NULL;
+    int live = 0;
+    for (int i = 0; i < n; i++)
+        if (people[i].streaming && (!user || strcmp(people[i].id, user) == 0))
+            found = people + i, live++;
+    if (live == 1)
+        return found;
+    *why = user ? "This person isn't live." : live ? "Choose whose stream to watch." : "Nobody in the call is live.";
+    return NULL;
 }
 
 int chat_call_people(const char *channel_id, char *name, size_t name_cap, char server[64],

@@ -24,6 +24,7 @@
 #include "../src/status.h"
 #include "../src/resample.h"
 #include "../src/voice.h"
+#include "../src/video_rx.h"
 #include "../src/voice_audio.h"
 #include "../src/voice_proto.h"
 #include "../src/web.h"
@@ -913,12 +914,13 @@ static void unexpected_alert(const char *title, const char *body, const char *ic
 static void test_calls(void)
 {
     cJSON *c = cJSON_Parse("{\"channel_id\":\"20\",\"message_id\":\"77\",\"ringing\":[\"2\"],"
-                           "\"voice_states\":[{\"user_id\":\"2\",\"channel_id\":\"20\",\"self_deaf\":true}]}");
+                           "\"voice_states\":[{\"user_id\":\"2\",\"channel_id\":\"20\",\"self_deaf\":true,\"self_stream\":true,\"self_video\":false}]}");
     chat_dispatch("CALL_CREATE", c);
     cJSON_Delete(c);
     char *t = chat_tree_json();
     assert(strstr(t, "\"calls\":{\"20\":{\"ringing\":[\"2\"],\"message_id\":\"77\",\"caller\":\"\"}}"));
     assert(strstr(t, "\"self_deaf\":true"));  // the voice state keeps deafen for the app
+    assert(strstr(t, "\"self_stream\":true") && strstr(t, "\"self_video\":false")); // and who is live or on camera
     free(t);
     assert(chat_call_active("20") && !chat_call_active("99"));
     char me[32];
@@ -2230,6 +2232,22 @@ static void test_overlay_feed(void)
     assert(chat_call_people("12", call, sizeof call, server, people, 8, &self) == 8);
     assert(!strcmp(server, "Night Shift"));
     assert(!chat_call_people("21", call, sizeof call, server, people, 8, &self) && !server[0]);
+    // A direct call: whom to watch is the one other person, as the call's own list or a later voice state names them.
+    cJSON *dm = cJSON_Parse("{\"channel_id\":\"20\",\"message_id\":\"5\",\"ringing\":[\"1\"],"
+                            "\"voice_states\":[{\"channel_id\":\"20\",\"user_id\":\"2\"}]}");
+    chat_dispatch("CALL_CREATE", dm);
+    cJSON_Delete(dm);
+    for (int i = 0; i < 2; i++) {
+        assert(chat_call_people("20", call, sizeof call, server, people, 2, &self) == 1);
+        assert(!strcmp(people[0].id, "2") && !strcmp(call, "Bob") && !server[0]);
+        dm = cJSON_Parse(i ? "{\"channel_id\":null,\"user_id\":\"2\"}" : "{\"channel_id\":\"20\",\"user_id\":\"1\"}");
+        chat_dispatch("VOICE_STATE_UPDATE", dm);
+        cJSON_Delete(dm);
+    }
+    assert(!chat_call_people("20", call, sizeof call, server, people, 2, &self));
+    dm = cJSON_Parse("{\"channel_id\":\"20\"}");
+    chat_dispatch("CALL_DELETE", dm);
+    cJSON_Delete(dm);
     chat_msg cm;
     cJSON *j = cJSON_Parse("{\"id\":\"900\",\"channel_id\":\"11\",\"type\":0,\"content\":\"<@1> hi <@2>!\","
                            "\"timestamp\":\"2026-11-06T18:14:03.123000+00:00\",\"mentions\":[{\"id\":\"1\"}],"
@@ -2518,8 +2536,198 @@ static void test_account_reset(void)
     cJSON_Delete(j);
 }
 
+static void event(const char *type, const char *json)
+{
+    cJSON *d = cJSON_Parse(json);
+    assert(d);
+    chat_dispatch(type, d);
+    cJSON_Delete(d);
+}
+
+// The tree's my_voice (NULL: in none).
+static int my_call_is(const char *channel)
+{
+    char *json = chat_tree_json();
+    cJSON *tree = cJSON_Parse(json);
+    const char *mine = cJSON_GetStringValue(cJSON_GetObjectItem(tree, "my_voice"));
+    const int is = channel ? mine && !strcmp(mine, channel) : !mine;
+    cJSON_Delete(tree);
+    free(json);
+    return is;
+}
+
+// Go Live and camera marks: self_stream and self_video reach the tree and the call.
+static void test_voice_marks(void)
+{
+    chat_reset();
+    cJSON *ready = cJSON_Parse(
+        "{\"user\":{\"id\":\"1\",\"username\":\"me\"},\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"G\",\"owner_id\":\"1\"},"
+        "\"channels\":[{\"id\":\"12\",\"name\":\"Voice\",\"type\":2}]}]}");
+    chat_dispatch("READY", ready);
+    cJSON_Delete(ready);
+    static const struct { const char *state; int stream, camera; } cases[] = {
+        {"\"self_stream\":true,\"self_video\":true", 1, 1},
+        {"\"self_stream\":true", 1, 0},
+        {"\"self_video\":true", 0, 1},
+        {"\"self_stream\":\"yes\",\"self_video\":1", 0, 0}, // malformed
+        {"\"self_stream\":null", 0, 0},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        char json[200];
+        snprintf(json, sizeof json, "{\"user_id\":\"2\",\"channel_id\":\"12\",\"guild_id\":\"10\",%s}", cases[i].state);
+        cJSON *state = cJSON_Parse(json);
+        assert(state);
+        chat_dispatch("VOICE_STATE_UPDATE", state);
+        cJSON_Delete(state);
+        chat_person who[2], self;
+        assert(chat_room_people("12", who, 2) == 1 && who[0].streaming == cases[i].stream && who[0].video == cases[i].camera);
+        char name[64], server[64];
+        assert(chat_call_people("12", name, sizeof name, server, who, 2, &self) == 1 && who[0].streaming == cases[i].stream &&
+               who[0].video == cases[i].camera);
+    }
+    char *tree = chat_tree_json();
+    assert(strstr(tree, "\"self_stream\":null") && strstr(tree, "\"self_video\":null"));
+    free(tree);
+    // Seats, and their marks, go with the server or the call they were in.
+    chat_person who[2];
+    static const char *const left[][2] = {{"GUILD_DELETE", "{\"id\":\"10\"}"},
+        {"GUILD_CREATE", "{\"id\":\"10\",\"channels\":[]}"}, {"CALL_DELETE", "{\"channel_id\":\"20\"}"}};
+    for (size_t i = 0; i < sizeof left / sizeof *left; i++) {
+        const int call = i == 2;
+        event("VOICE_STATE_UPDATE", call ? "{\"user_id\":\"2\",\"channel_id\":\"20\",\"self_stream\":true}"
+                     : "{\"user_id\":\"2\",\"channel_id\":\"12\",\"guild_id\":\"10\",\"self_stream\":true}");
+        assert(chat_room_people(call ? "20" : "12", who, 2) == 1);
+        event(left[i][0], left[i][1]);
+        assert(!chat_room_people(call ? "20" : "12", who, 2));
+    }
+    // Our own call goes with its seats, and only with them.
+    static const char *const mine = "{\"user_id\":\"1\",\"channel_id\":\"12\",\"guild_id\":\"10\"}";
+    event("VOICE_STATE_UPDATE", mine);
+    event("CALL_DELETE", "{\"channel_id\":\"20\"}");
+    event("GUILD_DELETE", "{\"id\":\"99\"}");
+    assert(my_call_is("12"));
+    event("GUILD_CREATE", "{\"id\":\"10\",\"channels\":[],\"voice_states\":[{\"user_id\":\"1\",\"channel_id\":\"12\"}]}");
+    assert(my_call_is("12"));
+    event("GUILD_DELETE", "{\"id\":\"10\"}");
+    assert(my_call_is(NULL));
+    event("VOICE_STATE_UPDATE", "{\"user_id\":\"1\",\"channel_id\":\"20\"}");
+    event("CALL_DELETE", "{\"channel_id\":\"20\"}");
+    assert(my_call_is(NULL));
+    chat_reset();
+}
+
+// A lost video packet: asked for after 10 ms, twice more 30 ms apart, then at the pace of the way there and back.
+static void test_video_rx_requests(void)
+{
+    video_rx *r = calloc(1, sizeof *r);
+    assert(r);
+    video_rx_init(r, VRX_H264);
+    uint8_t p[40] = {0x80, 101, 0, 1};
+    p[12] = 0x67;
+    assert(video_rx_put(r, p, sizeof p, 0, 1000));
+    p[3] = 3;
+    assert(video_rx_put(r, p, sizeof p, 0, 1000)); // 2 is missing
+    int at[8], n = 0;
+    uint16_t seqs[4];
+    for (int64_t now = 1000; now < 1300; now++) {
+        const size_t k = video_rx_nacks(r, seqs, 4, now);
+        assert(k <= 1 && (!k || seqs[0] == 2));
+        if (k) at[n++] = (int)(now - 1000);
+    }
+    assert(n == 5 && at[0] == 10 && at[1] == 40 && at[2] == 70 && at[3] == 160 && at[4] == 250);
+    uint8_t again[42] = {0x80, 121, 0, 9};
+    again[13] = 2; // which packet it is, then the packet as it was
+    again[14] = 0x41;
+    assert(video_rx_put(r, again, sizeof again, 1, 1310));
+    assert(r->n.repaired == 1 && r->repair.seq == 2 && r->repair.tries == 5 && r->repair.first_ms == 10 &&
+           r->repair.last_ms == 250 && r->repair.came_ms == 310);
+    assert(!video_rx_nacks(r, seqs, 4, 1400));
+    free(r);
+}
+
+// A frame in one packet, with a header extension `ext` (n bytes, a multiple of 4; NULL: none) of that profile.
+static size_t turn_packet(uint8_t *p, uint16_t seq, int key, unsigned profile, const uint8_t *ext, size_t n)
+{
+    size_t at = 12;
+    memset(p, 0, 12);
+    p[0] = ext ? 0x90 : 0x80, p[1] = 0x80 | 101, p[2] = seq >> 8, p[3] = (uint8_t)seq, p[7] = (uint8_t)seq;
+    if (ext) {
+        p[at++] = profile >> 8, p[at++] = (uint8_t)profile, p[at++] = 0, p[at++] = (uint8_t)(n / 4);
+        memcpy(p + at, ext, n), at += n;
+    }
+    p[at++] = key ? 0x67 : 0x41, p[at++] = 0x88, p[at++] = 0x84;
+    return at;
+}
+
+// The next frame as such a packet: the turn it is given out with.
+static int turn_of(video_rx *r, uint16_t seq, int key, unsigned profile, const uint8_t *ext, size_t n)
+{
+    uint8_t p[64], out[64];
+    uint32_t ts;
+    int is_key;
+    assert(video_rx_put(r, p, turn_packet(p, seq, key, profile, ext, n), 0, 1000));
+    assert(video_rx_get(r, out, sizeof out, &ts, &is_key, 1000) == 7 && is_key == key);
+    return r->turn;
+}
+
+// The header note that says how a phone's picture is to be turned (number 4).
+static void test_video_rx_turn(void)
+{
+    video_rx *r = calloc(1, sizeof *r);
+    assert(r);
+    video_rx_init(r, VRX_H264);
+    const uint8_t one[8] = {0x21, 7, 8, 0, 0x40, 0x0d}, two[8] = {2, 0, 0, 4, 1, 3}, up[4] = {0x40, 0};
+    const uint8_t stop[4] = {0xf0, 0x40, 2}, lies[4] = {0x10, 1, 0x4f, 2}, padded[4] = {0, 0, 0x40, 2};
+    assert(turn_of(r, 1, 1, 0, NULL, 0) == 0);
+    assert(turn_of(r, 2, 0, 0xbede, one, 8) == 1); // the mirror and camera bits are not looked at
+    assert(r->notes[0] == (2 << 8 | 2) && r->notes[1] == (4 << 8 | 1) && !r->notes[2]);
+    assert(turn_of(r, 3, 0, 0, NULL, 0) == 1); // silent: as before
+    assert(turn_of(r, 4, 0, 0x1000, two, 8) == 3);
+    assert(r->notes[0] == 2 << 8 && r->notes[1] == (4 << 8 | 1) && !r->notes[2]);
+    assert(turn_of(r, 5, 0, 0xbede, up, 4) == 0); // the frame where it goes back says so
+    assert(turn_of(r, 6, 0, 0xbede, padded, 4) == 2);
+    assert(turn_of(r, 7, 0, 0xbede, stop, 4) == 2 && !r->notes[0]);
+    assert(turn_of(r, 8, 0, 0xbede, lies, 4) == 2); // a note longer than the block
+    assert(turn_of(r, 9, 0, 0x1234, up, 4) == 2);   // another kind of extension
+    assert(turn_of(r, 10, 1, 0, NULL, 0) == 0);     // a silent keyframe is upright
+
+    uint8_t p[64], again[64], out[64];
+    turn_packet(p, 11, 0, 0xbede, one, 8);
+    p[15] = 20; // the block is longer than the packet
+    assert(!video_rx_put(r, p, 27, 0, 1000));
+
+    // A frame's last packet is lost and repeated by RTX: the repeat's header says the turn too.
+    uint32_t ts;
+    int key;
+    p[0] = 0x80, p[1] = 101, p[12] = 0x7c, p[13] = 0x81; // the first piece of two
+    assert(video_rx_put(r, p, 16, 0, 1000));
+    assert(video_rx_put(r, p, turn_packet(p, 13, 0, 0, NULL, 0), 0, 1000)); // 12 is missing
+    assert(!video_rx_get(r, out, sizeof out, &ts, &key, 1000));
+    turn_packet(p, 12, 0, 0xbede, one, 8);
+    p[7] = 11; // the first piece's time
+    p[24] = 0x7c, p[25] = 0x41;
+    memcpy(again, p, 24), again[24] = 0, again[25] = 12, memcpy(again + 26, p + 24, 3);
+    assert(video_rx_put(r, again, 29, 1, 1010));
+    assert(video_rx_get(r, out, sizeof out, &ts, &key, 1010) && !key && r->turn == 1 && r->n.repaired == 1);
+    free(r);
+}
+
+static void test_pick_live(void)
+{
+    chat_person p[3] = {{.id = "1"}, {.id = "2", .streaming = 1}, {.id = "3"}};
+    const char *why = NULL;
+    assert(chat_pick_live(p, 3, NULL, &why) == p + 1 && chat_pick_live(p, 3, "2", &why) == p + 1 && !why);
+    assert(!chat_pick_live(p, 3, "1", &why) && strcmp(why, "This person isn't live.") == 0);
+    assert(!chat_pick_live(p, 3, "9", &why) && !chat_pick_live(p, 1, NULL, &why) && strcmp(why, "Nobody in the call is live.") == 0);
+    p[2].streaming = 1;
+    assert(!chat_pick_live(p, 3, NULL, &why) && chat_pick_live(p, 3, "3", &why) == p + 2);
+}
+
 int main(void)
 {
+    test_pick_live();
+    test_video_rx_requests();
+    test_video_rx_turn();
     test_status_session();
     test_reinstall();
     test_resample();
@@ -2550,6 +2758,7 @@ int main(void)
     test_account_cleanup_order();
     test_account_reset();
     test_chat_premium();
+    test_voice_marks();
     puts("selftest ok");
     return 0;
 }

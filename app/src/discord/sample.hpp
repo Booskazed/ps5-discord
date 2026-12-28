@@ -21,4 +21,8 @@ void apply_sample(Snapshot &snapshot, const Request &request);
 // ring, a failed connection): sets it on the sample account for one picture.
 void sample_picture(Snapshot &snapshot, const std::string &picture);
 
+// The first 1 to 10 made-up people in our call, for pictures of its screen: some with a camera that
+// is watched (Kenji holds the phone upright), Mira live. stream: her stream is watched, not her camera.
+void sample_call(Snapshot &snapshot, int people, bool stream);
+
 } // namespace discord

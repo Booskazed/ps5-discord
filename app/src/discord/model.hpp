@@ -326,6 +326,12 @@ struct Voice
     bool controller_available = false; // USB cable or active controller PCM path
     AudioRoute speaker, microphone;
     std::vector<UsbAudioDevice> usb_devices;
+    struct Watch // somebody else's Go Live, asked for last
+    {
+        std::string state = "off"; // "off", "starting", "live", "error"
+        std::string user, error;   // whose, and why it stopped
+    } watch, watch_camera;        // and somebody's camera
+    bool cameras = false;         // the core can show friends' cameras
     std::string broadcast;        // Go Live: "off", "starting", "live", "error"
     std::string broadcast_error;  // why it stopped, when it did
     std::string replug;           // before Go Live: "ok", "replug" or "unknown" (bc_controller)
@@ -369,6 +375,27 @@ struct VoiceSeat
     bool muted = false;
     bool deafened = false;
     bool speaking = false; // the core heard them in the last ~300 ms (Voice::speaking)
+    bool streaming = false; // Go Live on
+    bool camera = false;
+};
+
+// A stream or camera of somebody in the call that the user chose to see (watching.hpp fills them).
+struct WatchPicture
+{
+    enum class State
+    {
+        opening,
+        playing,
+        ended, // by them, or it cannot be shown (error); stays a moment, so that nobody wonders
+    };
+    std::string user_id;
+    bool camera = false;
+    State state = State::opening;
+    std::uint32_t texture = 0; // none until the first picture
+    float aspect = 16.0f / 9.0f;
+    bool heard = false; // one at a time
+    int volume = 60;    // 0..200 percent, apart from the person's voice
+    std::string error = {}; // why it ended, a sentence; empty: they stopped
 };
 
 // A DM call going on, or ringing (the chat tree's "calls").
@@ -431,6 +458,7 @@ struct Bluetooth
 struct Prefs
 {
     int user = -1; // the console user they belong to; -1 between two users, -2 from a core that does not say
+    int stream_volume = 60; // 0..200 percent: the sound of a stream we watch
     int golive_quality = 0; // 0 720p30, 1 720p60, 2 1080p30, 3 1080p60
     int golive_method = 0; // 0 automatic (default), 1 prefer Remote Play
     int golive_h265 = 0; // experimental SDR HEVC, requires encoder proof
@@ -442,6 +470,7 @@ struct Prefs
     int headset_volume = 10; // 0 = mute; 1..10 = (step - 10) * 4 dB
     bool voice_chat_audio = false; // TV / Controller voices play as PS5 chat audio
     int call_game_audio = 1; // 0 off, 1 lowered while people talk, 2 full (Bluetooth)
+    int call_big_picture = 0; // several pictures in a call: streams first, who is talking, by hand
     bool controller_audio = false; // Automatically use USB controller mic/speaker in calls.
     bool echo_removal = false;      // takes the call's sound out of the microphone
     bool has_echo_removal = false;  // an older core refuses the setting
@@ -485,7 +514,9 @@ struct Prefs
 
     void set(const std::string &key, int value) // a set_pref request, applied here
     {
-        if (key == "golive_quality")
+        if (key == "stream_volume")
+            stream_volume = value;
+        else if (key == "golive_quality")
             golive_quality = value;
         else if (key == "golive_method")
             golive_method = value;
@@ -507,6 +538,8 @@ struct Prefs
             voice_chat_audio = value != 0;
         else if (key == "call_game_audio")
             call_game_audio = value;
+        else if (key == "call_big_picture")
+            call_big_picture = value;
         else if (key == "controller_audio")
             controller_audio = value != 0;
         else if (key == "echo_removal")
@@ -606,6 +639,9 @@ inline constexpr std::size_t kLiveMessages = 50; // a server's, in Snapshot::liv
 
 struct Snapshot
 {
+    std::vector<WatchPicture> watching; // in the order they were opened
+    int watch_limit = 0;                // how many at once; 0: this core cannot show any, so nothing offers it
+    int watch_each = 0;                 // how many streams, and how many cameras; 0: only the limit counts
     unsigned account = 0; // client generation, changes whenever account data is reset
     std::int32_t console_user = -1; // core's effective console owner; never the managed dummy
     std::uint32_t console_generation = 0;
@@ -681,6 +717,8 @@ struct Snapshot
         std::string dir, result; // output/input; pending/ok/failed; empty before first pick
     } overlay_pick;
     std::uint64_t relay_pick_reply = 0;
+    std::uint64_t watch_refusals = 0; // counts up when a stream or camera was not opened
+    std::string watch_refused;        // why the last one was not
     std::string relay_pick_error; // request could not reach the core
     std::string overlay_state; // off starting running stopped reloading outdated; "" = an older core
     std::map<std::string, std::vector<VoiceSeat>> seats; // by channel id: rooms and DM calls

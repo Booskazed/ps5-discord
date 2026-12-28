@@ -96,6 +96,7 @@ static pthread_cond_t stopped_cond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t mlock = PTHREAD_MUTEX_INITIALIZER; // conn's shared part, DAVE
 static char state[16] = "off", error[200];
 static int want, running, viewers;
+static int held; // how many pictures of others are watched: a stream, a camera
 // This generation's STREAM_CREATE came. Until it does, a STREAM_DELETE for the same key is
 // the previous stream's (stopped and started again at once), not this one's.
 static int created;
@@ -198,6 +199,16 @@ void stream_forget_error(void)
     }
     pthread_mutex_unlock(&lock);
     bc_forget_error();
+}
+
+int stream_hold(int on)
+{
+    pthread_mutex_lock(&lock);
+    const int ok = !on || (!want && !running);
+    if (ok)
+        held += on ? 1 : -1;
+    pthread_mutex_unlock(&lock);
+    return ok ? 0 : -1;
 }
 
 int stream_viewers(void)
@@ -1500,6 +1511,10 @@ static int stream_start_locked(char *asked_key)
     }
     if (want)
         return 0;
+    if (held) {
+        set_state_locked("error", "Stop watching first.");
+        return -1;
+    }
     want = 1;
     gen++;
     created = 0;

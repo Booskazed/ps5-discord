@@ -632,6 +632,14 @@ void broadcast(DrawList &list, float cx, float cy, float s, Color c)
     }
 }
 
+void camera(DrawList &list, float cx, float cy, float s, Color c)
+{
+    list.rounded_rect({cx - s * 0.46f, cy - s * 0.28f, s * 0.62f, s * 0.56f}, s * 0.12f, c);
+    const float lens[] = {cx + s * 0.20f, cy - s * 0.06f, cx + s * 0.46f, cy - s * 0.24f,
+                          cx + s * 0.46f, cy + s * 0.24f, cx + s * 0.20f, cy + s * 0.06f};
+    list.polygon(lens, 4, c);
+}
+
 void shield(DrawList &list, float cx, float cy, float s, Color c)
 {
     // Sloping shoulders and tapered sides meet at a pointed base.

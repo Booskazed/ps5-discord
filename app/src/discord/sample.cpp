@@ -311,6 +311,7 @@ void apply_voice(Snapshot &s, const Request &r)
     case Request::Kind::voice_answer:
         if (r.join_only && !call_in(s, r.channel_id))
             return;
+        s.watching.clear();
         if (s.voice.active())
             drop_me(s.voice.channel_id); // moving: out of the old room first
         drop_me(r.channel_id);            // and no second seat in the new one
@@ -342,10 +343,37 @@ void apply_voice(Snapshot &s, const Request &r)
     case Request::Kind::voice_decline:
         stop_ringing(r.channel_id);
         break;
+    case Request::Kind::watch_open:
+    {
+        const bool camera = r.content == "camera";
+        const bool first = std::none_of(s.watching.begin(), s.watching.end(), [](const WatchPicture &p) { return !p.camera; });
+        if (static_cast<int>(s.watching.size()) >= s.watch_limit ||
+            std::any_of(s.watching.begin(), s.watching.end(), [&](const WatchPicture &p) { return p.user_id == r.user_id && p.camera == camera; }))
+            break;
+        WatchPicture picture;
+        picture.user_id = r.user_id;
+        picture.camera = camera;
+        picture.heard = first && !camera; // later ones come in silent
+        s.watching.push_back(picture);
+        break;
+    }
+    case Request::Kind::watch_close:
+        std::erase_if(s.watching, [&](const WatchPicture &p) { return p.user_id == r.user_id && p.camera == (r.content == "camera"); });
+        break;
+    case Request::Kind::watch_listen:
+        for (WatchPicture &p : s.watching)
+            p.heard = r.on && !p.camera && p.user_id == r.user_id;
+        break;
+    case Request::Kind::watch_volume:
+        for (WatchPicture &p : s.watching)
+            if (!p.camera && p.user_id == r.user_id)
+                p.volume = std::clamp(r.value, 0, 200);
+        break;
     case Request::Kind::voice_leave:
         if (s.voice.active())
             drop_me(s.voice.channel_id);
         s.voice = Voice{};
+        s.watching.clear();
         break;
     case Request::Kind::voice_set:
         if (r.content == "mute")
@@ -518,6 +546,36 @@ void apply_sample(Snapshot &s, const Request &r)
 
 namespace discord
 {
+
+void sample_call(Snapshot &s, int people, bool stream)
+{
+    static const char *const kWho[] = {"theo", "me", "mira", "kenji", "lily", "ana", "jo", "sam", "rin", "alex"};
+    std::vector<VoiceSeat> &seats = s.seats[s.voice.channel_id];
+    seats.clear();
+    s.watching.clear();
+    s.watch_limit = 4;
+    for (int i = 0; i < std::min(people, 10); ++i)
+    {
+        VoiceSeat seat{kWho[i]};
+        const std::string &id = seat.user_id;
+        seat.camera = id == "theo" || id == "mira" || id == "kenji" || id == "ana";
+        seat.streaming = id == "mira";
+        seat.muted = id == "mira" || id == "lily";
+        seat.speaking = i == 0;
+        if (seat.camera)
+        {
+            WatchPicture picture;
+            picture.user_id = id;
+            picture.camera = !(stream && seat.streaming);
+            picture.heard = !picture.camera;
+            if (id == "kenji")
+                picture.aspect = 9.0f / 16.0f;
+            s.watching.push_back(picture);
+        }
+        seats.push_back(seat);
+    }
+    s.voice.member_count = static_cast<int>(seats.size());
+}
 
 void sample_picture(Snapshot &s, const std::string &picture)
 {

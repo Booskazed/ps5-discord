@@ -58,6 +58,10 @@ typedef enum { VAU_NOT_VOICE, VAU_BAD_KEY, VAU_BAD_RTP, VAU_BAD_DAVE, VAU_BAD_DA
 size_t vau_open_packet(DAVEDecryptorHandle dec, const uint8_t key[32], const uint8_t *pkt, size_t n,
                        uint8_t *out, size_t cap, vau_rtp *rtp, vau_refusal *why);
 
+// The same from the opened packet on.
+size_t vau_open_plain(DAVEDecryptorHandle dec, const uint8_t *plain, size_t n, uint8_t *out, size_t cap, vau_rtp *rtp,
+                      vau_refusal *why);
+
 // Mix: sum speakers into acc (2 * VAU_FRAME samples), then limit with 1 dB headroom.
 void vau_mix_add(int32_t *acc, const int16_t *stereo, int percent);
 void vau_mix_out(const int32_t *acc, int16_t *stereo);
@@ -109,6 +113,34 @@ int vau_system_mute_user(int32_t *user);
 int vau_system_mute_set(int32_t user, int muted, int publish, int *attempted);
 // Gateway SPEAKING (op 5) from another user: ssrc -> user id. Our own ssrc is ignored.
 void vau_map_ssrc(uint32_t ssrc, const char *user_id);
+// 1 when somebody's voice has this number.
+int vau_is_voice(uint32_t ssrc);
+// The sound of the stream we watch (watch.c), mixed at its own volume into the call it was begun in, and no other.
+void vau_show_begin(unsigned call);
+// One opened RTP packet, and its DAVE decryptor, which stays the caller's. 1 when it is to be heard.
+int vau_show_packet(DAVEDecryptorHandle dec, const uint8_t *plain, size_t n);
+// How long it waits for its picture, in steps of 20 ms, at most VAU_SHOW_STEPS. Until the first call after vau_show_begin
+// nothing of it is heard, for 2 s at most; a later change comes slowly, faded over.
+#define VAU_SHOW_STEPS 25
+void vau_show_delay(int steps);
+void vau_show_end(void); // silent at once, whatever still arrives
+// Cameras (camera.c) come over the call's own connection, whose socket only the engine reads. Packets that are not sound go
+// to `take` as they came, still sealed; it is called by the engine's thread and must not wait. NULL: they are thrown away.
+// Returns when `take` is no longer running.
+void vau_video(void (*take)(const uint8_t *pkt, size_t n));
+// The connection as it is now. number: 0 while there is none, another one after every attach. keys: changes whenever a
+// person's DAVE key may have changed.
+typedef struct {
+    unsigned number, keys;
+    uint8_t key[32];
+    uint32_t ssrc;
+    int dave_version;
+} vau_line;
+void vau_line_now(vau_line *out);
+// Gives the caller's decryptor the person's present key. 0 when there is none yet.
+int vau_video_key(const char *user_id, DAVEDecryptorHandle dec);
+// Seals plain RTCP with the engine's packet counter (no number may be used twice with one key) and sends it.
+int vau_send_rtcp(unsigned number, const uint8_t *plain, size_t n);
 // Client disconnect (op 13): forget the speaker and free its decoder.
 // A user in the call (op 11) whose ssrc is not known yet; their audio identifies them.
 void vau_expect_user(const char *user_id);

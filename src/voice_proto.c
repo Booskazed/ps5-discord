@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "voice_proto.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <cJSON.h>
@@ -30,10 +32,10 @@ static void gcm_nonce(uint8_t nonce[GCM_NONCE], uint32_t counter)
     nonce[3] = counter;
 }
 
-size_t voice_gcm_seal(const uint8_t key[32], uint32_t counter, const uint8_t *pkt, size_t len,
-                      uint8_t *out, size_t cap)
+static size_t gcm_seal(const uint8_t key[32], uint32_t counter, const uint8_t *pkt, size_t len, uint8_t *out, size_t cap,
+                       int rtcp)
 {
-    size_t hlen = voice_rtp_header_len(pkt, len);
+    const size_t hlen = rtcp ? (len >= 8 ? 8 : 0) : voice_rtp_header_len(pkt, len);
     if (!hlen || cap < len + GCM_TAG + GCM_COUNTER)
         return 0;
     uint8_t nonce[GCM_NONCE], tag[GCM_TAG];
@@ -53,6 +55,18 @@ size_t voice_gcm_seal(const uint8_t key[32], uint32_t counter, const uint8_t *pk
     out[len + GCM_TAG + 2] = counter >> 8;
     out[len + GCM_TAG + 3] = counter;
     return len + GCM_TAG + GCM_COUNTER;
+}
+
+size_t voice_gcm_seal(const uint8_t key[32], uint32_t counter, const uint8_t *pkt, size_t len,
+                      uint8_t *out, size_t cap)
+{
+    return gcm_seal(key, counter, pkt, len, out, cap, 0);
+}
+
+size_t voice_gcm_seal_rtcp(const uint8_t key[32], uint32_t counter, const uint8_t *pkt, size_t len,
+                           uint8_t *out, size_t cap)
+{
+    return gcm_seal(key, counter, pkt, len, out, cap, 1);
 }
 
 static size_t gcm_open(const uint8_t key[32], const uint8_t *pkt, size_t len, uint8_t *out, size_t cap, int rtcp)
@@ -302,6 +316,110 @@ char *voice_json_select_udp(const char *address, uint16_t port, const char *mode
     cJSON_AddStringToObject(d, "protocol", "udp");
     cJSON_AddItemToObject(d, "data", data);
     return op_json(1, d);
+}
+
+char *voice_json_identify_video(const char *server_id, const char *channel_id, const char *user_id, const char *session_id,
+                                const char *token, int dave_max_version, const char *type)
+{
+    cJSON *d = cJSON_CreateObject();
+    cJSON_AddStringToObject(d, "server_id", server_id);
+    if (channel_id && *channel_id)
+        cJSON_AddStringToObject(d, "channel_id", channel_id);
+    cJSON_AddStringToObject(d, "user_id", user_id);
+    cJSON_AddStringToObject(d, "session_id", session_id);
+    cJSON_AddStringToObject(d, "token", token);
+    cJSON_AddNumberToObject(d, "max_dave_protocol_version", dave_max_version);
+    cJSON_AddTrueToObject(d, "video");
+    cJSON *s = cJSON_CreateObject();
+    cJSON_AddStringToObject(s, "type", type);
+    cJSON_AddStringToObject(s, "rid", "100");
+    cJSON_AddNumberToObject(s, "quality", 100);
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(d, "streams"), s);
+    return op_json(0, d);
+}
+
+char *voice_json_select_video(const char *address, uint16_t port, const char *mode)
+{
+    cJSON *d = cJSON_CreateObject();
+    cJSON_AddStringToObject(d, "protocol", "udp");
+    cJSON *data = cJSON_AddObjectToObject(d, "data");
+    cJSON_AddStringToObject(data, "address", address);
+    cJSON_AddNumberToObject(data, "port", port);
+    cJSON_AddStringToObject(data, "mode", mode);
+    cJSON *codecs = cJSON_AddArrayToObject(d, "codecs");
+    cJSON *a = cJSON_CreateObject();
+    cJSON_AddStringToObject(a, "name", "opus");
+    cJSON_AddStringToObject(a, "type", "audio");
+    cJSON_AddNumberToObject(a, "priority", 1000);
+    cJSON_AddNumberToObject(a, "payload_type", VOICE_PT_OPUS);
+    cJSON_AddItemToArray(codecs, a);
+    cJSON *v = cJSON_CreateObject();
+    cJSON_AddStringToObject(v, "name", "H264"); // the one format every sender can make
+    cJSON_AddStringToObject(v, "type", "video");
+    cJSON_AddNumberToObject(v, "priority", 1000);
+    cJSON_AddNumberToObject(v, "payload_type", VOICE_PT_H264);
+    cJSON_AddNumberToObject(v, "rtx_payload_type", VOICE_PT_H264_RTX);
+    cJSON_AddTrueToObject(v, "encode");
+    cJSON_AddTrueToObject(v, "decode");
+    cJSON_AddItemToArray(codecs, v);
+    return op_json(1, d);
+}
+
+char *voice_json_want(const uint32_t *pictures, int n, uint32_t want, int size)
+{
+    cJSON *d = cJSON_CreateObject();
+    cJSON_AddNumberToObject(d, "any", 100);
+    for (int i = 0; i < n; i++) {
+        char id[12];
+        snprintf(id, sizeof id, "%u", pictures[i]);
+        cJSON_AddNumberToObject(d, id, pictures[i] == want ? size : 0);
+    }
+    return op_json(15, d);
+}
+
+// 0..max, as a number or as text; 0 for anything else.
+static uint32_t number_to(const cJSON *o, const char *key, uint32_t max)
+{
+    const cJSON *v = cJSON_GetObjectItem(o, key);
+    if (cJSON_IsNumber(v))
+        return v->valuedouble >= 0 && v->valuedouble <= max ? (uint32_t)v->valuedouble : 0;
+    const long long n = cJSON_IsString(v) ? strtoll(v->valuestring, NULL, 10) : 0;
+    return n >= 0 && n <= (long long)max ? (uint32_t)n : 0;
+}
+
+int voice_video_numbers(const cJSON *d, uint32_t *ssrc, uint32_t *rtx)
+{
+    *ssrc = number_to(d, "video_ssrc", UINT32_MAX);
+    *rtx = number_to(d, "rtx_ssrc", UINT32_MAX);
+    int listed = 0, best = -1;
+    const cJSON *s;
+    cJSON_ArrayForEach(s, cJSON_GetObjectItem(d, "streams"))
+    {
+        const int quality = (int)number_to(s, "quality", 100);
+        const uint32_t id = number_to(s, "ssrc", UINT32_MAX);
+        listed = 1;
+        if (id && quality > best && !cJSON_IsFalse(cJSON_GetObjectItem(s, "active")))
+            best = quality, *ssrc = id, *rtx = number_to(s, "rtx_ssrc", UINT32_MAX);
+    }
+    return *ssrc && (!listed || best >= 0);
+}
+
+int voice_video_all(const cJSON *d, uint32_t *out, int max)
+{
+    int n = 0;
+    if ((out[0] = number_to(d, "video_ssrc", UINT32_MAX)))
+        n = 1;
+    const cJSON *s;
+    cJSON_ArrayForEach(s, cJSON_GetObjectItem(d, "streams"))
+    {
+        const uint32_t id = number_to(s, "ssrc", UINT32_MAX);
+        int known = !id;
+        for (int i = 0; i < n; i++)
+            known |= out[i] == id;
+        if (!known && n < max)
+            out[n++] = id;
+    }
+    return n;
 }
 
 char *voice_json_speaking(int speaking, uint32_t ssrc)

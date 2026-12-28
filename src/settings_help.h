@@ -52,6 +52,10 @@ static const struct SettingHelp kSettingHelp[] = {
     {"call_game_audio", "Game sound during calls",
      "Game sound in a USB or Bluetooth headset while you are in a call. Lowered while talking turns "
      "the game down whenever someone speaks. Off plays only the call."},
+    {"call_big_picture", "Big picture",
+     "Chooses which picture in a call is the big one. Streams first shows a live stream, or whoever is "
+     "talking when nobody streams. Who is talking follows the voice, not short replies. A picture you "
+     "pick with Cross stays big until it ends or you turn off Keep it big."},
     {"mute_tv", "Mute TV when using a headset",
      "Keeps the TV silent while a USB or Bluetooth headset plays the game. Turn it off to hear the "
      "game on both."},
