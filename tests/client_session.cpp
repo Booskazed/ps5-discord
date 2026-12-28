@@ -915,6 +915,113 @@ int main()
                  [&] { assert(client.poll_events()); });
         assert(client.snapshot_.notices.size() == 1 && client.snapshot_.notices.back().text == "first");
 
+        // What comes in while its chat is on screen is read: a second later, all in one request, with the app in front.
+        discord::Request seen;
+        seen.kind = discord::Request::Kind::mark_read;
+        seen.channel_id = "c1";
+        seen.account = client.account_;
+        const auto at = [&](std::int64_t ms, const char *message) {
+            fake_mono = ms;
+            seen.message_id = message;
+            client.submit(seen);
+        };
+        const auto nothing = [&] {
+            client.read_seen();
+            no_connection();
+        };
+        const auto read = [&](const char *message, const char *answer) {
+            std::string ack;
+            std::thread server([&] { serve_one(answer, 200, &ack); });
+            client.read_seen();
+            server.join();
+            assert(ack.starts_with("POST /api/ack ") && ack.find(std::string("\"message\":\"") + message + "\"") != std::string::npos &&
+                   ack.find("\"channel\":\"c1\"") != std::string::npos && ack.find("\"me\":\"" + client.snapshot_.me.id + "\"") != std::string::npos);
+        };
+        const std::string me = client.snapshot_.me.id;
+        at(5000, "");
+        nothing();
+        at(5100, "601");
+        assert(client.queue_.empty());
+        nothing();
+        at(5500, "602");
+        nothing();
+        at(6100, "603"); // a second after the first
+        read("603", "{\"status\":200,\"body\":{}}");
+        at(9000, "603");
+        nothing();
+        at(9100, "602"); // an older one: the newest was deleted
+        nothing();
+        at(9200, "604");
+        client.set_front(false); // a game is in front
+        fake_mono = 10900;
+        nothing();
+        fake_mono = 12000;
+        nothing();
+        client.set_front(true);
+        fake_mono = 12500;
+        nothing();
+        at(12600, ""); // gone again before the second was over
+        nothing();
+        at(12700, "604");
+        nothing();
+        at(13700, "604");
+        read("604", "{\"status\":403,\"body\":{}}"); // refused: not again
+        at(50000, "604");
+        nothing();
+        at(60000, "604");
+        nothing();
+        at(60100, "605");
+        nothing();
+        at(61200, "605");
+        read("605", "{\"status\":429,\"body\":{}}"); // later, once
+        at(62500, "606");
+        nothing();
+        at(65000, "606");
+        nothing();
+        at(71300, "606");
+        read("606", "{\"status\":204,\"body\":null}");
+        at(71400, "607"); // right after it, with nothing in between: a second of its own
+        nothing();
+        at(72300, "608");
+        nothing();
+        at(72400, "608");
+        read("608", "{"); // cut off: again, but not before ten seconds
+        at(73000, "608");
+        nothing();
+        at(82300, "608");
+        nothing();
+        at(82400, "608");
+        read("608", "{\"status\":200,\"body\":{}}");
+        seen.channel_id = "c2"; // the next chat has a second of its own
+        at(83000, "609");
+        nothing();
+        seen.channel_id = "c1";
+        at(84100, "609");
+        nothing();
+        at(85100, "609");
+        read("609", "{\"status\":200,\"body\":{}}");
+        at(85200, "6091");
+        nothing();
+        at(86300, "6091");
+        read("6091", "{\"status\":409,\"body\":null}"); // the account is not known yet: again later
+        at(87400, "6091");
+        nothing();
+        at(96300, "6091");
+        read("6091", "{\"status\":200,\"body\":{}}");
+        ++client.account_; // another account: what was on the old one's screen is not its own
+        at(97000, "610");
+        nothing();
+        fake_mono = 99000;
+        nothing();
+        seen.account = client.account_;
+        at(100000, "601"); // read by the other account, not by this one
+        nothing();
+        at(101000, "601");
+        read("601", "{\"status\":200,\"body\":{}}");
+        at(102000, "");
+        --client.account_;
+        nothing();
+
         // Resume with only queued messages, while the monotonic clock advanced
         // less than Discord's clock. No queued message may establish a new skew anchor.
         fake_mono = 22000;

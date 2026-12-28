@@ -29,6 +29,7 @@ int g_home_drawn = 0;
 int g_server_drawn = 0, g_chat_drawn = 0, g_settings_drawn = 0;
 std::optional<screens::HomeOpen> g_home_next_open;
 int g_home_tab = -1; // the tab Home was told to show
+std::string g_newest; // the open chat's newest message, on screen
 float g_transform_y = 0.0f; // the last one drawn: where a scrolled page starts
 float g_notes_end = 0.0f;   // where the last line of the Release notes was drawn, on their page
 std::optional<discord::Request::Kind> g_settings_request;
@@ -226,6 +227,7 @@ bool Chat::update(const discord::Snapshot &, const hui::InputFrame &, float, hui
     return true;
 }
 void Chat::draw(const discord::Snapshot &, DrawList &) const { ++g_chat_drawn; }
+std::string Chat::newest_seen(const discord::Snapshot &) const { return g_newest; }
 
 void VoiceRoom::open(const std::string &channel_id)
 {
@@ -1832,6 +1834,69 @@ int main()
         draw_app(*app);
         assert(g_confirm_titles.empty());
         assert(g_busy_titles.size() == 1 && g_busy_titles[0] == "Couldn't join raid");
+    }
+
+    // The open chat's newest message is reported once, and not while something covers the chat,
+    // the PS5's home screen is in front or nobody has pressed a button for five minutes.
+    {
+        const auto saved = snapshot;
+        snapshot.voice = {};
+        snapshot.update = {};
+        snapshot.calls.clear();
+        snapshot.connection = discord::Connection::ready;
+        auto app = make_app();
+        settle(*app);
+        const auto seen = [&](const hui::InputFrame &input, float dt) {
+            submitted.clear();
+            app->update(input, dt, feedback);
+            std::string out = "-"; // nothing said
+            for (const discord::Request &r : submitted)
+                if (r.kind == discord::Request::Kind::mark_read)
+                {
+                    assert(out == "-" && r.channel_id == "dm1");
+                    out = r.message_id;
+                }
+            return out;
+        };
+        g_newest = "501";
+        g_home_next_open = screens::HomeOpen{"", "dm1", "", false};
+        assert(seen({}, 0.016f) == "-"); // the frame that opens it
+        assert(seen({}, 0.016f) == "501" && seen({}, 0.016f) == "-");
+        g_newest = "502";
+        assert(seen({}, 0.016f) == "502");
+        g_newest.clear(); // scrolled up
+        assert(seen({}, 0.016f).empty() && seen({}, 0.016f) == "-");
+        g_newest = "503";
+        snapshot.in_background = true;
+        assert(seen({}, 0.016f) == "-");
+        snapshot.in_background = false;
+        assert(seen({}, 0.016f) == "503");
+        discord::Call ring;
+        ring.channel_id = "incoming";
+        ring.ringing = {snapshot.me.id};
+        snapshot.calls = {ring};
+        assert(seen({}, 0.016f).empty());
+        snapshot.calls.clear();
+        assert(seen({}, 0.016f) == "503");
+        snapshot.connection = discord::Connection::reconnecting;
+        assert(seen({}, 0.016f).empty());
+        snapshot.connection = discord::Connection::ready;
+        assert(seen({}, 0.016f) == "503" && seen({}, 200.0f) == "-" && seen({}, 200.0f).empty());
+        hui::InputFrame resting; // a controller lying on a trigger is nobody
+        resting.held = hui::action_bit(hui::Action::west);
+        assert(seen(resting, 0.016f) == "-" && seen(right, 0.016f) == "503");
+        // The touchpad opens a banner's chat: the old chat's message is not the new one's.
+        discord::Notice notice;
+        notice.seq = 900;
+        notice.channel_id = "dm2";
+        snapshot.notices = {notice};
+        snapshot.prefs.notify_dm = true;
+        assert(seen({}, 0.016f) == "-");
+        hui::InputFrame touch;
+        touch.pressed = hui::action_bit(hui::Action::touch);
+        assert(seen(touch, 0.016f).empty());
+        g_newest.clear();
+        snapshot = saved;
     }
 
     // The first pages. Each step: a press, then what is in front.

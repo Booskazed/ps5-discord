@@ -627,6 +627,19 @@ Rect Chat::row_rect(const Row &row) const
     return {left() - 16.0f, y, kRight - left() + 32.0f, row.height};
 }
 
+std::string Chat::newest_seen(const discord::Snapshot &s) const
+{
+    const std::vector<discord::Message> &ms = messages(s);
+    std::size_t i = ms.size();
+    while (i > 0 && (ms[i - 1].pending || ms[i - 1].failed)) // Discord does not know our unsent ones
+        --i;
+    if (i == 0 || mode_ != Mode::browse)
+        return {};
+    const float bottom = i == ms.size() ? 0.0f : layout(s)[i - 1].bottom;
+    const float end = kListBottom - bottom + scroll_.value;
+    return end > kTop && end <= kListBottom + kPadBottom ? ms[i - 1].id : std::string();
+}
+
 bool Chat::update(const discord::Snapshot &s, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback,
                   std::vector<discord::Request> &requests)
 {

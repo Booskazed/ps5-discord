@@ -28,6 +28,7 @@ struct Request
         react,        // add (or remove) emoji to message_id in channel_id: Unicode, or a server's name:id
         open_dm,      // find or create the DM with user_id (Snapshot::dm_by_user)
         prefetch,     // load history ahead of an open, without marking it read
+        mark_read,    // message_id, the newest of channel_id, is on screen ("": it is not): read it
         edit,         // replace message_id's content (the account's own message)
         remove,       // delete message_id (the account's own message)
         load_sticker_packs, // Discord's own sticker packs, for the picker (Snapshot::sticker_packs)

@@ -123,6 +123,8 @@ class Client
     void poll_chat();
     void show_language(int choice);
     void poll_voice();
+    void read_seen();   // what came in while its chat was on screen
+    void mark_read(const std::string &channel, const std::string &message, const std::string &me);
     bool poll_events(); // false: the core did not answer
     void poll_mentions();
     void handle(const Request &request);
@@ -156,6 +158,7 @@ class Client
     std::uint64_t taken_ = 0;
     std::deque<Request> queue_;
     Request open_; // the last open_channel: the chat on screen (guarded by mutex_)
+    Request seen_; // the newest message on screen now, message_id "": none (guarded by mutex_)
     std::uint64_t core_session_ = 0; // last /api/state account/sign-in generation
     bool core_session_known_ = false;
     std::atomic<unsigned> account_{0}; // grows when the account's data is reset
@@ -171,6 +174,11 @@ class Client
     std::atomic<std::int64_t> last_mentions_ms_{0}; // zeroed for a refresh now
     std::atomic<unsigned> changes_{0}; // messages deleted and edited, and events missed, so far
     std::int64_t last_voice_ms_ = 0; // a voice command zeroes it: the state comes back at once
+    std::string read_channel_, read_message_; // worker only: marked read, or refused: not asked for again
+    unsigned read_account_ = 0;               // worker only: whose these are
+    std::string unread_channel_;              // worker only: something new is on screen there
+    std::int64_t unread_since_ms_ = -1;       // worker only: since then; -1: nothing
+    std::int64_t read_retry_ms_ = 0;          // worker only: no other try before
     std::uint64_t notice_seq_ = 0; // Notice::seq, under mutex_
     std::uint64_t voice_seq_ = 0;  // Snapshot::voice_seq, under mutex_
     std::uint64_t bt_connect_seq_ = 0; // Snapshot::bt_connect.seq, under mutex_

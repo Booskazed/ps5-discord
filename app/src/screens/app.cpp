@@ -366,7 +366,22 @@ class DiscordApp final : public app::Concept
         if (still_held || arrival_ > 0.0f || (away && !context_.snapshot.voice.rp_dummy.in_front))
             ignore_confirm(input);
         toasts_.style.reduced_motion = context_.settings.reduced_motion;
+        seen_message_.clear();
         update_screen(input, dt, feedback);
+        // Nobody may be there when no button was pressed for a while: the PS5 dims its screen, a TV can be off.
+        idle_ = raw.pressed || raw.nav != Direction::none || !raw.typed.empty() ? 0.0f : idle_ + dt;
+        if (away || idle_ > kIdleSeconds || route_ != Route::chat || chat_.channel() != seen_channel_ ||
+            !joining_.empty() || leaving_ || overlay_prompt_) // left or covered in this frame
+            seen_message_.clear();
+        if (seen_message_ != seen_sent_)
+        {
+            seen_sent_ = seen_message_;
+            discord::Request seen;
+            seen.kind = discord::Request::Kind::mark_read;
+            seen.channel_id = seen_channel_;
+            seen.message_id = seen_message_;
+            submit(seen);
+        }
         wear_theme(dt);
         preview_.update(route_ == Route::settings ? settings_.preview() : welcoming() ? welcome_.preview() : std::nullopt, dt);
         toasts_.update(dt, feedback);
@@ -1004,6 +1019,11 @@ class DiscordApp final : public app::Concept
         else
         {
             const bool stay = chat_.update(context_.snapshot, input, dt, feedback, requests);
+            if (stay) // only here: whatever covers the chat takes the input before it
+            {
+                seen_channel_ = chat_.channel();
+                seen_message_ = chat_.newest_seen(context_.snapshot);
+            }
             if (chat_.take_voice()) // Square: call the DM, or open the room in use
             {
                 const std::string channel = chat_.channel();
@@ -1218,6 +1238,9 @@ class DiscordApp final : public app::Concept
     bool save_warning_shown_ = false;
     unsigned account_ = 0;
     Route route_ = Route::home;
+    std::string seen_channel_, seen_message_, seen_sent_; // the open chat's newest message, on screen; as last reported
+    float idle_ = 0.0f; // seconds without a button
+    static constexpr float kIdleSeconds = 300.0f;
     Route settings_from_ = Route::home; // the screen Circle returns to from settings
     bool about_page_ = false; // the open welcome page came from Settings and leads back; settings_from_ stays as it was
     Route voice_from_ = Route::home; // the screen Circle returns to from the voice room

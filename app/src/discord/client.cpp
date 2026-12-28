@@ -1391,7 +1391,7 @@ static bool account_owned(Request::Kind kind)
     case K::open_channel: case K::load_older: case K::send: case K::react: case K::open_dm:
     case K::prefetch: case K::edit: case K::remove: case K::voice_join: case K::voice_call:
     case K::voice_answer: case K::voice_decline: case K::voice_broadcast: case K::sign_out:
-    case K::voice_person:
+    case K::voice_person: case K::mark_read:
     case K::browser_login: case K::browser_cancel: case K::link_login: case K::link_browser: case K::qr_login:
     case K::login_keep: case K::login_other: case K::qr_restart:
         return true;
@@ -1411,6 +1411,12 @@ void Client::submit(const Request &incoming)
     std::lock_guard<std::mutex> lock(mutex_);
     if (account_owned(incoming.kind) && incoming.account != account_)
         return;
+    if (incoming.kind == Request::Kind::mark_read) // read_seen sends it, not for every message
+    {
+        seen_ = incoming;
+        seen_.me = snapshot_.me.id;
+        return;
+    }
     if (incoming.kind == Request::Kind::voice_person)
     {
         if (incoming.user_id.empty() || incoming.user_id == snapshot_.me.id)
@@ -1743,6 +1749,7 @@ void Client::run()
                     poll_chat();
                 if (now - last_mentions_ms_ >= 30000)
                     poll_mentions();
+                read_seen();
             }
             for (;;)
             {
@@ -2193,6 +2200,52 @@ void Client::poll_chat()
             }
     }
     publish();
+}
+
+// Messages that come while their chat is on screen are read, as in Discord: a second after the
+// first of them, all in one request. Only with the app in front.
+void Client::read_seen()
+{
+    Request seen;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        seen = seen_;
+    }
+    if (read_account_ != account_)
+    {
+        read_account_ = account_;
+        read_channel_.clear();
+        read_retry_ms_ = 0;
+        unread_since_ms_ = -1;
+    }
+    const std::int64_t now = monotonic_ms();
+    if (seen.message_id.empty() || seen.account != read_account_ || !g_front ||
+        (seen.channel_id == read_channel_ && !newer_id(seen.message_id, read_message_)))
+        unread_since_ms_ = -1;
+    else if (unread_since_ms_ < 0 || unread_channel_ != seen.channel_id)
+    {
+        unread_channel_ = seen.channel_id;
+        unread_since_ms_ = now;
+    }
+    else if (now - unread_since_ms_ >= 1000 && now >= read_retry_ms_)
+    {
+        unread_since_ms_ = -1;
+        mark_read(seen.channel_id, seen.message_id, seen.me);
+    }
+}
+
+void Client::mark_read(const std::string &channel, const std::string &message, const std::string &me)
+{
+    const Reply reply = http(port_, "POST", "/api/ack", json{{"channel", channel}, {"message", message}, {"me", me}}.dump());
+    const json r = json::parse(reply.body, nullptr, false);
+    const int status = reply.status == 200 ? clamp_num(num(r, "status", 0.0), 0) : reply.status; // 0: cut off
+    if (status >= 200 && status < 500 && status != 429 && status != 409) // 409: the core does not know yet whose it is
+    {
+        read_channel_ = channel;
+        read_message_ = message;
+    }
+    else
+        read_retry_ms_ = monotonic_ms() + 10000;
 }
 
 // GET /api/voice. Keep the last observation until the core answers successfully.
@@ -2740,6 +2793,8 @@ void Client::handle(const Request &request)
     case Request::Kind::recheck_health:
         update_health();
         break;
+    case Request::Kind::mark_read: // submit() keeps it: never queued
+        break;
     case Request::Kind::browser_login:
     case Request::Kind::link_login:
     case Request::Kind::link_browser:
@@ -2913,7 +2968,7 @@ void Client::handle(const Request &request)
         if (const std::string known = text(r, "newest"); newer_id(known, newest))
             newest = known;
         if (request.kind == Request::Kind::open_channel && !newest.empty())
-            http(port_, "POST", "/api/ack", ours({{"channel", request.channel_id}, {"message", newest}}));
+            mark_read(request.channel_id, newest, request.me);
         break;
     }
     case Request::Kind::send: {
