@@ -14,8 +14,11 @@
 #include <cJSON.h>
 
 #include "account_status.h"
+#include "broadcast.h"
 #include "chat.h"
+#include "http.h"
 #include "log.h"
+#include "notify.h"
 #include "playing.h"
 #include "prefs.h"
 #include "props.h"
@@ -41,6 +44,7 @@ typedef struct {
     char session_id[128];
     char resume_url[256];
     int heartbeat_ms;
+    int bad_date; // the last try: Discord's certificate is not good at this PS5's date
     int ready; // READY or RESUMED on this connection: Discord took us
     int64_t next_heartbeat; // monotonic ms, 0 = not started
     int acked;
@@ -152,6 +156,8 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
         status_note(NULL);
         g->ready = 1;
         status_attempt(0);
+        char age[48];
+        LOG("gateway: accepted %s", http_sign_in_age(age));
         LOG("gateway: READY as %s, %d guilds, %d DMs, resume via %.*s", name ? name : "?",
             cJSON_GetArraySize(cJSON_GetObjectItem(d, "guilds")),
             cJSON_GetArraySize(cJSON_GetObjectItem(d, "private_channels")),
@@ -270,6 +276,7 @@ static int run_connection(gateway *g)
     status_state("connecting");
     if (ws_open(&g->ws, url) != 0) {
         tls_close(&g->ws.tls);
+        g->bad_date = g->ws.tls.cert_date_invalid;
         return -1;
     }
     if (zstream_init(&g->z) != 0) {
@@ -305,6 +312,10 @@ static int run_connection(gateway *g)
             continue;
         }
         voice_tick();
+        if (g->ready && !bc_hides_messages() && http_sign_in_refused()) { // the person decides: nothing is signed out here
+            LOG("gateway: connected, but Discord refuses this sign-in's requests");
+            notify_system("Dcord", "Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again.", NULL); // also with the app in front, which only shows empty chats
+        }
         if (send_pending(g) != 0) {
             result = -1;
             break;
@@ -525,8 +536,12 @@ static int diagnostic_cancel(void *ctx)
     return gateway_switching();
 }
 
-static void note_unreachable(void)
+static void note_unreachable(int bad_date)
 {
+    if (bad_date) {
+        status_note("Check the console's date and time.");
+        return;
+    }
     int dns_ok = tls_resolve("gateway.discord.gg", "443", tls_now_ms() + 1000, diagnostic_cancel, NULL) > 0;
     // Short: the app shows it on one line. No address at all is almost always no network.
     status_note(dns_ok ? "Can't reach Discord." : "No internet connection.");
@@ -546,7 +561,8 @@ int gateway_run(const char *token)
             return code;
         const int action = gateway_close_action(code);
         if (action == GATEWAY_STOP) {
-            LOG("gateway: fatal close %d, stopping", code);
+            char age[48];
+            LOG("gateway: fatal close %d %s, stopping", code, http_sign_in_age(age));
             return code;
         }
         if (action == GATEWAY_FRESH)
@@ -556,10 +572,12 @@ int gateway_run(const char *token)
         if (g.ready)
             backoff = 1, attempt = 0;
         else if (!g.heartbeat_ms && backoff >= 2) // no HELLO a second time in a row: say why in the app
-            note_unreachable();
+            note_unreachable(g.bad_date);
         g.heartbeat_ms = 0;
         g.ready = 0;
-        LOG("gateway: connection ended (%d), retry in %d s", code, backoff);
+        g.bad_date = 0;
+        char age[48];
+        LOG("gateway: connection ended (%d) %s, retry in %d s", code, http_sign_in_age(age), backoff);
         status_attempt(++attempt);
         retry_now = 0;
         for (int i = 0; i < backoff * 5 && !switching && !retry_now; i++) // another user, or Retry now: go now

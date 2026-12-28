@@ -59,7 +59,7 @@ Join our [Discord server][discord] to get early updates, try beta releases and g
 - [x] **Chat**: servers, channels, DMs and group chats. Send, reply, react, edit and delete.
       Colour emoji, server emoji, stickers and image previews.
 - [x] **Latest messages and mentions**: catch up on a server or open a mention in its chat.
-- [x] **Sign in with a QR code** from the Discord mobile app, with a browser sign-in as a fallback.
+- [x] **Sign in with a browser** on Discord's website, or with a QR code from the Discord mobile app.
       Each PS5 user has their own Discord account.
 - [x] **Voice calls** in servers, DMs and groups, with Discord's end-to-end encryption (DAVE).
 - [x] **Voice while you play**: the **TV / Controller** audio option keeps your call going in games,
@@ -181,8 +181,8 @@ page shows which version it offers.
 
 **First sign-in**
 
-Scan the QR code with the Discord mobile app (**Settings → Scan QR Code**).
-If that fails, choose **Try browser login** and sign in on Discord's website.
+Choose **Browser login** and sign in on Discord's website, or choose **Scan a QR code** and
+scan it with the Discord mobile app (**Settings → Scan QR Code**).
 
 Your sign-in is saved encrypted on the console, so you only do this once per PS5 user.
 

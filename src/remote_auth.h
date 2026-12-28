@@ -7,3 +7,4 @@ int remote_auth_login(char *out, size_t cap);
 
 // Invalidate the active Discord QR attempt; the login loop creates a fresh QR.
 void remote_auth_restart(void);
+unsigned remote_auth_restarts(void); // how often so far

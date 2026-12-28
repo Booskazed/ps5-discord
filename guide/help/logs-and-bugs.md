@@ -35,6 +35,11 @@ The app's own log lives in its sandbox while it runs:
     Share only the `logs/` folder. Logs leave out sign-in tokens, QR codes and message
     text, but can include names and IDs: look them over before you post them.
 
+!!! warning "Don't share a system log recorded while signing in"
+    If the PS5's own browser cannot load the last page of the sign-in, the PS5's system log
+    (klog) can show its address with a one-time sign-in code. Dcord's own logs in
+    `/data/dcord/logs` don't contain the code.
+
 ## Where Dcord keeps its files
 
 | Path | What it is |

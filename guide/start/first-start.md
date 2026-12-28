@@ -10,7 +10,7 @@ It starts by itself when you open Dcord as a new user.
 1. **Welcome** says what Dcord is and that it is unofficial. It uses your PS5's language. Press
    **Get started**.
 2. **System check** checks that Dcord's parts are ready. Press **Continue**.
-3. Sign in with the QR code. See [Sign in](sign-in.md).
+3. Sign in with the browser or a QR code. See [Sign in](sign-in.md).
 4. **Pick a colour theme**, or skip this page.
 5. **Choose your menus**.
 6. **Getting started**, which is optional.

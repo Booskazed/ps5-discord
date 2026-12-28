@@ -16,6 +16,11 @@ struct Request
     {
         browser_login, // open Discord and import its session on-console
         browser_cancel,
+        link_login, // back from the QR code to browser login
+        link_browser, // open the browser, which brings the answer back
+        qr_login,   // sign in with the phone's Discord app
+        login_keep, // login_confirm: yes, this account (content: its name)
+        login_other,
         qr_restart,
         open_channel, // load history and subscribe to the guild
         load_older,   // the next page of history above what is loaded

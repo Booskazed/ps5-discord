@@ -8,6 +8,8 @@
 namespace screens
 {
 
+// The first page: the browser (0) or the QR code (1).
+void draw_sign_in_choice(DrawList &list, const Ink &ink, const discord::Snapshot &snapshot, int focus);
 // The QR sign-in (framework frame 01), from the core's login QR.
 void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &snapshot, float time);
 // Starting or connecting, with the reason.

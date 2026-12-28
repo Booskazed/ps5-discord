@@ -252,6 +252,46 @@ static void test_cut_reply(void)
     assert(r.status == 200 && r.body_len == 4 && strcmp(r.body, "0123") == 0);
     free(r.body);
 
+    // For the log: Discord's clock from a reply's head, and how old the sign-in is.
+    assert(http_date("HTTP/1.1 200 OK\r\ndate: Mon, 28 Dec 2026 07:10:05 GMT\r\n\r\n") == 1798441805);
+    assert(http_date("HTTP/1.1 200 OK\r\nX: Date: a\r\n\r\nDate: Mon, 28 Dec 2026 07:10:05 GMT\r\n") == -1);
+    assert(http_date("HTTP/1.1 200 OK\r\nDate: Mon, 28 ecM 2026 07:10:05 GMT\r\n\r\n") == -1 && http_date("") == -1);
+    assert(http_date("HTTP/1.1 200 OK\r\nDate: Mon, 28 Dec 2026 07:10\r\n:05 GMT\r\n\r\n") == -1); // cut short
+    assert(http_date("HTTP/1.1 200 OK\r\nDate: Mon, 28 Dec 2026 27:10:05 GMT\r\n\r\n") == -1);
+    assert(http_date("HTTP/1.1 200 OK\r\nDate: Mon, 28 Dec 2026 07:10:05 GMT") == -1); // no end of the head
+    char age[48], when[64], head[160];
+    assert(http_clock_off() == 0);
+    const time_t earlier = time(NULL) - 2760; // Discord's clock: this one is 46 minutes ahead
+    struct tm tm;
+    strftime(when, sizeof when, "%a, %d %b %Y %H:%M:%S GMT", gmtime_r(&earlier, &tm));
+    snprintf(head, sizeof head, "HTTP/1.1 200 OK\r\nDate: %s\r\n\r\n", when);
+    http_check_clock(head);
+    assert(http_clock_off() >= 2760 && http_clock_off() < 2770);
+    http_check_clock("HTTP/1.1 200 OK\r\n\r\n"); // says nothing
+    assert(http_clock_off() >= 2760);
+
+    assert(strcmp(http_sign_in_age(age), "with the saved sign-in") == 0);
+    http_signed_in(1);
+    assert(strcmp(http_sign_in_age(age), "0 s after the sign-in") == 0);
+    // Refused for everything, for a while: told once. Not for one kind of request, or after Discord took one.
+    const unsigned run = sign_in_run;
+#define REFUSE(n, path) for (int k = 0; k < (n); k++) note_answer(run, "GET", path, 401)
+    REFUSE(9, "/channels/1/messages");
+    refused.first -= 20000;
+    assert(!http_sign_in_refused());
+    REFUSE(1, "/users/@me/mentions?limit=25");
+    note_answer(run, "GET", "/users/@me", 200);
+    assert(!http_sign_in_refused());
+    REFUSE(4, "/channels/1/messages");
+    REFUSE(1, "/users/@me/mentions?limit=25");
+    assert(!http_sign_in_refused()); // too soon
+    refused.first -= 20000;
+    assert(http_sign_in_refused() && !http_sign_in_refused());
+    http_signed_in(0);
+    REFUSE(9, "/channels/1/messages"); // late answers to the sign-in of before
+    assert(refused.count == 0 && !strstr(last_log, "@me"));
+#undef REFUSE
+
     // Chunks are not read, whatever else the head says.
     const char *chunked[] = {"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n",
                              "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n"};

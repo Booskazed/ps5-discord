@@ -200,8 +200,9 @@ static ssize_t update_test_write(int fd, const void *data, size_t size)
 }
 
 // main.c's, which this test does not link.
-int core_sign_out(void)
+int core_sign_out(unsigned session)
 {
+    (void)session;
     return -1;
 }
 void core_quit(int forget_token)
@@ -218,6 +219,9 @@ void app_alert(const char *context, const char *text, const char *icon, int urge
 
 static void versions(void)
 {
+    // The test version of the new sign-in goes over 0.9.1; the next one and 0.9.2 go over it.
+    assert(update_version_cmp("0.9.1", "0.9.2-alpha.1") < 0 && update_version_cmp("0.9.2-alpha.2", "0.9.2-alpha.1") > 0 &&
+           update_version_cmp("0.9.2", "0.9.2-alpha.1") > 0 && update_prerelease("0.9.2-alpha.1"));
     assert(update_version_cmp("0.5.0-alpha.1", "0.5.0-alpha.1-dev+g86a8258") > 0); // the release after its dev builds
     assert(update_version_cmp("0.5.0-alpha.1-dev+gabc", "0.5.0-alpha.1-dev+gdef") == 0);
     assert(update_version_cmp("0.5.0-alpha.0", "0.4.0-dev") > 0);

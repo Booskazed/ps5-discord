@@ -27,4 +27,6 @@ int data_tv_muted(const char *directory, int action);
 
 // Bind the pre-per-user token and its rollback copy to the first migrating user.
 int data_token_migrate(const char *current, const char *name);
-void data_token_forget_legacy(const char *current, const char *rollback, const char *name);
+// Signs this user out here: their sign-in goes, in both folders, and an unmoved old one does not
+// become theirs at the next start. Another user's is never touched.
+void data_token_forget(const char *current, const char *rollback, const char *name);

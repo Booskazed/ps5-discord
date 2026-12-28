@@ -38,9 +38,9 @@ If it repeats, check free space and folder permissions, and share `/data/dcord/l
 ## Signing in
 
 **The QR code does not work, or Discord asks for a captcha.** The app cannot show Discord's
-captcha. Press Cross on **Try browser login**, sign in on Discord's website, complete any
-check, then close the browser to come back. Closed it too soon? Cross opens it again;
-Square goes back to the QR code.
+captcha. Choose **Browser login**, sign in on Discord's website and complete any check.
+Dcord comes back by itself. If the PS5's own browser opened, close it when the page says
+**Go back to Dcord**. Closed it too soon? Choose **Browser login** or **Open again**.
 
 **"Discord closed the session."** You were signed out elsewhere (a password change, Discord's
 security check, or "Log out all devices"). Quit the app, open it again and sign in.
@@ -49,7 +49,7 @@ security check, or "Log out all devices"). Quit the app, open it again and sign 
 the user who is on screen. Switch to your PS5 user, or sign in with your own account there.
 
 **Signing out.** Settings, Account, **Sign out** ends the session with Discord too and goes
-back to the QR code. If it fails, the message says whether Discord or the Dcord core
+back to **Sign in to Discord**. If it fails, the message says whether Discord or the Dcord core
 could not be reached. Try again once the connection is back.
 
 ## Connection

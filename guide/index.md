@@ -22,7 +22,7 @@ This guide covers
 
 - **[Sign in](start/sign-in.md)**
 
-    Scan a QR code with the Discord app on your phone.
+    Use Discord's website in a browser, or scan a QR code with your phone.
 
 - **[Join a call](guides/calls.md)**
 

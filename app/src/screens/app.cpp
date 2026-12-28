@@ -477,6 +477,8 @@ class DiscordApp final : public app::Concept
             cued_ring_.clear();
             banners_.clear();
             quitting_ = overlay_prompt_ = reached_ready_ = false; // a new account must reach ready itself
+            way_chosen_ = want_browser_ = false; // another person chooses again
+            way_focus_ = 0;
             fade_.snap(0.0f);
         }
         const bool setup = update_setup(input, feedback);
@@ -564,8 +566,12 @@ class DiscordApp final : public app::Concept
             welcome_.reset();
             about_page_ = false;
             settings_.forget_theme();
-            welcomed_ = version_check_ = version_checked_ = false;
+            welcomed_ = version_check_ = version_checked_ = returned_ = false;
         }
+        const bool returning = signing_in && snapshot.login_returning;
+        if (returning && !returned_) // both were answered before the browser opened
+            welcomed_ = health_acknowledged_ = true;
+        returned_ = returning;
         const bool new_here = snapshot.prefs_loaded && snapshot.welcome == "new";
         const bool hello = signing_in && new_here && !welcomed_; // the check comes after it
         const bool check_due = snapshot.prefs_loaded && snapshot.welcome_check && !version_checked_;
@@ -646,6 +652,10 @@ class DiscordApp final : public app::Concept
             if (settings_from_ == Route::voice)
                 settings_from_ = voice_from_ == Route::settings ? Route::home : voice_from_;
         }
+        if (context_.snapshot.connection != discord::Connection::signing_in)
+            way_chosen_ = want_browser_ = false; // the next sign-in starts with the choice
+        if (!context_.snapshot.login_confirm)
+            asked_whose_ = false;
         // Registration repair takes precedence over Home, login, calls and other dialogs.
         // No Back dismissal; reuse the normal core-then-app quit request exactly once.
         const bool card = context_.snapshot.reinstall_needed && app_settings_kept_; // it asks to delete the icon
@@ -788,19 +798,8 @@ class DiscordApp final : public app::Concept
             const auto &s = context_.snapshot;
             if (s.connection == discord::Connection::signing_in)
                 route_ = Route::home; // signed out: the next account starts at Home
-            // Cross opens browser login; Back restarts QR sign-in or cancels browser login.
-            const bool open = input.is_pressed(Action::confirm) && !s.login_scanned;
-            const bool restart = input.is_pressed(Action::back) && !s.login_browser;
-            const bool cancel = (input.is_pressed(Action::west) || input.is_pressed(Action::back)) && s.login_browser;
-            if (s.connection == discord::Connection::signing_in && (open || cancel || restart) && browser_cooldown_ == 0.0f)
-            {
-                discord::Request request;
-                request.kind = restart ? discord::Request::Kind::qr_restart :
-                               cancel ? discord::Request::Kind::browser_cancel : discord::Request::Kind::browser_login;
-                requests.push_back(request);
-                browser_cooldown_ = 3.0f;
-                feedback.play(hui::audio::Cue::select);
-            }
+            if (s.connection == discord::Connection::signing_in && browser_cooldown_ == 0.0f)
+                update_sign_in(s, input, feedback, requests);
         }
         else if (update_voice_wait(input, dt, feedback, requests))
         {
@@ -1105,7 +1104,8 @@ class DiscordApp final : public app::Concept
                 preview_.draw(*view, frame.scene);
         }
         else if (context_.snapshot.connection == discord::Connection::signing_in)
-            draw_sign_in(frame.scene, ink_, context_.snapshot, time_);
+            choosing_way() ? draw_sign_in_choice(frame.scene, ink_, context_.snapshot, way_focus_)
+                           : draw_sign_in(frame.scene, ink_, context_.snapshot, time_);
         else if (context_.snapshot.connection != discord::Connection::ready && !reconnecting)
             draw_waiting(frame.scene, ink_, context_.snapshot, time_);
         else if (route_ == Route::home)
@@ -1180,6 +1180,7 @@ class DiscordApp final : public app::Concept
     ThemePreview preview_;
     Welcome welcome_;
     bool welcomed_ = false;        // the hello page was answered this run
+    bool returned_ = false;        // login_returning was taken into account
     int welcome_user_ = -1; // whom these are about
     bool version_check_ = false;   // the system check is up because this version is new here
     bool version_checked_ = false; // and was answered
@@ -1238,6 +1239,89 @@ class DiscordApp final : public app::Concept
     bool overlay_prompt_ = false; // "Load the in-game overlay?" is up
     bool overlay_asked_ = false;  // asked once per app run
     float browser_cooldown_ = 0.0f;
+    // The choice: Left and Right, Cross takes one. Browser: Cross opens it again, Circle goes back to the choice.
+    // QR code: Cross goes to the browser, Square makes a new code, Circle goes back. Whose account: Cross keeps it,
+    // Square refuses.
+    void update_sign_in(const discord::Snapshot &s, const hui::InputFrame &input, hui::app::Feedback &feedback,
+                        std::vector<discord::Request> &requests)
+    {
+        using hui::Action;
+        using Kind = discord::Request::Kind;
+        const bool cross = input.is_pressed(Action::confirm), square = input.is_pressed(Action::west),
+                   back = input.is_pressed(Action::back);
+        const auto ask = [&](Kind kind) {
+            discord::Request request;
+            request.kind = kind;
+            request.content = s.login_name; // the account an answer is about
+            requests.push_back(request);
+            browser_cooldown_ = 3.0f;
+        };
+        bool heard = cross;
+        if (s.login_confirm && !asked_whose_)
+        {
+            asked_whose_ = true;
+            browser_cooldown_ = 0.8f; // a press meant for the page before is not an answer
+            return;
+        }
+        if (s.login_confirm)
+        {
+            if (cross || square)
+                ask(cross ? Kind::login_keep : Kind::login_other);
+            heard = cross || square;
+            way_chosen_ = false; // for the next account
+        }
+        else if (choosing_way())
+        {
+            if ((input.nav == hui::Direction::left && way_focus_ == 1) || (input.nav == hui::Direction::right && way_focus_ == 0))
+            {
+                way_focus_ ^= 1;
+                feedback.play(hui::audio::Cue::focus);
+            }
+            if (cross)
+            {
+                way_chosen_ = want_browser_ = way_focus_ == 0;
+                if (!want_browser_) // the choice stays up until the core shows the code
+                    ask(Kind::qr_login);
+            }
+        }
+        else if (s.login_link)
+        {
+            want_browser_ |= cross;
+            heard = cross || back;
+            if (back)
+                way_chosen_ = want_browser_ = false;
+        }
+        else if (s.login_browser) // the login of older versions
+        {
+            heard = cross || square || back;
+            if (heard)
+                ask(cross ? Kind::browser_login : Kind::browser_cancel);
+        }
+        else
+        {
+            heard = s.login_scanned ? back : cross || square || back; // mid-approval, only a new code
+            if (heard)
+                ask(s.login_scanned || square ? Kind::qr_restart : Kind::link_login);
+            if (heard && !s.login_scanned && !square)
+            {
+                way_chosen_ = want_browser_ = cross;
+                way_focus_ = 0;
+            }
+        }
+        if (heard)
+            feedback.play(hui::audio::Cue::select);
+        if (want_browser_ && s.login_link_ready)
+        {
+            want_browser_ = false;
+            ask(Kind::link_browser);
+        }
+    }
+
+    // Signed out, and neither the browser nor the QR code is picked yet.
+    bool choosing_way() const { return !way_chosen_ && context_.snapshot.login_link; }
+    bool way_chosen_ = false, want_browser_ = false; // want: opens as soon as the core waits for its answer
+    bool asked_whose_ = false;                       // the account question is up
+    int way_focus_ = 0;                              // 0 the browser, 1 the QR code
     std::string waiting_dm_; // a friend whose new DM is being made, opened when it lands
     // A call being joined or left: a spinner until the core says it is done, so the voice room
     // opens only once connected and Leave goes back only once out of the call.

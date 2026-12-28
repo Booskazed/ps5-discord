@@ -21,6 +21,7 @@ static int status_save_ms = 25000;
 #define ga_tv_app_ready web_ga_tv_app_ready
 #define hs_power web_hs_power
 #define remote_auth_restart web_remote_auth_restart
+#define link_auth_answer web_link_auth_answer
 #define voice_wanted web_voice_wanted
 #define bc_state web_bc_state
 #define stream_state web_stream_state
@@ -154,6 +155,7 @@ int32_t console_effective_user(void)
 uint32_t console_identity_generation(void) { return fake_console_gen; }
 #else
 #include "console_user_test.h"
+#include "tls.h"
 #endif
 
 static rp_user web_rp_list[RP_MAX_USERS];
@@ -933,8 +935,9 @@ static void remoteplay_dummy_api(void)
 static pthread_mutex_t signout_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t signout_cv = PTHREAD_COND_INITIALIZER;
 static int signout_arm, signout_entered, signout_release, signout_rc = -1;
-int core_sign_out(void)
+int core_sign_out(unsigned session)
 {
+    (void)session;
     pthread_mutex_lock(&signout_mu);
     int rc = signout_rc;
     if (signout_arm) {
@@ -1090,10 +1093,93 @@ static void qr_restart_auth(const char *key)
     }
 }
 
+static atomic_int link_stop_now;
+static int link_stop(void) { return link_stop_now; }
+static void *link_attempt(void *arg)
+{
+    char token[64];
+    assert(link_auth_login(token, sizeof token, 77, link_stop) == -1);
+    return arg;
+}
+
+static void ask_core(const char *key, const char *path, const char *want)
+{
+    int sv[2];
+    char request[512], response[512];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    int n = snprintf(request, sizeof request,
+                     "POST %s HTTP/1.0\r\nHost: localhost\r\nX-Discord-Native: 1\r\n"
+                     "X-Core-Key: %s\r\nContent-Length: 0\r\n\r\n", path, key);
+    assert(write(sv[1], request, (size_t)n) == n);
+    handle(sv[0], 1);
+    close(sv[0]);
+    ssize_t got = read(sv[1], response, sizeof response - 1);
+    assert(got > 0);
+    response[got] = 0;
+    close(sv[1]);
+    assert(strstr(response, want));
+}
+
+static int state_has(const char *text, int tries) // tries: 10 ms each
+{
+    for (;; usleep(10000)) {
+        char *state = status_json(1, NULL);
+        const int has = strstr(state, text) != NULL;
+        free(state);
+        if (has || --tries <= 0)
+            return has;
+    }
+}
+
+// A browser opens only while the core waits for its answer. Here none does, and the note tells that it was asked for.
+static void link_browser_api(const char *key)
+{
+    static const char tried[] = "Could not open Discord";
+    pthread_t t;
+    assert(tls_global_init() == 0); // as main() does before any sign-in
+    ask_core(key, "/api/link-browser", "409");
+    assert(pthread_create(&t, NULL, link_attempt, NULL) == 0);
+    assert(state_has("\"state\":\"link\"", 500));
+    ask_core(key, "/api/link-browser", "202");
+    assert(state_has(tried, 200));
+    link_stop_now = 1;
+    assert(pthread_join(t, NULL) == 0);
+    ask_core(key, "/api/link-browser", "409");
+    status_note(NULL);
+}
+
+static int answered = -1, answer_wanted;
+int web_link_auth_answer(int keep)
+{
+    answered = keep;
+    return answer_wanted ? 0 : -1;
+}
+
+static void account_answer_api(const char *key)
+{
+    const int32_t was = console_effective_user();
+    console_user_test_foreground(77);
+    for (int i = 0; i < 4; i++) {
+        answer_wanted = i < 2;
+        answered = -1;
+        ask_core(key, i % 2 ? "/api/login-other" : "/api/login-keep", i < 2 ? "202" : "409");
+        assert(answered == !(i % 2));
+    }
+    answer_wanted = 1; // nobody known on screen: no yes, but a no
+    answered = -1;
+    console_user_test_foreground(-1);
+    ask_core(key, "/api/login-keep", "409");
+    assert(answered == -1);
+    ask_core(key, "/api/login-other", "202");
+    assert(answered == 0);
+    console_user_test_foreground(was);
+}
+
 static void quitting_api(const char *key)
 {
     const char *targets[] = {"/api/quit", "/api/state", "/api/chat", "/api/voice",
-                             "/api/events?wait=20", "/api/reconnect", "/api/browser-login",
+                             "/api/events?wait=20", "/api/reconnect", "/api/link-login", "/api/qr-login", "/api/link-browser",
+                             "/api/login-keep", "/api/login-other",
                              "/api/prefs", "/api/quit"};
     int preference = prefs_get("speaker");
     for (size_t i = 0; i < sizeof targets / sizeof *targets; ++i) {
@@ -2232,11 +2318,24 @@ int main(void)
     rp_setup_api(disk, 0);
     rp_setup_api(disk, 1);
     qr_restart_auth(disk);
+    link_browser_api(disk);
+    account_answer_api(disk);
     person_api(disk);
     relay_api(disk);
     audio_ready_auth(disk);
     request_deadline_and_bounds(disk);
     quit_drain_and_signout(disk);
+
+    // The way to sign in: the link first, then what the person picks, and the link again for the next person.
+    assert(browser_auth_choose(SIGN_IN_QR) == -1); // signed in
+    browser_auth_allow(1);
+    assert(!browser_auth_pending() && browser_auth_next() == SIGN_IN_LINK);
+    assert(browser_auth_choose(SIGN_IN_LINK) == 0 && !browser_auth_pending()); // already this one
+    assert(browser_auth_choose(SIGN_IN_QR) == 0 && browser_auth_pending());
+    assert(browser_auth_next() == SIGN_IN_QR && !browser_auth_pending());
+    browser_auth_allow(1);
+    assert(!browser_auth_pending() && browser_auth_next() == SIGN_IN_LINK);
+    browser_auth_allow(0);
 
     // /api/state is open: the login QR only goes to the key holder.
     status_state("login");

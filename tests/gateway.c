@@ -47,7 +47,7 @@ static void diagnostic_notes(void)
 {
     for (int ok = 0; ok < 2; ok++) {
         diagnostic_result = ok ? 1 : -1;
-        note_unreachable();
+        note_unreachable(0);
         char *text = status_json(0, NULL);
         cJSON *state = cJSON_Parse(text);
         assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(state, "note")),
@@ -97,8 +97,9 @@ static int fake_prefs_get(const char *key)
 }
 
 // main.c's, which this test does not link.
-int core_sign_out(void)
+int core_sign_out(unsigned session)
 {
+    (void)session;
     return -1;
 }
 void core_quit(int forget_token)
@@ -204,7 +205,7 @@ static void game_detection(void)
 {
     char title[16];
     unsigned char raw[64] = {0x34, 0x12};
-    const char *games[] = {"PPSA12345", "CUSA00001", "PPXA23456", "CUSB99999"};
+    const char *games[] = {"PPSA12345", "CUSA00001", "PPXA23456", "CUSB99999", "DCSI00001"};
     for (size_t i = 0; i < sizeof games / sizeof *games; i++) {
         size_t off = 20 + i;
         memset(raw + 4, 0, sizeof raw - 4);

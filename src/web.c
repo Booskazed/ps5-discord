@@ -53,6 +53,7 @@
 #include "rp_pair.h"
 #include "stream.h"
 #include "browser_auth.h"
+#include "link_auth.h"
 #include "remote_auth.h"
 #include "notify.h"
 #include "playing.h"
@@ -75,6 +76,8 @@ static int64_t web_mono_ms(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
+
+int web_leaving(void) { return atomic_load(&quitting) != QUIT_NONE; }
 
 int web_begin_quit(void)
 {
@@ -1852,14 +1855,23 @@ static void handle(int c, int local)
     } else if (post && strcmp(path, "/api/qr-restart") == 0) {
         remote_auth_restart();
         reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
-    } else if (post && strcmp(path, "/api/browser-login") == 0) {
-        if (browser_auth_request() == 0)
+    } else if (post && (strcmp(path, "/api/link-login") == 0 || strcmp(path, "/api/qr-login") == 0)) {
+        if (browser_auth_choose(path[5] == 'q' ? SIGN_IN_QR : SIGN_IN_LINK) == 0)
             reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
         else
             reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);
-    } else if (post && strcmp(path, "/api/browser-cancel") == 0) {
-        browser_auth_cancel();
-        reply(c, "200 OK", "application/json", "{\"ok\":true}", 11);
+    } else if (post && strcmp(path, "/api/link-browser") == 0) {
+        if (link_auth_open() == 0)
+            reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
+        else
+            reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);
+    } else if (post && (strcmp(path, "/api/login-keep") == 0 || strcmp(path, "/api/login-other") == 0)) {
+        console_user_poll(); // someone else may have come on screen since the last look
+        const int keep = strcmp(path, "/api/login-keep") == 0;
+        if (!(keep && console_effective_user() < 0) && link_auth_answer(keep) == 0) // nobody known: not a yes
+            reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
+        else
+            reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);
     } else if (get && strcmp(path, "/api/chat") == 0) {
         // ?v=: the version the app holds; unchanged, nothing is sent.
         char v[24] = "";
@@ -1970,13 +1982,13 @@ static void handle(int c, int local)
     } else if (post && strcmp(path, "/api/signout") == 0) {
         LOG("sign out requested");
         char token[256];
-        chat_token(token, sizeof token);
+        const unsigned session = chat_token(token, sizeof token);
         if (!token[0]) { // nobody signed in (a second press): nothing to end, no restart
             reply(c, "200 OK", "application/json", "{\"ok\":true}", 11);
         } else if (!web_begin_signout()) {
             static const char marker[] = "{\"quitting\":true}";
             reply_raw(c, "503 Service Unavailable", "application/json", marker, sizeof marker - 1);
-        } else if (core_sign_out() != 0) {
+        } else if (core_sign_out(session) != 0) {
             int quit = web_finish_signout(0);
             refuse(c, "502 Bad Gateway", "Could not reach Discord to sign out. Try again.");
             if (quit) {

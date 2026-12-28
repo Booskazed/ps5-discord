@@ -22,6 +22,7 @@ std::vector<std::string> g_busy_notes;
 std::vector<std::string> g_drawn_texts;
 std::string g_voice_opened;
 int g_voice_drawn = 0;
+int g_choice_drawn = 0;
 int g_sign_in_drawn = 0;
 int g_waiting_drawn = 0;
 int g_home_drawn = 0;
@@ -182,6 +183,7 @@ void busy_card(DrawList &, const Ink &, const std::string &title, const std::str
     g_busy_notes.push_back(note);
 }
 void draw_sign_in(DrawList &, const Ink &, const discord::Snapshot &, float) { ++g_sign_in_drawn; }
+void draw_sign_in_choice(DrawList &, const Ink &, const discord::Snapshot &, int) { ++g_choice_drawn; }
 void draw_waiting(DrawList &, const Ink &, const discord::Snapshot &, float) { ++g_waiting_drawn; }
 void draw_reconnecting(DrawList &, const Ink &, const discord::Snapshot &, float, int, bool) {}
 void draw_incoming(DrawList &, const Ink &, const discord::Snapshot &, const discord::Call &) { ++g_incoming_drawn; }
@@ -354,6 +356,7 @@ int main()
         g_busy_notes.clear();
         g_drawn_texts.clear();
         g_voice_drawn = 0;
+        g_choice_drawn = 0;
         g_sign_in_drawn = g_waiting_drawn = g_home_drawn = 0;
         g_server_drawn = g_chat_drawn = g_settings_drawn = 0;
         frame.reset();
@@ -593,7 +596,7 @@ int main()
         app->update({}, 0.016f, feedback);
         draw_app(*app);
         assert(!has_text("System check") && g_waiting_drawn == 1);
-        for (const char *note : {"Starting the new Dcord core.", "Back to the QR code in a moment.",
+        for (const char *note : {"Starting the new Dcord core.", "Back to sign-in in a moment.",
                                  "Restarting the Dcord core.", ""})
         {
             snapshot.status_message = note;
@@ -1431,10 +1434,142 @@ int main()
         hui::InputFrame back;
         back.pressed = hui::action_bit(hui::Action::back);
         app->update(back, 0.016f, feedback);
-        assert(submitted.size() == 1 && submitted[0].kind == discord::Request::Kind::qr_restart);
+        assert(submitted.size() == 1 && submitted[0].kind == (scanned ? discord::Request::Kind::qr_restart
+                                                                     : discord::Request::Kind::link_login));
+    }
+    snapshot.login_scanned = false;
+    {
+        using Kind = discord::Request::Kind;
+        const struct { bool browser; hui::Action press; int asked; } keys[] = {
+            {false, hui::Action::confirm, static_cast<int>(Kind::link_login)},
+            {false, hui::Action::west, static_cast<int>(Kind::qr_restart)},
+            {false, hui::Action::back, static_cast<int>(Kind::link_login)},
+            {true, hui::Action::confirm, static_cast<int>(Kind::browser_login)},
+            {true, hui::Action::west, static_cast<int>(Kind::browser_cancel)},
+            {true, hui::Action::back, static_cast<int>(Kind::browser_cancel)}};
+        for (const auto &key : keys)
+        {
+            snapshot.login_browser = key.browser;
+            auto app = make_app();
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            acknowledge(*app);
+            submitted.clear();
+            hui::InputFrame press;
+            press.pressed = hui::action_bit(key.press);
+            app->update(press, 0.016f, feedback);
+            assert(submitted.size() == 1 && static_cast<int>(submitted[0].kind) == key.asked);
+        }
+        // Whose account: Cross keeps it, Square refuses, Back does nothing, and no browser opens.
+        snapshot.login_link = snapshot.login_browser = false;
+        snapshot.login_confirm = true;
+        snapshot.login_name = "Nice Name";
+        for (const auto &[button, asked] : {std::pair{hui::Action::confirm, static_cast<int>(Kind::login_keep)},
+                                            std::pair{hui::Action::west, static_cast<int>(Kind::login_other)},
+                                            std::pair{hui::Action::back, -1}})
+        {
+            auto app = make_app();
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            acknowledge(*app);
+            submitted.clear();
+            hui::InputFrame press;
+            press.pressed = hui::action_bit(button);
+            app->update(press, 0.016f, feedback);
+            assert(submitted.empty()); // the question has only just come up
+            app->update(hui::InputFrame{}, 1.0f, feedback);
+            app->update(press, 0.016f, feedback);
+            for (int i = 0; i < 200; ++i)
+                app->update(hui::InputFrame{}, 0.016f, feedback);
+            assert(submitted.size() == (asked < 0 ? 0u : 1u));
+            assert(asked < 0 || (static_cast<int>(submitted[0].kind) == asked && submitted[0].content == "Nice Name"));
+        }
+        // Opened again after Dcord's own browser: straight to the question, no welcome or system check once more.
+        const auto question = snapshot;
+        for (const bool returning : {false, true})
+        {
+            snapshot.login_returning = returning;
+            snapshot.prefs_loaded = true;
+            snapshot.welcome = "new";
+            snapshot.welcome_user = 7;
+            auto app = make_app();
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            draw_app(*app);
+            assert((g_sign_in_drawn == 1) == returning);
+            if (!returning)
+                continue;
+            snapshot.connection = discord::Connection::ready; // signed in; later someone who has to
+            snapshot.login_confirm = false;
+            auto later = make_app();
+            later->update(hui::InputFrame{}, 0.016f, feedback);
+            snapshot.connection = discord::Connection::signing_in;
+            snapshot.login_returning = false; // the core's new sign-in
+            snapshot.welcome.clear();
+            later->update(hui::InputFrame{}, 0.016f, feedback);
+            draw_app(*later);
+            assert(has_text("System check"));
+            snapshot = question;
+        }
+        snapshot = question;
+        snapshot.login_confirm = false;
+        snapshot.login_name.clear();
+        // The choice comes first and nothing opens by itself. Then the browser waits for the core, once.
+        snapshot.login_link = true;
+        snapshot.login_link_ready = false;
+        hui::InputFrame cross, circle, to_qr;
+        cross.pressed = hui::action_bit(hui::Action::confirm);
+        circle.pressed = hui::action_bit(hui::Action::back);
+        to_qr.nav = hui::Direction::right;
+        auto app = make_app();
+        const auto wait = [&] {
+            for (int i = 0; i < 300; ++i)
+                app->update(hui::InputFrame{}, 0.016f, feedback);
+        };
+        const auto choice_up = [&] { draw_app(*app); return g_choice_drawn == 1 && g_sign_in_drawn == 0; };
+        app->update(hui::InputFrame{}, 0.016f, feedback);
+        acknowledge(*app);
+        submitted.clear();
+        wait();
+        app->update(circle, 0.016f, feedback);
+        assert(submitted.empty() && choice_up());
+        app->update(cross, 0.016f, feedback);
+        wait();
+        assert(submitted.empty() && !choice_up()); // the core is not ready
+        snapshot.login_link_ready = true;
+        wait();
+        wait();
+        assert(submitted.size() == 1 && submitted[0].kind == Kind::link_browser);
+        app->update(cross, 0.016f, feedback); // closed too soon: once more
+        wait();
+        assert(submitted.size() == 2 && submitted[1].kind == Kind::link_browser);
+        app->update(circle, 0.016f, feedback);
+        assert(choice_up() && submitted.size() == 2);
+        app->update(to_qr, 0.016f, feedback);
+        app->update(cross, 0.016f, feedback);
+        assert(submitted.size() == 3 && submitted[2].kind == Kind::qr_login && choice_up());
+        snapshot.login_link = snapshot.login_link_ready = false; // the QR code is up; Cross goes to the browser without another press
+        wait();
+        app->update(cross, 0.016f, feedback);
+        assert(submitted.size() == 4 && submitted[3].kind == Kind::link_login);
+        snapshot.login_link = snapshot.login_link_ready = true;
+        wait();
+        assert(submitted.size() == 5 && submitted[4].kind == Kind::link_browser);
+        snapshot.connection = discord::Connection::ready; // signed in, then out: the choice again
+        app->update(hui::InputFrame{}, 0.016f, feedback);
+        snapshot.connection = discord::Connection::signing_in;
+        app->update(hui::InputFrame{}, 0.016f, feedback);
+        assert(choice_up() && submitted.size() == 5);
+        // Another person's turn while the browser was still wanted: it does not open for them.
+        wait();
+        snapshot.login_link_ready = false;
+        app->update(cross, 0.016f, feedback);
+        ++snapshot.account;
+        snapshot.login_link_ready = true;
+        wait();
+        assert(choice_up() && submitted.size() == 5);
+        snapshot.login_link_ready = false;
+        snapshot.login_link = false;
     }
     snapshot.connection = discord::Connection::ready;
-    snapshot.login_scanned = false;
 
     // All quit entry points enqueue one informational toast; other Settings actions do not.
     for (int path = 0; path < 3; ++path)

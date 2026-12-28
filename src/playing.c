@@ -134,7 +134,8 @@ int playing_app_info_title(const void *raw, size_t len, int app_id, char title[1
     for (size_t i = 4; len - i >= 10; i++) {
         const char *s = (const char *)p + i;
         if (s[9] || (memcmp(s, "PPSA", 4) && memcmp(s, "CUSA", 4) &&
-                     memcmp(s, "PPXA", 4) && memcmp(s, "CUSB", 4)))
+                     memcmp(s, "PPXA", 4) && memcmp(s, "CUSB", 4) &&
+                     memcmp(s, "DCSI", 4))) // Dcord's sign-in browser
             continue;
         if (strspn(s + 4, "0123456789") != 5)
             continue;

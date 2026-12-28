@@ -105,10 +105,12 @@ static int redeem_ticket(mbedtls_pk_context *pk, const char *ticket, char *out, 
     int r = -1;
     cJSON *j = res.status == 200 ? cJSON_Parse(res.body) : NULL;
     if (!j) {
-        LOG("remote auth: ticket redeem failed (HTTP %d, %zu bytes)", res.status, res.body_len);
+        const int captcha = res.body && strstr(res.body, "captcha-required");
+        LOG("remote auth: ticket redeem failed (HTTP %d, %zu bytes%s)", res.status, res.body_len,
+            captcha ? ", captcha asked" : "");
         // Discord wants a captcha this console cannot show (often right after a
         // device was logged out). Never worked around: the person waits it out.
-        if (res.body && strstr(res.body, "captcha-required"))
+        if (captcha)
             status_note("Discord asked for a captcha, which the QR sign-in cannot show. "
                         "Press Cross to sign in through the browser instead.");
         else
@@ -277,6 +279,11 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
     }
     mbedtls_pk_free(&pk);
     return result;
+}
+
+unsigned remote_auth_restarts(void)
+{
+    return atomic_load(&cancel_generation);
 }
 
 int remote_auth_login(char *out, size_t cap)

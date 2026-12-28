@@ -1,8 +1,16 @@
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
+
+// The ways to sign in. The browser that brings its answer back comes first (link_auth.h); the QR code of the
+// Discord app once the person asked for it, until they are signed in.
+enum { SIGN_IN_LINK, SIGN_IN_QR };
+int browser_auth_next(void);         // the way for the next attempt; for the login thread
+int browser_auth_choose(int way);    // the link or the QR code from now on; -1 when not possible now
 
 void browser_auth_allow(int allowed);
-int browser_auth_request(void); // accepted only while signed out, once per attempt
-void browser_auth_cancel(void);
-int browser_auth_pending(void);
-int browser_auth_login(char *out, size_t cap); // called only by main login thread
+int browser_auth_pending(void); // another way was asked for: the running attempt ends
+int browser_auth_open(const char *url, int32_t owner); // in the PS5's browser; -1 when it did not, or owner is not in front
+// In Dcord's own sign-in browser, a title of its own: it gets the port and key of the link sign-in, and Dcord
+// comes back on screen when it has closed. -1 when it is not there or did not work the last time.
+int browser_auth_open_own(int port, const char *key, int32_t owner);

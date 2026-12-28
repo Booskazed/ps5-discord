@@ -209,8 +209,8 @@ msgstr "Zurück"
 msgid "Back to chat"
 msgstr "Zurück zum Chat"
 
-msgid "Back to the QR code in a moment."
-msgstr "Gleich geht es zurück zum QR-Code."
+msgid "Back to sign-in in a moment."
+msgstr "Gleich geht's zurück zur Anmeldung."
 
 msgid "Background opacity"
 msgstr "Deckkraft des Hintergrunds"
@@ -257,17 +257,8 @@ msgstr "Für die Übertragung wird die Konsole benötigt."
 msgid "Browser login"
 msgstr "Browser-Anmeldung"
 
-msgid "Browser login cancelled. Scan the QR code or try again."
-msgstr "Browser-Anmeldung abgebrochen. Scanne den QR-Code oder versuche es erneut."
-
-msgid "Browser login is available on PS5."
-msgstr "Die Browser-Anmeldung ist auf der PS5 verfügbar."
-
-msgid "Browser login timed out. Try again when ready."
-msgstr "Zeitüberschreitung bei der Browser-Anmeldung. Versuche es erneut, wenn du bereit bist."
-
-msgid "Browser session was rejected. Sign in again in Discord, then return here."
-msgstr "Die Browser-Sitzung wurde abgelehnt. Melde dich in Discord erneut an und komm dann hierher zurück."
+msgid "Browser login now gets Dcord its own sign-in from Discord, instead of using the sign-in of the PS5's web browser."
+msgstr "Bei der Browser-Anmeldung erhält Dcord jetzt eine eigene Anmeldung von Discord, statt die des PS5-Webbrowsers zu verwenden."
 
 msgid "Button hold time"
 msgstr "Haltedauer der Taste"
@@ -407,9 +398,6 @@ msgstr "Alle löschen"
 msgid "Close"
 msgstr "Schließen"
 
-msgid "Close browser to return here"
-msgstr "Schließe den Browser, um zurückzukehren"
-
 msgid "Closed the browser too soon? Open it again."
 msgstr "Browser zu früh geschlossen? Öffne ihn erneut."
 
@@ -418,9 +406,6 @@ msgstr "Farbverläufe"
 
 msgid "Compact"
 msgstr "Kompakt"
-
-msgid "Complete any verification"
-msgstr "Schließe alle Verifizierungen ab"
 
 msgid "Connect"
 msgstr "Verbinden"
@@ -466,9 +451,6 @@ msgstr "Steuerung"
 
 msgid "Could not connect. Is the headset on and close by?"
 msgstr "Verbindung nicht möglich. Ist das Headset eingeschaltet und in der Nähe?"
-
-msgid "Could not open Discord again. Try again in a moment."
-msgstr "Discord konnte nicht erneut geöffnet werden. Versuche es gleich noch einmal."
 
 msgid "Could not open Discord. Try browser login again."
 msgstr "Discord konnte nicht geöffnet werden. Versuche die Browser-Anmeldung erneut."
@@ -614,6 +596,9 @@ msgstr "Dcord nutzt die Sprache deiner PS5. Du kannst sie in den Einstellungen �
 msgid "Dcord will activate this user on this PS5 only. After the restart, Dcord also turns on Remote Play for this user. Your own account isn't touched. No PSN sign-in."
 msgstr "Dcord aktiviert diesen Benutzer nur auf dieser PS5. Nach dem Neustart aktiviert Dcord auch Remote Play für diesen Benutzer. Dein eigenes Konto bleibt unberührt. Keine PSN-Anmeldung."
 
+msgid "Dcord will use this Discord account for this PS5 user."
+msgstr "Dcord verwendet dieses Discord-Konto für diesen PS5-Benutzer."
+
 msgid "Dcord's own Bluetooth, through a USB Bluetooth adapter plugged into the PS5. The PS5's built-in Bluetooth can't carry headset audio for apps."
 msgstr "Das eigene Bluetooth von Dcord, über einen an der PS5 eingesteckten USB-Bluetooth-Adapter. Das eingebaute Bluetooth der PS5 kann keinen Headset-Ton für Apps übertragen."
 
@@ -659,14 +644,26 @@ msgstr "Discord hat diesen Kanal nicht bestätigt. Du bist noch in {0}."
 msgid "Discord did not confirm the voice channel."
 msgstr "Discord hat den Sprachkanal nicht bestätigt."
 
-msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, scan the QR code again."
-msgstr "Discord beendet die Sitzung dieser Konsole und die App vergisst sie. Ein Anruf oder Live gehen wird beendet. Um zurückzukommen, scanne den QR-Code erneut."
+msgid "Discord didn't accept that sign-in. Try again, or scan the QR code."
+msgstr "Discord hat die Anmeldung abgelehnt. Versuch es erneut oder scanne den QR-Code."
+
+msgid "Discord ended your saved sign-in. Choose how to sign in again."
+msgstr "Discord hat deine gespeicherte Sitzung beendet. Wähle, wie du dich erneut anmelden möchtest."
+
+msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, sign in again."
+msgstr "Discord beendet die Sitzung auf dieser Konsole und die App vergisst sie. Ein laufender Anruf oder Live-Stream wird beendet. Melde dich erneut an, um zurückzukehren."
 
 msgid "Discord first"
 msgstr "Zuerst Discord"
 
 msgid "Discord rate limited the voice connection. Wait a minute and try again."
 msgstr "Discord hat die Sprachverbindung begrenzt. Warte eine Minute und versuche es erneut."
+
+msgid "Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again."
+msgstr "Discord lehnt diese Anmeldung ab. Daher werden keine Nachrichten geladen. Melde dich in den Einstellungen ab und dann wieder an."
+
+msgid "Discord wants to check that you're human, and Dcord can't show that check. Try the QR code."
+msgstr "Discord möchte prüfen, ob du ein Mensch bist. Dcord kann diese Prüfung nicht anzeigen. Versuch es mit dem QR-Code."
 
 msgid "Discord would not stop the ring."
 msgstr "Discord wollte das Klingeln nicht beenden."
@@ -997,6 +994,9 @@ msgstr "Eingabegerät"
 
 msgid "Internet and Discord"
 msgstr "Internet und Discord"
+
+msgid "Is this your account?"
+msgstr "Ist das dein Konto?"
 
 msgid "It downloads in the background; you restart to finish."
 msgstr "Es wird im Hintergrund heruntergeladen; zum Abschließen startest du neu."
@@ -1613,6 +1613,9 @@ msgstr "Bereit: zum Abschließen neu starten"
 msgid "Recent conversations"
 msgstr "Letzte Unterhaltungen"
 
+msgid "Recommended"
+msgstr "Empfohlen"
+
 msgid "Reconnecting…"
 msgstr "Verbindung wird wiederhergestellt…"
 
@@ -1778,6 +1781,12 @@ msgstr "Gespeichertes USB-Headset"
 msgid "Saving sign-in"
 msgstr "Anmeldung wird gespeichert"
 
+msgid "Scan a QR code"
+msgstr "QR-Code scannen"
+
+msgid "Scan with the Discord app on your phone, then approve. No typing needed."
+msgstr "Scanne den Code mit der Discord-App auf deinem Handy und bestätige die Anmeldung. Du musst nichts eingeben."
+
 msgid "Scanned. Approve the login on your phone."
 msgstr "Gescannt. Bestätige die Anmeldung auf deinem Handy."
 
@@ -1898,8 +1907,8 @@ msgstr "Zeigt deinen Anruf über Spielen: wer spricht, das Overlay-Menü und den
 msgid "Sign in first."
 msgstr "Melde dich zuerst an."
 
-msgid "Sign in on Discord's website"
-msgstr "Auf der Discord-Website anmelden"
+msgid "Sign in to Discord"
+msgstr "Bei Discord anmelden"
 
 msgid "Sign in with your phone"
 msgstr "Mit dem Handy anmelden"
@@ -1907,8 +1916,17 @@ msgstr "Mit dem Handy anmelden"
 msgid "Sign out"
 msgstr "Abmelden"
 
+msgid "Sign out of Discord in the browser and close it. Then choose Browser login."
+msgstr "Melde dich im Browser von Discord ab und schließe den Browser. Wähle dann Browser-Anmeldung."
+
+msgid "Sign out of Discord in your browser, then try again."
+msgstr "Melde dich in deinem Browser von Discord ab und versuch es erneut."
+
 msgid "Sign out?"
 msgstr "Abmelden?"
+
+msgid "Sign-in"
+msgstr "Anmeldung"
 
 msgid "Sign-in worked but couldn't be saved."
 msgstr "Anmeldung erfolgreich, konnte aber nicht gespeichert werden."
@@ -2042,9 +2060,6 @@ msgstr "Zurück zu deinem Konto wechseln"
 msgid "Switch back to your account and reopen Dcord"
 msgstr "Wechsle zurück zu deinem Konto und öffne Dcord erneut"
 
-msgid "Switch back to your console user to open Discord."
-msgstr "Wechsle zurück zu deinem Konsolenbenutzer, um Discord zu öffnen."
-
 msgid "Switch group"
 msgstr "Gruppe wechseln"
 
@@ -2104,6 +2119,9 @@ msgstr "Der Startbildschirm der PS5 wird neu gestartet, um es zu laden. Dein Anr
 
 msgid "The PS5 home screen restarts to load the overlay. Open games and apps keep running; reopen them from the home screen."
 msgstr "Der Startbildschirm der PS5 wird neu gestartet, um das Overlay zu laden. Geöffnete Spiele und Apps laufen weiter; öffne sie wieder über den Startbildschirm."
+
+msgid "The PS5's clock is off by more than five minutes. Set the date and time in the PS5's settings."
+msgstr "Die Uhr deiner PS5 weicht um mehr als fünf Minuten ab. Stelle Datum und Uhrzeit in den Einstellungen deiner PS5 ein."
 
 msgid "The USB headset Dcord uses in Manual mode. Plug it in, then pick it here."
 msgstr "Das USB-Headset, das Dcord im Modus Manuell verwendet. Schließe es an und wähle es dann hier aus."
@@ -2306,6 +2324,9 @@ msgstr "Tippe zuerst etwas"
 msgid "Type with Cross. Square erases, Triangle adds a space."
 msgstr "Mit Kreuz tippen. Viereck löscht, Dreieck fügt ein Leerzeichen ein."
 
+msgid "Type your email and password on Discord's website, here on your TV."
+msgstr "Gib hier auf deinem Fernseher auf der Discord-Website deine E-Mail-Adresse und dein Passwort ein."
+
 msgid "USB and Bluetooth headsets for games and calls."
 msgstr "USB- und Bluetooth-Headsets für Spiele und Anrufe."
 
@@ -2371,6 +2392,9 @@ msgstr "Wird aktualisiert…"
 
 msgid "Use"
 msgstr "Nutzen"
+
+msgid "Use another account"
+msgstr "Anderes Konto verwenden"
 
 msgid "Use either menu, both or neither. Change them later in Settings."
 msgstr "Nutze ein Menü, beide oder keins. Das kannst du später in den Einstellungen ändern."
@@ -2443,9 +2467,6 @@ msgstr "Warte, bis die Kopplung fertig ist, bevor du Remote Play aktivierst."
 
 msgid "Wait for pairing to finish first."
 msgstr "Warte zuerst, bis die Kopplung fertig ist."
-
-msgid "Waiting for Discord to verify your session. Keep this app open."
-msgstr "Warte, bis Discord deine Sitzung bestätigt. Lass diese App geöffnet."
 
 msgid "Waiting for scan…"
 msgstr "Warte auf den Scan…"

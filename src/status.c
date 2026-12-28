@@ -24,11 +24,11 @@
 #define LOG_LINES 200
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static char state[32] = "starting", user[64];
+static char state[32] = "starting", user[172]; // a name of 32 characters of up to 4 bytes, " @" and a username: a cut one is not valid JSON
 static int guilds, dms, attempt;
 static long events;
 static uint64_t session;
-static int session_unsaved;
+static int session_unsaved, login_returning;
 static char qr_url[128], note[256];
 static char qr_bits[177 * 177 + 1]; // row-major '1' = dark module
 static int qr_size;
@@ -147,8 +147,15 @@ void status_session_begin(void)
 {
     pthread_mutex_lock(&lock);
     ++session;
-    session_unsaved = 0;
+    session_unsaved = login_returning = 0;
     snprintf(state, sizeof state, "starting");
+    pthread_mutex_unlock(&lock);
+}
+
+void status_login_returning(void)
+{
+    pthread_mutex_lock(&lock);
+    login_returning = 1;
     pthread_mutex_unlock(&lock);
 }
 
@@ -255,6 +262,7 @@ char *status_json(int with_qr, cJSON *update)
     cJSON_AddStringToObject(j, "state", state);
     cJSON_AddNumberToObject(j, "session", (double)session);
     if (session_unsaved) cJSON_AddBoolToObject(j, "session_unsaved", 1);
+    if (login_returning) cJSON_AddBoolToObject(j, "login_returning", 1);
     cJSON_AddStringToObject(j, "user", user);
     cJSON_AddNumberToObject(j, "guilds", guilds);
     cJSON_AddNumberToObject(j, "dms", dms);

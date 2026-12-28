@@ -566,6 +566,56 @@ int main()
         server.join();
         assert(posted.find("POST /api/qr-restart ") == 0);
         assert(timed.snapshot_.connection == discord::Connection::signing_in);
+        restart.kind = discord::Request::Kind::link_browser;
+        std::thread opened([&] {
+            serve_one(R"({"ok":true})", 202, &posted);
+            serve_one(R"({"api_version":6,"state":"link"})", 200);
+        });
+        timed.handle(restart);
+        opened.join();
+        assert(posted.find("POST /api/link-browser ") == 0);
+        std::thread refused([&] {
+            serve_one(R"({"ok":false})", 409, &posted);
+            serve_one(R"({"api_version":6,"state":"link_wait"})", 200);
+        });
+        timed.handle(restart);
+        refused.join();
+        assert(!timed.browser_error_.empty() && timed.snapshot_.login_link && !timed.snapshot_.login_link_ready);
+        std::thread fresh([&] { serve_one(R"({"api_version":6,"state":"link"})", 200); });
+        timed.poll_state();
+        fresh.join();
+        assert(timed.browser_error_.empty() && timed.snapshot_.login_link_ready); // the core waits anew: the old error is gone
+        for (const bool keep : {true, false})
+        {
+            restart.kind = keep ? discord::Request::Kind::login_keep : discord::Request::Kind::login_other;
+            timed.snapshot_.login_confirm = true;
+            timed.snapshot_.login_name = "Nice Name";
+            restart.content = "Old Name";
+            timed.handle(restart); // for an earlier question: nothing is sent, or this would wait for a server
+            restart.content = "Nice Name";
+            std::thread answered([&] {
+                serve_one(R"({"ok":true})", 202, &posted);
+                serve_one(R"({"api_version":6,"state":"confirm","user":"Nice Name"})", 200);
+            });
+            timed.handle(restart);
+            answered.join();
+            assert(posted.find(keep ? "POST /api/login-keep " : "POST /api/login-other ") == 0);
+            assert(timed.snapshot_.connection == discord::Connection::signing_in && timed.snapshot_.login_confirm &&
+                   timed.snapshot_.login_name == "Nice Name");
+        }
+        for (const bool link : {true, false})
+        {
+            restart.kind = link ? discord::Request::Kind::link_login : discord::Request::Kind::qr_login;
+            std::thread ways([&] {
+                serve_one(R"({"ok":true})", 202, &posted);
+                serve_one(link ? R"({"api_version":6,"state":"link"})"
+                               : R"({"api_version":6,"state":"login"})", 200);
+            });
+            timed.handle(restart);
+            ways.join();
+            assert(posted.find(link ? "POST /api/link-login " : "POST /api/qr-login ") == 0);
+            assert(timed.snapshot_.connection == discord::Connection::signing_in && timed.snapshot_.login_link == link);
+        }
     }
     {
         discord::Client login(ntohs(address.sin_port));

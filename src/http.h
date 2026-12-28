@@ -13,6 +13,14 @@ typedef struct {
 http_response http_request(const char *method, const char *path, const char *json, const char *token);
 #define http_post_json(path, json, token) http_request("POST", path, json, token)
 
+// For the log: how old the sign-in is that requests and the gateway use. now: made this moment, else the saved one.
+void http_signed_in(int now);
+const char *http_sign_in_age(char out[48]); // "12 s after the sign-in" or "with the saved sign-in"
+int http_sign_in_refused(void); // 1 once: Discord refuses this sign-in for everything it is asked, for a while now
+long long http_clock_off(void); // this PS5's clock minus Discord's in seconds; 0 also before the first answer
+void http_check_clock(const char *head); // reads it from the head of a reply of discord.com
+long long http_date(const char *head);      // the Date of a reply's head as Unix time, -1 without one
+
 // GET https://host/path with no Discord headers (CDN images). Body may be binary.
 http_response http_get(const char *host, const char *path);
 // A whole HTTP/1.0 reply (len bytes, buf[len] == 0) into status and body; takes buf (freed

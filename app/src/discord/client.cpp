@@ -1392,10 +1392,18 @@ static bool account_owned(Request::Kind kind)
     case K::prefetch: case K::edit: case K::remove: case K::voice_join: case K::voice_call:
     case K::voice_answer: case K::voice_decline: case K::voice_broadcast: case K::sign_out:
     case K::voice_person:
+    case K::browser_login: case K::browser_cancel: case K::link_login: case K::link_browser: case K::qr_login:
+    case K::login_keep: case K::login_other: case K::qr_restart:
         return true;
     default:
         return false; // console-side work (headset, prefs, updates, quit) stays
     }
+}
+
+// The core's states while nobody is signed in.
+static bool login_state(const std::string &s)
+{
+    return s == "link" || s == "link_wait" || s == "confirm" || s == "login" || s == "scanned" || s == "browser";
 }
 
 void Client::submit(const Request &incoming)
@@ -1813,7 +1821,7 @@ void Client::poll_state()
         snapshot_.connection = decision.reconnecting && !signing_out_ && !updating ? Connection::reconnecting
                                                                                       : Connection::starting;
         snapshot_.waiting_title = signing_out_ ? T("Signing out…") : updating ? T("Updating…") : "";
-        snapshot_.status_message = signing_out_ ? T("Back to the QR code in a moment.")
+        snapshot_.status_message = signing_out_ ? T("Back to sign-in in a moment.")
                                    : updating    ? T("Starting the new Dcord core.")
                                    : been_ready_ ? T("Restarting the Dcord core.")
                                                  : T("Starting the Dcord core...");
@@ -1974,7 +1982,7 @@ void Client::poll_state()
     }
     // Signed in before, signing in now: another console user's turn, or signed out. The
     // last account's servers, chats and DMs go.
-    const bool signing_in = s == "login" || s == "scanned" || s == "browser";
+    const bool signing_in = login_state(s);
     if (session_changed || (before == Connection::ready && (signing_in || s == "starting")) ||
         (before == Connection::reconnecting && signing_in))
     {
@@ -2010,12 +2018,12 @@ void Client::poll_state()
         publish();
         return;
     }
-    if (signing_out_ && s != "login" && s != "scanned" && s != "browser")
+    if (signing_out_ && !login_state(s))
     {
-        // The old core still ending its calls; the new one not at the QR yet.
+        // The old core still ending its calls; the new one not at the sign-in yet.
         snapshot_.connection = Connection::starting;
         snapshot_.waiting_title = T("Signing out…");
-        snapshot_.status_message = T("Back to the QR code in a moment.");
+        snapshot_.status_message = T("Back to sign-in in a moment.");
         publish();
         return;
     }
@@ -2023,7 +2031,7 @@ void Client::poll_state()
     snapshot_.waiting_title.clear();
     if (s == "ready")
         snapshot_.connection = Connection::ready;
-    else if (s == "login" || s == "scanned" || s == "browser")
+    else if (login_state(s))
         snapshot_.connection = Connection::signing_in;
     else if (been_ready_ && (s == "connecting" || s == "starting"))
         snapshot_.connection = Connection::reconnecting; // after the launch: every drop looks the same
@@ -2036,11 +2044,18 @@ void Client::poll_state()
     snapshot_.session_unsaved = flag(state, "session_unsaved", false);
     snapshot_.login_scanned = s == "scanned";
     snapshot_.login_browser = s == "browser";
-    if (s == "browser" || s == "ready") browser_error_.clear();
+    snapshot_.login_confirm = s == "confirm";
+    snapshot_.login_name = snapshot_.login_confirm ? text(state, "user") : std::string();
+    // The core waits anew: what went wrong with the last attempt's buttons is over.
+    if (s == "browser" || s == "confirm" || s == "ready" || (s == "link" && !snapshot_.login_link_ready))
+        browser_error_.clear();
+    snapshot_.login_link_ready = s == "link";
+    snapshot_.login_returning = flag(state, "login_returning", false);
+    snapshot_.login_link = s == "link" || s == "link_wait";
     snapshot_.login_qr = text(state, "qr");
     key_error_ = text(state, "key_error");
     const bool has_key = !hui::ps5::core_key().empty();
-    snapshot_.login_key_problem = s == "login" && snapshot_.login_qr.empty() &&
+    snapshot_.login_key_problem = (s == "login" || snapshot_.login_link) && snapshot_.login_qr.empty() &&
                                   (!has_key || !key_error_.empty());
     // A key error is stale once the key works (a QR arrived); other login errors stay.
     if (!snapshot_.login_qr.empty() && has_key && key_error_.empty() &&
@@ -2721,13 +2736,27 @@ void Client::handle(const Request &request)
         update_health();
         break;
     case Request::Kind::browser_login:
+    case Request::Kind::link_login:
+    case Request::Kind::link_browser:
+    case Request::Kind::qr_login:
+    case Request::Kind::login_keep:
+    case Request::Kind::login_other:
     case Request::Kind::qr_restart:
     case Request::Kind::browser_cancel: {
+        // Pressed for an earlier question, still queued when this one came.
+        if ((request.kind == Request::Kind::login_keep || request.kind == Request::Kind::login_other) &&
+            (!snapshot_.login_confirm || request.content != snapshot_.login_name))
+            break;
         browser_error_.clear();
-        const bool cancel = request.kind == Request::Kind::browser_cancel;
-        const bool restart = request.kind == Request::Kind::qr_restart;
-        const Reply reply = http(port_, "POST", restart ? "/api/qr-restart" :
-                                 cancel ? "/api/browser-cancel" : "/api/browser-login", "{}");
+        const char *path = request.kind == Request::Kind::link_login       ? "/api/link-login"
+                           : request.kind == Request::Kind::link_browser   ? "/api/link-browser"
+                           : request.kind == Request::Kind::qr_login       ? "/api/qr-login"
+                           : request.kind == Request::Kind::login_keep     ? "/api/login-keep"
+                           : request.kind == Request::Kind::login_other    ? "/api/login-other"
+                           : request.kind == Request::Kind::qr_restart     ? "/api/qr-restart"
+                           : request.kind == Request::Kind::browser_cancel ? "/api/browser-cancel"
+                                                                           : "/api/browser-login";
+        const Reply reply = http(port_, "POST", path, "{}");
         if (reply.status != 200 && reply.status != 202)
         {
             browser_error_ = login_failure(!hui::ps5::core_key().empty(), key_error_, reply.status, reply.body);
@@ -3173,7 +3202,7 @@ void Client::handle(const Request &request)
     }
     case Request::Kind::sign_out: {
         // The core ends the session with Discord, forgets it and quits; poll_state starts
-        // it again, at the QR code.
+        // it again, at the sign-in.
         const Reply reply = http(port_, "POST", "/api/signout");
         hui::sys::log("[CLIENT] /api/signout answered %d", reply.status);
         std::lock_guard<std::mutex> lock(mutex_);
@@ -3194,7 +3223,7 @@ void Client::handle(const Request &request)
         ++account_;
         snapshot_.reinstall_needed = reinstall;
         snapshot_.waiting_title = T("Signing out…");
-        snapshot_.status_message = T("Back to the QR code in a moment.");
+        snapshot_.status_message = T("Back to sign-in in a moment.");
         ready_ = false;
         been_ready_ = false; // the core going away is the sign-out, not a drop
         signing_out_ = true;

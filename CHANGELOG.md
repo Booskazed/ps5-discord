@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2-alpha.1] - 2026-12-28
+
+This is a test version of the new sign-in. Dcord is unofficial and is not affiliated with Discord or
+Sony.
+
+### Changed
+
+- **New sign-in page**: When you're signed out, the sign-in page now shows two large choices,
+  **Browser login** and **Scan a QR code**.
+- **Browser login**: It opens the PS5's web browser on Discord's website, where you sign in and then
+  close the browser yourself. Dcord now gets its own sign-in from Discord instead of using the
+  browser's.
+- **Account check**: After a browser login, Dcord asks **Is this your account?** before it saves the
+  sign-in.
+- **A refused sign-in**: If Discord refuses a new sign-in at once, Dcord now tries it a second time.
+- **Notices**: Dcord now tells you when Discord ended your saved sign-in, when Discord refuses
+  everything Dcord asks for, and when the PS5's clock is off by more than five minutes.
+- **Sign out**: After you sign out, an older saved sign-in no longer comes back at the next start.
+
 ## [0.9.2] - 2026-12-28
 
 Dcord is unofficial and is not affiliated with Discord or Sony.
