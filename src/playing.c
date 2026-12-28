@@ -847,6 +847,7 @@ static void *extra_round(void *arg)
 void playing_forget(void)
 {
     pthread_mutex_lock(&extra_lock);
+    extra_gen++; // also when no title is in front at the next look
     extra_wanted[0] = 0; // so the next look begins anew
     memset(&extra, 0, sizeof extra);
     pthread_mutex_unlock(&extra_lock);

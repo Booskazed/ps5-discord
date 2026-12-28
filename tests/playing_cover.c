@@ -586,6 +586,15 @@ static void ps2_state(void)
     }
     finish();
     assert(!extra.at);
+    // Nor one that ends before the next look, when nothing is in front by then.
+    {
+        char t[16] = PS5SX2_TITLE, n[128] = "PS5SX2", d[64] = "";
+        add_extra(t, n, sizeof n, d, sizeof d);
+        assert(thread_count == 1);
+        playing_forget();
+        finish();
+    }
+    look("", "", "PS5SX2", "");
     atomic_store(&ps2_mode, 0);
     look(PS5SX2_TITLE, PS5SX2_TITLE, "PS5SX2", "");
     // While a round runs no second one starts, and a round for a title that left changes nothing.
