@@ -131,10 +131,11 @@ struct Stop { pid_t lwp; int sig; };
 struct Kernel {
     bool on = false, stopped = true;
     std::vector<Stop> during_step; // they arrive while the next step runs
+    std::vector<Stop> during_start; // and these while the stager starts the worker thread
     std::vector<Stop> waiting, passed, resent;
     pid_t current = kLwp1; // the thread that stopped last: what a request for the process acts on
     bool stepping = false; // the borrowed thread stops after its instruction
-    bool step_refused = false, mute = false;
+    bool step_refused = false, step_lost = false, mute = false, stager = false;
     int setsteps = 0;
 } k;
 
@@ -203,7 +204,7 @@ static int kernel_step(pid_t pid, pid_t lwp, unsigned timeout_ms, int flags) {
     if (k.step_refused) { errno = EBUSY; return pt_failed("step", 0); }
     k.waiting.insert(k.waiting.end(), k.during_step.begin(), k.during_step.end());
     k.during_step.clear();
-    k.stepping = true;
+    k.stepping = !k.step_lost;
     k.stopped = false;
     return pt_wait_trap(pid, lwp, timeout_ms, flags);
 }
@@ -366,6 +367,12 @@ int pt_continue(pid_t pid, int sig) {
     if (k.on) {
         assert(k.stopped);
         if (sig) k.passed.push_back({k.current, sig});
+        if (k.stager && !g.pid_in_syscall) { // it runs up to its INT3
+            k.stager = false;
+            k.stepping = true;
+            k.waiting.insert(k.waiting.end(), k.during_start.begin(), k.during_start.end());
+            k.during_start.clear();
+        }
         k.stopped = false;
         return 0;
     }
@@ -853,6 +860,14 @@ int main() {
         assert(pt_confirm_stop(kPid, lwp) == (mute ? -1 : 0) && fake_kill_calls == 1 && fake_kill_sig == SIGSTOP);
         assert(k.stopped == !mute && (mute || k.current == kLwp2));
     }
+    // The same with a whole call: another thread took the SIGSTOP, the borrowed one gets its own
+    // registers back.
+    {
+        kernel({});
+        k.step_lost = true;
+        assert(map(nullptr) == -1 && k.current == kLwp2 && put_back() && !pt_regs_dirty());
+        assert(fake_kill_calls == 1 && std::strstr(pt_trouble(), "failed=wait"));
+    }
     // Attaching takes its own stop only: a signal that comes first is passed on.
     {
         kernel({});
@@ -870,6 +885,15 @@ int main() {
         k.stepping = true; // stands for the stager's own INT3
         assert(pt_wait_trap(kPid, kLwp1, PT_CALL_TIMEOUT_MS, 0) == 0 && k.setsteps == 0);
         assert(k.passed.size() == 1 && k.passed[0].sig == SIGUSR1 && pt_take_kept(kPid) == SIGUSR2);
+    }
+    {
+        kernel({{kLwp2, SIGUSR1}});
+        k.stager = true;
+        k.during_start = {{kLwp2, SIGUSR2}, {kLwp1, SIGUSR1}};
+        bool restored = false, executed = false;
+        assert(call_until_breakpoint_on_private_stack(kPid, kEntry, 0x11, 0, 0, 0, 0, 0, kTrap, &restored, &executed) == 7);
+        assert(restored && executed && !pt_regs_dirty() && put_back() && fake_kill_calls == 0);
+        assert(k.passed.size() == 2 && k.passed[1].sig == SIGUSR2 && pt_take_kept(kPid) == SIGUSR1);
     }
 
     std::puts("PASS: remote_call RFLAGS masking, LWP pinning, FP+GPR restore, pt_syscall helper restore propagation, bootstrap wait and cleanup budget");
