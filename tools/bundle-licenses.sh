@@ -112,7 +112,7 @@ Core payload:
 - cJSON 1.7.18 (https://github.com/DaveGamble/cJSON): MIT
 - QR-Code-generator 1.8.0 (https://github.com/nayuki/QR-Code-generator): MIT
 - SQLite 3.50.4 (https://www.sqlite.org/): Public Domain
-- libdave v1.2.1 (https://github.com/discord/libdave): MIT
+- libdave v1.2.2 (https://github.com/discord/libdave): MIT
 - mlspp (https://github.com/cisco/mlspp): BSD-2-Clause
 - OpenSSL 3.6.5 (https://www.openssl.org/): Apache-2.0
 - nlohmann/json 3.11.3 (https://github.com/nlohmann/json): MIT

@@ -25,6 +25,7 @@
 #include "data_paths.h"
 #include "remote_auth.h"
 #include "browser_auth.h"
+#include "link_auth.h"
 #include "build_config.h"
 #include "browser_storage.h"
 #include "status.h"
@@ -42,10 +43,12 @@
 #include "overlay.h"
 #include "playing.h"
 #include "prefs.h"
+#include "props.h"
 #include "rp_pair.h"
 #include "stream.h"
 #include "watch.h"
 #include "tls.h"
+#include "capture_bc.h"
 #include "capture_layouts.h"
 #include "update.h"
 #include "welcome.h"
@@ -64,6 +67,15 @@ static char signout_name[32]; // pinned by core_sign_out, consumed by core_quit
 static char token_name[32] = "token"; // the main thread's; others read it through token_path
 static pthread_mutex_t name_lock = PTHREAD_MUTEX_INITIALIZER; // core_quit runs on a request thread
 static _Atomic int32_t session_user = -1;
+static const char *refused; // for the next sign-in page: Discord did not take the sign-in just made, else NULL
+static int32_t dropped_user = INT32_MIN; // whose saved sign-in Discord refused: not used again, even if it could not be deleted
+static const char ended_soon[] = "Discord didn't accept that sign-in. Try again, or scan the QR code.";
+#define ENDED_SOON_MS (10 * 60 * 1000)
+static int signed_in_way;    // how the last new sign-in was made
+static int64_t signed_in_at; // and when
+#ifndef REFUSED_WAIT_S
+#define REFUSED_WAIT_S 5
+#endif
 
 static void token_path(char *out, size_t cap)
 {
@@ -72,92 +84,232 @@ static void token_path(char *out, size_t cap)
     pthread_mutex_unlock(&name_lock);
 }
 
+// The name the sign-in is used under at Discord (props.h), in a file of its own: 0.9.1 can still read the sign-in.
+static void agent_file(char out[32], const char *token_file)
+{
+    snprintf(out, 32, "agent%s", token_file + strlen("token"));
+}
+
 // Signing out (or a rejected token) also removes the rollback copy in the old folder, so no
 // second copy of the sign-in stays behind (data_paths.c copies it there for older versions).
 static void forget_token_files(const char *saved_name)
 {
-    char path[64], name[32];
+    char name[32];
     pthread_mutex_lock(&name_lock);
     snprintf(name, sizeof name, "%s", saved_name ? saved_name : token_name);
     pthread_mutex_unlock(&name_lock);
-    data_token_forget_legacy(DATA_DIR, "/data/ps5-discord", name);
-    snprintf(path, sizeof path, "%s/%s", DATA_DIR, name);
+    data_token_forget(DATA_DIR, "/data/ps5-discord", name);
+    char agent[32], path[64];
+    agent_file(agent, name);
+    snprintf(path, sizeof path, "%s/%s", DATA_DIR, agent);
     remove(path);
-    snprintf(path, sizeof path, "/data/ps5-discord/%s", name);
+    snprintf(path, sizeof path, "/data/ps5-discord/%s", agent);
     remove(path);
 }
 // Control port: keeps one instance alive and serves the app's API (web.c; loopback only,
 // CORE_LAN=1 opens it to the LAN for make stop).
 #define CONTROL_PORT 9041
 
+// With the time, which the log's other lines do not have: why somebody has to sign in again is asked days later.
+#define SIGN_IN_LOG(fmt, ...) \
+    do { \
+        char at[24]; \
+        LOG("sign-in, %s UTC: " fmt, clock_text(at), ##__VA_ARGS__); \
+    } while (0)
+static const char *clock_text(char out[24])
+{
+    const time_t now = time(NULL);
+    struct tm tm;
+    if (!gmtime_r(&now, &tm) || !strftime(out, 24, "%Y-%m-%d %H:%M:%S", &tm))
+        snprintf(out, 24, "unknown time");
+    return out;
+}
+
 static int read_token(char *out, size_t cap)
 {
-    const int r = session_load(DATA_DIR, token_name, out, cap);
+    const int r = session_load(DATA_DIR, token_name, out, cap), error = errno;
     if (r == 1 && session_save(DATA_DIR, token_name, out) == 0) // an older build's, in the clear
         LOG("session: encrypted the saved sign-in");
+    if (r == SESSION_UNREADABLE)
+        SIGN_IN_LOG("the saved one could not be read (errno %d)", error);
+    else
+        SIGN_IN_LOG("%s", r >= 0               ? "using the saved one"
+                          : r == SESSION_NONE  ? "none saved for this console user"
+                          : r == SESSION_EMPTY ? "none saved, signed out here before"
+                                               : "the saved one is damaged or from another console");
+    if (r >= 0) {
+        char name[32], note[PROPS_NOTE_MAX], agent[AGENT_MAX];
+        agent_file(name, token_name);
+        props_take_note(out, session_load(DATA_DIR, name, note, sizeof note) == 0 ? note : "");
+        props_agent(out, agent);
+        LOG("sign-in: used under the name %s", props_short(agent));
+    }
     return r >= 0 ? 0 : -1;
+}
+
+// Also as soon as someone else is on screen, before check_user() acts: the PS5's browser opens as them.
+static int link_stop(void)
+{
+    const int32_t user = console_effective_user();
+    return browser_auth_pending() || gateway_switching() || (user >= 0 && user != session_user);
+}
+
+// The QR sign-in's captcha page may be up for minutes: Quit ends it too.
+static int qr_stop(void)
+{
+    return web_leaving() || link_stop();
 }
 
 // 0 when signed in; -1 when another console user came on screen first.
 static int login(char *token, size_t cap)
 {
+    browser_auth_allow(0); // drops a request the last user left behind
     browser_auth_allow(1);
     for (int backoff = 2;;) {
-        if (gateway_switching())
+        if (gateway_switching()) {
+            browser_auth_allow(0); // the next user may be signed in already
             return -1;
-        int browser = browser_auth_pending();
-        int result = browser ? browser_auth_login(token, cap) : remote_auth_login(token, cap);
-        if (result == 0 && gateway_switching())
-            return -1; // signed in on the page of a user who left: not theirs to keep
+        }
+        const int way = browser_auth_next();
+        if (way == SIGN_IN_QR)
+            status_state("login"); // its code takes a moment, the buttons are its own at once
+        const unsigned restarts = remote_auth_restarts();
+        int result = way == SIGN_IN_QR ? remote_auth_login(token, cap, session_user, qr_stop)
+                                       : link_auth_login(token, cap, session_user, link_stop, way == SIGN_IN_THEIRS);
+        if (result == 0) {
+            http_signed_in(1);
+            signed_in_at = tls_now_ms();
+            char agent[AGENT_MAX];
+            props_new_agent(agent); // before the first request with it
+            props_name(token, agent);
+            LOG("signed in under the name %s with the %s", props_short(agent), way == SIGN_IN_QR       ? "QR code"
+                                         : way == SIGN_IN_THEIRS ? "browser's own sign-in"
+                                                                 : "browser");
+        }
+        if (result == 0 && way == SIGN_IN_QR && qr_stop()) { // left while Discord was answering
+            link_auth_end(token, link_stop);
+            result = -1;
+        }
+        if (result == 0 && way != SIGN_IN_QR)
+            result = link_auth_confirm(token, session_user, link_stop);
+        if (result == 0) {
+            console_user_poll(); // the last look may be two seconds old
+            const int32_t user = console_effective_user();
+            if (gateway_switching() || (user >= 0 && user != session_user)) {
+                browser_auth_allow(0);
+                if (way != SIGN_IN_THEIRS) // that one is the browser's
+                    link_auth_end(token, link_stop);
+                return -1; // signed in on the page of a user who left: not theirs to keep
+            }
+        }
         if (result == 0) {
             browser_auth_allow(0);
-            if (session_save(DATA_DIR, token_name, token) != 0) {
-                LOG("could not persist session; login will be required on next launch");
+            // The name first: alone it is nobody's, but a sign-in saved without it would go on under the old one.
+            char name[32], note[PROPS_NOTE_MAX];
+            agent_file(name, token_name);
+            props_note(token, note);
+            if (session_save(DATA_DIR, name, note) != 0 || session_save(DATA_DIR, token_name, token) != 0) {
+                SIGN_IN_LOG("could not persist session; login will be required on next launch");
                 status_session_unsaved();
-            }
+            } else
+                SIGN_IN_LOG("a new one is saved");
+            signed_in_way = way;
+            refused = ended_soon;
             return 0;
         }
-        status_state("login");
-        // A browser attempt ended (cancelled, timed out) or is starting: no wait for the next step.
-        if (browser || browser_auth_pending()) {
+        status_state(way == SIGN_IN_QR ? "login" : "link_wait");
+        if (browser_auth_pending()) { // the other way was picked: no wait
             backoff = 2;
             continue;
         }
-        LOG("login failed, new QR in %d s", backoff);
-        for (int i = 0; i < backoff * 10 && !browser_auth_pending() && !gateway_switching(); ++i)
+        LOG("login failed, new code in %d s", backoff);
+        for (int i = 0; i < backoff * 10 && !browser_auth_pending() && !gateway_switching() && restarts == remote_auth_restarts(); ++i)
             usleep(100000);
-        backoff = backoff < 30 ? backoff * 2 : 30;
+        backoff = browser_auth_pending() || restarts != remote_auth_restarts() ? 2 : backoff < 15 ? backoff * 2 : 30;
     }
 }
 
+// A sign-out on its way to Discord, or a quit: nothing is started, or saved under the name it deletes.
+static void wait_while_leaving(void)
+{
+    while (web_leaving())
+        usleep(100000);
+}
+
+// Runs the account on screen until its session is over: the close code, or GATEWAY_SWITCH.
+static int run_account(char *token, size_t cap)
+{
+    int fresh = 0;
+    refused = NULL;
+    http_signed_in(0);
+    wait_while_leaving();
+    if (dropped_user == session_user || read_token(token, cap) != 0) {
+        props_account(NULL);
+        if (login(token, cap) != 0)
+            return GATEWAY_SWITCH;
+        fresh = 1;
+        dropped_user = INT32_MIN;
+    }
+    props_account(token);
+    pthread_mutex_lock(&name_lock);
+    chat_set_token(token);
+    pthread_mutex_unlock(&name_lock);
+    char me[32];
+    int code = gateway_run(token);
+    // Discord can refuse a sign-in it has just given out: one more try, no loop.
+    if (code == 4004 && fresh && !chat_me_id(me, sizeof me)) {
+        SIGN_IN_LOG("Discord refused the new one (4004), one more try in %d s", REFUSED_WAIT_S);
+        for (int i = 0; i < REFUSED_WAIT_S * 10 && !gateway_switching(); i++)
+            usleep(100000);
+        wait_while_leaving();
+        code = gateway_switching() ? GATEWAY_SWITCH : gateway_run(token);
+    }
+    const int worked = chat_me_id(me, sizeof me);
+    if (code != 4004)
+        return code;
+    if (worked || !fresh)
+        refused = fresh && signed_in_way != SIGN_IN_THEIRS && tls_now_ms() - signed_in_at < ENDED_SOON_MS
+                      ? ended_soon : "Discord ended your saved sign-in. Choose how to sign in again.";
+    SIGN_IN_LOG("dropped, Discord ended the %s one, %s", fresh ? "new" : "saved",
+                worked ? "which had worked until now" : "which did not work this time");
+    dropped_user = session_user;
+    return code;
+}
+
 // POST /api/signout (web.c). Discord ends the session first, so the token is dead even
-// if a copy was taken; only then does the console forget it. No token succeeds locally.
+// if a copy was taken; only then does the console forget it.
 // -1 when Discord could not be told: the session stays, so the sign-in is never left
 // alive but unknown here.
-int core_sign_out(void)
+int core_sign_out(unsigned session)
 {
     char token[256];
     pthread_mutex_lock(&name_lock);
     snprintf(signout_name, sizeof signout_name, "%s", token_name);
-    chat_token(token, sizeof token);
+    const int same = chat_token(token, sizeof token) == session && token[0];
     pthread_mutex_unlock(&name_lock);
+    if (!same) // the user or the sign-in has just changed: neither this one nor its file is meant
+        return -1;
     stream_golive(0, NULL); // restore capture before logout can tear down the session
     watch_stop();
     (void)watch_wait_stopped(2000);
     for (int i = 0; i < 20 && watch_gateway_pending(); i++) // its end goes out while the session still counts
         usleep(100000);
-    if (!token[0]) // already signed out: only the local files need forgetting
-        return 0;
     http_response r = http_post_json("/auth/logout", "{\"provider\":null,\"voip_provider\":null}", token);
     free(r.body);
     LOG("sign out: Discord answered %d", r.status);
+    if (r.status < 0 || r.status >= 500) { // it may have worked all the same: "still signed in" only when we are
+        r = http_request("GET", "/users/@me", NULL, token);
+        free(r.body);
+        LOG("sign out: asked again who is signed in, Discord answered %d", r.status);
+        return r.status == 401 ? 0 : -1;
+    }
     // 401: the token was dead already.
     return (r.status >= 200 && r.status < 300) || r.status == 401 ? 0 : -1;
 }
 
 // Quit (the app's Quit, or a sign out with forget_token): Go Live gives the USB
 // controller back and the call ends first. After a sign out the app starts the core
-// again, at the QR code.
+// again, at the sign-in.
 // The call ends first: kept through the capture teardown below, it would stay up with
 // no app audio (on quit) and hold the console mic mute. Then Go Live gives the
 // USB controller back. Exiting while the controller is still detached from the system's
@@ -206,6 +358,7 @@ void core_end_calls(void)
 
 void core_quit(int forget_token)
 {
+    link_auth_quit();
     bc_encoder_shutdown();
     core_end_calls();
     if (cv_shutdown(3000) != 0)
@@ -215,8 +368,10 @@ void core_quit(int forget_token)
     hs_shutdown();
     ga_tv_unmute(1);
     overlay_shutdown();
-    if (forget_token)
+    if (forget_token) {
+        SIGN_IN_LOG("dropped, signed out in the app");
         forget_token_files(signout_name);
+    }
     log_flush(500);
     _exit(0);
 }
@@ -447,6 +602,7 @@ int main(void)
     // .elf, and the name holds 19 characters at most.
     sceKernelSetProcessName("dcord-core.elf");
 #endif
+    props_console_version(capture_firmware());
     // A peer that hangs up mid-write (the app, a browser, Discord) must not kill the core.
     signal(SIGPIPE, SIG_IGN);
     // A crash while Go Live holds the controller would leave it dead until a reboot.
@@ -554,14 +710,8 @@ int main(void)
         status_session_begin();
         use_user(user);
         gateway_switch(0);
-        int code = GATEWAY_SWITCH;
-        if (read_token(token, sizeof token) == 0 || login(token, sizeof token) == 0) {
-            pthread_mutex_lock(&name_lock);
-            chat_set_token(token);
-            pthread_mutex_unlock(&name_lock);
-            code = gateway_run(token);
-            playing_forget();
-        }
+        const int code = run_account(token, sizeof token);
+        playing_forget();
         if (code == GATEWAY_SWITCH) { // the user on screen changed: their account next
             // Revoke account data before controller handback can block.
             overlay_account_reset();
@@ -596,5 +746,7 @@ int main(void)
         voice_account_reset();
         overlay_account_reset();
         forget_token_files(NULL);
+        if (refused && console_effective_user() == session_user) // not on the next one's page
+            status_note(refused);
     }
 }

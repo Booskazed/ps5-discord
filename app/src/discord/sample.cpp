@@ -375,6 +375,10 @@ void apply_voice(Snapshot &s, const Request &r)
         s.voice = Voice{};
         s.watching.clear();
         break;
+    case Request::Kind::voice_dismiss:
+        if (s.voice.state == VoiceState::error)
+            s.voice = Voice{};
+        break;
     case Request::Kind::voice_set:
         if (r.content == "mute")
             s.voice.muted = r.mute;

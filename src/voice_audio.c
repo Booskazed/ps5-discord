@@ -610,10 +610,9 @@ static void refresh_keys(void)
         DAVEKeyRatchetHandle r = session && dave_version > 0 && dave_ready
                                      ? daveSessionGetKeyRatchet(session, self_id)
                                      : NULL;
-        if (r) {
-            daveEncryptorSetKeyRatchet(encryptor, r);
+        daveEncryptorSetKeyRatchet(encryptor, r); // none until the group has one
+        if (r)
             daveKeyRatchetDestroy(r);
-        }
     }
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && peers[i].dave) {
@@ -1576,7 +1575,7 @@ static void stats(int64_t now)
         return;
     if (st_at)
         LOG("voice audio: 5 s rx %u (no peer %u, no key %u, open failed %u) decoded %u mixed %u to app %u B, "
-            "mic %u B, sent %u (seal failed %u)", st_rx, st_nopeer, st_nokey, st_open_fail, st_decoded, st_mixed,
+            "mic %u B, sent %u (not sealed %u)", st_rx, st_nopeer, st_nokey, st_open_fail, st_decoded, st_mixed,
             st_out_bytes, st_mic_bytes, st_sent, st_seal_fail);
     unsigned refused = 0;
     for (int i = 0; i < VAU_REFUSALS; i++)
@@ -2255,13 +2254,11 @@ void vau_attach(int fd, const uint8_t k[32], uint32_t ssrc, const char *self, in
     udp_dead = 0;
     peers_clear();
     voice_limiter.gain = 0;
-    if (encryptor)
-        daveEncryptorDestroy(encryptor);
-    encryptor = daveEncryptorCreate();
-    if (encryptor) {
-        daveEncryptorAssignSsrcToCodec(encryptor, ssrc, DAVE_CODEC_OPUS);
+    // One encryptor for all connections.
+    if (!encryptor && (encryptor = daveEncryptorCreate()))
         daveEncryptorSetPassthroughMode(encryptor, false);
-    }
+    if (encryptor)
+        daveEncryptorAssignSsrcToCodec(encryptor, ssrc, DAVE_CODEC_OPUS);
     udp = fd;
     line_number = ++line_count ? line_count : ++line_count;
     video_room();
@@ -2301,9 +2298,8 @@ void vau_detach(void)
     peers_clear();
     peer_restart(&show);
     show_wait_empty();
-    if (encryptor)
-        daveEncryptorDestroy(encryptor);
-    encryptor = NULL;
+    if (encryptor) // stays for the next connection
+        daveEncryptorSetKeyRatchet(encryptor, NULL);
     pthread_mutex_lock(&ext_mu);
     mic_state_reset();
     mic_last_ms = 0;

@@ -178,7 +178,7 @@ static int cleanup_absent(const char *where, const char *name)
 static int rollback_selected(const char *name)
 {
     size_t n = strlen(name);
-    return !strcmp(name, "token") || !strncmp(name, "token-", 6) ||
+    return !strcmp(name, "token") || !strncmp(name, "token-", 6) || !strncmp(name, "agent-", 6) ||
            !strcmp(name, "prefs") || !strncmp(name, "prefs-", 6) || !strncmp(name, "people-", 7) ||
            !strcmp(name, "bt") || !strcmp(name, "remoteplay-use") || !strcmp(name, "update-bad") ||
            (n >= 15 && !strncmp(name, "remoteplay-", 11) &&
@@ -734,6 +734,7 @@ int data_token_migrate(const char *current, const char *name)
         !data_path(target, sizeof target, current, name)) return -1;
     struct stat st;
     if (FS_CALL(lstat(legacy, &st)) != 0 || !S_ISREG(st.st_mode)) return -1;
+    if (FS_CALL(lstat(target, &st)) == 0 || !path_lookup_absent()) return -1; // never over their own sign-in
     int root = FS_CALL(open(current, O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
     if (root < 0) return -1;
     // Save ownership before the rename so a restart cannot lose the association.
@@ -744,7 +745,7 @@ int data_token_migrate(const char *current, const char *name)
     return ok ? 0 : -1;
 }
 
-void data_token_forget_legacy(const char *current, const char *rollback, const char *name)
+static void forget_legacy_copy(const char *current, const char *rollback, const char *name)
 {
     char path[1024], owner[32];
     if (!data_path(path, sizeof path, current, ".legacy-token-owner")) return;
@@ -759,6 +760,44 @@ void data_token_forget_legacy(const char *current, const char *rollback, const c
     if (FS_CALL(lstat(path, &st)) == 0 || !path_absent()) return;
     if (data_path(path, sizeof path, rollback, "token"))
         unlink_optional(path, "unlink legacy token");
+}
+
+static int leave_empty(const char *path)
+{
+    int fd = FS_CALL(open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK | O_NOFOLLOW, 0600));
+    if (fd < 0) return 0;
+    struct stat st;
+    int ok = FS_CALL(fstat(fd, &st)) == 0 && S_ISREG(st.st_mode) && st.st_size == 0;
+    (void)FS_CALL(fsync(fd)); // empty already: worth keeping even when this fails
+    (void)FS_CALL(close(fd));
+    return ok;
+}
+
+static int may_exist(const char *directory, const char *name)
+{
+    char path[1024];
+    struct stat st;
+    return data_path(path, sizeof path, directory, name) &&
+           (FS_CALL(lstat(path, &st)) == 0 || !path_lookup_absent());
+}
+
+void data_token_forget(const char *current, const char *rollback, const char *name)
+{
+    char path[1024];
+    forget_legacy_copy(current, rollback, name);
+    if (data_path(path, sizeof path, rollback, name)) // first: a dev build's old folder can be a link to this one
+        remove(path);
+    // A 0.6 sign-in that could not be moved is still here, and may be another console user's: it
+    // stays. The next start would give it to this user, who has just signed out, so they keep a
+    // file of their own, empty: it reads as signed out, and only a user without a file gets the
+    // old sign-in. It also keeps a copy that could not be removed above from coming back.
+    const int left = may_exist(current, "token") || may_exist(rollback, "token") || may_exist(rollback, name);
+    if (!data_path(path, sizeof path, current, name) || (left && leave_empty(path)))
+        return;
+    if (unlink_optional(path, "unlink sign-in") && !left)
+        return;
+    if (!leave_empty(path)) // the storage takes nothing, not even this
+        log_info_printf("data: CANNOT forget the sign-in in %s (errno %d)", current, errno);
 }
 
 // Cleanup is intentionally an allowlist: never sweep private data or follow symlinks.

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds OpenSSL 3.6.5 (libcrypto + libssl), nlohmann/json 3.11.3, mlspp
-# (commit 1cc50a1, the commit libdave v1.2.1 pins in cpp/vcpkg-alts) and
-# libdave v1.2.1/cpp as STATIC libraries, for the PS5 payload SDK and for the host.
+# (commit 1cc50a1, the commit libdave v1.2.2 pins in cpp/vcpkg-alts) and
+# libdave v1.2.2/cpp as STATIC libraries, for the PS5 payload SDK and for the host.
 #
-# Run it on arlp-pc (Fedora, clang 21, cmake, ninja, perl) - not on the laptop.
+# Run it on a Linux build machine (tested with Fedora, clang 21, cmake, ninja, perl).
 # Nothing is installed system-wide; everything lands under <output dir>.
 #
 #   tools/dave/build.sh <ps5-payload-sdk dir> <output dir> [ps5|host|all]
@@ -30,7 +30,7 @@ JSON_SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
 MLSPP_REPO=https://github.com/cisco/mlspp.git
 MLSPP_COMMIT=1cc50a124a3bc4e143a787ec934280dc70c1034d
 DAVE_REPO=https://github.com/discord/libdave.git
-DAVE_COMMIT=8de72b1f8a2ac3c5a5270755bb8091a62e3c6169 # tag v1.2.1/cpp
+DAVE_COMMIT=6396c90aedbb9a6ee117ea9ce1ce9832af6a3375 # tag v1.2.2/cpp
 
 mkdir -p "$OUT"/{dl,src,build,bin,install/host,install/ps5}
 
@@ -53,6 +53,8 @@ clone() { # repo commit dir  (shallow fetch of one pinned commit)
     if [[ ! -d $dir/.git ]]; then
         git init -q "$dir"
         git -C "$dir" remote add origin "$repo"
+    fi
+    if [[ $(git -C "$dir" rev-parse -q --verify HEAD) != "$commit" ]]; then # new, or an older pin
         git -C "$dir" fetch -q --depth 1 origin "$commit"
         git -C "$dir" checkout -q FETCH_HEAD
     fi
@@ -107,7 +109,7 @@ fetch_sources() {
 
 # ---- OpenSSL (libcrypto + libssl, static) --------------------------------
 # OpenSSL's Configure and its util/*.pl scripts need core Perl modules. The minimal perl on
-# arlp-pc lacks several, and installing them needs approval, so stop with the exact command.
+# some systems lacks some modules, so stop and name them.
 check_perl() {
     local m missing=()
     for m in FindBin IPC::Cmd Digest::SHA File::Compare File::Copy Test::More Pod::Html Time::Piece; do
@@ -177,6 +179,7 @@ build_target() { # ps5|host
     build_openssl "$1"
     build_cmake_stack "$1"
     build_probe "$1"
+    echo "$DAVE_COMMIT" > "$OUT/install/$1/libdave-commit" # make release compares it
 }
 
 # Links the C API smoke test against the static stack. PS5 output is linked only, never run.

@@ -10,16 +10,17 @@
 #define OPEN_RETRY_US 1000u
 #define RA_GRANT_MS 30u
 #define NO_PICTURE_MS 1200u
-#define MODE_WAIT_MS 700u
+#define MODE_WAIT_MS 2000u
 #define MODE_POLL_MS 2u
 #define MODE_PAUSE_POLL_US 10000u
 #define PAUSE_HEARTBEAT_MS 5000u
 #define RECOVERY_ZERO_PAUSE_MS 12000u
-// Refusing every candidate must reach exhaustion, rather than the short timeout fixture.
-#define START_WAIT_MS (test_refuse ? 10000u : 600u)
+// A busy machine must not expire startup by accident; only the cases that wait it out shorten it.
+#define START_WAIT_MS (test_short_start ? 2000u : 10000u)
 #define WATCHDOG_SOFT_MS 50u
 #define WATCHDOG_HARD_MS 100u
 #define TERM_GRACE_MS 50u
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <time.h>
@@ -36,7 +37,7 @@ struct recovery_window;
 static int test_capture_session(const struct start_req *, const struct recovery_window *, int);
 #define RUN_CAPTURE_SESSION test_capture_session
 static int session_stop_race, fail_busy_mode, expire_before_open;
-static int test_refuse;
+static int test_refuse, test_short_start;
 #define CAPTURE_TEST_REFUSE test_refuse
 static atomic_int flock_interrupts, flock_calls;
 static int test_flock(int fd, int operation)
@@ -123,7 +124,8 @@ enum scenario { OK, VIDEO_OPEN_FAIL, VIDEO_START_FAIL, BAD_HEADERS, VIDEO_OVERSI
                 RECOVER_NOTHING_ALWAYS, RECOVER_WINDOW_ELAPSED, RECOVER_WINDOW_EXHAUSTED,
                 RECOVER_LAST = RECOVER_WINDOW_EXHAUSTED, RA_TIMEOUT, RA_REFUSED, RA_REVOKED, REVOKE_STREAM, RA_RUNNING_FAIL, RA_LIST_FAIL, INIT_FAIL, REVOKE_MODE, REVOKE_KEY };
 static enum scenario scenario;
-static unsigned trace[4096], trace_count, calls[FUNCTION_COUNT];
+static unsigned trace[4096], trace_count;
+static _Atomic unsigned calls[FUNCTION_COUNT]; // the made-up core reads it while the helper runs
 static unsigned vstop, vclose, unregistered, sessions, mode_samples, reads_in_session, mode_calls_in_session;
 static uint64_t pause_zero_since;
 static unsigned pause_trans_samples;
@@ -380,9 +382,11 @@ static int fake_headers(intptr_t handle, void *block)
     }
     return 0;
 }
+static atomic_int keyframes; // calls[] is not safe to read from the fake core
 static int fake_keyframe(intptr_t handle)
 {
     assert(handle == video_handle && owned());
+    atomic_fetch_add(&keyframes, 1);
     if (scenario == REVOKE_KEY && sessions == 1 && reads_in_session >= 2) resource_event(RESOURCE, 2, NULL);
     return hit(KEYFRAME);
 }
@@ -484,6 +488,7 @@ struct seen {
     size_t headers_len;
     uint32_t profile_w, profile_h, profile_fps, profile_mode;
     unsigned frames_after_recovering;
+    int key_base; // keyframe calls beyond one a session, before the core asked for its own
 };
 
 static int read_exact(int fd, void *p, size_t n, int timeout_ms)
@@ -596,9 +601,15 @@ static int run_helper(const struct start_req *req, struct seen *s, int *rc_out, 
                 break;
             default: assert(0);
             }
-            if (s->videos >= 2 && !keyed) { send_simple(fd, CAP_KEYFRAME); keyed = 1; }
+            if (s->videos >= 2 && !keyed) {
+                // The helper repeats its own request only before the first picture, so none of those comes later.
+                s->key_base = atomic_load(&keyframes) - (int)s->headers;
+                send_simple(fd, CAP_KEYFRAME); keyed = 1;
+            }
             const int need_post_recover = (scenario == REVOKE_STREAM || scenario == REVOKE_MODE || scenario == REVOKE_KEY) || scenario == RECOVER_OK || scenario == RECOVER_ZERO_MODE || scenario == RECOVER_NOTHING || scenario == RECOVER_120HZ || scenario == MODE_CHANGED || scenario == MODE_CHANGED_ZERO_PAUSE || scenario == MODE_ZERO;
-            if (!stopped && s->videos >= want_videos && (!need_post_recover || s->frames_after_recovering >= 3) &&
+            // A lagging core can queue KEYFRAME and STOP together, and STOP wins: wait for the request to be
+            // served (one call more than before it, beyond each new session's own). The frame cap keeps a helper that ignores it from hanging the test.
+            if (!stopped && s->videos >= want_videos && (!keyed || atomic_load(&keyframes) > s->key_base + (int)s->headers || s->videos >= 1000) && (!need_post_recover || s->frames_after_recovering >= 3) &&
                 s->last_state == CAP_LIVE) {
                 stopped = 1;
                 if (scenario == CORE_CLOSES) { close(fd); fd = -1; break; }
@@ -618,7 +629,7 @@ static int run_helper(const struct start_req *req, struct seen *s, int *rc_out, 
 
 static void reset_fake(void)
 {
-    session_stop_race = fail_busy_mode = expire_before_open = test_refuse = 0;
+    session_stop_race = fail_busy_mode = expire_before_open = test_refuse = test_short_start = 0;
     force_read_pause = layout_test = busy_left = error_fired = arbitrator_running = cancel_open = 0;
     pause_race = pause_gate = pause_samples = stop_after_reads = busy_mode = preserve_stable = 0;
     pause_after_reads = opened_mode = busy_step_ms = 0;
@@ -632,6 +643,7 @@ static void reset_fake(void)
     atomic_store(&test_clock_offset_ms, 0);
     memset(calls, 0, sizeof calls);
     vstop = vclose = unregistered = sessions = mode_samples = reads_in_session = mode_calls_in_session = 0;
+    atomic_store(&keyframes, 0);
     pause_zero_since = 0; pause_trans_samples = 0;
     arbitrator_starts = arbitrator_stops = 0;
     firmware_sdk = 0x13000000u; api_state = 1;
@@ -998,7 +1010,8 @@ static void send_cancel_case(void)
     wait_atomic(&send_started); usleep(10000);
     uint64_t at = now_ms(); quit = 1;
     void *result; assert(!pthread_join(thread, &result));
-    assert((intptr_t)result == -1 && net_dead && now_ms() - at < 500);
+    // Far below SEND_STALL_MS (5 s), which is what a quit that did not shorten the stall would take.
+    assert((intptr_t)result == -1 && net_dead && now_ms() - at < 2000);
     close(pair[0]); close(pair[1]); net_fd = -1; quit = net_dead = 0;
 }
 
@@ -1458,11 +1471,31 @@ static void encoder_fact_cases(void)
     }
 }
 
+// A failed assertion says where the helper stood: the test has failed on a busy machine without a trace (2026-12-28).
+static void explain(int sig)
+{
+    signal(sig, SIG_DFL);
+    fprintf(stderr, "scenario %d: sessions %u, unregistered %u, video stopped %u, closed %u, opened %u times, "
+                    "keyframes %u, terminated %u; the end of its log:\n", (int)scenario, sessions, unregistered, vstop,
+            vclose, calls[OPEN_VIDEO], calls[KEYFRAME], calls[TERMINATE]);
+    FILE *f = fopen(LOG_PATH, "r");
+    char text[4001];
+    if (f) {
+        if (fseek(f, -4000, SEEK_END)) rewind(f);
+        text[fread(text, 1, sizeof text - 1, f)] = 0;
+        fputs(text, stderr);
+    }
+    raise(sig);
+}
+
 int main(void)
 {
-    char dir[] = "/tmp/capture-helper-XXXXXX";
-    assert(mkdtemp(dir) && !chdir(dir));
+    // In memory where possible: a log write that waits for a busy disk outlasts the short limits above.
+    char dir[] = "/dev/shm/capture-helper-XXXXXX", disk[] = "/tmp/capture-helper-XXXXXX";
+    const char *home = mkdtemp(dir) ? dir : mkdtemp(disk);
+    assert(home && !chdir(home));
     FILE *initial_log = fopen(LOG_PATH, "w"); assert(initial_log && !fclose(initial_log));
+    signal(SIGABRT, explain);
     direct_cases();
     encoder_fact_cases();
     hevc_cases();
@@ -1523,7 +1556,7 @@ int main(void)
         assert(s.headers == 1 && s.headers_len == expected_len && !memcmp(s.headers_bytes, expected, expected_len));
         assert(s.states[CAP_STARTING] == 1 && s.states[CAP_LIVE] == 1 && !s.states[CAP_ERROR] && !s.states[CAP_RECOVERING]);
         assert(s.videos >= 8 && s.keys == s.videos);
-        assert(calls[KEYFRAME] >= 2); // once at setup, once for the core's request
+        assert(atomic_load(&keyframes) > s.key_base + (int)s.headers); // the core's own request was served
         FILE *evidence = fopen(LOG_PATH, "r"); assert(evidence);
         char line[600]; int idr_log = 0, warning = 0;
         while (fgets(line, sizeof line, evidence)) {
@@ -1550,6 +1583,7 @@ int main(void)
         profile = profiles[0];
         if (scenario == BAD_PROFILE) profile.width = 1920; // selector 3 with 1080p dimensions
         reset_fake();
+        test_short_start = scenario == SLOW_SETUP || scenario == MODE_CHANGED_ZERO_PAUSE;
         struct seen s; int rc;
         run_helper(&profile, &s, &rc, 1, 1);
         const int ends_ok = scenario == CLEANUP_MODE_QUERY_FAIL || scenario == CORE_CLOSES || scenario == MODE_OTHER || scenario == MODE_ZERO || scenario == STOP_SETUP || scenario == EOF_SETUP || scenario == STOP_HEADERS || scenario == STOP_ATTACH || scenario == EOF_ATTACH ||
@@ -1671,6 +1705,7 @@ int main(void)
         run_helper(&profile, &s, &rc, 0, 1);
         assert(rc == 1 && sessions == 0 && !s.hello);
         reset_fake();
+        test_short_start = 1;
         uint64_t before = now_ms();
         run_helper(&profile, &s, &rc, 1, 0);
         assert(rc == 1 && sessions == 0 && s.hello);
@@ -1878,7 +1913,7 @@ int main(void)
     unlink(LAYOUT_CACHE_PATH); unlink(LAYOUT_CACHE_PATH ".tmp");
     unlink(CONN_FILE); unlink(LOCK_PATH); unlink(LOG_PATH);
     unlink(LOG_PREV_PATH); unlink(LOG_PATH ".lock");
-    assert(!chdir("/") && !rmdir(dir));
+    assert(!chdir("/") && !rmdir(home));
     printf("PASS: %d helper lifecycle/recovery cases (4 profiles, failures, recovery, mode guard); no hardware calls performed\n", cases);
     return 0;
 }

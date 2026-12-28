@@ -66,7 +66,9 @@ static void make_elf(uint8_t (&elf)[image_size])
     assert(elf_image_valid(elf, sizeof elf, PAGE_SIZE));
 }
 
-static int kill_stub(pid_t, int) { return 0; }
+static std::vector<int> killed; // signals sent to the home screen, after a detach only
+static int detached_with = -1, kept_signal = 0;
+static int kill_stub(pid_t, int sig) { assert(detached_with >= 0); killed.push_back(sig); return 0; }
 // Put an unrelated 0xcc before the end marker, inside the copied span.
 // The trap must come from its instruction label, not a raw byte count.
 asm(".pushsection .commonfps_stager.1,\"ax\",@progbits\n"
@@ -91,6 +93,8 @@ static void reset()
     pool_refused = pool_published_first = false;
     published_pool = 0;
     closed.clear();
+    killed.clear();
+    detached_with = -1;
 }
 extern "C" {
 uint64_t kernel_get_ucred_authid(pid_t) { return 1; }
@@ -106,7 +110,9 @@ intptr_t kernel_get_proc_file(pid_t, int) { return 0x1234; }
 int nid_encode(const char*, char* nid) { strcpy(nid, "fake"); return 1; }
 intptr_t pt_resolve(pid_t, const char*) { return 0x5000; }
 int pt_attach(pid_t) { return 0; }
-int pt_detach(pid_t, int) { return 0; }
+int pt_take_kept(pid_t) { return kept_signal; }
+static int refuse_detach;
+int pt_detach(pid_t, int sig) { if (refuse_detach) return --refuse_detach, detached_with = 0, -1; detached_with = sig; return 0; }
 void pt_clear_regs_dirty() { dirty = false; }
 int pt_regs_dirty() { return dirty; }
 int pt_wait_stop(pid_t, int*, unsigned) { return 0; }
@@ -223,8 +229,6 @@ intptr_t commonfps_stable_elfldr_payload_args(pid_t pid, elfldr_payload_resource
 {
     return elfldr_payload_args_owned(pid, owned);
 }
-int commonfps_stable_trace_continue_seen() { return 0; }
-int commonfps_stable_trace_stop_seen() { return 0; }
 unsigned commonfps_stable_import_resolved_count() { return 0; }
 unsigned commonfps_stable_import_unresolved_count() { return 0; }
 const char* commonfps_stable_first_unresolved() { return ""; }
@@ -286,9 +290,18 @@ int main()
         const auto never_ran = common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf);
         assert(helper_called && !helper_runs_target);
         assert(!never_ran.bootstrap_started && !never_ran.pthread_create_ok);
-        assert(never_ran.registers_restored && never_ran.detached);
+        assert(never_ran.registers_restored && never_ran.detached && !never_ran.target_ended);
+        assert(detached_with == 0 && killed == std::vector<int>{SIGCONT});
         assert(maps.empty() && fds.empty());
         assert((closed == std::vector<int>{13, 12, 11, 10}));
+    }
+    // A signal kept for the borrowed thread goes with the detach.
+    {
+        reset();
+        kept_signal = SIGUSR1;
+        assert(common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf).detached && detached_with == SIGUSR1);
+        assert(maps.empty() && fds.empty());
+        kept_signal = 0;
     }
     // Contrast: once target execution began, nothing may be released.
     {
@@ -347,13 +360,22 @@ int main()
         assert(!res.elf_loaded && !res.bootstrap_started && res.registers_restored && res.detached);
         assert(maps.empty() && fds.empty() && munmap_cleanup_calls == 2);
     }
-    // When registers are dirty after a completed ELF mmap, caller retains ownership and leaves target stopped.
+    // When registers are dirty after a completed ELF mmap, the target may not run on and must not stay
+    // stopped either (a frozen home screen, PS5 13.00, 28 December 2026): it is ended.
     {
         reset();
         cancel_after_mmap = 1;
         dirty_after_mmap = true;
         const auto res = common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf);
-        assert(!res.elf_loaded && !res.registers_restored && !res.detached && res.target_left_stopped);
+        assert(!res.elf_loaded && !res.registers_restored && !res.detached && res.target_ended);
+        assert(detached_with == SIGKILL && killed == std::vector<int>{SIGKILL});
+        maps.clear();
+        // It would not be let go at first: once more after the signal.
+        reset();
+        cancel_after_mmap = refuse_detach = 1;
+        dirty_after_mmap = true;
+        assert(common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf).target_ended && !refuse_detach);
+        assert(detached_with == SIGKILL && killed == std::vector<int>{SIGKILL});
         assert(maps.size() == 1 && fds.empty() && munmap_cleanup_calls == 0);
         maps.clear();
     }

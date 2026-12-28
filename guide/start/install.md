@@ -17,11 +17,11 @@
 | Your situation | File | Version it installs |
 | --- | --- | --- |
 | The PS5 has internet | `dcord-installer-online.elf` (about 2 MB) | The latest release |
-| The PS5 has no internet | `dcord-installer-offline.elf` (about 72 MB) | 0.9.1 |
+| The PS5 has no internet | `dcord-installer-offline.elf` (about 72 MB) | 0.9.2 |
 | You prefer a USB drive | `dcord-installer.elf` | The zip on your drive |
 
 All three are on the
-[0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1). None needs unpacking.
+[0.9.2 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.2). None needs unpacking.
 
 The installers always put Dcord in `/data/homebrew`, where you can get updates inside the app.
 If Dcord is already on USB or extended storage, use [FTP](#install-by-ftp) there instead.
@@ -42,7 +42,7 @@ has a **Try again** button.
 
 ## Offline installer
 
-Use it when the PS5 has no internet. Dcord 0.9.1 is inside the file, so no USB drive is needed.
+Use it when the PS5 has no internet. Dcord 0.9.2 is inside the file, so no USB drive is needed.
 
 1. On your computer, download `dcord-installer-offline.elf`.
 2. Check that the PS5 has about 210 MB of free space.
@@ -59,7 +59,7 @@ if the PS5 has internet.
 
 You need a computer and a USB drive your PS5 can read.
 
-1. Download `dcord-app-v0.9.1.zip` and `dcord-installer.elf`.
+1. Download `dcord-app-v0.9.2.zip` and `dcord-installer.elf`.
    The release page also has `SHA256SUMS` if you want to check your downloads.
 2. Copy the zip to the top folder of your USB drive. Leave it zipped. It should be the only
    Dcord zip on the drive.
@@ -105,8 +105,8 @@ This can happen after an installer, FTP or an update inside the app. It's normal
 
 The page says what went wrong. The log is at `/data/homebrew/.dcord-installer/installer.log`.
 
-If power is lost during an install, run the online or offline installer to finish the job. The USB
-installer may stop with **previous backup needs attention**; see
+If power is lost during an install, run any of the three installers again to finish the job. A USB
+installer from 0.9.1 or older may stop with **previous backup needs attention**; see
 [Updates](../help/troubleshooting.md#updates).
 
 ## Install by FTP
@@ -114,8 +114,8 @@ installer may stop with **previous backup needs attention**; see
 Use FTP if you can't use an [installer](#which-installer), or if Dcord is on USB or extended
 storage.
 
-1. Download `dcord-app-v0.9.1.zip` from the
-   [0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) and unzip it.
+1. Download `dcord-app-v0.9.2.zip` from the
+   [0.9.2 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.2) and unzip it.
 2. Copy its `PPSA99072` folder to `/data/homebrew/` on the console over FTP.
    The result must be `/data/homebrew/PPSA99072/eboot.bin`, not one folder deeper.
 3. With kstuff and ShadowMount running, **Dcord** appears on the home screen. Open it.

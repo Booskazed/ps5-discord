@@ -5,7 +5,7 @@
 Each PS5 user signs in with their own Discord account. Dcord follows the user on screen:
 
 - Switch PS5 user, and Dcord switches to that user's account and settings.
-- A user who hasn't signed in yet sees the QR code.
+- A user who hasn't signed in yet sees **Sign in to Discord**.
 - Notifications go only to the PS5 user who owns the account.
 
 When the PS5 user changes, Dcord leaves the previous user's call and stops Go Live first.
@@ -23,7 +23,7 @@ once per user. Never share the `token-*` files from that folder.
 
 1. Open **Settings → Account → Sign out**.
 2. Confirm. Discord ends this console's session, and a call or Go Live stops.
-3. Dcord shows **Signing out…**, then goes back to the QR code.
+3. Dcord shows **Signing out…**, then shows **Sign in to Discord**.
 
 If it fails, Dcord says why and you stay signed in:
 
@@ -34,5 +34,5 @@ If it fails, Dcord says why and you stay signed in:
 
 If you change your password or use "Log out all devices", Discord ends the session. Dcord shows
 **Discord closed the session**: quit Dcord, open it again and sign in. If Discord rejects the
-saved sign-in, Dcord goes back to the QR code by itself, and the PS5 shows *Signed out. Open
-the app to sign in again.*
+saved sign-in, Dcord goes back to **Sign in to Discord** by itself, and the PS5 shows *Signed
+out. Open the app to sign in again.*

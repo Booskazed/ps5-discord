@@ -14,7 +14,7 @@ Most settings are saved per PS5 user and apply at once. Some are also in the
 | Setting | What it does |
 |---|---|
 | **Account** | The Discord account signed in for this PS5 user. Each PS5 user signs in separately. |
-| **Sign out** | Signs this PS5 user out of Discord and ends the session. You scan a QR code to sign in again. If it fails, the row says whether Discord or the core could not be reached. |
+| **Sign out** | Signs this PS5 user out of Discord and ends the session. You then choose **Browser login** or **Scan a QR code** to sign in again. If it fails, the row says whether Discord or the core could not be reached. |
 | **Quit Dcord** | Ends calls, streams and notifications, and closes Dcord. Closing with the PS button instead keeps calls and notifications running. See [Running and quitting](../guides/running-and-quitting.md). |
 
 ## Voice

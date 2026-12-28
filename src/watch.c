@@ -30,6 +30,7 @@
 #include "core_key.h"
 #include "h264_order.h"
 #include "log.h"
+#include "props.h"
 #include "stream.h"
 #include "tls.h"
 #include "video_rx.h"
@@ -54,6 +55,7 @@
 
 typedef struct {
     char endpoint[256], token[256], server_id[IDS], channel_id[IDS], user_id[IDS], session_id[64], owner[IDS];
+    char agent[AGENT_MAX]; // of the account that watches
     unsigned call, number;
     ws_conn ws;
     int udp;
@@ -623,20 +625,6 @@ static int udp_open(conn *c, const char *ip, int port)
     return 0;
 }
 
-static int discover(conn *c, char address[64], uint16_t *port)
-{
-    uint8_t req[74], rep[74];
-    voice_ip_discovery_request(req, c->self_ssrc);
-    for (int i = 0; i < 5 && still_wanted(c); i++) {
-        if (send(c->udp, req, sizeof req, 0) != (ssize_t)sizeof req)
-            return -1;
-        const ssize_t n = recv(c->udp, rep, sizeof rep, 0);
-        if (n == (ssize_t)sizeof rep && voice_ip_discovery_parse(rep, sizeof rep, address, port) == 0)
-            return 0;
-    }
-    return -1;
-}
-
 static int on_ready(conn *c, cJSON *d)
 {
     if (c->udp >= 0)
@@ -651,7 +639,7 @@ static int on_ready(conn *c, cJSON *d)
     const char *ip = str(d, "ip");
     char address[64];
     uint16_t port = 0;
-    if (!ip || udp_open(c, ip, (int)num(d, "port", 65535)) != 0 || discover(c, address, &port) != 0)
+    if (!ip || udp_open(c, ip, (int)num(d, "port", 65535)) != 0 || voice_discover(c->udp, c->self_ssrc, NULL, address, &port) != 0)
         return fatal(c, "Could not reach Discord's stream server.");
     return select_protocol(c, address, port) == 0 ? 0 : -1;
 }
@@ -1040,7 +1028,7 @@ static void *watch_main(void *arg)
         char url[400];
         snprintf(url, sizeof url, "wss://%s/?v=8", c->endpoint);
         code = -1;
-        if (ws_open_cancel(&c->ws, url, cancelled, c) == 0) {
+        if (ws_open_cancel(&c->ws, url, c->agent, cancelled, c) == 0) {
             code = serve(c, &rx, &rx_on);
             if (rx_on) {
                 pthread_mutex_lock(&mlock);
@@ -1123,6 +1111,7 @@ int watch_start(const char *owner, const char **why)
         c->udp = -1;
         c->seq_ack = -1;
         c->call = id;
+        props_account_agent(c->agent);
         copy(c->user_id, sizeof c->user_id, me);
         copy(c->session_id, sizeof c->session_id, sess);
         copy(c->owner, sizeof c->owner, owner);

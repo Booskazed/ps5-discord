@@ -188,18 +188,20 @@ int session_save(const char *directory, const char *name, const char *token)
 int session_load(const char *directory, const char *name, char *out, size_t cap)
 {
     if (!out || cap < 2)
-        return -1;
+        return SESSION_UNREADABLE;
     out[0] = 0;
     char path[512];
     if (snprintf(path, sizeof path, "%s/%s", directory, name) >= (int)sizeof path)
-        return -1;
+        return SESSION_UNREADABLE;
     int fd = open(path, O_RDONLY | O_NOFOLLOW);
     if (fd < 0)
-        return -1;
+        return errno == ENOENT ? SESSION_NONE : SESSION_UNREADABLE;
     unsigned char data[HEAD_LEN + 512];
     ssize_t n = read(fd, data, sizeof data);
+    const int error = errno;
     close(fd);
-    int result = -1;
+    errno = error;
+    int result = n < 0 ? SESSION_UNREADABLE : n == 0 ? SESSION_EMPTY : SESSION_DAMAGED;
     const int sealed = n >= MAGIC_LEN && memcmp(data, SESSION_MAGIC, MAGIC_LEN) == 0; // cut short: not plain
     if (sealed && n > HEAD_LEN) {
         const size_t len = (size_t)n - HEAD_LEN;

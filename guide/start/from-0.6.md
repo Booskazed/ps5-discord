@@ -5,19 +5,19 @@ The repository moved to [github.com/abhi245y/dcord](https://github.com/abhi245y/
 
 ## Install by hand once
 
-The updater in 0.5 and 0.6 shows **v0.9.1 must be installed by hand** instead of an Update
-button. Dcord 0.6 or older can't update to 0.9.1 inside the app. Get the files from the
-[0.9.1 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.1). If Dcord is on USB or
+The updater in 0.5 and 0.6 shows **v0.9.2 must be installed by hand** instead of an Update
+button. Dcord 0.6 or older can't update to 0.9.2 inside the app. Get the files from the
+[0.9.2 release page](https://github.com/abhi245y/dcord/releases/tag/v0.9.2). If Dcord is on USB or
 extended storage, use FTP. Otherwise pick one way:
 
 - **PS5 with internet:** send the [online installer](install.md#online-installer),
   `dcord-installer-online.elf`.
 - **PS5 without internet:** send the [offline installer](install.md#offline-installer),
   `dcord-installer-offline.elf`.
-- **With a USB drive:** put `dcord-app-v0.9.1.zip` on it and send `dcord-installer.elf`. See
+- **With a USB drive:** put `dcord-app-v0.9.2.zip` on it and send `dcord-installer.elf`. See
   [Install from a USB drive](install.md#install-from-a-usb-drive).
 - **[FTP](install.md#install-by-ftp)**, if you can't use an installer or Dcord is on USB or
-  extended storage: unzip `dcord-app-v0.9.1.zip` and replace the `PPSA99072` folder where you
+  extended storage: unzip `dcord-app-v0.9.2.zip` and replace the `PPSA99072` folder where you
   installed the app.
 
 Your Dcord sign-in and settings stay whichever way you install it.
@@ -62,4 +62,4 @@ Open Dcord and follow these steps once.
   [one-time setup](../guides/go-live.md).
 - **TV / Controller** replaces USB controller audio.
 
-Full list: [CHANGELOG](https://github.com/abhi245y/dcord/blob/v0.9.1/CHANGELOG.md).
+Full list: [CHANGELOG](https://github.com/abhi245y/dcord/blob/v0.9.2/CHANGELOG.md).

@@ -155,6 +155,7 @@ class InputTracker
   private:
     InputSettings settings_;
     std::uint32_t held_ = 0;
+    std::uint32_t taken_ = 0; // went down while the system owned the input
     bool connected_ = false;
     bool have_state_ = false;
     bool usable_ = false; // last sample was ours (connected, not intercepted)

@@ -9,7 +9,7 @@
 #include <opus.h>
 
 #include "dave/external_sender_wrapper.h"
-#include "voice_audio.h"
+#include "../src/voice_audio.c"
 
 static int reported;
 
@@ -34,6 +34,114 @@ static void on_failure(const char *source, const char *reason, void *user)
     (void)user;
     reported++;
     printf("  libdave reported (%s): %s\n", source, reason);
+}
+
+// One frame through the call engine; the other side must read it. 0: nothing was sent.
+static int engine_frame(int fd, DAVEDecryptorHandle dec, DAVESessionHandle to, const char *user)
+{
+    static uint8_t mark;
+    uint8_t frame[40], pkt[VAU_MAX_PKT], plain[VAU_MAX_PKT];
+    memset(frame, ++mark, sizeof frame);
+    if (dave_dirty)
+        refresh_keys();
+    if (!send_opus(frame, sizeof frame)) {
+        assert(recv(fd, pkt, sizeof pkt, MSG_DONTWAIT) < 0);
+        return 0;
+    }
+    ssize_t n = recv(fd, pkt, sizeof pkt, MSG_DONTWAIT);
+    assert(n > 0);
+    size_t m = voice_gcm_open(key, pkt, (size_t)n, plain, sizeof plain);
+    assert(m > 12);
+    DAVEKeyRatchetHandle r = daveSessionGetKeyRatchet(to, user);
+    assert(r);
+    daveDecryptorTransitionToKeyRatchet(dec, r);
+    daveKeyRatchetDestroy(r);
+    m = vau_open_packet(dec, key, pkt, (size_t)n, plain, sizeof plain, NULL, NULL);
+    assert(m == sizeof frame && !memcmp(plain, frame, m));
+    return 1;
+}
+
+static void add_member(DAVEExternalSenderHandle ext, uint32_t epoch, DAVESessionHandle who, uint8_t **proposal, size_t *n)
+{
+    uint8_t *kp = NULL;
+    size_t kp_len = 0;
+    daveSessionGetMarshalledKeyPackage(who, &kp, &kp_len);
+    assert(kp && kp_len);
+    daveExternalSenderProposeAdd(ext, epoch, kp, kp_len, proposal, n);
+    assert(*proposal && *n);
+    daveFree(kp);
+}
+
+// A call of two (a and b) as the engine sees it: news about the group, a third member (c), a
+// dropped and resumed connection, and a new group.
+static void engine_call(DAVEExternalSenderHandle ext, DAVESessionHandle a, DAVESessionHandle b, DAVESessionHandle c,
+                        DAVESessionHandle fresh, const char *const user[3])
+{
+    const char *ids[] = {user[0], user[1], user[2]};
+    const uint8_t transport[32] = {7};
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0);
+    DAVEDecryptorHandle dec = daveDecryptorCreate(), dec_c = daveDecryptorCreate(); // b's and c's
+    assert(dec && dec_c);
+    daveDecryptorTransitionToPassthroughMode(dec, false);
+    daveDecryptorTransitionToPassthroughMode(dec_c, false);
+    vau_attach(sv[0], transport, 77, user[0], 1);
+    assert(engine_frame(sv[1], dec, b, user[0]) == 0); // no group yet
+    vau_dave_state(a, 1, 1, 1);
+    assert(engine_frame(sv[1], dec, b, user[0]) == 1);
+    vau_dave_state(a, 1, 1, 1); // op 21 or 22
+    assert(engine_frame(sv[1], dec, b, user[0]) == 1);
+
+    uint8_t *proposal = NULL, *both = NULL, *commit = NULL, *welcome = NULL;
+    size_t proposal_len = 0, both_len = 0, commit_len = 0, welcome_len = 0;
+    add_member(ext, 1, c, &proposal, &proposal_len);
+    daveSessionProcessProposals(a, proposal, proposal_len, ids, 3, &both, &both_len);
+    assert(both && both_len);
+    vau_dave_state(a, 1, 1, 2); // our own commit is out
+    assert(engine_frame(sv[1], dec, b, user[0]) == 1);
+
+    uint8_t *unused = NULL;
+    size_t unused_len = 0;
+    daveSessionProcessProposals(b, proposal, proposal_len, ids, 3, &unused, &unused_len);
+    daveExternalSenderSplitCommitWelcome(ext, both, both_len, &commit, &commit_len, &welcome, &welcome_len);
+    assert(commit && welcome);
+    DAVECommitResultHandle ra = daveSessionProcessCommit(a, commit, commit_len);
+    DAVECommitResultHandle rb = daveSessionProcessCommit(b, commit, commit_len);
+    DAVEWelcomeResultHandle rc = daveSessionProcessWelcome(c, welcome, welcome_len, ids, 3);
+    assert(ra && rb && rc && !daveCommitResultIsFailed(ra) && !daveCommitResultIsFailed(rb));
+    vau_dave_state(a, 1, 1, 3); // the third member is in
+    assert(engine_frame(sv[1], dec, b, user[0]) == 1);
+    vau_dave_state(a, 1, 1, 3);
+    assert(engine_frame(sv[1], dec_c, c, user[0]) == 1);
+
+    // The connection drops and is resumed.
+    vau_dave_state(NULL, 1, 0, 3);
+    assert(engine_frame(sv[1], dec_c, c, user[0]) == 0);
+    vau_detach();
+    assert(!daveEncryptorHasKeyRatchet(encryptor));
+    vau_attach(sv[0], transport, 77, user[0], 1);
+    assert(engine_frame(sv[1], dec_c, c, user[0]) == 0);
+    vau_dave_state(a, 1, 1, 3);
+    assert(engine_frame(sv[1], dec_c, c, user[0]) == 1);
+
+    // A new group, not complete yet: nothing goes out.
+    vau_dave_state(NULL, 1, 0, 4);
+    vau_dave_state(fresh, 1, 1, 5);
+    assert(engine_frame(sv[1], dec_c, c, user[0]) == 0);
+
+    vau_detach();
+    vau_attach(sv[0], transport, 78, user[0], 1); // another ssrc
+    vau_dave_state(a, 1, 1, 6);
+    assert(engine_frame(sv[1], dec_c, c, user[0]) == 1);
+    vau_detach();
+    daveFree(proposal); daveFree(both); daveFree(unused); daveFree(commit); daveFree(welcome);
+    daveCommitResultDestroy(ra); daveCommitResultDestroy(rb); daveWelcomeResultDestroy(rc);
+    daveDecryptorDestroy(dec);
+    daveDecryptorDestroy(dec_c);
+    daveEncryptorDestroy(encryptor);
+    encryptor = NULL;
+    close(sv[0]); close(sv[1]);
+    printf("dave ok: the call engine, a third member, a resumed connection and a new group\n");
 }
 
 int main(void)
@@ -146,6 +254,18 @@ int main(void)
     printf("media ok: 10 frames through Opus, DAVE, RTP and GCM, energy ratio %.2f\n", ratio);
     opus_encoder_destroy(oe);
     opus_decoder_destroy(od);
+
+    const char *const users[] = {user_a, user_b, "9999888877776666"};
+    DAVESessionHandle c = daveSessionCreate(NULL, "", on_failure, NULL), fresh = daveSessionCreate(NULL, "", on_failure, NULL);
+    assert(c && fresh);
+    daveExternalSenderGetMarshalledExternalSender(ext, &ext_bytes, &ext_len);
+    daveSessionSetExternalSender(c, ext_bytes, ext_len);
+    daveFree(ext_bytes);
+    daveSessionInit(c, 1, group, users[2]);
+    daveSessionInit(fresh, 1, group, user_a);
+    engine_call(ext, a, b, c, fresh, users);
+    daveSessionDestroy(c);
+    daveSessionDestroy(fresh);
     daveCommitResultDestroy(cr);
     daveWelcomeResultDestroy(wr);
     daveKeyRatchetDestroy(ratchet_a);

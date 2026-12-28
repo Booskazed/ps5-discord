@@ -21,7 +21,7 @@
 
 #define RELEASES "https://github.com/abhi245y/dcord/releases/"
 #define MAX_ZIP (512ULL << 20) // as pkg.c
-#define OLDEST "0.9.1" // the first release this installer came with: an older signed one put in place is refused
+#define OLDEST "0.9.2" // the first release this installer came with: an older signed one put in place is refused
 
 #ifndef KEY_COUNT // test_online.c has a key of its own
 #define KEY_COUNT (int)(sizeof update_keys / sizeof *update_keys)

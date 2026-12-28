@@ -41,6 +41,8 @@ static unsigned sleep_calls;
 static int menu_gone(void) { return sleep_calls ? fake_gone : fake_ended; }
 static int menu_clear(void) { ++menu_clears; return 1; }
 static int fake_legacy;
+static int signing_in;
+static int browser_auth_active(void) { return signing_in; }
 static int legacy_running(void) { return fake_legacy; }
 static int fake_loader;
 static int loader_running(void) { return fake_loader; }
@@ -369,9 +371,17 @@ int main(void)
     assert(launch_reload_result() == -1 && launch_reload_result() == 0);
     assert(launch_phase(0) == NULL);
 
-    // R8-19: reload_thread fails cleanly when service upload fails after restart.
+    // A sign-in began while the old overlay was stopping: nothing is sent.
     FILE *fr = fopen(rst_elf, "wb");
     assert(fr && fwrite("RESTART1", 1, 8, fr) == 8 && fclose(fr) == 0);
+    lengths[0] = lengths[1] = 0;
+    signing_in = reloading = 1;
+    launched_at = 7777;
+    reload_job(NULL);
+    signing_in = 0;
+    assert(next_fd == 0 && sleep_calls == 0 && !launch_state(&stamped) && stamped == 0 && launch_reload_result() == -1);
+
+    // R8-19: reload_thread fails cleanly when service upload fails after restart.
     assert(remove(svc_elf) == 0);
     sleep_calls = usleep_calls = 0;
     reloading = 1;

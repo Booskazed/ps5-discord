@@ -8,6 +8,10 @@
 namespace screens
 {
 
+// The third choice, the sign-in of the PS5's browser itself: off since 0.9.2 (THEIRS_OFFERED in src/browser_auth.h).
+inline constexpr bool kTheirsOffered = false;
+// The first page: the browser (0) or the QR code (1), and 2 when offered.
+void draw_sign_in_choice(DrawList &list, const Ink &ink, const discord::Snapshot &snapshot, int focus);
 // The QR sign-in (framework frame 01), from the core's login QR.
 void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &snapshot, float time);
 // Starting or connecting, with the reason.

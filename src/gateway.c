@@ -14,8 +14,12 @@
 #include <cJSON.h>
 
 #include "account_status.h"
+#include "broadcast.h"
+#include "browser_storage.h"
 #include "chat.h"
+#include "http.h"
 #include "log.h"
+#include "notify.h"
 #include "playing.h"
 #include "prefs.h"
 #include "props.h"
@@ -42,6 +46,7 @@ typedef struct {
     char session_id[128];
     char resume_url[256];
     int heartbeat_ms;
+    int bad_date; // the last try: Discord's certificate is not good at this PS5's date
     int ready; // READY or RESUMED on this connection: Discord took us
     int64_t next_heartbeat; // monotonic ms, 0 = not started
     int acked;
@@ -55,6 +60,8 @@ typedef struct {
     int64_t game_check; // monotonic ms of the next look at the console's game
     char seen[128]; // the game in front, kept across reconnects for this account
     int64_t since; // when it was first seen: Discord shows the time played
+    int asked_who, ask_again, refused, told; // sign_in_ended()
+    int64_t next_question;
 } gateway;
 
 // All socket I/O stays on the gateway thread (an mbedTLS context is not safe for a
@@ -99,7 +106,9 @@ static int send_identify(gateway *g)
     cJSON *d = cJSON_CreateObject();
     cJSON_AddStringToObject(d, "token", g->token);
     cJSON_AddNumberToObject(d, "capabilities", CAPABILITIES);
-    cJSON_AddItemToObject(d, "properties", props_create());
+    char agent[AGENT_MAX];
+    props_agent(g->token, agent);
+    cJSON_AddItemToObject(d, "properties", props_create(agent));
     cJSON *pr = cJSON_AddObjectToObject(d, "presence");
     cJSON_AddStringToObject(pr, "status", "unknown");
     cJSON_AddNumberToObject(pr, "since", 0);
@@ -154,6 +163,8 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
         status_note(NULL);
         g->ready = 1;
         status_attempt(0);
+        char age[48];
+        LOG("gateway: accepted %s", http_sign_in_age(age));
         LOG("gateway: READY as %s, %d guilds, %d DMs, resume via %.*s", name ? name : "?",
             cJSON_GetArraySize(cJSON_GetObjectItem(d, "guilds")),
             cJSON_GetArraySize(cJSON_GetObjectItem(d, "private_channels")),
@@ -265,16 +276,136 @@ int gateway_switching(void)
     return switching;
 }
 
+static int stop_opening(void *unused)
+{
+    (void)unused;
+    return switching;
+}
+
+// Discord can end a sign-in and leave its connection open: then calls work, and every request is refused. So Discord is
+// asked who is signed in once after each start, and again when requests are refused (http_sign_in_refused).
+enum { WHO_NOBODY_ASKED, WHO_ASKING, WHO_GOOD, WHO_ENDED, WHO_UNKNOWN };
+#define WHO_REFUSALS 4 // in a row, with nothing else in between
+#define WHO_WAIT_S 4
+#define WHO_TRIES 12
+static _Atomic unsigned who_run; // an answer for another account, or an earlier question, does not count
+static _Atomic int who;
+
+static int ask_who(const char *token, unsigned run)
+{
+    for (int tries = 0, refusals = 0; tries < WHO_TRIES; tries++) {
+        if (who_run != run)
+            return WHO_UNKNOWN; // the next account's refusals are counted by now
+        http_response r = http_request("GET", "/users/@me", NULL, token);
+        free(r.body);
+        if (r.status == 200)
+            return WHO_GOOD;
+        refusals = r.status == 401 ? refusals + 1 : 0; // no network, too many requests, Discord's own trouble: no answer
+        if (refusals == WHO_REFUSALS)
+            return WHO_ENDED;
+        for (int i = 0; i < (refusals ? WHO_WAIT_S : 30); i++) {
+            if (who_run != run)
+                return WHO_UNKNOWN;
+            sleep(1);
+        }
+    }
+    return WHO_UNKNOWN;
+}
+
+struct who_question {
+    unsigned run;
+    char token[256];
+};
+
+static void *who_main(void *arg)
+{
+    struct who_question *q = arg;
+    const int found = ask_who(q->token, q->run);
+    pthread_mutex_lock(&pending_lock);
+    if (who_run == q->run)
+        who = found;
+    pthread_mutex_unlock(&pending_lock);
+    storage_wipe(q, sizeof *q);
+    free(q);
+    return NULL;
+}
+
+static void ask_who_again(const char *token)
+{
+    struct who_question *q = malloc(sizeof *q);
+    pthread_mutex_lock(&pending_lock);
+    const unsigned run = ++who_run;
+    who = q ? WHO_ASKING : WHO_UNKNOWN;
+    pthread_mutex_unlock(&pending_lock);
+    if (!q)
+        return;
+    q->run = run;
+    snprintf(q->token, sizeof q->token, "%s", token);
+    pthread_t t;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 512 * 1024);
+    if (pthread_create(&t, &attr, who_main, q) != 0) {
+        storage_wipe(q, sizeof *q);
+        free(q);
+        who = WHO_UNKNOWN;
+    }
+    pthread_attr_destroy(&attr);
+}
+
+static int on_air(void)
+{
+    const char *live = bc_state();
+    return voice_wanted() || strcmp(live, "starting") == 0 || strcmp(live, "live") == 0;
+}
+
+// 1: this sign-in is over, although its connection is not. In a call or Go Live that waits: those still work.
+static int sign_in_ended(gateway *g)
+{
+    if (!g->ready)
+        return 0;
+    if (http_sign_in_refused()) {
+        LOG("gateway: connected, but Discord refuses this sign-in's requests");
+        g->refused = g->ask_again = 1;
+    }
+    if (g->refused && who == WHO_UNKNOWN) // no answer to that yet
+        g->ask_again = 1;
+    // One question at a time, and one that found the end is the last. Refused again and again: every 20 minutes.
+    if ((!g->asked_who || (g->ask_again && now_ms() >= g->next_question)) && who != WHO_ASKING && who != WHO_ENDED) {
+        if (g->ask_again)
+            g->next_question = now_ms() + 20 * 60 * 1000;
+        g->asked_who = 1;
+        g->ask_again = 0;
+        ask_who_again(g->token);
+    }
+    const int found = who, busy = on_air();
+    // Known to Discord and refused all the same: the person decides, nothing is signed out here.
+    if (!g->told && ((found == WHO_ENDED && busy) || (g->refused && (found == WHO_GOOD || found == WHO_UNKNOWN))) &&
+        !bc_hides_messages()) {
+        g->told = 1;
+        notify_system("Dcord", "Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again.", NULL); // also with the app in front, which only shows empty chats
+    }
+    if (found != WHO_ENDED || busy)
+        return 0;
+    LOG("gateway: Discord ended this sign-in and left it connected");
+    return 1;
+}
+
 // One connection. Returns the server close code, 0 for a client-side reconnect, -1 on error.
 static int run_connection(gateway *g)
 {
     char url[320];
     snprintf(url, sizeof url, "%s%s", g->resume_url[0] ? g->resume_url : GATEWAY_URL, GATEWAY_QUERY);
     status_state("connecting");
-    if (ws_open(&g->ws, url) != 0) {
+    char agent[AGENT_MAX];
+    props_agent(g->token, agent);
+    if (ws_open_cancel(&g->ws, url, agent, stop_opening, NULL) != 0) {
         tls_close(&g->ws.tls);
+        g->bad_date = g->ws.tls.cert_date_invalid;
         return -1;
     }
+    g->ws.tls.cancel = NULL; // open: a switch of users ends it with a close message
     if (zstream_init(&g->z) != 0) {
         ws_close(&g->ws, 1000);
         return -1;
@@ -308,6 +439,10 @@ static int run_connection(gateway *g)
             continue;
         }
         voice_tick();
+        if (sign_in_ended(g)) {
+            result = 4004;
+            break;
+        }
         if (send_pending(g) != 0) {
             result = -1;
             break;
@@ -542,14 +677,18 @@ static int diagnostic_cancel(void *ctx)
     return gateway_switching();
 }
 
-static void note_unreachable(void)
+static void note_unreachable(int bad_date)
 {
+    if (bad_date) {
+        status_note("Check the console's date and time.");
+        return;
+    }
     int dns_ok = tls_resolve("gateway.discord.gg", "443", tls_now_ms() + 1000, diagnostic_cancel, NULL) > 0;
     // Short: the app shows it on one line. No address at all is almost always no network.
     status_note(dns_ok ? "Can't reach Discord." : "No internet connection.");
 }
 
-int gateway_run(const char *token)
+static int run_account(const char *token)
 {
     gateway g = {.token = token, .seq = -1};
     pthread_mutex_lock(&picked_lock);
@@ -563,7 +702,8 @@ int gateway_run(const char *token)
             return code;
         const int action = gateway_close_action(code);
         if (action == GATEWAY_STOP) {
-            LOG("gateway: fatal close %d, stopping", code);
+            char age[48];
+            LOG("gateway: fatal close %d %s, stopping", code, http_sign_in_age(age));
             return code;
         }
         if (action == GATEWAY_FRESH)
@@ -573,10 +713,12 @@ int gateway_run(const char *token)
         if (g.ready)
             backoff = 1, attempt = 0;
         else if (!g.heartbeat_ms && backoff >= 2) // no HELLO a second time in a row: say why in the app
-            note_unreachable();
+            note_unreachable(g.bad_date);
         g.heartbeat_ms = 0;
         g.ready = 0;
-        LOG("gateway: connection ended (%d), retry in %d s", code, backoff);
+        g.bad_date = 0;
+        char age[48];
+        LOG("gateway: connection ended (%d) %s, retry in %d s", code, http_sign_in_age(age), backoff);
         status_attempt(++attempt);
         retry_now = 0;
         for (int i = 0; i < backoff * 5 && !switching && !retry_now; i++) // another user, or Retry now: go now
@@ -585,4 +727,20 @@ int gateway_run(const char *token)
             return GATEWAY_SWITCH;
         backoff = gateway_next_wait(backoff);
     }
+}
+
+static void who_reset(void) // Discord is not asked about this sign-in any more
+{
+    pthread_mutex_lock(&pending_lock);
+    who_run++;
+    who = WHO_NOBODY_ASKED;
+    pthread_mutex_unlock(&pending_lock);
+}
+
+int gateway_run(const char *token)
+{
+    who_reset();
+    const int code = run_account(token);
+    who_reset();
+    return code;
 }

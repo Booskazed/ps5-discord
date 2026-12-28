@@ -324,6 +324,8 @@ static int lc_fake_gone(void) { return lc_gone_state; }
 static int lc_menu_did;
 static int lc_fake_menu_did(uint64_t since) { assert(since); return lc_menu_did; }
 static int lc_fake_outdated(void) { return lc_outdated_state; }
+static int lc_busy; // a game or a call
+static int lc_fake_busy(void) { return lc_busy; }
 static int lc_give_ups; // the notice that it is not loaded again
 static void lc_fake_notify(const char *title, const char *body)
 {
@@ -367,6 +369,16 @@ static void menu_updates_itself(void)
     menu_lifecycle_step(&m, 3000, 1, 1, 0, &mn_ops);
     menu_lifecycle_step(&m, 7000, 1, 1, 0, &mn_ops);
     assert(mn_update_notes == 1 && mn_reloads == 0);
+    for (uint64_t t = 7500; t < 7900; t += 100) // the sign-in page opens within the 5 s: put off
+        menu_lifecycle_step(&m, t, 1, 1, 2, &mn_ops);
+    assert(!m.reload_at && mn_reloads == 0);
+    menu_lifecycle signed_in = m;
+    menu_lifecycle_step(&signed_in, 400000, 1, 1, 0, &mn_ops);
+    assert(mn_update_notes == 2 && mn_reloads == 0);
+    menu_lifecycle_step(&signed_in, 405000, 1, 1, 0, &mn_ops);
+    assert(mn_reloads == 1);
+    mn_update_notes = mn_reloads = 0;
+    menu_lifecycle_step(&m, 3000, 1, 1, 0, &mn_ops);
     mn_reload_fails = 1; // the overlay is just loading
     menu_lifecycle_step(&m, 8000, 1, 1, 0, &mn_ops);
     mn_reload_fails = 0;
@@ -1418,6 +1430,98 @@ int main(void)
         overlay_lifecycle_step(&lc, 210000, gen, 1, 1, 0, 1, &lc_ops);
         assert(!lc.gone && lc.launched);
         lc_gone_state = 0;
+    }
+    // The sign-in page, however long it is open: no loader and no reload under the PS5's browser. After it all goes as
+    // at a start, once and with the notice; for an overlay that is not there and for one of an older build.
+    for (int older = 0; older < 2; older++) {
+        const uint64_t gen = account_gen;
+        lc_reset_fakes(older);
+        lc_outdated_state = older;
+        overlay_lifecycle lc = {.started = 1000, .hold = 1};
+        uint64_t t = 1000;
+        for (; t < 400000; t += 1000)
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, older, 0, &lc_ops);
+        assert(!lc_launch_calls && !lc_reload_calls && !lc_notify_calls);
+        lc.hold = 0;
+        for (const uint64_t to = t + 10000; t < to; t += 1000)
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, older, 0, &lc_ops);
+        assert(lc_launch_calls == !older && lc_notify_calls == older && lc_reload_calls == older); // the loader gets 10 s
+        for (const uint64_t to = t + 90000; t < to; t += 1000)
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, older, 0, &lc_ops);
+        assert(lc_launch_calls == !older && lc_notify_calls == 1 && lc_reload_calls == 1);
+        // Signed in and at once into a game or a call: it waits for the end of that, also in its last 5 s.
+        lc = (overlay_lifecycle){.started = 1000};
+        lc_reset_fakes(1);
+        lc_outdated_state = 1;
+        for (t = 1000; t < 100000; t += 1000) {
+            lc.hold = overlay_hold(&lc, t, t < 90000, lc_fake_busy);
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, 1, 0, &lc_ops);
+            if (lc_notify_calls)
+                lc_busy = 1;
+        }
+        for (; t < 900000; t += 1000) {
+            lc.hold = overlay_hold(&lc, t, 0, lc_fake_busy);
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, 1, 0, &lc_ops);
+        }
+        assert(!lc_reload_calls && lc_notify_calls == 1);
+        lc_busy = 0;
+        for (; t < 1100000; t += 1000) {
+            lc.hold = overlay_hold(&lc, t, 0, lc_fake_busy);
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, 1, 0, &lc_ops);
+        }
+        assert(lc_reload_calls == 1 && lc_notify_calls == 2 && !lc.held);
+        // With nothing loaded yet: the overlay is loaded in the call, and only the reload it may need waits.
+        lc = (overlay_lifecycle){.started = 1000};
+        lc_reset_fakes(0);
+        lc_busy = 1;
+        for (t = 1000; t < 400000; t += 1000) {
+            lc.hold = overlay_hold(&lc, t, t < 90000, lc_fake_busy);
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, 0, 0, &lc_ops);
+            assert(!lc_launch_calls || t >= 93000);
+        }
+        assert(lc_launch_calls == 1 && !lc_reload_calls && !lc_notify_calls);
+        lc_busy = 0;
+        for (; t < 500000; t += 1000) {
+            lc.hold = overlay_hold(&lc, t, 0, lc_fake_busy);
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, 0, 0, &lc_ops);
+        }
+        assert(lc_launch_calls == 1 && lc_reload_calls == 1 && lc_notify_calls == 1);
+        // Not for who was signed in from the start, not later, and not for what is asked for in Settings.
+        lc_busy = 1;
+        lc = (overlay_lifecycle){.started = t};
+        assert(!overlay_hold(&lc, t, 0, lc_fake_busy));
+        lc.held = 1;
+        assert(overlay_hold(&lc, t, 0, lc_fake_busy));
+        lc.stopped_gen = gen;
+        assert(!overlay_hold(&lc, t, 0, lc_fake_busy));
+        lc.stopped_gen = 0;
+        assert(!overlay_hold(&lc, t + 60000, 0, lc_fake_busy) && !lc.held);
+        lc_busy = 0;
+        // A sign-in long after the start asks for no reload.
+        lc = (overlay_lifecycle){.started = 1000, .launched = 1, .hold = 1};
+        lc_reset_fakes(older);
+        lc_outdated_state = older;
+        for (const uint64_t to = t + 20000; t < to; t += 1000)
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, older, 0, &lc_ops);
+        lc.hold = 0;
+        for (const uint64_t to = t + 90000; t < to; t += 1000)
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, older, 0, &lc_ops);
+        assert(!lc_reload_calls && !lc_notify_calls);
+        // Turned on again in Settings, and a sign-in within the 5 s: put off, too, and said again.
+        lc = (overlay_lifecycle){.started = 1000, .stopped_gen = gen};
+        lc_reset_fakes(0);
+        overlay_lifecycle_step(&lc, t, gen, 1, 1, 0, 0, &lc_ops);
+        assert(lc.reload_at && lc_notify_calls == 1);
+        lc.hold = 1;
+        for (const uint64_t to = t + 20000; (t += 1000) < to;)
+            overlay_lifecycle_step(&lc, t, gen, 1, 1, 0, 0, &lc_ops);
+        assert(!lc_reload_calls && !lc_launch_calls && lc.started == 1000);
+        lc.hold = 0;
+        overlay_lifecycle_step(&lc, t, gen, 1, 1, 0, 0, &lc_ops);
+        assert(!lc_reload_calls && lc_notify_calls == 2);
+        overlay_lifecycle_step(&lc, t + 5000, gen, 1, 1, 0, 0, &lc_ops);
+        assert(lc_reload_calls == 1);
+        t += 6000;
     }
 
     // 12. R14-11: toggle-off keeps stop_service(); toggle-on after a stop in the same ShellUI

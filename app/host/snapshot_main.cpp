@@ -854,6 +854,56 @@ int main(int argc, char **argv)
             snapshot.login_qr[static_cast<std::size_t>(i)] = ((i * 7919) % 13) < 6 ? '1' : '0';
         settle();
         render("00-signin");
+        snapshot.login_link = true;
+        settle();
+        render("00-signin-choice");
+        hui::InputFrame quit = idle, no = idle;
+        quit.pressed = hui::action_bit(hui::Action::north);
+        no.pressed = hui::action_bit(hui::Action::back);
+        shell.update(quit, kDt);
+        settle();
+        render("00-signin-quit");
+        shell.update(no, kDt); // the choice again
+        settle();
+        hui::InputFrame other = idle;
+        other.nav = hui::Direction::right;
+        shell.update(other, kDt);
+        settle();
+        render("00-signin-choice-qr");
+        snapshot.login_note = "Discord didn't accept that sign-in. Try again, or scan the QR code.";
+        settle();
+        render("00-signin-choice-refused");
+        snapshot.login_note.clear();
+        other.nav = hui::Direction::left;
+        shell.update(other, kDt);
+        shell.update(proceed, kDt); // the browser
+        render("00-signin-link");
+        snapshot.login_note = "Discord didn't accept that sign-in. Your browser and Dcord may have used different "
+                              "internet connections. Try again, or scan the QR code."; // the longest
+        settle();
+        render("00-signin-link-refused");
+        snapshot.login_link = false;
+        snapshot.login_confirm = true;
+        snapshot.login_name = "Example Name @example.name";
+        settle();
+        render("00-signin-confirm");
+        snapshot.login_confirm = false;
+        snapshot.login_note.clear();
+        snapshot.login_link = false;
+        snapshot.login_captcha = "http://192.0.2.1:5/x";
+        snapshot.login_note = "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera.";
+        settle();
+        render("00-signin-captcha");
+        snapshot.login_captcha.clear();
+        const std::string qr = std::exchange(snapshot.login_qr, "");
+        const std::string note = std::exchange(snapshot.login_note,
+            "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in.");
+        snapshot.login_refused = true;
+        render("00-signin-refused");
+        snapshot.login_refused = false;
+        snapshot.login_qr = qr;
+        snapshot.login_note = note;
+        snapshot.login_note.clear();
         snapshot.login_browser = true;
         snapshot.login_qr.clear();
         snapshot.login_qr_size = 0;

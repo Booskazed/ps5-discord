@@ -572,7 +572,7 @@ for (let i = 1; i < 14; i++) { const t = screen().tap[nav.cursor]; if (t.onDownK
 back({}); assert.equal(nav.cursor, "guild-10"); back({});
 
 // A chat opens at its newest message, marks it read and loads older ones on request.
-press("chat-20"); assert.equal(nav.view, "chat"); assert.equal(nav.cursor, "msg-200"); screen(); sync(); assert.deepEqual(talk.acked, { channel: "20", message: "200" });
+press("chat-20"); assert.equal(nav.view, "chat"); assert.equal(nav.cursor, "msg-200"); screen(); sync(); assert.deepEqual(talk.acked, { me: fake.menu.me || "", channel: "20", message: "200" });
 assert.deepEqual(Object.keys(screen().tap).filter((k) => k.startsWith("msg-")), ["msg-196", "msg-197", "msg-198", "msg-199", "msg-200"]);
 for (let i = 199; i >= 171; i--) { const t = screen().tap[nav.cursor]; if (t.onUpKeyDown) t.onUpKeyDown({}); else nav.cursor = "msg-" + i; assert.equal(nav.cursor, "msg-" + i); }
 screen().tap["msg-171"].onUpKeyDown({}); assert.equal(nav.cursor, "older"); press("older"); assert.equal(nav.cursor, "msg-170"); assert.ok(screen().tap["msg-170"] && screen().tap["msg-166"]);
@@ -582,7 +582,7 @@ talk.all[20].push({ ...lines(201, 201)[0], hidden: true }); wait(3); assert.equa
 talk.all[20].push(lines(202, 202)[0]); talk.unread = true; talk.acked = null; wait(3); assert.equal(nav.cursor, "msg-170"); assert.ok(screen().tap["msg-170"]);
 wait(3); assert.equal(talk.acked, null, "further up: the new message was not seen");
 press("msg-170"); assert.equal(nav.view, "message"); assert.ok(screen().text.includes("Line 170")); wait(3); assert.equal(talk.acked, null, "nor in a single message"); back({}); assert.equal(nav.cursor, "msg-170");
-press("back"); press("chat-20"); assert.equal(nav.cursor, "msg-202"); screen(); wait(1); assert.deepEqual(talk.acked, { channel: "20", message: "202" });
+press("back"); press("chat-20"); assert.equal(nav.cursor, "msg-202"); screen(); wait(1); assert.deepEqual(talk.acked, { me: fake.menu.me || "", channel: "20", message: "202" });
 talk.all[20].push(lines(203, 203)[0]); wait(3); assert.equal(nav.cursor, "msg-203", "at the end the view follows");
 // Rows that move take the focus with them, but nothing takes it from the message box.
 screen(); nav.refocus = false; screen(); assert.equal(nav.refocus, false); talk.all[20].splice(-2, 1); wait(15); talk.newest = "x"; wait(3); screen(); assert.equal(nav.refocus, true, "a deleted message moves the rows");
@@ -604,7 +604,7 @@ const box = () => { let found; (function walk(el) { if (Array.isArray(el)) retur
 press("send"); assert.equal(talk.sent.length, 0, "nothing to send");
 // Another account signs in: the menu goes home and the draft is gone.
 fake.menu.me = "1"; wait(1); box().onChangeText("from the first account"); wait(1); screen(); assert.equal(box().defaultValue, "from the first account"); assert.equal(nav.view, "chat");
-fake.menu.me = "2"; wait(1); assert.equal(nav.view, "home"); press("chat"); wait(1); press("chat-20"); screen(); assert.equal(box().defaultValue, "");
+const lateKeyboard = box().onSubmitEditing; fake.menu.me = "2"; wait(1); lateKeyboard(); assert.equal(talk.sent.length, 0, "not from the second"); assert.equal(nav.view, "home"); press("chat"); wait(1); press("chat-20"); screen(); assert.equal(box().defaultValue, "");
 // Signed out for a moment: off the screen, but the same account gets its draft back.
 box().onChangeText("still mine"); fake.menu.me = ""; wait(1); assert.equal(nav.view, "home"); fake.menu.me = "2"; wait(1); press("chat"); wait(1); press("chat-20"); screen(); assert.equal(box().defaultValue, "still mine"); box().onChangeText("");
 // The oldest message of a short chat goes too.
@@ -615,7 +615,7 @@ box().onChangeText("still mine"); fake.menu.me = ""; wait(1); assert.equal(nav.v
   talk.all[20] = all; press("back"); press("chat-20"); wait(3); }
 
 box().onChangeText("hello there "); fake.held = []; box().onSubmitEditing(); press("send"); box().onSubmitEditing();
-assert.equal(talk.sent.length, 1, "pressed three times, sent once"); assert.deepEqual({ ...talk.sent[0], nonce: 0 }, { channel: "20", content: "hello there", nonce: 0 }); assert.match(talk.sent[0].nonce, /^\d{10,25}$/); assert.ok(screen().text.includes("Sending\u2026"));
+assert.equal(talk.sent.length, 1, "pressed three times, sent once"); assert.deepEqual({ ...talk.sent[0], nonce: 0 }, { me: "2", channel: "20", content: "hello there", nonce: 0 }); assert.match(talk.sent[0].nonce, /^\d{10,25}$/); assert.ok(screen().text.includes("Sending\u2026"));
 let held = fake.held; fake.held = null; held.forEach((f) => f()); assert.equal(box().defaultValue, ""); assert.equal(nav.cursor, "compose");
 talk.status = 403; box().onChangeText("kept"); press("send"); assert.ok(screen().text.includes("You can't send messages here.")); assert.equal(box().defaultValue, "kept", "Discord's refusal inside a 200");
 talk.status = 200; fake.down = true; press("send"); assert.ok(screen().text.some((t) => t.startsWith("No answer. It may have been sent"))); assert.equal(talk.sent.length, 2); fake.down = false; assert.equal(box().defaultValue, "kept");
@@ -656,7 +656,7 @@ box().onChangeText("kept"); talk.status = 500; press("send"); wait(3); talk.stat
 // Access lost later on: asked once, then left alone. And read only up to what was loaded.
 talk.unread = true; talk.newest = "999"; talk.acked = null; wait(3); wait(12); assert.equal(talk.acked, null, "not drawn yet");
 press("msg-203"); assert.equal(nav.view, "message"); screen(); wait(12); assert.equal(talk.acked, null, "a single message, opened from the end"); back({}); screen();
-talk.lost = 1; wait(12); wait(1); assert.equal(talk.lost, 2, "a failed one waits a little"); talk.lost = 0; wait(12); assert.deepEqual(talk.acked, { channel: "20", message: "203" }); talk.newest = "";
+talk.lost = 1; wait(12); wait(1); assert.equal(talk.lost, 2, "a failed one waits a little"); talk.lost = 0; wait(12); assert.deepEqual(talk.acked, { me: fake.menu.me || "", channel: "20", message: "203" }); talk.newest = "";
 talk.unread = true; talk.refused = 404; talk.lost = 1; talk.all[20].push(lines(204, 204)[0]); wait(3); screen(); wait(12); wait(12); wait(12); assert.equal(talk.lost, 2, "a refused one is not sent again");
 talk.unread = false; talk.refused = talk.lost = 0; talk.all[20].pop(); wait(3); screen();
 talk.status = 403; talk.all[20].push(lines(204, 204)[0]); wait(15); const lost = talk.reads; wait(15); wait(15); assert.equal(talk.reads, lost); talk.status = 200; talk.all[20].pop(); back({});

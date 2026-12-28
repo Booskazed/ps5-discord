@@ -1,6 +1,6 @@
 #include "remote_auth.h"
 #include "json_num.h"
-#include "browser_auth.h"
+#include "captcha.h"
 
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <cJSON.h>
 #include <mbedtls/base64.h>
@@ -17,8 +18,8 @@
 #include <mbedtls/sha256.h>
 
 #include "http.h"
-#include "gateway.h"
 #include "log.h"
+#include "props.h"
 #include "status.h"
 #include "ws.h"
 
@@ -26,6 +27,10 @@
 #define QR_PREFIX "https://discord.com/ra/"
 
 static atomic_uint cancel_generation;
+// Discord refused a sign-in although the person passed its check. Login thread only.
+static bool refused;
+static int32_t owner;       // the console user signing in
+static int (*gone)(void);   // they went another way, left, or Dcord quits
 
 // The failure note this file last set. A QR clears only that one, never a captcha or
 // browser-login note someone set since.
@@ -93,26 +98,93 @@ static int send_op(ws_conn *ws, const char *op, const char *key, const char *val
     return r;
 }
 
+static int stopped(void *generation)
+{
+    return atomic_load(&cancel_generation) != *(unsigned *)generation || gone();
+}
+
+// Discord answered with its captcha: the person solves it, and the header lines that repeat
+// the request with the solution come back (the caller frees them). NULL: a note says why.
+static char *captcha_headers(const char *reply, int round, unsigned generation)
+{
+    cJSON *j = cJSON_Parse(reply);
+    const char *service = cJSON_GetStringValue(cJSON_GetObjectItem(j, "captcha_service"));
+    const char *sitekey = cJSON_GetStringValue(cJSON_GetObjectItem(j, "captcha_sitekey"));
+    const char *rqdata = cJSON_GetStringValue(cJSON_GetObjectItem(j, "captcha_rqdata"));
+    const char *names[] = {"X-Captcha-Rqtoken", "X-Captcha-Session-Id"};
+    const char *values[] = {cJSON_GetStringValue(cJSON_GetObjectItem(j, "captcha_rqtoken")),
+                            cJSON_GetStringValue(cJSON_GetObjectItem(j, "captcha_session_id"))};
+    int usable = service && strcmp(service, "hcaptcha") == 0 && sitekey && *sitekey;
+    for (int i = 0; i < 2; i++)
+        usable = usable && (!values[i] || captcha_safe(values[i]));
+    const int64_t begun = now_ms();
+    char *solution = usable && !stopped(&generation) ? captcha_solve(sitekey, rqdata ? rqdata : "", owner, round, stopped, &generation) : NULL;
+    char *headers = NULL;
+    if (solution && !stopped(&generation)) {
+        size_t cap = strlen(solution) + 128;
+        for (int i = 0; i < 2; i++)
+            cap += values[i] ? strlen(values[i]) : 0;
+        headers = malloc(cap);
+        if (!headers) {
+            status_note("Couldn't finish QR sign-in.");
+        } else {
+            int n = snprintf(headers, cap, "X-Captcha-Key: %s\r\n", solution);
+            for (int i = 0; i < 2; i++)
+                if (values[i])
+                    n += snprintf(headers + n, cap - (size_t)n, "%s: %s\r\n", names[i], values[i]);
+        }
+    } else if (!stopped(&generation)) // it fails at once or after minutes, nothing between
+        status_note(now_ms() - begun > 60000 ? "The check timed out. Scan the QR code to try again."
+                                             : "Couldn't show Discord's check. Try browser login instead.");
+    free(solution);
+    cJSON_Delete(j);
+    return headers;
+}
+
 // Exchange the ticket for the encrypted token over REST.
-static int redeem_ticket(mbedtls_pk_context *pk, const char *ticket, char *out, size_t cap)
+static int redeem_ticket(mbedtls_pk_context *pk, const char *ticket, char *out, size_t cap, unsigned generation)
 {
     cJSON *b = cJSON_CreateObject();
     cJSON_AddStringToObject(b, "ticket", ticket);
     char *body = cJSON_PrintUnformatted(b);
     cJSON_Delete(b);
     http_response res = http_post_json("/users/@me/remote-auth/login", body, NULL);
+    // Discord may want a captcha first, and another when it did not take the answer.
+    int round = 0;
+    for (; res.status == 400 && res.body && strstr(res.body, "\"captcha_key\""); round++) {
+        LOG("remote auth: captcha asked, round %d", round + 1);
+        status_note(round ? "Discord didn't accept the check. Try the new one."
+                          : "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera.");
+        char *headers = round < 3 ? captcha_headers(res.body, round + 1, generation) : NULL;
+        free(res.body);
+        res = (http_response){.status = -1};
+        if (!headers) {
+            if (round && !stopped(&generation)) { // an answer was already turned down
+                refused = true;
+                status_note("Discord didn't accept the check. Try browser login instead.");
+            }
+            free(body);
+            return -1;
+        }
+        status_note(NULL);
+        status_state("connecting");
+        res = http_request_with("POST", "/users/@me/remote-auth/login", body, NULL, headers);
+        free(headers);
+    }
     free(body);
     int r = -1;
     cJSON *j = res.status == 200 ? cJSON_Parse(res.body) : NULL;
     if (!j) {
-        LOG("remote auth: ticket redeem failed (HTTP %d, %zu bytes)", res.status, res.body_len);
-        // Discord wants a captcha this console cannot show (often right after a
-        // device was logged out). Never worked around: the person waits it out.
-        if (res.body && strstr(res.body, "captcha-required"))
-            status_note("Discord asked for a captcha, which the QR sign-in cannot show. "
-                        "Press Cross to sign in through the browser instead.");
-        else
-            status_note("Couldn't finish QR sign-in."); // stays on the next QR, like the captcha note
+        // Discord's error number says why (20042: it no longer takes the ticket); no secret in it.
+        cJSON *why = res.body ? cJSON_Parse(res.body) : NULL;
+        LOG("remote auth: ticket redeem failed (HTTP %d, code %d, after %d checks)", res.status,
+            (int)json_int(why, "code", 0), round);
+        cJSON_Delete(why);
+        // Refused although the check was solved: every new try makes Discord stricter.
+        refused = round && res.status >= 400 && res.status < 500;
+        status_note(refused
+                        ? "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+                        : "Couldn't finish QR sign-in."); // stays on the next QR
     } else {
         unsigned char tok[256];
         int n = decrypt_b64(pk, cJSON_GetStringValue(cJSON_GetObjectItem(j, "encrypted_token")), tok,
@@ -123,7 +195,7 @@ static int redeem_ticket(mbedtls_pk_context *pk, const char *ticket, char *out, 
             r = 0;
         } else {
             LOG("remote auth: token decrypt failed");
-            status_note("Couldn't finish QR sign-in."); // stays on the next QR, like the captcha note
+            status_note("Couldn't finish QR sign-in."); // stays on the next QR
         }
         cJSON_Delete(j);
     }
@@ -156,8 +228,10 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
     b64(fingerprint, sizeof fingerprint, hash, sizeof hash, 1);
 
     ws_conn ws;
-    if (ws_open(&ws, REMOTE_AUTH_URL) != 0) {
-        if (atomic_load(&cancel_generation) == generation && !browser_auth_pending() && !gateway_switching())
+    char agent[AGENT_MAX];
+    props_new_agent(agent);
+    if (ws_open_cancel(&ws, REMOTE_AUTH_URL, agent, stopped, &generation) != 0) {
+        if (atomic_load(&cancel_generation) == generation && !gone())
             note_failure(ws.tls.dns_failed ? "No internet connection." :
                          ws.tls.cert_date_invalid ? "Check the console's date and time." :
                          "Can't connect to Discord.");
@@ -165,13 +239,14 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
         mbedtls_pk_free(&pk);
         return -1;
     }
+    ws.tls.cancel = NULL; // open: from here the loop below looks, and ends it with a close message
     int64_t next_beat = 0, deadline = now_ms() + 30000; // until HELLO sets the real one
     char qr_url[128] = "";
     bool qr_shown = false;
     int interval = 0, acked = 1;
     char ticket[512] = "";
     for (;;) {
-        if (atomic_load(&cancel_generation) != generation || browser_auth_pending() || gateway_switching())
+        if (atomic_load(&cancel_generation) != generation || gone())
             break;
         int64_t now = now_ms(), wake = next_beat && next_beat < deadline ? next_beat : deadline;
         if (now >= deadline) {
@@ -265,25 +340,40 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
     ws_close(&ws, 1000);
     status_qr(NULL);
 
-    if (atomic_load(&cancel_generation) == generation && !browser_auth_pending() &&
-        !gateway_switching() && ticket[0] && redeem_ticket(&pk, ticket, out, cap) == 0 &&
+    if (atomic_load(&cancel_generation) == generation && !gone() && ticket[0] && redeem_ticket(&pk, ticket, out, cap, generation) == 0 &&
         atomic_load(&cancel_generation) == generation) {
         LOG("remote auth: logged in");
         status_note(NULL);
         result = 0;
     } else if (!qr_shown && !ticket[0] && atomic_load(&cancel_generation) == generation &&
-               !browser_auth_pending() && !gateway_switching()) {
+               !gone()) {
         note_failure("Couldn't get a QR code from Discord.");
     }
     mbedtls_pk_free(&pk);
     return result;
 }
 
-int remote_auth_login(char *out, size_t cap)
+unsigned remote_auth_restarts(void)
 {
+    return atomic_load(&cancel_generation);
+}
+
+int remote_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void))
+{
+    owner = user;
+    gone = stop;
     for (;;) {
         unsigned generation = atomic_load(&cancel_generation);
+        refused = false;
         int result = remote_auth_attempt(out, cap, generation);
+        // No new QR by itself then, each try makes Discord stricter: "New QR" on the pad asks for it.
+        if (refused) {
+            status_refused(1);
+            status_state("login");
+            while (!stopped(&generation))
+                usleep(100000);
+            status_refused(0);
+        }
         if (atomic_load(&cancel_generation) == generation)
             return result;
         if (cap)
@@ -291,7 +381,7 @@ int remote_auth_login(char *out, size_t cap)
         status_qr(NULL);
         status_note(NULL);
         status_state("login");
-        if (browser_auth_pending() || gateway_switching())
+        if (gone())
             return -1;
     }
 }

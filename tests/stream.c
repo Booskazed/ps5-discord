@@ -188,7 +188,7 @@ static tls_cancel_fn fake_ws_cancel;
 static void *fake_ws_cancel_ctx;
 static int fake_ws_cancelled_on_exit;
 
-int ws_open(ws_conn *ws, const char *url)
+static int open_ws(ws_conn *ws, const char *url)
 {
     (void)ws;
     (void)url;
@@ -203,14 +203,16 @@ int ws_open(ws_conn *ws, const char *url)
     return rc;
 }
 
-int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx)
+void props_account_agent(char out[AGENT_MAX]) { snprintf(out, AGENT_MAX, "the account's"); }
+int ws_open_cancel(ws_conn *ws, const char *url, const char *agent, tls_cancel_fn cancel, void *ctx)
 {
+    assert(!strcmp(agent, "the account's"));
     pthread_mutex_lock(&ws_mu);
     fake_ws_cancel = cancel;
     fake_ws_cancel_ctx = ctx;
     fake_ws_cancelled_on_exit = 0;
     pthread_mutex_unlock(&ws_mu);
-    int rc = ws_open(ws, url);
+    int rc = open_ws(ws, url);
     if (cancel && cancel(ctx))
         fake_ws_cancelled_on_exit = 1;
     return rc;
@@ -299,7 +301,7 @@ DAVECommitResultHandle daveSessionProcessCommit(DAVESessionHandle session, const
     (void)commit; (void)length;
     if (fake_commit_fail)
         return &commit_bad;
-    if (session)
+    if (session && !fake_commit_ignored)
         session->epoch++;
     return &commit_ok;
 }
@@ -882,6 +884,50 @@ static void assert_readd_messages(int expected)
     }
 }
 
+// Media through the changes of a group.
+static void test_group_changes(void)
+{
+    conn *c = calloc(1, sizeof *c);
+    assert(c);
+    strcpy(c->server_id, "1000");
+    strcpy(c->user_id, "42");
+    c->healthy = 1;
+    c->enc = daveEncryptorCreate();
+    dave_start(c, 1);
+    assert(c->dave && c->enc);
+    uint8_t welcome[] = {0, 1, 30, 0, 0}, commit[] = {0, 1, 29, 0, 0}, proposals[] = {0, 1, 27, 0, 0};
+    fake_proposals_reply = 1;
+    const int requested = fake_keyframes;
+    on_binary(c, proposals, sizeof proposals); // no group yet: nothing may go out, so no keyframe is asked for
+    assert(c->dave_ready && !c->media_ok && fake_keyframes == requested);
+    on_binary(c, welcome, sizeof welcome);
+    assert(c->media_ok && fake_keyframes == requested + 1 && c->key_owed);
+    c->key_owed = 0; // it went out. A second viewer: the keyframe asked for at the proposal still has the old key
+    on_binary(c, proposals, sizeof proposals);
+    assert(c->key_owed);
+    c->key_owed = 0;
+    assert(!on_text(c, "{\"op\":22,\"d\":{\"transition_id\":7}}"));
+    assert(c->media_ok);
+    on_binary(c, commit, sizeof commit);
+    assert(!on_text(c, "{\"op\":22,\"d\":{\"transition_id\":7}}"));
+    assert(c->media_ok && c->enc->epoch == 2 && c->key_owed); // one more with the new key
+    fake_commit_ignored = 1;
+    on_binary(c, commit, sizeof commit);
+    fake_commit_ignored = 0;
+    assert(c->media_ok && c->enc->epoch == 2 && c->dave->epoch == 2);
+    assert(!on_text(c, "{\"op\":24,\"d\":{\"epoch\":1,\"protocol_version\":1}}"));
+    assert(!c->media_ok);
+    on_binary(c, proposals, sizeof proposals);
+    assert(c->dave_ready && !c->media_ok);
+    on_binary(c, commit, sizeof commit);
+    assert(c->media_ok && c->enc->epoch == 1);
+    fake_proposals_reply = 0;
+    daveEncryptorDestroy(c->enc);
+    daveSessionDestroy(c->dave);
+    free(c);
+    ws_sent_count = 0;
+}
+
 static void test_r13_2_bounded_readds(void)
 {
     for (int code = 29; code <= 30; code++) {
@@ -1004,13 +1050,15 @@ static void test_remote_video_queue(void)
     // An already-popped IDR preceding the loss must not clear recovery state.
     process_video(idr, sizeof idr, 0, 100000000, media_id, 1, video_loss_seq, 0);
     assert(c->need_idr && !c->sent_frames);
+    c->key_owed = 1;
     // Keep the original arrival timestamp, even though sending happens much later.
     process_video(idr, sizeof idr, 0, 100033333, media_id, ++video_seq, video_loss_seq, 0);
-    assert(!c->need_idr && c->sent_frames == 1);
+    assert(!c->need_idr && !c->key_owed && c->sent_frames == 1);
+    c->key_owed = 1;
     assert(c->last_in_us == 100033333 && c->last_ts_us == 100033333);
     process_video(ps, sizeof ps, 0, 100066666, media_id, 0, 0, 0);
     process_video(p, sizeof p, 0, 100066666, media_id, ++video_seq, video_loss_seq, 0);
-    assert(!c->need_idr && c->sent_frames == 2); // PS replay must not reset the loss boundary
+    assert(c->key_owed && !c->need_idr && c->sent_frames == 2); // PS replay must not reset the loss boundary
     process_video(p, sizeof p, 0, 100066666, media_id + 1, ++video_seq, video_loss_seq, 0);
     assert(c->sent_frames == 2); // stale generation cannot reach a replacement
     // Allocation failure can lose a newer AU before an older queued AU is evicted.
@@ -1398,8 +1446,19 @@ static void test_sound_step(void)
     close(sv[1]);
 }
 
+static void test_key_due(void)
+{
+    assert(key_due(10000, 10000 - KEY_EVERY_MS, 0, 0, 0)); // the regular one
+    assert(!key_due(10000, 10001 - KEY_EVERY_MS, 0, 0, 0));
+    assert(key_due(10000, 10000 - KEY_AGAIN_MS, 1, 0, 0)); // nothing came yet: again, not 3 s later
+    assert(!key_due(10000, 10001 - KEY_AGAIN_MS, 1, 0, 0));
+    assert(key_due(10000, 9900, 0, 1, 9500)); // a viewer asks
+    assert(!key_due(10000, 9900, 0, 1, 9501));
+}
+
 int main(void)
 {
+    test_key_due();
     test_sound_step();
     test_video_cache_tags();
     test_video_codecs();
@@ -1410,6 +1469,7 @@ int main(void)
     test_r1_17_pacing_generation();
     test_remote_video_queue();
     test_r14_12_stream_cancel_and_wait();
+    test_group_changes();
     test_r13_2_bounded_readds();
     printf("PASS: stream-test (R1-4, R7-7, R1-17, R14-12, R13-2, Remote Play queue, H264/H265)\n");
     return 0;

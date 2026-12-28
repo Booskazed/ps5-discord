@@ -6,7 +6,7 @@ endif
 # Function-pointer shims need the Clang UBSan function-check exclusion only.
 HOST_FUNCTION_SAN = $(if $(filter thread,$(HOST_SAN)),,-fno-sanitize=function)
 
-# Build-only. Run on arlp-pc. No target sends anything to a console.
+# Build-only. Run on a Linux build machine. No target sends anything to a console.
 PS5_PAYLOAD_SDK ?= ../.deps/ps5-payload-sdk
 SDK := $(abspath $(PS5_PAYLOAD_SDK))
 CXX_PS5 := $(SDK)/bin/prospero-clang++

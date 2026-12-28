@@ -1392,11 +1392,19 @@ static bool account_owned(Request::Kind kind)
     case K::open_channel: case K::load_older: case K::send: case K::react: case K::open_dm:
     case K::prefetch: case K::edit: case K::remove: case K::voice_join: case K::voice_call:
     case K::voice_answer: case K::voice_decline: case K::voice_broadcast: case K::sign_out:
-    case K::voice_person: case K::watch_open: case K::watch_close:
+    case K::voice_person: case K::watch_open: case K::watch_close: case K::mark_read:
+    case K::browser_login: case K::browser_cancel: case K::link_login: case K::link_browser: case K::captcha_browser: case K::qr_login:
+    case K::login_keep: case K::login_other: case K::qr_restart:
         return true;
     default:
         return false; // console-side work (headset, prefs, updates, quit) stays
     }
+}
+
+// The core's states while nobody is signed in.
+static bool login_state(const std::string &s)
+{
+    return s == "link" || s == "link_wait" || s == "confirm" || s == "login" || s == "scanned" || s == "browser";
 }
 
 void Client::submit(const Request &incoming)
@@ -1417,6 +1425,12 @@ void Client::submit(const Request &incoming)
     std::lock_guard<std::mutex> lock(mutex_);
     if (account_owned(incoming.kind) && incoming.account != account_)
         return;
+    if (incoming.kind == Request::Kind::mark_read) // read_seen sends it, not for every message
+    {
+        seen_ = incoming;
+        seen_.me = snapshot_.me.id;
+        return;
+    }
     if (incoming.kind == Request::Kind::voice_person)
     {
         if (incoming.user_id.empty() || incoming.user_id == snapshot_.me.id)
@@ -1452,6 +1466,7 @@ void Client::submit(const Request &incoming)
         return;
     }
     Request request = incoming;
+    request.me = snapshot_.me.id;
     // Show a sent message at once; the gateway's echo (same nonce) replaces it.
     if (request.kind == Request::Kind::send)
     {
@@ -1748,6 +1763,7 @@ void Client::run()
                     poll_chat();
                 if (now - last_mentions_ms_ >= 30000)
                     poll_mentions();
+                read_seen();
             }
             for (;;)
             {
@@ -1827,7 +1843,7 @@ void Client::poll_state()
         snapshot_.connection = decision.reconnecting && !signing_out_ && !updating ? Connection::reconnecting
                                                                                       : Connection::starting;
         snapshot_.waiting_title = signing_out_ ? T("Signing out…") : updating ? T("Updating…") : "";
-        snapshot_.status_message = signing_out_ ? T("Back to the QR code in a moment.")
+        snapshot_.status_message = signing_out_ ? T("Back to sign-in in a moment.")
                                    : updating    ? T("Starting the new Dcord core.")
                                    : been_ready_ ? T("Restarting the Dcord core.")
                                                  : T("Starting the Dcord core...");
@@ -1988,7 +2004,7 @@ void Client::poll_state()
     }
     // Signed in before, signing in now: another console user's turn, or signed out. The
     // last account's servers, chats and DMs go.
-    const bool signing_in = s == "login" || s == "scanned" || s == "browser";
+    const bool signing_in = login_state(s);
     if (session_changed || (before == Connection::ready && (signing_in || s == "starting")) ||
         (before == Connection::reconnecting && signing_in))
     {
@@ -2024,12 +2040,12 @@ void Client::poll_state()
         publish();
         return;
     }
-    if (signing_out_ && s != "login" && s != "scanned" && s != "browser")
+    if (signing_out_ && !login_state(s))
     {
-        // The old core still ending its calls; the new one not at the QR yet.
+        // The old core still ending its calls; the new one not at the sign-in yet.
         snapshot_.connection = Connection::starting;
         snapshot_.waiting_title = T("Signing out…");
-        snapshot_.status_message = T("Back to the QR code in a moment.");
+        snapshot_.status_message = T("Back to sign-in in a moment.");
         publish();
         return;
     }
@@ -2037,7 +2053,7 @@ void Client::poll_state()
     snapshot_.waiting_title.clear();
     if (s == "ready")
         snapshot_.connection = Connection::ready;
-    else if (s == "login" || s == "scanned" || s == "browser")
+    else if (login_state(s))
         snapshot_.connection = Connection::signing_in;
     else if (been_ready_ && (s == "connecting" || s == "starting"))
         snapshot_.connection = Connection::reconnecting; // after the launch: every drop looks the same
@@ -2050,11 +2066,37 @@ void Client::poll_state()
     snapshot_.session_unsaved = flag(state, "session_unsaved", false);
     snapshot_.login_scanned = s == "scanned";
     snapshot_.login_browser = s == "browser";
-    if (s == "browser" || s == "ready") browser_error_.clear();
-    snapshot_.login_qr = text(state, "qr");
+    snapshot_.login_confirm = s == "confirm";
+    snapshot_.login_name = snapshot_.login_confirm ? text(state, "user") : std::string();
+    // The core waits anew: what went wrong with the last attempt's buttons is over.
+    if (s == "browser" || s == "confirm" || s == "ready" || (s == "link" && !snapshot_.login_link_ready))
+        browser_error_.clear();
+    snapshot_.login_link_ready = s == "link";
+    snapshot_.login_returning = flag(state, "login_returning", false);
+    snapshot_.login_link = s == "link" || s == "link_wait";
+    snapshot_.login_theirs = flag(state, "login_theirs", false);
+    snapshot_.login_refused = s == "login" && flag(state, "refused", false);
+    std::string captcha = s == "login" && flag(state, "captcha", false) ? text(state, "qr_url") : "";
+    if (!captcha.empty() && captcha != captcha_url_)
+    {
+        browser_error_.clear(); // the core's note counts now
+        captcha_url_ = captcha;
+        captcha_user_ = -1;
+    }
+    else if (captcha.empty() && !captcha_url_.empty())
+    {
+        browser_error_.clear(); // it was about the check, which is over
+        captcha_url_.clear();
+    }
+    if (captcha_user_ < 0) captcha_user_ = snapshot_.console_user;
+    // The user before this one was asked: the core is about to drop it.
+    const bool others = !captcha.empty() && snapshot_.console_user >= 0 && snapshot_.console_user != captcha_user_;
+    if (others) captcha.clear();
+    snapshot_.login_captcha = captcha;
+    snapshot_.login_qr = others ? "" : text(state, "qr");
     key_error_ = text(state, "key_error");
     const bool has_key = !hui::ps5::core_key().empty();
-    snapshot_.login_key_problem = s == "login" && snapshot_.login_qr.empty() &&
+    snapshot_.login_key_problem = (s == "login" || snapshot_.login_link) && snapshot_.login_qr.empty() &&
                                   (!has_key || !key_error_.empty());
     // A key error is stale once the key works (a QR arrived); other login errors stay.
     if (!snapshot_.login_qr.empty() && has_key && key_error_.empty() &&
@@ -2191,6 +2233,52 @@ void Client::poll_chat()
             }
     }
     publish();
+}
+
+// Messages that come while their chat is on screen are read, as in Discord: a second after the
+// first of them, all in one request. Only with the app in front.
+void Client::read_seen()
+{
+    Request seen;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        seen = seen_;
+    }
+    if (read_account_ != account_)
+    {
+        read_account_ = account_;
+        read_channel_.clear();
+        read_retry_ms_ = 0;
+        unread_since_ms_ = -1;
+    }
+    const std::int64_t now = monotonic_ms();
+    if (seen.message_id.empty() || seen.account != read_account_ || !g_front ||
+        (seen.channel_id == read_channel_ && !newer_id(seen.message_id, read_message_)))
+        unread_since_ms_ = -1;
+    else if (unread_since_ms_ < 0 || unread_channel_ != seen.channel_id)
+    {
+        unread_channel_ = seen.channel_id;
+        unread_since_ms_ = now;
+    }
+    else if (now - unread_since_ms_ >= 1000 && now >= read_retry_ms_)
+    {
+        unread_since_ms_ = -1;
+        mark_read(seen.channel_id, seen.message_id, seen.me);
+    }
+}
+
+void Client::mark_read(const std::string &channel, const std::string &message, const std::string &me)
+{
+    const Reply reply = http(port_, "POST", "/api/ack", json{{"channel", channel}, {"message", message}, {"me", me}}.dump());
+    const json r = json::parse(reply.body, nullptr, false);
+    const int status = reply.status == 200 ? clamp_num(num(r, "status", 0.0), 0) : reply.status; // 0: cut off
+    if (status >= 200 && status < 500 && status != 429 && status != 409) // 409: the core does not know yet whose it is
+    {
+        read_channel_ = channel;
+        read_message_ = message;
+    }
+    else
+        read_retry_ms_ = monotonic_ms() + 10000;
 }
 
 // GET /api/voice. Keep the last observation until the core answers successfully.
@@ -2736,6 +2824,10 @@ void Client::poll_mentions()
 
 void Client::handle(const Request &request)
 {
+    const auto ours = [&](json body) { // the core sends it through no other account, and not when we do not know
+        body["me"] = request.me;
+        return body.dump();
+    };
     switch (request.kind)
     {
     case Request::Kind::recheck_health:
@@ -2743,16 +2835,35 @@ void Client::handle(const Request &request)
         break;
     case Request::Kind::watch_volume: // it became a setting
     case Request::Kind::watch_listen: // ponytail: for several streams; the one there is, is always heard
+    case Request::Kind::mark_read: // submit() keeps it: never queued
         break;
     case Request::Kind::browser_login:
+    case Request::Kind::link_login:
+    case Request::Kind::link_browser:
+    case Request::Kind::captcha_browser:
+    case Request::Kind::qr_login:
+    case Request::Kind::login_keep:
+    case Request::Kind::login_other:
     case Request::Kind::qr_restart:
     case Request::Kind::browser_cancel: {
+        // Pressed for an earlier question, still queued when this one came.
+        if ((request.kind == Request::Kind::login_keep || request.kind == Request::Kind::login_other) &&
+            (!snapshot_.login_confirm || request.content != snapshot_.login_name))
+            break;
         browser_error_.clear();
-        const bool cancel = request.kind == Request::Kind::browser_cancel;
-        const bool restart = request.kind == Request::Kind::qr_restart;
-        const Reply reply = http(port_, "POST", restart ? "/api/qr-restart" :
-                                 cancel ? "/api/browser-cancel" : "/api/browser-login", "{}");
-        if (reply.status != 200 && reply.status != 202)
+        const char *path = request.kind == Request::Kind::link_login       ? "/api/link-login"
+                           : request.kind == Request::Kind::link_browser   ? "/api/link-browser"
+                           : request.kind == Request::Kind::captcha_browser ? "/api/captcha-browser"
+                           : request.kind == Request::Kind::qr_login       ? "/api/qr-login"
+                           : request.kind == Request::Kind::login_keep     ? "/api/login-keep"
+                           : request.kind == Request::Kind::login_other    ? "/api/login-other"
+                           : request.kind == Request::Kind::qr_restart     ? "/api/qr-restart"
+                           : request.kind == Request::Kind::browser_cancel ? "/api/browser-cancel"
+                                                                           : "/api/browser-login";
+        const Reply reply = http(port_, "POST", path, "{}");
+        // 409 for the captcha page: it ended before the press arrived, the next state says so.
+        if (reply.status != 200 && reply.status != 202 &&
+            !(request.kind == Request::Kind::captcha_browser && reply.status == 409))
         {
             browser_error_ = login_failure(!hui::ps5::core_key().empty(), key_error_, reply.status, reply.body);
             if (login_key_failure(browser_error_))
@@ -2903,7 +3014,7 @@ void Client::handle(const Request &request)
         if (const std::string known = text(r, "newest"); newer_id(known, newest))
             newest = known;
         if (request.kind == Request::Kind::open_channel && !newest.empty())
-            http(port_, "POST", "/api/ack", json{{"channel", request.channel_id}, {"message", newest}}.dump());
+            mark_read(request.channel_id, newest, request.me);
         break;
     }
     case Request::Kind::send: {
@@ -2912,7 +3023,7 @@ void Client::handle(const Request &request)
             body["reply_to"] = request.reply_to;
         if (!request.sticker_id.empty())
             body["sticker"] = request.sticker_id;
-        const Reply reply = http(port_, "POST", "/api/send", body.dump());
+        const Reply reply = http(port_, "POST", "/api/send", ours(body));
         const json r = json::parse(reply.body, nullptr, false);
         const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
         // No answer in time (the core may be waiting out a rate limit): it may still go out,
@@ -2938,7 +3049,7 @@ void Client::handle(const Request &request)
     case Request::Kind::react: {
         json body{{"channel", request.channel_id}, {"message", request.message_id}, {"emoji", request.emoji},
                   {"remove", request.remove}};
-        const Reply reply = http(port_, "POST", "/api/react", body.dump());
+        const Reply reply = http(port_, "POST", "/api/react", ours(body));
         if (reply.status != 200)
             hui::sys::log("[CLIENT] react failed (%d)", reply.status);
         break;
@@ -2962,7 +3073,7 @@ void Client::handle(const Request &request)
         if (request.kind == Request::Kind::edit)
             body["content"] = request.content;
         const Reply reply = http(port_, "POST", request.kind == Request::Kind::edit ? "/api/edit" : "/api/delete",
-                                 body.dump());
+                                 ours(body));
         const json r = json::parse(reply.body, nullptr, false);
         const int discord_status = r.is_discarded() ? 0 : clamp_num(num(r, "status", 0.0), 0);
         if (reply.status != 200 || discord_status < 200 || discord_status >= 300)
@@ -3000,6 +3111,7 @@ void Client::handle(const Request &request)
     case Request::Kind::voice_answer:
     case Request::Kind::voice_decline:
     case Request::Kind::voice_leave:
+    case Request::Kind::voice_dismiss:
     case Request::Kind::voice_set:
     case Request::Kind::voice_output:
     case Request::Kind::voice_broadcast: {
@@ -3024,6 +3136,9 @@ void Client::handle(const Request &request)
             // No top-level channel on a join-only request: older cores must fail closed.
             if (request.join_only)
                 body = {{"join_only", body}};
+            break;
+        case Request::Kind::voice_dismiss:
+            path = "/api/voice/dismiss";
             break;
         case Request::Kind::voice_set:
             path = "/api/voice/set";
@@ -3229,7 +3344,7 @@ void Client::handle(const Request &request)
     }
     case Request::Kind::sign_out: {
         // The core ends the session with Discord, forgets it and quits; poll_state starts
-        // it again, at the QR code.
+        // it again, at the sign-in.
         const Reply reply = http(port_, "POST", "/api/signout");
         hui::sys::log("[CLIENT] /api/signout answered %d", reply.status);
         std::lock_guard<std::mutex> lock(mutex_);
@@ -3250,7 +3365,7 @@ void Client::handle(const Request &request)
         ++account_;
         snapshot_.reinstall_needed = reinstall;
         snapshot_.waiting_title = T("Signing out…");
-        snapshot_.status_message = T("Back to the QR code in a moment.");
+        snapshot_.status_message = T("Back to sign-in in a moment.");
         ready_ = false;
         been_ready_ = false; // the core going away is the sign-out, not a drop
         signing_out_ = true;
@@ -3262,7 +3377,7 @@ void Client::handle(const Request &request)
         break;
     }
     case Request::Kind::open_dm: {
-        const Reply reply = http(port_, "POST", "/api/dm", json{{"user", request.user_id}}.dump());
+        const Reply reply = http(port_, "POST", "/api/dm", ours({{"user", request.user_id}}));
         const json r = json::parse(reply.body, nullptr, false);
         if (reply.status == 200 && !r.is_discarded() && r.contains("body") && r["body"].is_object())
         {
