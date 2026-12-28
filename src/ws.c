@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "log.h"
+#include "props.h"
 
 size_t ws_frame(unsigned char *out, int opcode, const void *data, size_t len, uint32_t mask)
 {
@@ -119,8 +120,7 @@ int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx
                      "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
                      "Origin: https://discord.com\r\n"
-                     "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                     "Chrome/152.0.0.0 Safari/537.36\r\n\r\n",
+                     "User-Agent: " USER_AGENT "\r\n\r\n",
                      path, host);
     if (tls_write_all(&ws->tls, req, (size_t)n) != 0)
         return -1;
