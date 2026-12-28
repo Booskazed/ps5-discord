@@ -895,10 +895,11 @@ static void test_group_changes(void)
     assert(c->dave && c->enc);
     uint8_t welcome[] = {0, 1, 30, 0, 0}, commit[] = {0, 1, 29, 0, 0}, proposals[] = {0, 1, 27, 0, 0};
     fake_proposals_reply = 1;
-    on_binary(c, proposals, sizeof proposals); // no group yet
-    assert(c->dave_ready && !c->media_ok);
+    const int requested = fake_keyframes;
+    on_binary(c, proposals, sizeof proposals); // no group yet: nothing may go out, so no keyframe is asked for
+    assert(c->dave_ready && !c->media_ok && fake_keyframes == requested);
     on_binary(c, welcome, sizeof welcome);
-    assert(c->media_ok);
+    assert(c->media_ok && fake_keyframes == requested + 1);
     on_binary(c, proposals, sizeof proposals);
     assert(!on_text(c, "{\"op\":22,\"d\":{\"transition_id\":7}}"));
     assert(c->media_ok);
@@ -1438,8 +1439,19 @@ static void test_sound_step(void)
     close(sv[1]);
 }
 
+static void test_key_due(void)
+{
+    assert(key_due(10000, 10000 - KEY_EVERY_MS, 0, 0, 0)); // the regular one
+    assert(!key_due(10000, 10001 - KEY_EVERY_MS, 0, 0, 0));
+    assert(key_due(10000, 10000 - KEY_AGAIN_MS, 1, 0, 0)); // nothing came yet: again, not 3 s later
+    assert(!key_due(10000, 10001 - KEY_AGAIN_MS, 1, 0, 0));
+    assert(key_due(10000, 9900, 0, 1, 9500)); // a viewer asks
+    assert(!key_due(10000, 9900, 0, 1, 9501));
+}
+
 int main(void)
 {
+    test_key_due();
     test_sound_step();
     test_video_cache_tags();
     test_video_codecs();

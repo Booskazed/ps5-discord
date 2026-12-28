@@ -23,6 +23,9 @@ All notable changes to this project are documented here. The format follows
 - **Icon search retries**: If the search for a game's icon fails because of the connection, Dcord
   now tries again a few times during the next half hour. Before, the icon stayed missing until you
   restarted Dcord.
+- **Late picture on your stream**: When someone started watching your Go Live, the picture could
+  sometimes arrive about 3 seconds after the sound. Dcord now asks for the first picture at the
+  right moment, and asks again after half a second if none has come.
 
 ## [0.9.1] - 2026-12-27
 

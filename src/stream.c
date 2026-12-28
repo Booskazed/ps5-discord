@@ -355,6 +355,7 @@ static void send_rtp(conn *c, int pt, uint32_t ssrc, uint16_t seq, uint32_t ts, 
 // PACE_BATCH packets at no more than PACE_BITS_PER_S, with mlock released between batches so
 // sound keeps flowing. ponytail: fixed cap, the knob to tune if Wi-Fi still drops bursts.
 #define KEY_EVERY_MS 3000 // a keyframe at least this often (and whenever a viewer asks)
+#define KEY_AGAIN_MS 500 // the one that was asked for did not come
 #define PACE_BATCH 8
 // 80 Mbit/s (was 40): a 200 KB keyframe at 40 took 45-68 ms, over a 33 ms frame period, and
 // delayed the next frame (console 2026-11-10). At 80 it leaves in about 25 ms.
@@ -1125,8 +1126,12 @@ static void dave_ready(conn *c)
     pthread_mutex_lock(&mlock);
     c->dave_ready = 1;
     update_media(c);
+    const int on = c->media_ok;
     pthread_mutex_unlock(&mlock);
-    bc_request_keyframe(); // a new viewer needs a picture to start from
+    // A new viewer needs a picture to start from. Not before pictures may go out: that keyframe is thrown away, and
+    // the next request, some ms later, falls to the encoder's limit of one in 200 ms.
+    if (on)
+        bc_request_keyframe();
 }
 
 static void on_binary(conn *c, const uint8_t *msg, size_t len)
@@ -1295,13 +1300,20 @@ static int still_wanted(const conn *c)
     return w && voice_wanted();
 }
 
+// Is it time to ask the encoder for a keyframe? While viewers wait for one (nothing but a keyframe is sent),
+// soon again: on 2026-12-28 the first request came to nothing twice, and the picture began 3 s later.
+static int key_due(int64_t now, int64_t last_key, int waiting, int asked, int64_t last_asked)
+{
+    return now - last_key >= (waiting ? KEY_AGAIN_MS : KEY_EVERY_MS) || (asked && now - last_asked >= 500);
+}
+
 // The websocket's life. Returns the close code, 0 when stopped, -1 dropped, -2 fatal.
 static int serve(conn *c)
 {
     if (identify(c) != 0)
         return -1;
     c->hb_acked = 1;
-    int64_t next_key = 0, next_log = mono_ms() + 5000, last_asked = 0;
+    int64_t last_key = mono_ms() - KEY_EVERY_MS, next_log = mono_ms() + 5000, last_asked = 0;
     const int64_t hello_by = mono_ms() + HELLO_TIMEOUT_MS;
     for (;;) {
         if (!still_wanted(c))
@@ -1325,9 +1337,12 @@ static int serve(conn *c)
         // A viewer who lost the picture asks (PLI/FIR); otherwise one every KEY_EVERY_MS for late
         // joiners. Each keyframe is several times a normal frame, so not every second any more.
         const int asked = read_rtcp(c);
-        if (c->media_ok && (now >= next_key || (asked && now - last_asked >= 500))) {
+        pthread_mutex_lock(&mlock); // the sender clears it
+        const int waiting = c->need_idr;
+        pthread_mutex_unlock(&mlock);
+        if (c->media_ok && key_due(now, last_key, waiting, asked, last_asked)) {
             bc_request_keyframe();
-            next_key = now + KEY_EVERY_MS;
+            last_key = now;
             if (asked)
                 last_asked = now;
         }
