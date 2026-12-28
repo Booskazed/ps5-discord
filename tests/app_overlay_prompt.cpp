@@ -29,6 +29,7 @@ int g_server_drawn = 0, g_chat_drawn = 0, g_settings_drawn = 0;
 std::optional<screens::HomeOpen> g_home_next_open;
 int g_home_tab = -1; // the tab Home was told to show
 float g_transform_y = 0.0f; // the last one drawn: where a scrolled page starts
+float g_notes_end = 0.0f;   // where the last line of the Release notes was drawn, on their page
 std::optional<discord::Request::Kind> g_settings_request;
 bool g_settings_system_check = false, g_settings_setup = false;
 std::uint32_t g_home_held = 0; // buttons down as Home last saw them
@@ -76,8 +77,10 @@ void DrawList::bordered_rect(const Rect &, float, Color, float, Color) {}
 void DrawList::ring(float, float, float, float, Color) {}
 void DrawList::push_transform(float, float, float, float, float y) { g_transform_y = y; }
 void DrawList::pop_transform() {}
-float DrawList::text(const Font &, std::uint32_t, std::string_view text, float, float, float, Color, Align, float)
+float DrawList::text(const Font &, std::uint32_t, std::string_view text, float, float y, float, Color, Align, float)
 {
+    if (text == screens::kReleaseNotesMore)
+        g_notes_end = y;
     g_drawn_texts.emplace_back(text);
     return 0.0f;
 }
@@ -1888,21 +1891,24 @@ int main()
             assert(top() == start);
             move(*app, hui::Direction::down);
             idle(*app);
-            assert(top() < start);
+            // The rest of the last line and the gap below it are 22, the page shows 756. Few notes (0.9.2) fit on it.
+            const float beyond = std::max(0.0f, g_notes_end + 22.0f - 756.0f);
+            const bool scrolls = beyond > 0.0f;
+            assert(scrolls ? top() < start : top() == start);
             for (int i = 0; i < 60; ++i)
                 move(*app, hui::Direction::down);
             app->update(hui::InputFrame{}, 1.0f, feedback); // the glide is over
             const float end = top();
             move(*app, hui::Direction::down);
             app->update(hui::InputFrame{}, 1.0f, feedback);
-            assert(std::fabs(top() - end) < 0.1f && end < start - 200.0f);
+            assert(std::fabs(top() - end) < 0.1f && std::fabs(start - end - beyond) < 0.5f);
             idle(*app);
             hui::InputFrame stick;
             stick.stick2_y = -1.0f;
             for (int i = 0; i < 5; ++i)
                 app->update(stick, 0.016f, feedback);
             idle(*app);
-            assert(top() > end + 1.0f && top() < start);
+            assert(scrolls ? top() > end + 1.0f && top() < start : top() == start);
             press(*app, hui::Action::confirm); // nothing to select
             assert(front(*app, "Release notes") && !front(*app, "What's new"));
         };

@@ -271,78 +271,78 @@ int main(void)
                                          &n, test_keys[0], 65) == 0 && n == 65);
 
     // All well; a file left by a power cut is replaced.
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     FILE *f = fopen(to, "wb");
     CHECK(f && fputs("old", f) >= 0 && fclose(f) == 0);
-    CHECK(get(NULL) == ONLINE_OK && found_count == 1 && strcmp(m.version, "0.9.1") == 0);
+    CHECK(get(NULL) == ONLINE_OK && found_count == 1 && strcmp(m.version, "0.9.2") == 0);
     CHECK(last_done == ZIP_LEN && last_total == ZIP_LEN);
     static unsigned char back[ZIP_LEN + 1];
     f = fopen(to, "rb");
     CHECK(f && fread(back, 1, sizeof back, f) == ZIP_LEN && memcmp(back, zip, ZIP_LEN) == 0 && fclose(f) == 0);
     CHECK(asked_count == 7 && strcmp(asked[0], "github.com/abhi245y/dcord/releases/latest/download/update.txt") == 0);
-    CHECK(strcmp(asked[3], "github.com" DL "v0.9.1/update.sig") == 0); // of the release the text names, not "latest"
+    CHECK(strcmp(asked[3], "github.com" DL "v0.9.2/update.sig") == 0); // of the release the text names, not "latest"
 
     // A later release, a prerelease number too; that very release when asked for by version.
     release("0.10.0-rc.1", ZIP_LEN);
     CHECK(get(NULL) == ONLINE_OK);
-    release("0.9.1", ZIP_LEN);
-    CHECK(get("0.9.1") == ONLINE_OK && strncmp(asked[0], "github.com" DL "v0.9.1/", 40) == 0);
-    routes[TXT].path = DL "v0.9.2/update.txt"; // the answer is of another release than asked for
-    CHECK(get("0.9.2") == ONLINE_NOT_READY && access(to, F_OK) != 0);
+    release("0.9.2", ZIP_LEN);
+    CHECK(get("0.9.2") == ONLINE_OK && strcmp(asked[0], "github.com" DL "v0.9.2/update.txt") == 0);
+    routes[TXT].path = DL "v0.9.3/update.txt"; // the answer is of another release than asked for
+    CHECK(get("0.9.3") == ONLINE_NOT_READY && access(to, F_OK) != 0);
 
     // Signature, and what is signed.
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     sig[40] ^= 1;
     CHECK(refused(ONLINE_SIGNATURE) && !found_count);
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     text[strlen(text) - 2] ^= 1;
     CHECK(refused(ONLINE_SIGNATURE));
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     routes[SIG_FILE].len = 68;
     CHECK(refused(ONLINE_SIGNATURE));
-    release("0.9.0", ZIP_LEN); // an older signed release put in place of the newest
+    release("0.9.1", ZIP_LEN); // an older signed release put in place of the newest
     CHECK(refused(ONLINE_NOT_READY) && !found_count);
-    release("0.9.1", MAX_ZIP + 1);
+    release("0.9.2", MAX_ZIP + 1);
     CHECK(refused(ONLINE_NOT_READY) && !found_count);
-    release("0.9.1", ZIP_LEN); // a path in the version: no address is made from it
-    snprintf(text, sizeof text, "ps5-discord-update 1\nversion 0.9.2+/../../x\nasset a.zip\nsize 5\nsha256 %064d\nmin_from 0.8.2\n", 0);
+    release("0.9.2", ZIP_LEN); // a path in the version: no address is made from it
+    snprintf(text, sizeof text, "ps5-discord-update 1\nversion 0.9.3+/../../x\nasset a.zip\nsize 5\nsha256 %064d\nmin_from 0.8.2\n", 0);
     routes[TXT_FILE].len = strlen(text);
     sign(text, sig);
     CHECK(update_manifest_parse(text, &m) == 0); // only online.c refuses it
     CHECK(refused(ONLINE_SIGNATURE) && asked_count == 3);
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     routes[TXT_FILE].body = "<html>", routes[TXT_FILE].len = 6;
     CHECK(refused(ONLINE_SIGNATURE));
 
     // The zip: another one, shorter, longer.
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     zip[ZIP_LEN / 2] ^= 1;
     CHECK(refused(ONLINE_CHECKSUM));
     zip[ZIP_LEN / 2] ^= 1;
     routes[ZIP_FILE].len = ZIP_LEN - 1;
     asked_count = 0;
     CHECK(refused(ONLINE_CHECKSUM));
-    release("0.9.1", ZIP_LEN - 5000); // more comes than update.txt says
+    release("0.9.2", ZIP_LEN - 5000); // more comes than update.txt says
     CHECK(refused(ONLINE_STOPPED));
 
     // Redirects: only GitHub's hosts, only https.
     static const char *const bad[] = {"https://example.com/z", "http://" ASSETS "/z?sig=1", "https://github.com.example.com/z",
                                       "https://user@github.com/z", "https://github.com:444/z"};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
-        release("0.9.1", ZIP_LEN);
+        release("0.9.2", ZIP_LEN);
         routes[ZIP].location = bad[i];
         CHECK(refused(ONLINE_STOPPED));
         for (int a = 0; a < asked_count; a++) CHECK(!strstr(asked[a], "example.com") && !strstr(asked[a], "/z"));
     }
-    release("0.9.1", ZIP_LEN);
-    routes[ZIP].location = "https://github.com" DL "v0.9.1/dcord-app-v0.9.1.zip"; // round and round
+    release("0.9.2", ZIP_LEN);
+    routes[ZIP].location = "https://github.com" DL "v0.9.2/dcord-app-v0.9.2.zip"; // round and round
     CHECK(refused(ONLINE_STOPPED));
 
     // Not there (yet), or GitHub refuses.
     static const int gone[] = {LATEST, SIG, ZIP}, codes[] = {404, 429, 503};
     for (int i = 0; i < 3; i++)
         for (int k = 0; k < 3; k++) {
-            release("0.9.1", ZIP_LEN);
+            release("0.9.2", ZIP_LEN);
             routes[gone[i]].status = codes[k];
             CHECK(refused(ONLINE_NOT_READY));
         }
@@ -351,33 +351,33 @@ int main(void)
     static const int files[] = {TXT_FILE, SIG_FILE, ZIP_FILE};
     for (int i = 0; i < 3; i++)
         for (int stall = 0; stall < 2; stall++) {
-            release("0.9.1", ZIP_LEN);
+            release("0.9.2", ZIP_LEN);
             route *r = &routes[files[i]];
             r->cut = r->len / 2, r->cuts = 1, r->stall = stall;
             if (!stall || files[i] == ZIP_FILE) CHECK(get(NULL) == ONLINE_OK);
-            release("0.9.1", ZIP_LEN);
+            release("0.9.2", ZIP_LEN);
             r->cut = r->len / 2, r->cuts = 9, r->stall = stall;
             CHECK(refused(ONLINE_STOPPED));
         }
 
     // No network, a wrong clock: told apart, and nothing is asked.
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     no_network = 1;
     CHECK(refused(ONLINE_NETWORK) && !asked_count);
     no_network = 0, bad_clock = 1;
     CHECK(refused(ONLINE_CLOCK) && !asked_count);
 
     // Too little room: said before the download; a drive that fills up meanwhile.
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     free_bytes = 3 * ZIP_LEN - 8192;
     CHECK(refused(ONLINE_SPACE) && found_count == 1 && last_total == 0 && asked_count == 5);
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     room = ZIP_LEN / 2;
     CHECK(refused(ONLINE_SPACE));
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
 
     // The offline installer's package: whole, with nothing after it needed; cut, absent, another one.
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     CHECK(update_manifest_parse(text, &m) == 0);
     CHECK(receive(ZIP_LEN, 1) == ONLINE_OK && last_done == ZIP_LEN);
     f = fopen(to, "rb");
@@ -394,7 +394,7 @@ int main(void)
     CHECK(receive(ZIP_LEN, 0) == ONLINE_SPACE && last_done == 0);
     CHECK(!asked_count);
 
-    release("0.9.1", ZIP_LEN);
+    release("0.9.2", ZIP_LEN);
     CHECK(rmdir(dir) == 0 && refused(ONLINE_WRITE)); // the folder is gone
 
     free(answer.data);

@@ -59,9 +59,6 @@ msgstr "@ty w #"
 msgid "@you in {0}"
 msgstr "@ty w {0}"
 
-msgid "A game with no sound no longer interrupts the call or mutes the TV."
-msgstr "Gra bez dźwięku nie przerywa już rozmowy ani nie wycisza telewizora."
-
 msgid "A new version is available"
 msgstr "Dostępna jest nowa wersja"
 
@@ -190,9 +187,6 @@ msgstr "Auto"
 
 msgid "Auto adjusts for Nitro. Lower it if viewers stutter. Applies to your next Go Live."
 msgstr "Auto uwzględnia Nitro. Zmniejsz, jeśli widzom przycina. Działa od następnej transmisji na żywo."
-
-msgid "Auto is the new default bitrate: about 4 Mbit/s without Nitro, 6 to 9 Mbit/s with it."
-msgstr "Auto to nowy domyślny bitrate: około 4 Mbit/s bez Nitro i od 6 do 9 Mbit/s z Nitro."
 
 msgid "Automatic"
 msgstr "Automatycznie"
@@ -362,9 +356,6 @@ msgstr "Czat"
 msgid "Chat audio to headphones"
 msgstr "Dźwięk czatu w słuchawkach"
 
-msgid "Chats"
-msgstr "Czaty"
-
 msgid "Check"
 msgstr "Sprawdź"
 
@@ -466,9 +457,6 @@ msgstr "Menu w centrum sterowania"
 
 msgid "Control Center menu is coming back. Ready within a minute."
 msgstr "Menu w centrum sterowania wróci w ciągu minuty."
-
-msgid "Controller and menus"
-msgstr "Kontroler i menu"
 
 msgid "Controller audio is still releasing. Try Go Live again."
 msgstr "Kontroler nadal zwalnia dźwięk. Spróbuj ponownie rozpocząć transmisję na żywo."
@@ -626,12 +614,6 @@ msgstr "Dcord używa języka twojej PS5. Możesz go zmienić w Ustawieniach."
 msgid "Dcord will activate this user on this PS5 only. After the restart, Dcord also turns on Remote Play for this user. Your own account isn't touched. No PSN sign-in."
 msgstr "Dcord aktywuje tego użytkownika tylko na tej konsoli PS5. Po ponownym uruchomieniu włączy też dla niego Grę zdalną. Twoje konto pozostaje bez zmian. Bez logowania do PSN."
 
-msgid "Dcord's overlay and Control Center menu come back by themselves after a home screen restart."
-msgstr "Nakładka i menu Dcord w centrum sterowania same wracają po ponownym uruchomieniu ekranu głównego."
-
-msgid "Dcord's overlay and Control Center menu work with nexHEN 1.10, loaded before or after Dcord."
-msgstr "Nakładka i menu Dcord w centrum sterowania działają z nexHEN 1.10, wczytanym przed Dcord lub po nim."
-
 msgid "Dcord's own Bluetooth, through a USB Bluetooth adapter plugged into the PS5. The PS5's built-in Bluetooth can't carry headset audio for apps."
 msgstr "Własny Bluetooth Dcord, przez adapter USB Bluetooth podłączony do PS5. Wbudowany Bluetooth PS5 nie przesyła aplikacjom dźwięku słuchawek."
 
@@ -728,9 +710,6 @@ msgstr "Redukcja echa"
 msgid "Echo removal (experimental)"
 msgstr "Redukcja echa (eksperymentalna)"
 
-msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
-msgstr "Redukcja echa (eksperymentalna) usuwa z twojego mikrofonu głosy z rozmowy płynące z telewizora. Jest włączona i możesz ją wyłączyć w Ustawieniach, w sekcji Głos."
-
 msgid "Echo removal is on"
 msgstr "Redukcja echa jest włączona"
 
@@ -742,9 +721,6 @@ msgstr "Redukcja echa nie działa w tej rozmowie. Wyłącz ją i włącz ponowni
 
 msgid "Edit"
 msgstr "Edytuj"
-
-msgid "Editing a message keeps its links, mentions and formatting."
-msgstr "Edycja wiadomości zachowuje linki, wzmianki i formatowanie."
 
 msgid "Editing your message"
 msgstr "Edytujesz wiadomość"
@@ -832,6 +808,9 @@ msgstr "Dźwięk gry podczas rozmów"
 
 msgid "Game sound in a USB or Bluetooth headset while you are in a call. Lowered while talking turns the game down whenever someone speaks. Off plays only the call."
 msgstr "Dźwięk gry w słuchawkach USB lub Bluetooth podczas rozmowy. Ściszany, gdy ktoś mówi, przycisza grę za każdym razem, gdy ktoś się odzywa. Wył. odtwarza tylko rozmowę."
+
+msgid "Games that Discord lists without an icon, such as GTA VI, show their icon again in your Discord status."
+msgstr "Gry, które Discord ma na liście bez ikony, takie jak GTA VI, znów pokazują ikonę w twoim statusie Discord."
 
 msgid "Get Started > Skip and Play Offline"
 msgstr "Rozpocznij > Pomiń i graj offline"
@@ -980,23 +959,20 @@ msgstr "Jak aplikacja brzmi i się porusza."
 msgid "How you open the overlay menu in a game: hold Options, or a combo of 2 or more buttons. Record a combo in the overlay: Settings, Overlay, Record button combo."
 msgstr "Jak otwierasz menu nakładki w grze: przytrzymując Options lub kombinacją co najmniej 2 przycisków. Kombinację nagrasz w nakładce: Ustawienia, Nakładka, Nagraj kombinację."
 
-msgid "If GitHub cuts off the list of releases, Dcord checks again by itself."
-msgstr "Gdy GitHub utnie listę wydań, Dcord sam sprawdza ją ponownie."
-
-msgid "If a call server accepts the connection but never replies, Dcord closes it after 15 seconds instead of staying on Connecting."
-msgstr "Gdy serwer rozmowy przyjmie połączenie, ale nie odpowiada, Dcord zamyka je po 15 sekundach, zamiast tkwić na Łączenie."
-
 msgid "If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it."
 msgstr "Jeśli nakładka nie jest załadowana przy starcie Dcord, ekran główny przeładuje się raz, aby ją załadować."
+
+msgid "If the search for a game's icon fails because of the connection, Dcord tries again a few times during the next half hour."
+msgstr "Jeśli wyszukiwanie ikony gry nie uda się przez problem z połączeniem, Dcord spróbuje jeszcze kilka razy w ciągu pół godziny."
 
 msgid "If your controller stops responding, press the PS button and choose your account."
 msgstr "Jeśli kontroler przestanie reagować, naciśnij przycisk PS i wybierz swoje konto."
 
+msgid "In Settings, under Privacy, you can choose where Dcord looks for your game's cover first."
+msgstr "W Ustawieniach, w sekcji Prywatność, możesz wybrać, gdzie Dcord najpierw szuka okładki twojej gry."
+
 msgid "In call"
 msgstr "W rozmowie"
-
-msgid "In the overlay's settings, pressing Down and Cross together no longer opens the wrong choice or crashes the PS5's interface."
-msgstr "W ustawieniach nakładki naciśnięcie naraz dołu i krzyżyka nie otwiera już złej opcji ani nie wysypuje interfejsu PS5."
 
 msgid "In use"
 msgstr "W użyciu"
@@ -1087,9 +1063,6 @@ msgstr "Opuść rozmowę, aby dokończyć konfigurację."
 
 msgid "Leave the call to turn on H.265."
 msgstr "Opuść rozmowę, aby włączyć H.265."
-
-msgid "Leaving a call closes the microphone at once."
-msgstr "Po wyjściu z rozmowy mikrofon zamyka się od razu."
 
 msgid "Leaving the call"
 msgstr "Opuszczanie rozmowy"
@@ -1192,9 +1165,6 @@ msgstr "Napisz: {0}"
 
 msgid "Messages"
 msgstr "Wiadomości"
-
-msgid "Messages deleted together now disappear together in the app and the overlay."
-msgstr "Wiadomości usunięte razem znikają teraz razem w aplikacji i nakładce."
 
 msgid "Messages in servers that don't mention you. Follow Discord uses each server's setting from your account. All messages notifies for every one."
 msgstr "Wiadomości na serwerach bez wzmianki o tobie. Opcja Jak w Discordzie stosuje ustawienie każdego serwera z twojego konta. Wszystkie wiadomości powiadamia o każdej."
@@ -1328,9 +1298,6 @@ msgstr "Redukcja szumów"
 msgid "Noise removal (experimental)"
 msgstr "Redukcja szumów (eksperymentalna)"
 
-msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
-msgstr "Redukcja szumów (eksperymentalna) usuwa szum wentylatora, hałas otoczenia i kliknięcia przycisków z mikrofonu. Jest włączona i możesz ją wyłączyć w Ustawieniach, w sekcji Głos."
-
 msgid "Noise removal is on"
 msgstr "Redukcja szumów jest włączona"
 
@@ -1460,9 +1427,6 @@ msgstr "Otwórz ponownie"
 msgid "Open call"
 msgstr "Otwórz rozmowę"
 
-msgid "Open chats refresh after Discord reconnects."
-msgstr "Otwarte czaty odświeżają się, gdy Discord połączy się ponownie."
-
 msgid "Open guide"
 msgstr "Otwórz przewodnik"
 
@@ -1474,9 +1438,6 @@ msgstr "Otwórz: {0}"
 
 msgid "Opening Discord. Sign in, then close the browser to return here."
 msgstr "Otwieranie Discorda. Zaloguj się, a potem zamknij przeglądarkę, aby tu wrócić."
-
-msgid "Opening a channel marks it as read even if its newest message was deleted."
-msgstr "Otwarcie kanału oznacza go jako przeczytany, nawet gdy najnowsza wiadomość została usunięta."
 
 msgid "Opening your Discord session."
 msgstr "Otwieranie sesji Discorda."
@@ -1516,9 +1477,6 @@ msgstr "Nakładka niezaładowana. Załaduj ją, aby używać mikrofonu konsoli w
 
 msgid "Overlay stopped. Press \"Reload overlay\" in Settings."
 msgstr "Nakładka zatrzymana. „Przeładuj nakładkę” w Ustawieniach."
-
-msgid "Overlays"
-msgstr "Nakładki"
 
 msgid "PS > Power > Restart PS5"
 msgstr "PS > Zasilanie > Uruchom ponownie PS5"
@@ -1610,9 +1568,6 @@ msgstr "Naciśnij przycisk..."
 msgid "Press again to delete"
 msgstr "Naciśnij ponownie, aby usunąć"
 
-msgid "Pressing a button twice quickly while reopening Dcord no longer confirms Quit, which ended your call."
-msgstr "Szybkie dwukrotne naciśnięcie przycisku przy ponownym otwieraniu Dcord nie zatwierdza już „Zamknij”, co kończyło rozmowę."
-
 msgid "Previous version"
 msgstr "Poprzednia wersja"
 
@@ -1642,9 +1597,6 @@ msgstr "Zamknięcie zatrzymuje rozmowy i alerty do ponownego otwarcia Dcord. Aby
 
 msgid "Quitting Dcord"
 msgstr "Zamykanie Dcord"
-
-msgid "Re-adding the Dcord home screen icon keeps navigation and notification sounds, Reduce motion, Swap Cross and Circle and chat text size."
-msgstr "Po usunięciu ikony Dcord i dodaniu jej znowu zostają dźwięki nawigacji i powiadomień, Ogranicz ruch, Zamień krzyżyk i kółko oraz rozmiar tekstu czatu."
 
 msgid "React"
 msgstr "Zareaguj"
@@ -2081,9 +2033,6 @@ msgstr "Transmituj grę do rozmowy i wybierz jakość obrazu."
 msgid "Streaming your game to the call."
 msgstr "Transmitowanie gry w rozmowie."
 
-msgid "Streams no longer get stuck on Starting after a call has ended."
-msgstr "Transmisje nie utykają już na uruchamianiu po zakończeniu rozmowy."
-
 msgid "Swap Cross and Circle"
 msgstr "Zamień krzyżyk i kółko"
 
@@ -2156,11 +2105,11 @@ msgstr "Ekran główny PS5 uruchomi się ponownie, aby ją załadować. Rozmowa 
 msgid "The PS5 home screen restarts to load the overlay. Open games and apps keep running; reopen them from the home screen."
 msgstr "Ekran główny PS5 uruchomi się ponownie, aby załadować nakładkę. Otwarte gry i aplikacje działają dalej; otwórz je ponownie z ekranu głównego."
 
-msgid "The PS5 keyboard opens with your draft."
-msgstr "Klawiatura PS5 otwiera się z twoim szkicem."
-
 msgid "The USB headset Dcord uses in Manual mode. Plug it in, then pick it here."
 msgstr "Słuchawki USB, których Dcord używa w trybie ręcznym. Podłącz je i wybierz tutaj."
+
+msgid "The USB installer now sorts out an unfinished earlier install by itself."
+msgstr "Instalator USB sam porządkuje teraz wcześniejszą instalację, która została przerwana."
 
 msgid "The adapter did not start; retrying."
 msgstr "Adapter nie wystartował; ponawiam."
@@ -2234,6 +2183,9 @@ msgstr "Koder nie zadziałał. Opuść rozmowę, aby sprawdzić ponownie, lub sk
 msgid "The encoder is stuck. Restart the PS5."
 msgstr "Koder się zawiesił. Uruchom PS5 ponownie."
 
+msgid "The first person who starts watching your Go Live no longer waits about 3 seconds for the picture, as could happen before."
+msgstr "Nie zdarza się już, że pierwsza osoba, która zaczyna oglądać twoją transmisję, czeka około 3 sekund na obraz."
+
 msgid "The full notes are on the release page at github.com/abhi245y/dcord"
 msgstr "Pełny opis zmian jest na stronie wydań: github.com/abhi245y/dcord"
 
@@ -2245,9 +2197,6 @@ msgstr "Język menu i nakładki Dcord. Automatycznie używa języka PS5, a gdy j
 
 msgid "The last update failed"
 msgstr "Ostatnia aktualizacja się nie udała"
-
-msgid "The live badge says you are live, then shrinks to a small red light for the whole stream."
-msgstr "Plakietka mówi, że jesteś na żywo, a potem zmienia się w małe czerwone światełko na czas transmisji."
 
 msgid "The microphone the call uses. Automatic picks for you. TV / Controller uses the PS5's own microphone."
 msgstr "Mikrofon używany w rozmowie. Automatycznie wybiera za ciebie. TV / kontroler używa mikrofonu PS5."
@@ -2411,6 +2360,9 @@ msgstr "Zaktualizuj"
 msgid "Update recovery required; backup kept"
 msgstr "Aktualizację trzeba naprawić; kopia zachowana"
 
+msgid "Updated Discord's encryption library to 1.2.2."
+msgstr "Zaktualizowano bibliotekę szyfrowania Discorda do wersji 1.2.2."
+
 msgid "Updates"
 msgstr "Aktualizacje"
 
@@ -2476,9 +2428,6 @@ msgstr "Pokój głosowy"
 
 msgid "Voice rooms"
 msgstr "Pokoje głosowe"
-
-msgid "Voices break up less: late pieces of a voice are put back in order and short gaps are filled."
-msgstr "Głos rzadziej się rwie: spóźnione fragmenty wracają na miejsce, a krótkie luki są wypełniane."
 
 msgid "Volume"
 msgstr "Głośność"
@@ -2549,9 +2498,6 @@ msgstr "Kto jest zalogowany na tej konsoli."
 msgid "You"
 msgstr "Ty"
 
-msgid "You can select a Bluetooth headset's microphone as often as you need in the same call."
-msgstr "Mikrofon słuchawek Bluetooth możesz wybierać w tej samej rozmowie tyle razy, ile chcesz."
-
 msgid "You can't read this channel."
 msgstr "Nie możesz czytać tego kanału."
 
@@ -2575,9 +2521,6 @@ msgstr "Słuchawki Bluetooth nie są połączone. Połącz je lub wybierz inne u
 
 msgid "Your Discord account on this console."
 msgstr "Twoje konto Discord na tej konsoli."
-
-msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
-msgstr "Twój profil na Discordzie pokazuje teraz, że grasz na PlayStation, nad nazwą gry na PS5 lub PS4."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Potem trzeba uruchomić PS5 ponownie."

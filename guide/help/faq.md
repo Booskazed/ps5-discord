@@ -62,7 +62,7 @@ If 0.8.2 or 0.8.3 says **Could not reach GitHub**, press **Check** again.
 On USB or extended storage, use FTP to replace `PPSA99072` there.
 See [Updating](../start/updating.md).
 
-**Why does 0.6 say v0.9.1 must be installed by hand?**
+**Why does 0.6 say v0.9.2 must be installed by hand?**
 The 0.6 updater can't install it. Install it by hand once, preferably with an installer, or
 by FTP if you can't use it. Your sign-in and settings stay. After a successful install, the
 installer tries to sign the PS5 browser out of Discord for the user on screen. See

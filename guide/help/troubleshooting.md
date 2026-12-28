@@ -190,19 +190,14 @@ instead. In `/data/homebrew`, use FTP only if you can't use the installer. Repla
 with the folder from the same version's zip, then open Dcord. Your Dcord sign-in and settings
 stay either way.
 
-**The USB installer says "previous backup needs attention".** An earlier install was cut short
-or couldn't clean up, so the version before it is still in `/data/homebrew/.PPSA99072.old`. Don't
-delete that folder. Run the
-[online or offline installer](../start/install.md#which-installer) instead; it sorts this out itself.
+**The USB installer says "previous backup needs attention".** The USB installer of 0.9.1 and older
+stops with this message when an earlier install was cut short or couldn't clean up. The version
+before it is then still in `/data/homebrew/.PPSA99072.old`. Don't delete that folder. Download the
+USB installer from the 0.9.2 release or later, or use the
+[online or offline installer](../start/install.md#which-installer). All three sort this out
+themselves.
 
-If you can only use the USB installer, do this over FTP first, then run it again:
-
-- `/data/homebrew/PPSA99072` is missing: rename `.PPSA99072.old` to `PPSA99072`.
-- `/data/homebrew/PPSA99072` is there: move `.PPSA99072.old` to `/data/dcord-old`, and keep it until
-  Dcord opens.
-
-If the online or offline installer shows this message, see
-`/data/homebrew/.dcord-installer/installer.log`.
+If one of them still shows this message, see `/data/homebrew/.dcord-installer/installer.log`.
 
 **Roll back.** Settings, About, **Previous version, Roll back** puts back the version you had
 before the last update; the app closes and you open it again. It is there until the next

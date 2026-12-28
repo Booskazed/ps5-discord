@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-28
+
+Dcord is unofficial and is not affiliated with Discord or Sony.
+
+### How to get it
+
+- On 0.8.2-alpha.1 or later in `/data/homebrew`, open **Settings → About → Updates → Check**. If
+  0.8.2 or 0.8.3 says **Could not reach GitHub**, press **Check** again.
+- On 0.6 or earlier, install 0.9.2 by hand once. 0.5 and 0.6 say so: **v0.9.2 must be installed by
+  hand**. Use one of the installers (recommended): `dcord-installer.elf` with the zip on a USB
+  drive, `dcord-installer-online.elf` with internet, or `dcord-installer-offline.elf` without
+  internet. Use FTP if you can't use an installer. New users do the same. Get it from the [release
+  page](https://github.com/abhi245y/dcord/releases/tag/v0.9.2). Your sign-in and settings stay.
+- If Dcord is on USB or extended storage, update by FTP there.
+
 ### Added
 
 - **Game cover source**: In **Settings → Privacy** you can now choose whether Dcord looks for your
@@ -23,9 +38,11 @@ All notable changes to this project are documented here. The format follows
 - **Icon search retries**: If the search for a game's icon fails because of the connection, Dcord
   now tries again a few times during the next half hour. Before, the icon stayed missing until you
   restarted Dcord.
-- **Late picture on your stream**: When someone started watching your Go Live, the picture could
-  sometimes arrive about 3 seconds after the sound. Dcord now asks for the first picture at the
-  right moment, and asks again after half a second if none has come.
+- **Late picture on your stream**: When the first person started watching your Go Live, the picture
+  could sometimes arrive about 3 seconds after the sound. Dcord now asks for the first picture at
+  the right moment, and asks again after half a second if none has come.
+- **USB installer**: If an earlier install was cut short, the USB installer stopped with **previous
+  backup needs attention**. Now it sorts that out by itself, like the online and offline installers.
 
 ## [0.9.1] - 2026-12-27
 
@@ -526,7 +543,8 @@ First alpha of the native app. Text chat works; voice does not exist yet.
 - The session token is stored unencrypted on the console.
 - The status web UI has no authentication on the local network.
 
-[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/abhi245y/dcord/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/abhi245y/dcord/compare/v0.9.0-rc.1...v0.9.1
 [0.9.0-rc.1]: https://github.com/abhi245y/dcord/compare/v0.8.3-alpha...v0.9.0-rc.1
 [0.8.3-alpha]: https://github.com/abhi245y/dcord/compare/v0.8.2-alpha.1...v0.8.3-alpha
