@@ -11,8 +11,9 @@
 static int fake_tls_resolve(const char *host, const char *port, int64_t deadline, int (*cancel)(void *), void *ctx);
 static int fake_clock_gettime(clockid_t clock, struct timespec *t);
 static time_t fake_time(time_t *t);
-static void fake_playing_now(char title[16], char *name, size_t cap);
+static void fake_playing_now(char title[16], char *name, size_t cap, char *detail, size_t dcap);
 static void fake_playing_cover(const char *title, const char *token, char *out, size_t cap);
+static int forgets;
 static int fake_prefs_get(const char *key);
 
 #define tls_resolve fake_tls_resolve
@@ -20,6 +21,7 @@ static int fake_prefs_get(const char *key);
 #define time fake_time
 #define playing_now fake_playing_now
 #define playing_cover fake_playing_cover
+#define playing_forget() (forgets++)
 #define prefs_get fake_prefs_get
 // docs: 1-5 s before a fresh identify; not in a test
 #define sleep(s) ((void)(s))
@@ -30,6 +32,7 @@ static int fake_prefs_get(const char *key);
 #undef time
 #undef playing_now
 #undef playing_cover
+#undef playing_forget
 #undef prefs_get
 
 #include <assert.h>
@@ -59,7 +62,7 @@ static void diagnostic_notes(void)
 static int fake_clock, share_game = 1;
 static int64_t clock_ms;
 static time_t wall_time;
-static const char *game_title = "PPSA00001", *game_name = "", *game_cover = "";
+static const char *game_title = "PPSA00001", *game_name = "", *game_cover = "", *game_detail = "";
 
 static int fake_clock_gettime(clockid_t clock, struct timespec *t)
 {
@@ -79,8 +82,9 @@ static time_t fake_time(time_t *t)
     return value;
 }
 
-static void fake_playing_now(char title[16], char *name, size_t cap)
+static void fake_playing_now(char title[16], char *name, size_t cap, char *detail, size_t dcap)
 {
+    snprintf(detail, dcap, "%s", game_detail);
     snprintf(title, 16, "%s", game_title);
     snprintf(name, cap, "%s", game_name);
 }
@@ -452,6 +456,19 @@ static void game_presence(void)
         presence_advance(15000);
         assert(send_pending(&g) == 0 && presence_sends == 4);
         assert(presence_is("Astro Bot", game_cover) == start);
+        // Only the line under the name changes, and then it goes: each is sent once.
+        static const char *const lines[] = {"In the menu", "On a mission", ""};
+        for (int i = 0; i < 3; i++) {
+            game_detail = lines[i];
+            presence_advance(15000);
+            assert(send_pending(&g) == 0 && presence_sends == 5 + i);
+            assert(presence_is("Astro Bot", game_cover) == start);
+            const char *line = cJSON_GetStringValue(cJSON_GetObjectItem(
+                cJSON_GetArrayItem(cJSON_GetObjectItem(sent_presence, "activities"), 0), "details"));
+            assert(strcmp(line ? line : "", lines[i]) == 0);
+            presence_advance(15000);
+            assert(send_pending(&g) == 0 && presence_sends == 5 + i);
+        }
         presence_sends = 2;
 
         // Changing games starts a new timer, and stopping clears activities.
@@ -471,9 +488,9 @@ static void game_presence(void)
         presence_advance(15000);
         assert(send_pending(&g) == 0 && presence_sends == 5);
         presence_is(game_name, "");
-        share_game = 0;
+        share_game = forgets = 0;
         presence_advance(15000);
-        assert(send_pending(&g) == 0 && presence_sends == 6);
+        assert(send_pending(&g) == 0 && presence_sends == 6 && forgets == 1);
         presence_is("", "");
         presence_advance(15000);
         assert(send_pending(&g) == 0 && presence_sends == 6);

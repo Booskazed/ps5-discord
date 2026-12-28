@@ -167,8 +167,10 @@ static const struct SettingHelp kSettingHelp[] = {
 
     // Privacy
     {"share_game", "Share game activity",
-     "Shows the PS5 or PS4 game you're playing on your Discord profile, with its cover. Covers come from "
-     "Discord's game list, prosperopatches.com, orbispatches.com or the PlayStation Store."},
+     "Shows the PS5 or PS4 game, homebrew app or PS2 game (in the PS5SX2 emulator) you're playing on "
+     "your Discord profile, with its cover. Covers come from Discord's game list, prosperopatches.com, "
+     "orbispatches.com, the PlayStation Store or GitHub (only homebrew and PS2). If no source knows an "
+     "app, Dcord downloads a public homebrew list from GitHub, at most once a day."},
     {"game_cover_source", "Game cover source",
      "The same game can have a different cover in each place. Choose whether Dcord first asks Discord's "
      "game list or the patch sites, prosperopatches.com and orbispatches.com. If there's no cover there, "

@@ -39,6 +39,8 @@ static const char *fake_reply;
 static size_t fake_reply_len, fake_reply_pos;
 static int64_t fake_step_ms;
 static int fake_tls_reads, fake_connects;
+static size_t fake_piece = 1; // bytes a read gives at most
+static char fake_sent[4096];
 static const char *fake_next; // the reply of the second connection and later ones, or NULL
 
 static int64_t http_test_now_ms(void)
@@ -64,8 +66,7 @@ static int http_test_connect_deadline(tls_conn *c, const char *host, const char 
 static int http_test_write_all(tls_conn *c, const void *buf, size_t len)
 {
     (void)c;
-    (void)buf;
-    (void)len;
+    snprintf(fake_sent, sizeof fake_sent, "%.*s", (int)len, (const char *)buf);
     return 0;
 }
 
@@ -79,7 +80,7 @@ static int http_test_read(tls_conn *c, void *buf, size_t len)
     }
     if (fake_reply_pos >= fake_reply_len)
         return 0;
-    size_t take = len > 1 ? 1 : len; // trickle 1 byte per read
+    size_t take = len > fake_piece ? fake_piece : len; // mostly a trickle of 1 byte per read
     if (take > fake_reply_len - fake_reply_pos)
         take = fake_reply_len - fake_reply_pos;
     memcpy(buf, fake_reply + fake_reply_pos, take);
@@ -209,6 +210,65 @@ static void fake_serve(const char *first, const char *next)
     fake_connects = 0;
 }
 
+static int sink_text(void *user, const void *data, size_t len)
+{
+    strncat(user, data, len);
+    return 1;
+}
+
+// GitHub's archives come in chunks. They may end anywhere in a read, and only the last chunk
+// (size 0) says that all of it came.
+static void test_chunks(void)
+{
+#define CHUNKED "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    static const struct { const char *reply, *text; int status; } cases[] = {
+        {CHUNKED "4\r\nabcd\r\n0\r\n\r\n", "abcd", 200},
+        {CHUNKED "4\r\nab\r\n\r\n00A;x=y\r\n0123456789\r\n1 \r\nz\r\n0\r\nMore: 1\r\n\r\nrest", "ab\r\n0123456789z", 200},
+        {CHUNKED "0\r\n\r\n", "", 200},
+        {CHUNKED "4\r\nabcd\r\n", "abcd", HTTP_CUT},
+        {CHUNKED "4\r\nabcd\r\n8\r\nef", "abcdef", HTTP_CUT},
+        {CHUNKED, "", HTTP_CUT},
+        {CHUNKED "4\r\nabcdX\r\n0\r\n\r\n", NULL, -1}, // longer than it said
+        {CHUNKED "\r\n4\r\nabcd\r\n0\r\n\r\n", NULL, -1},
+        {CHUNKED "-4\r\nabcd\r\n0\r\n\r\n", NULL, -1},
+        {CHUNKED "0 more\r\n\r\n", NULL, -1},
+        // Other codings are not read, and a length no download has is no sign of chunks.
+        {"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n4\r\nabcd\r\n0\r\n\r\n", NULL, HTTP_CUT},
+        {"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n", NULL, HTTP_CUT},
+        {"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n4\r\nabcd\r\n0\r\n\r\n", NULL, HTTP_CUT},
+        {"HTTP/1.1 200 OK\r\nContent-Length: 9223372036854775807\r\n\r\n4\r\nabcd\r\n0\r\n\r\n", NULL, HTTP_CUT},
+        {CHUNKED "4g\r\nabcd\r\n0\r\n\r\n", NULL, -1},
+        {CHUNKED "FFFFFFFFFFFFFFFFF\r\nabcd\r\n0\r\n\r\n", NULL, -1},
+        {CHUNKED "4;0123456789012345678901234567890123456789012345678901234567890123456789\r\nabcd\r\n0\r\n\r\n", NULL, -1}};
+    fake_tls_active = 1;
+    fake_clock_ms = 1000, fake_step_ms = 1;
+    const size_t pieces[] = {1, 2, 7, 4096};
+    for (int p = 0; p < 4; p++) {
+        fake_piece = pieces[p];
+        for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
+            char text[256] = "";
+            fake_serve(cases[i].reply, NULL);
+            assert(http_get_url("https://example.com/f", allow_all, 1024, sink_text, text) == cases[i].status);
+            assert(!cases[i].text || strcmp(text, cases[i].text) == 0);
+        }
+        size_t n = 0; // the limit counts the body, not the framing
+        fake_serve(cases[1].reply, NULL);
+        assert(http_get_url("https://example.com/f", allow_all, 15, sink_count, &n) == 200 && n == 15);
+        fake_serve(cases[1].reply, NULL);
+        assert(http_get_url("https://example.com/f", allow_all, 14, sink_count, &n) == -1);
+    }
+    fake_piece = 1; // the last chunk ends it: a server that keeps the connection open is not waited for
+    size_t left = 0;
+    fake_serve(cases[1].reply, NULL);
+    assert(http_get_url("https://example.com/f", allow_all, 1024, sink_count, &left) == 200 && fake_reply_pos < fake_reply_len);
+    assert(strstr(fake_sent, "GET /f HTTP/1.0\r\nHost: example.com\r\n") && !strstr(fake_sent, "Connection:"));
+    size_t n = 0;
+    fake_serve(cases[0].reply, NULL);
+    assert(http_get_url("https://codeload.github.com/f", allow_all, 1024, sink_count, &n) == 200 && n == 4);
+    assert(strstr(fake_sent, "GET /f HTTP/1.1\r\nConnection: close\r\nHost: codeload.github.com\r\n"));
+    fake_tls_active = 0;
+}
+
 // A connection that ends before all of Content-Length came is no whole reply. A GET is asked
 // once more; a POST never is (the message may be out), and keeps its status.
 static void test_cut_reply(void)
@@ -252,15 +312,16 @@ static void test_cut_reply(void)
     assert(r.status == 200 && r.body_len == 4 && strcmp(r.body, "0123") == 0);
     free(r.body);
 
-    // Chunks are not read, whatever else the head says.
+    // An answer of Discord's in chunks is not read. A download is, whatever else the head says.
     const char *chunked[] = {"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n",
-                             "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n"};
+                             "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n"};
     for (int i = 0; i < 2; i++) {
         fake_serve(chunked[i], chunked[i]);
         r = http_get("example.com", "/");
         assert(fake_connects == 2 && r.status == -1 && !r.body);
         fake_serve(chunked[i], NULL);
-        assert(http_get_url("https://example.com/f", allow_all, 1024, sink_count, &n) == HTTP_CUT);
+        n = 0;
+        assert(http_get_url("https://example.com/f", allow_all, 1024, sink_count, &n) == 200 && n == 4);
     }
     n = 0;
 
@@ -408,6 +469,7 @@ int main(void)
     test_r1_10_ws_partial_frame_wake();
     test_r12_7_http_overall_deadline();
     test_cut_reply();
+    test_chunks();
     test_r14_12_ws_open_cancel();
     puts("ws/http: partial-frame wake, overall TLS/HTTP deadlines, and ws_open_cancel passed");
     return 0;

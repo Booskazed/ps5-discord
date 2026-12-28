@@ -66,12 +66,13 @@ Discord's voice servers. Updates need `api.github.com`, `github.com` and
 ## Game status
 
 **The game shows without its icon.** Dcord tries Discord's own game list, then
-prosperopatches (or orbispatches for PS4), then Sony's store. To have Dcord ask the patch
-sites first, change **Game cover source** in Settings, Privacy. After a connection
-problem, Dcord retries a few times within about half an hour. A name may not match the
-list, a site may be unreachable, or Discord may refuse the image. Sony hosts are often
-blocked on jailbroken consoles; keeping them blocked is fine. Report the game name and
-title ID with `/data/dcord/logs/` if the icon stays missing.
+prosperopatches (or orbispatches for PS4), then Sony's store, and for homebrew a public
+list from GitHub (`codeload.github.com`). To have Dcord ask the patch sites first,
+change **Game cover source** in Settings, Privacy. After a connection problem, Dcord
+retries a few times within about half an hour. A name may not match the list, a site may
+be unreachable, or Discord may refuse the image. Sony hosts are often blocked on
+jailbroken consoles; keeping them blocked is fine. Report the game name and title ID
+with `/data/dcord/logs/` if the icon stays missing.
 
 **No game status.** Check Settings, Privacy, **Share game activity**. A linked PlayStation
 account does not stop Dcord from sharing the game.
