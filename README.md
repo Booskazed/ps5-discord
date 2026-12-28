@@ -19,6 +19,8 @@ Text chat, voice calls, Go Live and a Control Center menu, on a jailbroken PS5.
 
 Join our [Discord server][discord] to get early updates, try beta releases and get faster support.
 
+[<img src="screenshots/recompstore-badge.svg" alt="Get it on RecompStore" height="56">](https://recompstore.com/game/PPSA99072)
+
 [discord]: https://discord.gg/khgDKpG7tZ
 
 ![Home](screenshots/02-home.jpg)
