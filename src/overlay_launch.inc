@@ -210,8 +210,9 @@ static void *reload_thread(void *arg)
     const int loading = menu_sent_at && mono_ms() - menu_sent_at < MENU_LOADING_MS;
     pthread_mutex_unlock(&launch_mu);
     const int menu = loading || menu_running(), ended = menu_gone(); // ended: it took the home screen down before us
-    if (!send_elf(app_asset("dcord-overlay-restart.elf"))) {
-        LOG("overlay: reload failed, restart payload not uploaded");
+    const int hold = browser_auth_active(); // a sign-in began since: the reload would close its browser
+    if (hold || !send_elf(app_asset("dcord-overlay-restart.elf"))) {
+        LOG("overlay: reload %s", hold ? "put off, someone is signing in" : "failed, restart payload not uploaded");
         pthread_mutex_lock(&launch_mu);
         launched_at = 0;
         reload_result = -1;

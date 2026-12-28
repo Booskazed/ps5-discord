@@ -50,6 +50,10 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   Dcord started, and the home screen stood still until you restarted the PS5. Dcord now copes with
   the most likely cause. If the home screen could still be stuck, Dcord closes it and the PS5 opens
   it again by itself.
+- **Browser closing during sign-in**: Shortly after starting, Dcord sometimes reloaded the PS5's
+  home screen to load or update its overlay or Control Center menu. This closed the browser in the
+  middle of a sign-in. Dcord now leaves the home screen alone while you're signed out. If a reload
+  is needed after the sign-in, it waits until any game or call has ended.
 - **Refused new sign-ins**: If Discord refuses a sign-in you just made, Dcord now waits a few seconds
   and tries once more, and the sign-in page tells you if it is refused again. Dcord's log now also says
   when and why you have to sign in again.

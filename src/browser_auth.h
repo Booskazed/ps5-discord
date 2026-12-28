@@ -9,6 +9,7 @@ int browser_auth_next(void);         // the way for the next attempt; for the lo
 int browser_auth_choose(int way);    // the link or the QR code from now on; -1 when not possible now
 
 void browser_auth_allow(int allowed);
+int browser_auth_active(void); // the sign-in page waits for someone, until the sign-in is saved
 int browser_auth_pending(void); // another way was asked for: the running attempt ends
 int browser_auth_open(const char *url, int32_t owner); // in the PS5's browser; -1 when it did not, or owner is not in front
 // In Dcord's own sign-in browser, a title of its own: it gets the port and key of the link sign-in, and Dcord

@@ -26,6 +26,7 @@
 
 #include "data_path_errors.h"
 #include "broadcast.h"
+#include "browser_auth.h"
 #include "controller_voice.h"
 #include "chat.h"
 #include "headset.h"
@@ -37,6 +38,7 @@
 #include "notify.h"
 #include "overlay_paint.h"
 #include "plain_letters.h"
+#include "playing.h"
 #include "text_picture.h"
 #include "languages.h"
 #include "png_circle.h"
@@ -2468,6 +2470,8 @@ typedef struct {
     uint64_t settle_until; // a home screen that started by itself takes nothing before
     uint64_t loaded_at;
     int quick_ends; // home screens in a row that ended soon after the overlay was loaded
+    int hold; // the home screen is left alone, see overlay_hold()
+    int held; // the sign-in page was open, and what waited for its end has not had its time yet
 } overlay_lifecycle;
 
 typedef struct {
@@ -2488,10 +2492,34 @@ typedef struct {
 // The system UI has started, and nexHEN is done with it.
 #define SHELLUI_SETTLE_MS 15000
 
+// While the sign-in page is open: the home screen's end would close the PS5's browser. And what waited for that comes
+// at a time nobody expects: loading still goes on in a game or a call (2), reloads wait for its end. What is turned off
+// and on in Settings does not wait for that.
+static int overlay_hold(overlay_lifecycle *lc, uint64_t now, int signing_in, int (*busy)(void))
+{
+    if (signing_in)
+        return lc->held = 1;
+    if (now - lc->started >= 60000)
+        lc->held = 0;
+    return lc->held && !lc->stopped_gen && !lc->reload_toggle_gen && busy() ? 2 : 0;
+}
+
 static void overlay_lifecycle_step(overlay_lifecycle *lc, uint64_t now, uint64_t gen,
                                    int on, int autoload, int up, int reload_busy,
                                    const overlay_lifecycle_ops *ops)
 {
+    if (lc->hold) { // after the sign-in it goes on as at the start; a reload that was due is said again
+        const uint64_t toggled = lc->reload_at ? lc->reload_toggle_gen : 0;
+        if (now - lc->started < 60000 || (lc->reload_at && !toggled))
+            lc->started = now;
+        if (toggled) {
+            lc->stopped_gen = toggled;
+            lc->reload_toggle_gen = 0;
+            lc->launched = 0;
+        } else if (lc->reload_at)
+            lc->auto_reloaded = 0;
+        lc->reload_at = 0;
+    }
     if (reload_busy) {
         lc->stopped_gen = 0;
         lc->reload_at = lc->loaded_at = 0;
@@ -2558,9 +2586,9 @@ static void overlay_lifecycle_step(overlay_lifecycle *lc, uint64_t now, uint64_t
         }
     }
     lc->off_since = on ? 0 : lc->off_since ? lc->off_since : now; // switched off for a second, not a reload's blip
-    lc->down_since = up || reload_busy ? 0 : lc->down_since ? lc->down_since : now; // a reload is not down
+    lc->down_since = up || reload_busy || lc->hold == 1 ? 0 : lc->down_since ? lc->down_since : now; // a reload is not down
 
-    if (on && !up && !reload_busy && !lc->reload_at && now >= lc->launch_retry_at && gen && lc->stopped_gen == gen) {
+    if (on && !up && !lc->hold && !reload_busy && !lc->reload_at && now >= lc->launch_retry_at && gen && lc->stopped_gen == gen) {
         // Stopped in this ShellUI session: parent.cpp enforces one attempt per ShellUI instance,
         // so turning Overlay back on triggers the existing reload path with its 5 s notice.
         lc->stopped_gen = 0;
@@ -2581,7 +2609,7 @@ static void overlay_lifecycle_step(overlay_lifecycle *lc, uint64_t now, uint64_t
         ops->stop_service(); // switched off in Settings
         lc->launched = 0;
         lc->stopped_gen = ops->gone && ops->gone() ? 0 : gen; // only its last beat still counts: nothing to reload
-    } else if (on && lc->launched && !lc->auto_reloaded && !reload_busy && !lc->reload_at && autoload &&
+    } else if (on && lc->launched && !lc->hold && !lc->auto_reloaded && !reload_busy && !lc->reload_at && autoload &&
                now >= lc->launch_retry_at && now - lc->started < 60000 && lc->down_since && now - lc->down_since > 10000) {
         // Load at start: only while this core starts (it outlives the app), and only after the
         // overlay stayed down for 10 s (the launch was refused: this home screen had one).
@@ -2590,7 +2618,7 @@ static void overlay_lifecycle_step(overlay_lifecycle *lc, uint64_t now, uint64_t
         LOG("overlay: not loaded at start, reloading the home screen in 5 s");
         if (ops->notify)
             ops->notify("Dcord", "Reloading the home screen in 5 seconds to load the overlay.");
-    } else if (on && up && !lc->auto_reloaded && !reload_busy && !lc->reload_at &&
+    } else if (on && up && !lc->hold && !lc->auto_reloaded && !reload_busy && !lc->reload_at &&
                now >= lc->launch_retry_at && now - lc->started < 60000 && ops->outdated && ops->outdated()) {
         // An update came: the home screen still runs the old overlay. Reload it once, with notice.
         lc->auto_reloaded = 1;
@@ -2641,6 +2669,7 @@ typedef struct {
     void (*notify)(const char *title, const char *body);
 } menu_lifecycle_ops;
 
+// wait: 1 the overlay goes first, 2 the sign-in page is open
 static void menu_lifecycle_step(menu_lifecycle *m, uint64_t now, int on, int up, int wait, const menu_lifecycle_ops *ops)
 {
     if (!on) {
@@ -2668,6 +2697,8 @@ static void menu_lifecycle_step(menu_lifecycle *m, uint64_t now, int on, int up,
         }
         if (now - m->up_since >= 600000)
             m->tries = 0;
+        if (wait == 2 && m->reload_at)
+            m->reload_at = m->checked = 0; // said again after the sign-in
         // An update came: the home screen still runs the old menu. Reload it once, with notice. An
         // old overlay goes first (wait) and takes the menu along.
         const int old = m->checked || wait ? -1 : ops->outdated();
@@ -3234,9 +3265,12 @@ static void menu_tick(const overlay_lifecycle *lc)
     if (!wait && prefs_get("overlay") == 1)
         wait = running() ? overlay_gone() || (!lc->auto_reloaded && now - lc->started < 60000 && outdated())
                          : now - lc->started < 60000 || (lc->quick_ends < OVERLAY_MAX_ENDS && lc->settle_until && now < lc->settle_until + 30000);
+    const int menu_up = menu_running();
+    if (lc->hold == 1 || (lc->hold && menu_up))
+        wait = 2;
     static const menu_lifecycle_ops ops = {menu_launch, menu_unproven, menu_clear, menu_installed, menu_gone, menu_give_up,
                                            menu_outdated, home_reload, feed_notify};
-    menu_lifecycle_step(&m, now, on, menu_running(), wait, &ops);
+    menu_lifecycle_step(&m, now, on, menu_up, wait, &ops);
 }
 
 const char *overlay_state(void)
@@ -3250,6 +3284,13 @@ const char *overlay_state(void)
     if (legacy)
         return "outdated";
     return up ? (outdated() ? "outdated" : "running") : "stopped";
+}
+
+static int game_or_call(void)
+{
+    char title[16];
+    playing_title(title);
+    return title[0] || voice_wanted();
 }
 
 static void *feed(void *arg)
@@ -3287,6 +3328,7 @@ static void *feed(void *arg)
         pthread_mutex_lock(&chat_mu);
         const uint64_t gen = account_gen;
         pthread_mutex_unlock(&chat_mu);
+        lc.hold = overlay_hold(&lc, mono_ms(), browser_auth_active(), game_or_call);
         overlay_lifecycle_step(&lc, mono_ms(), gen, prefs_get("overlay") == 1,
                                prefs_get("overlay_load_on_start") == 1, running(), launch_state(NULL), &ops);
         menu_tick(&lc);

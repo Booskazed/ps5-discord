@@ -51,6 +51,14 @@ int browser_auth_next(void)
     return value;
 }
 
+int browser_auth_active(void)
+{
+    pthread_mutex_lock(&lock);
+    const int value = allowed;
+    pthread_mutex_unlock(&lock);
+    return value;
+}
+
 int browser_auth_pending(void)
 {
     pthread_mutex_lock(&lock);
