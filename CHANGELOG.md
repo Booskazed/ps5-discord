@@ -32,6 +32,10 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
 - **Game cover source**: In **Settings → Privacy** you can now choose whether Dcord looks for your
   game's cover in Discord's list or on the patch sites first. A change also applies to the game
   you're playing. Thanks to [Saanicc](https://github.com/Saanicc) (#169).
+- **Homebrew and PS2 games in your status**: **Share game activity** now finds covers for homebrew
+  apps, and shows the name and cover of a PS2 game running in PS5SX2. If no other source knows an
+  app, Dcord downloads a public homebrew list from GitHub, at most once a day. Turning off **Share
+  game activity** stops all of this. Thanks to [Saanicc](https://github.com/Saanicc) (#182).
 
 ### Changed
 

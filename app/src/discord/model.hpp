@@ -236,7 +236,7 @@ inline std::string plain_text(const Message &m, bool raw = false)
     return out;
 }
 
-// The core's voice state (GET /api/voice, docs/voice-api.md).
+// The core's voice state (GET /api/voice).
 enum class VoiceState : std::uint8_t
 {
     idle,

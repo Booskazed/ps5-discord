@@ -41,6 +41,7 @@
 #include "game_audio.h"
 #include "usb_headset.h"
 #include "overlay.h"
+#include "playing.h"
 #include "prefs.h"
 #include "props.h"
 #include "rp_pair.h"
@@ -701,6 +702,7 @@ int main(void)
         use_user(user);
         gateway_switch(0);
         const int code = run_account(token, sizeof token);
+        playing_forget();
         if (code == GATEWAY_SWITCH) { // the user on screen changed: their account next
             // Revoke account data before controller handback can block.
             overlay_account_reset();

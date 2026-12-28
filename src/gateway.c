@@ -52,6 +52,7 @@ typedef struct {
     int reconnect; // set by handlers: leave the read loop
     char game[128]; // the game Discord shows for this session ("" none)
     char cover[512]; // ... and its picture (playing_cover)
+    char detail[64]; // ... and the line under it
     int ps4;         // ... and whether it is a PS4 game
     const char *status; // the status Discord has from us
     int64_t presence_next; // monotonic ms: no picked status before it
@@ -151,7 +152,7 @@ static void on_dispatch(gateway *g, const char *t, cJSON *d)
         voice_on_ready(d);
         snprintf(g->session_id, sizeof g->session_id, "%s", sid ? sid : "");
         snprintf(g->resume_url, sizeof g->resume_url, "%s", url ? url : "");
-        g->game[0] = g->cover[0] = g->ps4 = 0; // IDENTIFY sent no activities
+        g->game[0] = g->cover[0] = g->detail[0] = g->ps4 = 0; // IDENTIFY sent no activities
         g->game_check = 0;
         g->status = NULL;
         follow_status(cJSON_GetObjectItem(d, "user_settings_proto")); // it may have changed while we were away
@@ -556,9 +557,11 @@ static int send_game(gateway *g)
     if (now < g->game_check && (status == g->status || now < g->presence_next))
         return 0;
     g->game_check = now + 15000;
-    char title[16], name[128] = "", cover[512] = "";
+    char title[16], name[128] = "", cover[512] = "", detail[64] = "";
     if (prefs_get("share_game"))
-        playing_now(title, name, sizeof name);
+        playing_now(title, name, sizeof name, detail, sizeof detail);
+    else
+        playing_forget();
     if (name[0])
         playing_cover(title, g->token, cover, sizeof cover);
     if (strcmp(name, g->seen) != 0) {
@@ -566,8 +569,8 @@ static int send_game(gateway *g)
         g->since = (int64_t)time(NULL) * 1000;
     }
     const int ps4 = name[0] && strncmp(title, "CUS", 3) == 0; // CUSA, CUSB
-    if (strcmp(name, g->game) == 0 && strcmp(cover, g->cover) == 0 && ps4 == g->ps4 &&
-        strcmp(status, g->status) == 0) {
+    if (strcmp(name, g->game) == 0 && strcmp(cover, g->cover) == 0 && strcmp(detail, g->detail) == 0 &&
+        ps4 == g->ps4 && strcmp(status, g->status) == 0) {
         g->status = status;
         return 0;
     }
@@ -589,6 +592,8 @@ static int send_game(gateway *g)
             cJSON_AddStringToObject(assets, "large_image", cover);
             cJSON_AddStringToObject(assets, "large_text", name);
         }
+        if (detail[0])
+            cJSON_AddStringToObject(a, "details", detail);
         cJSON_AddItemToArray(acts, a);
     }
     cJSON_AddFalseToObject(d, "afk");
@@ -598,6 +603,7 @@ static int send_game(gateway *g)
     if (r == 0) { // record what we sent only once it left; a failed send retries next poll
         snprintf(g->game, sizeof g->game, "%s", name);
         snprintf(g->cover, sizeof g->cover, "%s", cover);
+        snprintf(g->detail, sizeof g->detail, "%s", detail);
         g->ps4 = ps4;
         g->status = status;
     }

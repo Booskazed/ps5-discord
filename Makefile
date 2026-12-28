@@ -8,7 +8,7 @@
 #   make host                     build/host/ps5-discord (runs on Linux, token in ./token)
 #   make test                     host self-checks
 #   make test HOST_SAN=1          ASan/UBSan/LSan (HOST_SAN=thread for TSan)
-#   make dave                     build libdave (DAVE E2EE) into .deps/dave with tools/dave/build.sh (run on arlp-pc)
+#   make dave                     build libdave (DAVE E2EE) into .deps/dave with tools/dave/build.sh (run on a Linux build machine)
 #   make ffmpeg                   build FFmpeg's AAC decoder (AirPods mic) into .deps/ffmpeg with tools/ffmpeg/build.sh
 
 PS5_HOST ?=
@@ -806,11 +806,13 @@ test: voice-jitter-test
 
 # Where a game's cover comes from, with a made-up network (tests/playing_cover.c).
 $(HOST_BUILD)/tests/playing_cover.o: src/playing.c src/playing.h
-$(HOST_BUILD)/playing-cover-test: $(HOST_BUILD)/tests/playing_cover.o $(HOST_BUILD)/$(CJSON)/cJSON.o
+$(HOST_BUILD)/playing-cover-test: $(HOST_BUILD)/tests/playing_cover.o $(HOST_BUILD)/$(CJSON)/cJSON.o \
+		$(patsubst %.c,$(HOST_BUILD)/%.o,$(ZLIB_SRC)) $(HOST_BUILD)/$(ZLIB)/deflate.o $(HOST_BUILD)/$(ZLIB)/trees.o
 	@mkdir -p $(@D)
 	@$(HOST_CC) -o $@ $^ -lpthread -lm $(HOST_LDFLAGS)
 playing-cover-test: $(HOST_BUILD)/playing-cover-test
 	./$<
+	python3 tests/homebrew_metadata.py
 .PHONY: playing-cover-test
 test: playing-cover-test
 

@@ -694,7 +694,7 @@ static void call_changed(cJSON *d, int gone)
             set_voice(vs);
     }
     cJSON *e = cJSON_CreateObject();
-    cJSON_AddStringToObject(e, "t", "CALL");       // docs/voice-api.md
+    cJSON_AddStringToObject(e, "t", "CALL");
     cJSON_AddStringToObject(e, "channel", cid);
     store_event(e);
     cJSON_Delete(e);

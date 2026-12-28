@@ -3,7 +3,7 @@
 # (commit 1cc50a1, the commit libdave v1.2.2 pins in cpp/vcpkg-alts) and
 # libdave v1.2.2/cpp as STATIC libraries, for the PS5 payload SDK and for the host.
 #
-# Run it on arlp-pc (Fedora, clang 21, cmake, ninja, perl) - not on the laptop.
+# Run it on a Linux build machine (tested with Fedora, clang 21, cmake, ninja, perl).
 # Nothing is installed system-wide; everything lands under <output dir>.
 #
 #   tools/dave/build.sh <ps5-payload-sdk dir> <output dir> [ps5|host|all]
@@ -109,7 +109,7 @@ fetch_sources() {
 
 # ---- OpenSSL (libcrypto + libssl, static) --------------------------------
 # OpenSSL's Configure and its util/*.pl scripts need core Perl modules. The minimal perl on
-# arlp-pc lacks several, and installing them needs approval, so stop with the exact command.
+# some systems lacks some modules, so stop and name them.
 check_perl() {
     local m missing=()
     for m in FindBin IPC::Cmd Digest::SHA File::Compare File::Copy Test::More Pod::Html Time::Piece; do

@@ -26,14 +26,18 @@ static int http_download_large_timeout_ms = 2 * 60 * 60 * 1000;
 
 // The Content-Length of the reply whose head ends at end, or -1 without one. The end of the
 // connection alone does not say that all of it came (GitHub's list ended after 78 of 88 KB).
-// Chunks were never asked for (HTTP/1.0) and are not read: such a reply is never whole.
+// IN_CHUNKS: only get_once reads those, for exchange() such a reply is never whole.
+// LLONG_MAX: never whole, a length or a coding nobody here can read.
+#define IN_CHUNKS -2
 static long long promised(const char *head, const char *end)
 {
     long long length = -1;
     for (const char *p = strstr(head, "\r\n"); p && p + 4 < end; p = strstr(p, "\r\n")) {
         p += 2;
-        if (strncasecmp(p, "Transfer-Encoding:", 18) == 0)
-            return LLONG_MAX;
+        if (strncasecmp(p, "Transfer-Encoding:", 18) == 0) {
+            p += 18 + strspn(p + 18, " \t");
+            return strncasecmp(p, "chunked", 7) == 0 && p[7 + strspn(p + 7, " \t")] == '\r' ? IN_CHUNKS : LLONG_MAX;
+        }
         if (strncasecmp(p, "Content-Length:", 15) == 0) {
             char *stop;
             const long long n = strtoll(p + 15, &stop, 10);
@@ -125,6 +129,49 @@ void http_check_clock(const char *head)
         LOG("http: this PS5's clock is %+lld s from Discord's", off);
 }
 
+typedef struct {
+    unsigned long long left; // of the chunk being read
+    char line[64];           // the size line, which may come in pieces
+    size_t used;
+    int after, done;         // after: the empty line behind a chunk comes next. done: the last chunk came
+} chunk_state;
+
+// Takes the chunk framing out of buf, in place. The number of body bytes left in it, or -1 when
+// the framing is broken.
+static long unchunk(chunk_state *c, char *buf, size_t len)
+{
+    size_t out = 0;
+    for (size_t i = 0; i < len && !c->done;) {
+        if (c->left) {
+            const size_t take = len - i < c->left ? len - i : (size_t)c->left;
+            memmove(buf + out, buf + i, take);
+            out += take;
+            i += take;
+            c->after = !(c->left -= take);
+            continue;
+        }
+        const char ch = buf[i++];
+        if (ch != '\n') {
+            if (c->used == sizeof c->line - 1)
+                return -1;
+            c->line[c->used++] = ch;
+            continue;
+        }
+        if (c->used && c->line[c->used - 1] == '\r')
+            c->used--;
+        c->line[c->used] = 0;
+        const size_t digits = strspn(c->line, "0123456789abcdefABCDEF");
+        const size_t end = digits + strspn(c->line + digits, " \t"); // of the size; an extension may follow
+        if (c->after ? c->used != 0 : !digits || digits > 15 || (end != c->used && c->line[end] != ';'))
+            return -1;
+        if (!c->after)
+            c->done = !(c->left = strtoull(c->line, NULL, 16));
+        c->after = 0;
+        c->used = 0;
+    }
+    return (long)out;
+}
+
 // Sends head (and body) over a fresh TLS connection to host and reads the
 // whole reply (HTTP/1.0: no chunking, ends at close). *cut: 1 when it ended early.
 static http_response exchange_once(const char *host, const char *head, size_t head_len, const char *body,
@@ -177,7 +224,9 @@ static http_response exchange_once(const char *host, const char *head, size_t he
     }
     buf[len] = 0;
     const char *end = strstr(buf, "\r\n\r\n");
-    const long long whole = end ? promised(buf, end + 4) : -1;
+    long long whole = end ? promised(buf, end + 4) : -1;
+    if (whole == IN_CHUNKS)
+        whole = LLONG_MAX;
     if (end && strcmp(host, API_HOST) == 0)
         http_check_clock(buf);
     res = http_parse_reply(buf, len);
@@ -327,8 +376,12 @@ static int get_once(const char *host, const char *path, unsigned long long limit
     char head[4096], agent[AGENT_MAX] = DCORD_AGENT; // GitHub's redirect carries a signed query of about 1 KB
     if (strstr(host, "discord")) // not for updates from GitHub
         props_account_agent(agent);
-    int n = snprintf(head, sizeof head, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\n\r\n", path,
-                     host, agent);
+    // GitHub packs an archive while it sends it, without a length, and cuts the end off for HTTP/1.0
+    // (12 of 12 tries, none with 1.1). The other hosts tell the length and stay as they were.
+    const char *version = strcmp(host, "codeload.github.com") == 0 ? "1.1\r\nConnection: close" : "1.0";
+    int n = snprintf(head, sizeof head,
+                     "GET %s HTTP/%s\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\n\r\n", path,
+                     version, host, agent);
     if (n <= 0 || (size_t)n >= sizeof head)
         return -1;
     int64_t read_deadline = deadline;
@@ -347,6 +400,8 @@ static int get_once(const char *host, const char *path, unsigned long long limit
     int status = -1;
     unsigned long long got = 0;
     long long whole = -1;
+    int chunked = 0;
+    chunk_state chunks = {0};
     const char *failed = NULL; // the step, for the log
     int said = -1;             // the server's status, for the log
     const int64_t began = tls_now_ms();
@@ -399,9 +454,19 @@ static int get_once(const char *host, const char *path, unsigned long long limit
                 break;
             }
             whole = promised(buf, end);
+            if ((chunked = whole == IN_CHUNKS))
+                whole = -1;
             size_t body = len - (size_t)(end - buf);
             memmove(buf, end, body);
             len = body;
+        }
+        if (chunked) {
+            const long body = unchunk(&chunks, buf, len);
+            if (body < 0) {
+                failed = "chunks", status = -1;
+                break;
+            }
+            len = (size_t)body;
         }
         if (whole >= 0 && len > (unsigned long long)whole - got)
             len = (size_t)((unsigned long long)whole - got);
@@ -412,7 +477,7 @@ static int get_once(const char *host, const char *path, unsigned long long limit
             break;
         }
         len = 0;
-        if (whole >= 0 && got == (unsigned long long)whole)
+        if (chunks.done || (whole >= 0 && got == (unsigned long long)whole))
             break;
     }
     tls_close(&c);
@@ -422,7 +487,7 @@ static int get_once(const char *host, const char *path, unsigned long long limit
         LOG("http: download from %s failed: %s (status %d, %llu of %lld bytes, %lld ms)", host, failed, said, got,
             whole, // -1: not told
             (long long)(tls_now_ms() - began));
-    if (end && status == 200 && whole >= 0 && got < (unsigned long long)whole) {
+    if (end && status == 200 && (chunked ? !chunks.done : whole >= 0 && got < (unsigned long long)whole)) {
         LOG("http: download from %s cut off, %llu of %lld bytes", host, got, whole);
         return HTTP_CUT;
     }

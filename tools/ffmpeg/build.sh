@@ -2,7 +2,7 @@
 # Builds FFmpeg 7.1.1 with one decoder, AAC (for the AirPods' AAC-ELD microphone stream),
 # as static libraries for the PS5 payload SDK. LGPL 2.1 or later; no programs, no asm.
 #
-# Run it on arlp-pc - not on the laptop. Nothing is installed system-wide.
+# Run it on a Linux build machine. Nothing is installed system-wide.
 #
 #   tools/ffmpeg/build.sh <ps5-payload-sdk dir> <output dir>
 #

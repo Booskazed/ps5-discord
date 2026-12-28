@@ -29,6 +29,7 @@ nav = [
     "guides/language.md",
     "guides/notifications.md",
     "guides/users-and-accounts.md",
+    "guides/homebrew-metadata.md",
     "guides/running-and-quitting.md",
   ] },
   { "Settings" = "settings/index.md" },
