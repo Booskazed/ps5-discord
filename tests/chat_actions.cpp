@@ -354,6 +354,34 @@ int main()
     recent();
     assert(std::string(screens::call_label(s, "dm8")) == "Call");
 
+    // The last friend goes offline under the focus: it moves to the tabs, where a late Cross joins and opens nothing.
+    {
+        const auto before = s;
+        s.friends.resize(1);
+        s.friends.front().presence = discord::Presence::online;
+        s.friends_online = 1;
+        screens::Home alone(ink);
+        auto frame = [&](hui::Direction nav, bool press) {
+            hui::InputFrame input;
+            input.nav = nav;
+            input.pressed = press ? hui::action_bit(hui::Action::confirm) : 0;
+            alone.update(s, input, 0.016f, feedback);
+            return alone.take_open();
+        };
+        frame(hui::Direction::up, false);
+        const auto friend_open = frame(hui::Direction::none, true);
+        assert(friend_open && !friend_open->join);
+        s.friends.front().presence = discord::Presence::offline; // the count may still say one
+        assert(!frame(hui::Direction::none, true));
+        s.friends.front().presence = discord::Presence::online; // back again: the focus stays on the tabs
+        assert(!frame(hui::Direction::none, true));
+        s.friends.front().presence = discord::Presence::offline;
+        frame(hui::Direction::down, false); // past the empty row
+        const auto room_open = frame(hui::Direction::none, true);
+        assert(room_open && room_open->join && room_open->channel_id == "raid");
+        s = before;
+    }
+
     // Inserting a call under the cursor must not steal Cross from a server room.
     home_frame(hui::Direction::up, false);
     discord::Room group;

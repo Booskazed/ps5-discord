@@ -911,6 +911,10 @@ int main(int argc, char **argv)
         shell.update(blocked, kDt); // duplicate press must not enqueue duplicate quits
         assert(quit_requests == before_quit + 1);
         snapshot = ready;
+        settle();
+        press(hui::Action::back); // out of the call: the tour starts at Home
+        for (int i = 0; i < 4; ++i)
+            settle(); // until "Quitting Dcord" has gone
     }
 
     if (const char *strip = std::getenv("HUI_STRIP"))

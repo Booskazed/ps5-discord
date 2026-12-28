@@ -115,7 +115,7 @@ int Home::row_count(const discord::Snapshot &s, int zone) const
         return static_cast<int>(HomeTab::count);
     case kFriends: {
         const int shown = std::min<int>(kFriendsShown, static_cast<int>(ordered_friends(s).size()));
-        return shown + (s.friends_online > shown ? 1 : 0);
+        return shown + (shown > 0 && s.friends_online > shown ? 1 : 0); // nobody shown: a line of text, no "+N"
     }
     case kRooms:
         return std::max<int>(1, static_cast<int>(s.live_rooms.size()));
@@ -230,6 +230,13 @@ void Home::update(const discord::Snapshot &s, const hui::InputFrame &input, floa
             placed_ = false; // snap scroll and focus together, even across many cards
         }
     };
+    // The row emptied under the focus: to the tabs, where a Cross that comes late joins and opens nothing.
+    if (tab_ == HomeTab::all && row_count(s, zone_) == 0)
+    {
+        zone_ = kChips;
+        index_[kChips] = static_cast<int>(tab_);
+        lost_card = true;
+    }
     if (zone_ == kRooms && !room_id_.empty())
         restore(s.live_rooms, room_id_, &discord::Room::id);
     if (zone_ == kRecent && !recent_id_.empty())

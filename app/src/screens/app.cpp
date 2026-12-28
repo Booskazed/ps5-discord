@@ -309,6 +309,7 @@ constexpr app::TourStep kTour[] = {
     {0.4f, 0, Direction::up},
     {0.4f, 0, Direction::up},
     {0.4f, 0, Direction::up},
+    {0.4f, 0, Direction::up},
     {0.4f, action_bit(Action::confirm)},
     {0.7f, 0, Direction::none, "dm-actions"},
     {0.4f, action_bit(Action::back)},

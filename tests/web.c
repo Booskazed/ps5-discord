@@ -2423,6 +2423,12 @@ int main(void)
     assert(browser_auth_choose(SIGN_IN_LINK) == 0 && !browser_auth_pending()); // already this one
     assert(browser_auth_choose(SIGN_IN_QR) == 0 && browser_auth_pending());
     assert(browser_auth_next() == SIGN_IN_QR && !browser_auth_pending());
+    ask_core(disk, "/api/browser-login", "409"); // not offered, and it changes nothing
+    assert(!browser_auth_pending() && browser_auth_next() == SIGN_IN_QR);
+    ask_core(disk, "/api/link-login", "202");
+    assert(browser_auth_pending() && browser_auth_next() == SIGN_IN_LINK);
+    ask_core(disk, "/api/qr-login", "202");
+    assert(browser_auth_pending() && browser_auth_next() == SIGN_IN_QR);
     browser_auth_allow(1);
     assert(!browser_auth_pending() && browser_auth_next() == SIGN_IN_LINK);
     browser_auth_allow(0);
