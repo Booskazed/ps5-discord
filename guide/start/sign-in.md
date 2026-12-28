@@ -1,32 +1,59 @@
 # Sign in
 
-You sign in with the Discord app on your phone. Dcord never asks for your password.
+You sign in on Discord's website in a browser, or with the Discord app on your phone. Dcord
+does not get your password either way: you only type it on Discord's website.
 New to Dcord? See what else happens on [First start](first-start.md).
 
-![Sign in with the QR code](../screenshots/01-sign-in.jpg)
+Open Dcord. On **System check**, press **Continue**. If you are a new user, you first see
+**Welcome**. Press **Get started** there.
 
-## With the QR code
+**Sign in to Discord** shows two large cards: **Browser login** (**Recommended**) and
+**Scan a QR code**.
 
-1. Open Dcord. On **System check**, press **Continue**, and Dcord shows a QR code and
-   **Waiting for scan…**. If you are a new user, you first see **Welcome**; press
-   **Get started** there.
-2. On your phone, open Discord and go to **Settings › Scan QR Code**.
-3. Scan the code on the TV. Dcord shows **Scanned. Approve the login on your phone.**
-4. Approve the login on your phone. A new user then gets the pages for the colour theme, the
-   menus and **Getting started**, and then Home. For everyone else Dcord opens Home, after an
-   update maybe with **What's new** first.
-
-For a fresh code, press <kbd>Circle</kbd> (**New QR**).
+Use <kbd>Left</kbd> and <kbd>Right</kbd> to choose a card. Press <kbd>Cross</kbd> (**Select**).
+On any sign-in page, press <kbd>Triangle</kbd> (**Quit**) to quit.
 
 ## With the browser
 
-Use this if the QR code does not work, or Discord asks for a captcha (Dcord cannot show one).
+1. Choose **Browser login**. The PS5's browser opens Discord's website.
+2. Type your email and password. Complete any check Discord asks for.
+3. When the page says **Go back to Dcord**, close the browser.
+4. Dcord asks **Is this your account?** and shows the display name and @username.
+   Nothing is saved before you answer.
 
-1. On the sign-in screen, press <kbd>Cross</kbd> (**Browser login**).
-2. Sign in on Discord's website and complete any verification.
-3. Close the browser to come back to Dcord.
+Press <kbd>Cross</kbd> (**Continue**) to keep the account. To use a different account, press
+<kbd>Square</kbd> (**Use another account**). Sign out of Discord in the PS5's browser before
+you try again.
 
-Closed the browser too soon? Press <kbd>Cross</kbd> (**Open again**). <kbd>Square</kbd> (**Cancel**) goes back to the QR code.
+Closed the browser too soon? Dcord shows **Finish signing in**. Press <kbd>Cross</kbd>
+(**Open again**) to reopen the browser or <kbd>Circle</kbd> (**Back**) to return to the
+sign-in page.
+
+## With the QR code
+
+![Sign in with the QR code](../screenshots/01-sign-in.jpg)
+
+1. Choose **Scan a QR code**. Dcord shows a QR code and **Waiting for scan…**.
+2. On your phone, open Discord and go to **Settings › Scan QR Code**.
+3. Scan the code on the TV. Dcord shows **Scanned. Approve the login on your phone.**
+4. Approve the login on your phone.
+
+On this page, <kbd>Cross</kbd> is **Browser login**, <kbd>Square</kbd> is **New QR** and
+<kbd>Circle</kbd> is **Back** to the two cards. Once the code is scanned, only
+<kbd>Circle</kbd> (**New QR**) remains.
+
+If Discord asks for a captcha after you approve the login, Dcord opens **One more check**
+over the app. Complete the check there. Sometimes it passes without a puzzle. Dcord then
+finishes signing you in.
+
+Closed the window too soon? Press <kbd>Cross</kbd> (**Open the check**). You can also scan
+the code on the TV with your phone's camera to open the check on your phone. The phone
+must be on the same network as the PS5. You have five minutes.
+
+## After you sign in
+
+A new user gets the pages for the colour theme, the menus and **Getting started**, and then
+Home. For everyone else Dcord opens Home, after an update maybe with **What's new** first.
 
 ## One sign-in per PS5 user
 

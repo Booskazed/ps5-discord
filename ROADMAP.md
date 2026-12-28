@@ -2,7 +2,7 @@
 
 ## Current status
 
-[0.9.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.1) is the newest release.
+[0.9.2](https://github.com/abhi245y/dcord/releases/tag/v0.9.2) is the newest release.
 The app, core, overlay and capture helper ship together as one release.
 
 Text chat, calls, Go Live, notifications and signed updates work. Calls can use USB or
@@ -17,7 +17,7 @@ Release history: [CHANGELOG.md](CHANGELOG.md).
 
 ## Next release
 
-Planned after 0.9.1:
+Planned after 0.9.2:
 
 - Remove game sound from the microphone.
 - Show messages on the server page that Dcord has not loaded yet.

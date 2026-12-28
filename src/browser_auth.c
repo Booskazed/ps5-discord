@@ -4,9 +4,11 @@
 #include "http.h"
 #include "gateway.h"
 #include "log.h"
+#include "playing.h"
 #include "status.h"
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,33 +18,45 @@
 #include <cJSON.h>
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static int allowed, pending, active, cancelled, reopen;
-static time_t finished;
+static int allowed, pending; // pending: another way was asked for
+static int way = SIGN_IN_LINK;
 
 void browser_auth_allow(int value)
 {
     pthread_mutex_lock(&lock);
     allowed = value;
-    if (!value) pending = 0;
+    pending = 0; // also at the start: the last person's choice is not the next one's
+    way = SIGN_IN_LINK;
     pthread_mutex_unlock(&lock);
 }
 
-int browser_auth_request(void)
+int browser_auth_choose(int value)
 {
     pthread_mutex_lock(&lock);
-    int ok = allowed && !pending;
-    if (ok && active) reopen = 1; // the person closed the browser before signing in
-    else if (ok) { pending = 1; cancelled = 0; }
+    int ok = allowed;
+    if (ok && way != value) { way = value; pending = 1; }
     pthread_mutex_unlock(&lock);
     return ok ? 0 : -1;
 }
 
-void browser_auth_cancel(void)
+int browser_auth_next(void)
 {
     pthread_mutex_lock(&lock);
-    cancelled = 1;
+    int value = way;
+    int other = pending;
     pending = 0;
     pthread_mutex_unlock(&lock);
+    if (other)
+        status_note(NULL); // it was about the way that just ended
+    return value;
+}
+
+int browser_auth_active(void)
+{
+    pthread_mutex_lock(&lock);
+    const int value = allowed;
+    pthread_mutex_unlock(&lock);
+    return value;
 }
 
 int browser_auth_pending(void)
@@ -53,152 +67,114 @@ int browser_auth_pending(void)
     return value;
 }
 
-static int is_cancelled(void)
-{
-    pthread_mutex_lock(&lock);
-    int value = cancelled;
-    pthread_mutex_unlock(&lock);
-    return value || gateway_switching(); // another console user came on screen
-}
-
-static int take_reopen(void)
-{
-    pthread_mutex_lock(&lock);
-    int value = reopen;
-    reopen = 0;
-    pthread_mutex_unlock(&lock);
-    return value;
-}
-
 #ifdef __PROSPERO__
 int sceSystemServiceLaunchWebBrowser(const char *, void *);
-
-static int same_identity(int32_t owner, uint32_t identity)
-{
-    int32_t current;
-    uint32_t generation;
-    console_effective_snapshot(&current, &generation);
-    return current == owner && generation == identity;
-}
-
-// Opens Discord only for the account that requested this login.
-// The browser itself launches as the physical foreground user. Wait for the
-// real user instead of merely substituting their localstorage path.
-static int launch(int32_t user, uint32_t identity)
-{
-    for (;;) {
-        if (is_cancelled() || !same_identity(user, identity))
-            return -1;
-        int32_t raw = console_foreground_raw();
-        if (!console_is_dummy(raw)) {
-            if (raw != user) return -1;
-            break;
-        }
-        status_note("Switch back to your console user to open Discord.");
-        usleep(100000);
-    }
-    int launched = user >= 0 && same_identity(user, identity) ?
-        sceSystemServiceLaunchWebBrowser("https://discord.com/login", NULL) : -1;
-    if (launched != 0)
-        LOG("browser login: launch failed (%x), user %x", (unsigned)launched, (unsigned)user);
-    else
-        status_note("Opening Discord. Sign in, then close the browser to return here.");
-    return launched == 0 ? 0 : -1;
-}
 #endif
 
-int browser_auth_login(char *out, size_t cap)
+int browser_auth_open(const char *url, int32_t owner)
 {
-    pthread_mutex_lock(&lock);
-    if (!pending) { pthread_mutex_unlock(&lock); return -1; }
-    pending = 0;
-    active = 1;
-    pthread_mutex_unlock(&lock);
-    int result = -1;
-    status_qr(NULL);
-    status_state("browser");
-    status_note("Opening Discord. Sign in, then close the browser to return here.");
 #ifdef __PROSPERO__
     int32_t user;
     uint32_t identity;
+    console_user_poll(); // the watcher's last look may be 2 s old
     console_effective_snapshot(&user, &identity);
-    take_reopen();
-    if (launch(user, identity) != 0) {
-        status_note("Could not open Discord. Try browser login again.");
-        goto done;
-    }
-    char path[256];
-    snprintf(path, sizeof path, "/user/home/%08x/webkit/shell/local/https_discord.com_0.localstorage", (unsigned)user);
-    char rejected[256] = "";
-    time_t retry_after = 0;
-    time_t deadline = time(NULL) + 600;
-    // Existing browser sessions are eligible only after explicit user activation.
-    // No fork/watchdog: the main login thread owns this bounded polling loop.
-    while (time(NULL) < deadline && !is_cancelled()) {
-        for (int i = 0; i < 20 && !is_cancelled(); ++i) usleep(100000);
-        if (is_cancelled() || !same_identity(user, identity)) break;
-        if (console_is_dummy(console_foreground_raw())) {
-            status_note("Switch back to your console user to open Discord.");
-            // Keep the pending reopen and the real user's storage untouched.
-            deadline = time(NULL) + 600;
-            continue;
-        }
-        if (take_reopen()) {
-            if (launch(user, identity) == 0) {
-                snprintf(path, sizeof path, "/user/home/%08x/webkit/shell/local/https_discord.com_0.localstorage",
-                         (unsigned)user);
-                deadline = time(NULL) + 600;
-                status_note("Opening Discord. Sign in, then close the browser to return here.");
-            } else
-                status_note("Could not open Discord again. Try again in a moment.");
-        }
-        char token[256] = "";
-        if (browser_storage_token(path, token, sizeof token) != 0)
-            continue;
-        if (strcmp(token, rejected) == 0 || time(NULL) < retry_after) {
-            storage_wipe(token, sizeof token);
-            continue;
-        }
-        http_response response = http_request("GET", "/users/@me", NULL, token);
-        cJSON *account = response.status == 200 && response.body ? cJSON_Parse(response.body) : NULL;
-        const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(account, "id"));
-        if (id && *id && strspn(id, "0123456789") == strlen(id) && strlen(token) < cap && !is_cancelled() &&
-            same_identity(user, identity)) {
-            snprintf(out, cap, "%s", token);
-            result = 0;
-        } else if (response.status == 401 || response.status == 403) {
-            snprintf(rejected, sizeof rejected, "%s", token);
-            status_note("Browser session was rejected. Sign in again in Discord, then return here.");
-        } else {
-            retry_after = time(NULL) + 30;
-            status_note("Waiting for Discord to verify your session. Keep this app open.");
-        }
-        cJSON_Delete(account);
-        free(response.body);
-        storage_wipe(token, sizeof token);
-        if (result == 0) break;
-    }
-    storage_wipe(rejected, sizeof rejected);
-    if (result == 0) {
-        status_note(NULL);
-        LOG("browser login: session validated");
-    } else if (is_cancelled()) {
-        status_note("Browser login cancelled. Scan the QR code or try again.");
-    } else {
-        status_note("Browser login timed out. Try again when ready.");
-    }
-done:
+    // The browser runs as the user in front, who must be the one signing in.
+    int r = owner >= 0 && user == owner && console_foreground_raw() == owner ? sceSystemServiceLaunchWebBrowser(url, NULL) : -1;
+    if (r != 0)
+        LOG("browser: launch failed (%x)", (unsigned)r);
+    return r == 0 ? 0 : -1;
 #else
-    (void)out;
-    (void)cap;
-    (void)is_cancelled;
-    (void)take_reopen;
-    status_note("Browser login is available on PS5.");
+    (void)url, (void)owner;
+    return -1;
 #endif
-    pthread_mutex_lock(&lock);
-    active = 0;
-    reopen = 0;
-    finished = time(NULL);
-    pthread_mutex_unlock(&lock);
-    return result;
+}
+
+#ifdef __PROSPERO__
+#define BROWSER_TITLE "DCSI00001"
+#define DCORD_TITLE "PPSA99072"
+
+typedef struct {
+    uint32_t size, user_id, options;
+    uint64_t crash_report;
+    uint32_t flags;
+} launch_context;
+int sceSystemServiceLaunchApp(const char *title, char **args, launch_context *context);
+
+// ponytail: the test version keeps to the PS5's own browser (own_failed from the start); Dcord's comes later
+static atomic_int own_open, own_failed = 1;
+
+static int launch_title(const char *title, char **args, int32_t user)
+{
+    launch_context context = {.user_id = (uint32_t)user};
+    return sceSystemServiceLaunchApp(title, args, &context);
+}
+
+static int browser_running(void)
+{
+    char title[16];
+    playing_title(title);
+    return strcmp(title, BROWSER_TITLE) == 0;
+}
+
+// The PS5 closes Dcord's app when the browser starts: open it again once the browser is gone, unless the
+// person went on to something else.
+static void *come_back(void *ctx)
+{
+    const int32_t user = (int32_t)(intptr_t)ctx;
+    char title[16];
+    int up = 0, ticks = 0;
+    for (int i = 0; i < 40 && own_open && !(up = browser_running()); i++) // 20 s to start
+        usleep(500000);
+    if (!own_open) // it did not start, and Dcord is still there
+        return NULL;
+    while (up && browser_running()) {
+        usleep(500000);
+        ticks++;
+    }
+    if (ticks < 20) // never there, or gone within 10 s: the PS5's own browser next time
+        own_failed = 1;
+    LOG("browser login: own browser ended after %d s", ticks / 2);
+    sleep(1);
+    console_user_poll();
+    if (!playing_title(title) && !title[0] && console_foreground_raw() == user) {
+        const int r = launch_title(DCORD_TITLE, NULL, user);
+        if (r < 0)
+            LOG("browser login: Dcord did not open again (%x)", (unsigned)r);
+    }
+    own_open = 0;
+    return NULL;
+}
+#endif
+
+int browser_auth_open_own(int port, const char *key, int32_t owner)
+{
+#ifdef __PROSPERO__
+    int32_t user;
+    uint32_t identity;
+    console_user_poll();
+    console_effective_snapshot(&user, &identity);
+    if (own_failed || own_open || owner < 0 || user != owner || console_foreground_raw() != owner)
+        return -1;
+    pthread_t t; // before the browser: without it nobody would open Dcord again
+    own_open = 1;
+    if (pthread_create(&t, NULL, come_back, (void *)(intptr_t)owner) != 0) {
+        own_open = 0;
+        return -1;
+    }
+    pthread_detach(t);
+    char arg[80]; // never in a log: the key is good for this sign-in
+    snprintf(arg, sizeof arg, "--env=DCORD_SIGNIN=%d:%s", port, key);
+    const int r = launch_title(BROWSER_TITLE, (char *[]){arg, NULL}, owner);
+    storage_wipe(arg, sizeof arg);
+    if (r < 0) {
+        LOG("browser login: own browser did not start (%x)", (unsigned)r);
+        own_failed = 1; // not there: not asked again until the core starts anew
+        own_open = 0;
+        return -1;
+    }
+    return 0;
+#else
+    (void)port, (void)key, (void)owner;
+    return -1;
+#endif
 }

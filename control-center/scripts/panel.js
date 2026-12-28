@@ -629,7 +629,7 @@
     if (nav.opening === nav.visit) return;
     var visit = nav.opening = nav.visit; // their first message: Discord makes the chat
     state.error = "";
-    api("POST", "/api/dm", { user: f.id }, function (status, d) {
+    api("POST", "/api/dm", { me: meNow, user: f.id }, function (status, d) {
       if (visit !== nav.visit) return;
       nav.opening = -1;
       if (status === 200 && d && d.status === 200 && d.body && d.body.id) return openChat({ id: d.body.id, name: f.name, icon: f.icon });
@@ -686,7 +686,7 @@
     var id = c && c.unread;
     if (!id || c.shown !== id || c.read === id || nav.view !== "chat" || Date.now() < c.tryRead) return;
     c.tryRead = Infinity; // one at a time
-    api("POST", "/api/ack", { channel: c.id, message: id }, function (http, d) {
+    api("POST", "/api/ack", { me: meNow, channel: c.id, message: id }, function (http, d) {
       var ok = http === 200 && d && d.status >= 200 && d.status < 300;
       if (ok || (d && d.status >= 400 && d.status < 500 && d.status !== 429)) c.read = id; // refused: not again
       c.tryRead = ok ? 0 : Date.now() + 10000;
@@ -712,10 +712,10 @@
   // Sent once: when no answer comes it may still have arrived, so only they can send it again.
   function sendDraft(c) {
     var box = c && c.box, typed = box && box.typed, from = meNow;
-    if (!c || box.sending || !c.canSend || !box.text.trim()) return;
+    if (!c || boxes[c.id] !== box || box.sending || !c.canSend || !box.text.trim()) return; // a keyboard that closes late: not another account's
     box.sending = true;
     box.error = "";
-    api("POST", "/api/send", { channel: c.id, content: box.text.trim(), nonce: String(Date.now()) + Math.floor(100 + Math.random() * 900) }, function (http, d) {
+    api("POST", "/api/send", { me: meNow, channel: c.id, content: box.text.trim(), nonce: String(Date.now()) + Math.floor(100 + Math.random() * 900) }, function (http, d) {
       var status = http === 200 && d && d.status > 0 ? d.status : 0;
       box.sending = false;
       if (boxes[c.id] !== box) return; // another account by now

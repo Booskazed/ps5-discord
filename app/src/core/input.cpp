@@ -99,12 +99,17 @@ InputFrame InputTracker::update(std::span<const PadSample> samples, std::uint64_
                 lost = true;
             frame.released |= held_;
             held_ = 0;
+            if (sample.connected)
+                taken_ = ~0u;
             connected_ = sample.connected;
             usable_ = false;
             continue;
         }
         usable_ = true;
-        const std::uint32_t actions = map_buttons(sample, settings_.swap_confirm);
+        // Held on from the PS5's browser, keyboard or menu, a button is no press here until it was let go.
+        const std::uint32_t down = map_buttons(sample, settings_.swap_confirm);
+        taken_ &= down;
+        const std::uint32_t actions = down & ~taken_;
         frame.pressed |= actions & ~held_;
         frame.released |= held_ & ~actions;
         held_ = actions;

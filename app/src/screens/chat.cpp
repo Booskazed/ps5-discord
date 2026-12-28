@@ -155,7 +155,7 @@ std::vector<Action_> actions_for(const discord::Message &m, bool mine)
     }
     if (has_image(m))
         a.push_back({Act::view, ui::Button::none, T("View image")});
-    a.push_back({Act::reply, ui::Button::cross, T("Reply")});
+    a.push_back({Act::reply, ui::Button::none, T("Reply")});
     a.push_back({Act::react, ui::Button::square, T("React")});
     if (mine)
     {
@@ -164,6 +164,12 @@ std::vector<Action_> actions_for(const discord::Message &m, bool mine)
     }
     return a;
 }
+// Cross does what has the focus; the others work from anywhere in the menu.
+ui::Button row_button(const Action_ &a, bool focused)
+{
+    return focused ? ui::Button::cross : a.button;
+}
+
 // The emoji on a message, to react with each: its reactions (yours lit: Cross takes it
 // off), then the emoji in its text nobody has reacted with yet.
 struct OnMessage
@@ -619,6 +625,19 @@ Rect Chat::row_rect(const Row &row) const
 {
     const float y = kListBottom - row.bottom - row.height + scroll_.value;
     return {left() - 16.0f, y, kRight - left() + 32.0f, row.height};
+}
+
+std::string Chat::newest_seen(const discord::Snapshot &s) const
+{
+    const std::vector<discord::Message> &ms = messages(s);
+    std::size_t i = ms.size();
+    while (i > 0 && (ms[i - 1].pending || ms[i - 1].failed)) // Discord does not know our unsent ones
+        --i;
+    if (i == 0 || mode_ != Mode::browse)
+        return {};
+    const float bottom = i == ms.size() ? 0.0f : layout(s)[i - 1].bottom;
+    const float end = kListBottom - bottom + scroll_.value;
+    return end > kTop && end <= kListBottom + kPadBottom ? ms[i - 1].id : std::string();
 }
 
 bool Chat::update(const discord::Snapshot &s, const hui::InputFrame &input, float dt, hui::ui::Feedback &feedback,
@@ -1590,8 +1609,9 @@ void Chat::draw_actions(const discord::Snapshot &s, DrawList &list, const Rect &
     {
         const Rect row{panel.x + 16.0f, panel.y + 16.0f + 72.0f * i, w - 32.0f, 64.0f};
         const Action_ &a = acts[static_cast<std::size_t>(i)];
-        if (a.button != ui::Button::none)
-            ui::draw_button(list, ink_.fonts, hint_glyphs(), a.button, row.x + 20.0f, row.cy(), 36.0f);
+        const ui::Button button = row_button(a, action_ == i);
+        if (button != ui::Button::none)
+            ui::draw_button(list, ink_.fonts, hint_glyphs(), button, row.x + 20.0f, row.cy(), 36.0f);
         const bool arming = a.act == Act::remove && delete_armed_;
         const char *label = arming ? T("Press again to delete") : a.label;
         ui::text(list, ink_.fonts.semibold, label, row.x + 82.0f, row.cy() + 10.0f,

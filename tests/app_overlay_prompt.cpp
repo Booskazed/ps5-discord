@@ -22,13 +22,16 @@ std::vector<std::string> g_busy_notes;
 std::vector<std::string> g_drawn_texts;
 std::string g_voice_opened;
 int g_voice_drawn = 0;
+int g_choice_drawn = 0;
 int g_sign_in_drawn = 0;
 int g_waiting_drawn = 0;
 int g_home_drawn = 0;
 int g_server_drawn = 0, g_chat_drawn = 0, g_settings_drawn = 0;
 std::optional<screens::HomeOpen> g_home_next_open;
 int g_home_tab = -1; // the tab Home was told to show
+std::string g_newest; // the open chat's newest message, on screen
 float g_transform_y = 0.0f; // the last one drawn: where a scrolled page starts
+float g_notes_end = 0.0f;   // where the last line of the Release notes was drawn, on their page
 std::optional<discord::Request::Kind> g_settings_request;
 bool g_settings_system_check = false, g_settings_setup = false;
 std::uint32_t g_home_held = 0; // buttons down as Home last saw them
@@ -76,8 +79,10 @@ void DrawList::bordered_rect(const Rect &, float, Color, float, Color) {}
 void DrawList::ring(float, float, float, float, Color) {}
 void DrawList::push_transform(float, float, float, float, float y) { g_transform_y = y; }
 void DrawList::pop_transform() {}
-float DrawList::text(const Font &, std::uint32_t, std::string_view text, float, float, float, Color, Align, float)
+float DrawList::text(const Font &, std::uint32_t, std::string_view text, float, float y, float, Color, Align, float)
 {
+    if (text == screens::kReleaseNotesMore)
+        g_notes_end = y;
     g_drawn_texts.emplace_back(text);
     return 0.0f;
 }
@@ -179,6 +184,7 @@ void busy_card(DrawList &, const Ink &, const std::string &title, const std::str
     g_busy_notes.push_back(note);
 }
 void draw_sign_in(DrawList &, const Ink &, const discord::Snapshot &, float) { ++g_sign_in_drawn; }
+void draw_sign_in_choice(DrawList &, const Ink &, const discord::Snapshot &, int) { ++g_choice_drawn; }
 void draw_waiting(DrawList &, const Ink &, const discord::Snapshot &, float) { ++g_waiting_drawn; }
 void draw_reconnecting(DrawList &, const Ink &, const discord::Snapshot &, float, int, bool) {}
 void draw_incoming(DrawList &, const Ink &, const discord::Snapshot &, const discord::Call &) { ++g_incoming_drawn; }
@@ -221,6 +227,7 @@ bool Chat::update(const discord::Snapshot &, const hui::InputFrame &, float, hui
     return true;
 }
 void Chat::draw(const discord::Snapshot &, DrawList &) const { ++g_chat_drawn; }
+std::string Chat::newest_seen(const discord::Snapshot &) const { return g_newest; }
 
 void VoiceRoom::open(const std::string &channel_id)
 {
@@ -305,6 +312,31 @@ int main()
         assert(tracker.update({&stick, 1}, 1000000).nav == hui::Direction::none);
         assert(tracker.update({}, 2000000).nav == hui::Direction::none);
     }
+    {
+        // Triangle is Reload in the PS5's browser and Quit on the page behind it: pressed there, or still held
+        // when the browser closes, it is no press here. The next one is.
+        hui::InputTracker tracker;
+        hui::PadSample pad;
+        pad.connected = true;
+        assert(!tracker.update({&pad, 1}, 0).pressed);
+        for (const std::uint32_t button : {hui::pad_bits::kTriangle, hui::pad_bits::kCross, hui::pad_bits::kCircle})
+        {
+            pad.buttons = button | hui::pad_bits::kIntercepted;
+            assert(!tracker.update({&pad, 1}, 16000).pressed);
+            pad.buttons = button;
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto frame = tracker.update({&pad, 1}, 32000);
+                assert(!frame.pressed && !frame.held);
+            }
+            pad.buttons = 0;
+            assert(!tracker.update({&pad, 1}, 48000).pressed);
+            pad.buttons = button;
+            assert(tracker.update({&pad, 1}, 64000).pressed);
+            pad.buttons = 0;
+            assert(!tracker.update({&pad, 1}, 80000).pressed);
+        }
+    }
     hui::ui::Fonts fonts;
     fonts.regular.font = fonts.semibold.font = fonts.display.font = &dummy_font;
     hui::app::ArtSet art;
@@ -351,6 +383,7 @@ int main()
         g_busy_notes.clear();
         g_drawn_texts.clear();
         g_voice_drawn = 0;
+        g_choice_drawn = 0;
         g_sign_in_drawn = g_waiting_drawn = g_home_drawn = 0;
         g_server_drawn = g_chat_drawn = g_settings_drawn = 0;
         frame.reset();
@@ -590,7 +623,7 @@ int main()
         app->update({}, 0.016f, feedback);
         draw_app(*app);
         assert(!has_text("System check") && g_waiting_drawn == 1);
-        for (const char *note : {"Starting the new Dcord core.", "Back to the QR code in a moment.",
+        for (const char *note : {"Starting the new Dcord core.", "Back to sign-in in a moment.",
                                  "Restarting the Dcord core.", ""})
         {
             snapshot.status_message = note;
@@ -1428,10 +1461,187 @@ int main()
         hui::InputFrame back;
         back.pressed = hui::action_bit(hui::Action::back);
         app->update(back, 0.016f, feedback);
-        assert(submitted.size() == 1 && submitted[0].kind == discord::Request::Kind::qr_restart);
+        assert(submitted.size() == 1 && submitted[0].kind == (scanned ? discord::Request::Kind::qr_restart
+                                                                     : discord::Request::Kind::link_login));
+    }
+    snapshot.login_scanned = false;
+    {
+        using Kind = discord::Request::Kind;
+        const struct { bool browser; hui::Action press; int asked; } keys[] = {
+            {false, hui::Action::confirm, static_cast<int>(Kind::link_login)},
+            {false, hui::Action::west, static_cast<int>(Kind::qr_restart)},
+            {false, hui::Action::back, static_cast<int>(Kind::link_login)},
+            {true, hui::Action::confirm, static_cast<int>(Kind::browser_login)},
+            {true, hui::Action::west, static_cast<int>(Kind::browser_cancel)},
+            {true, hui::Action::back, static_cast<int>(Kind::browser_cancel)}};
+        for (const auto &key : keys)
+        {
+            snapshot.login_browser = key.browser;
+            auto app = make_app();
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            acknowledge(*app);
+            submitted.clear();
+            hui::InputFrame press;
+            press.pressed = hui::action_bit(key.press);
+            app->update(press, 0.016f, feedback);
+            assert(submitted.size() == 1 && static_cast<int>(submitted[0].kind) == key.asked);
+        }
+        // Whose account: Cross keeps it, Square refuses, Back does nothing, and no browser opens.
+        snapshot.login_link = snapshot.login_browser = false;
+        snapshot.login_confirm = true;
+        snapshot.login_name = "Nice Name";
+        for (const auto &[button, asked] : {std::pair{hui::Action::confirm, static_cast<int>(Kind::login_keep)},
+                                            std::pair{hui::Action::west, static_cast<int>(Kind::login_other)},
+                                            std::pair{hui::Action::back, -1}})
+        {
+            auto app = make_app();
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            acknowledge(*app);
+            submitted.clear();
+            hui::InputFrame press;
+            press.pressed = hui::action_bit(button);
+            app->update(press, 0.016f, feedback);
+            assert(submitted.empty()); // the question has only just come up
+            app->update(hui::InputFrame{}, 1.0f, feedback);
+            app->update(press, 0.016f, feedback);
+            for (int i = 0; i < 200; ++i)
+                app->update(hui::InputFrame{}, 0.016f, feedback);
+            assert(submitted.size() == (asked < 0 ? 0u : 1u));
+            assert(asked < 0 || (static_cast<int>(submitted[0].kind) == asked && submitted[0].content == "Nice Name"));
+        }
+        // Opened again after Dcord's own browser: straight to the question, no welcome or system check once more.
+        const auto question = snapshot;
+        for (const bool returning : {false, true})
+        {
+            snapshot.login_returning = returning;
+            snapshot.prefs_loaded = true;
+            snapshot.welcome = "new";
+            snapshot.welcome_user = 7;
+            auto app = make_app();
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            draw_app(*app);
+            assert((g_sign_in_drawn == 1) == returning);
+            if (!returning)
+                continue;
+            snapshot.connection = discord::Connection::ready; // signed in; later someone who has to
+            snapshot.login_confirm = false;
+            auto later = make_app();
+            later->update(hui::InputFrame{}, 0.016f, feedback);
+            snapshot.connection = discord::Connection::signing_in;
+            snapshot.login_returning = false; // the core's new sign-in
+            snapshot.welcome.clear();
+            later->update(hui::InputFrame{}, 0.016f, feedback);
+            draw_app(*later);
+            assert(has_text("System check"));
+            snapshot = question;
+        }
+        snapshot = question;
+        snapshot.login_confirm = false;
+        snapshot.login_name.clear();
+        // The choice comes first and nothing opens by itself. Then the browser waits for the core, once.
+        snapshot.login_link = true;
+        snapshot.login_link_ready = false;
+        hui::InputFrame cross, circle, to_qr;
+        cross.pressed = hui::action_bit(hui::Action::confirm);
+        circle.pressed = hui::action_bit(hui::Action::back);
+        to_qr.nav = hui::Direction::right;
+        auto app = make_app();
+        const auto wait = [&] {
+            for (int i = 0; i < 300; ++i)
+                app->update(hui::InputFrame{}, 0.016f, feedback);
+        };
+        const auto choice_up = [&] { draw_app(*app); return g_choice_drawn == 1 && g_sign_in_drawn == 0; };
+        app->update(hui::InputFrame{}, 0.016f, feedback);
+        acknowledge(*app);
+        submitted.clear();
+        wait();
+        app->update(circle, 0.016f, feedback);
+        assert(submitted.empty() && choice_up());
+        app->update(cross, 0.016f, feedback);
+        wait();
+        assert(submitted.empty() && !choice_up()); // the core is not ready
+        snapshot.login_link_ready = true;
+        wait();
+        wait();
+        assert(submitted.size() == 1 && submitted[0].kind == Kind::link_browser);
+        app->update(cross, 0.016f, feedback); // closed too soon: once more
+        wait();
+        assert(submitted.size() == 2 && submitted[1].kind == Kind::link_browser);
+        app->update(circle, 0.016f, feedback);
+        assert(choice_up() && submitted.size() == 2);
+        app->update(to_qr, 0.016f, feedback);
+        app->update(cross, 0.016f, feedback);
+        assert(submitted.size() == 3 && submitted[2].kind == Kind::qr_login && choice_up());
+        snapshot.login_link = snapshot.login_link_ready = false; // the QR code is up; Cross goes to the browser without another press
+        wait();
+        app->update(cross, 0.016f, feedback);
+        assert(submitted.size() == 4 && submitted[3].kind == Kind::link_login);
+        snapshot.login_link = snapshot.login_link_ready = true;
+        wait();
+        assert(submitted.size() == 5 && submitted[4].kind == Kind::link_browser);
+        snapshot.connection = discord::Connection::ready; // signed in, then out: the choice again
+        app->update(hui::InputFrame{}, 0.016f, feedback);
+        snapshot.connection = discord::Connection::signing_in;
+        app->update(hui::InputFrame{}, 0.016f, feedback);
+        assert(choice_up() && submitted.size() == 5);
+        // Below the two there is nothing: the browser's own sign-in is not offered.
+        hui::InputFrame down, up, left;
+        down.nav = hui::Direction::down, up.nav = hui::Direction::up, left.nav = hui::Direction::left;
+        const auto press = [&](const hui::InputFrame &frame) { app->update(frame, 0.016f, feedback); wait(); };
+        const auto asked = [&](std::initializer_list<Kind> kinds) {
+            const bool same = std::equal(submitted.begin(), submitted.end(), kinds.begin(), kinds.end(),
+                                         [](const auto &request, Kind kind) { return request.kind == kind; });
+            submitted.clear();
+            return same;
+        };
+        wait();
+        submitted.clear();
+        for (const auto &move : {to_qr, down, left, down})
+            press(move);
+        press(cross);
+        assert(asked({Kind::link_browser}) && !choice_up());
+        press(circle);
+        assert(asked({}) && choice_up());
+        // A core that still waits for that sign-in is told to stop.
+        snapshot.login_theirs = true;
+        app->update(hui::InputFrame{}, 0.016f, feedback);
+        assert(asked({Kind::link_login}));
+        app->update(hui::InputFrame{}, 0.6f, feedback); // it did not hear it: again, soon
+        app->update(hui::InputFrame{}, 0.016f, feedback);
+        assert(asked({Kind::link_login}));
+        snapshot.login_theirs = false;
+        press(up);
+        submitted.resize(5);
+        // The browser comes back at once: the question listens after its own short pause.
+        {
+            auto quick = make_app();
+            quick->update(hui::InputFrame{}, 0.016f, feedback);
+            acknowledge(*quick);
+            submitted.clear();
+            quick->update(cross, 0.016f, feedback);
+            assert(asked({Kind::link_browser}));
+            snapshot.login_confirm = true;
+            quick->update(cross, 0.016f, feedback); // meant for the page before
+            quick->update(hui::InputFrame{}, 0.9f, feedback);
+            assert(asked({}));
+            quick->update(cross, 0.016f, feedback);
+            assert(asked({Kind::login_keep}));
+            snapshot.login_confirm = false;
+        }
+        submitted.resize(5);
+        // Another person's turn while the browser was still wanted: it does not open for them.
+        wait();
+        snapshot.login_link_ready = false;
+        app->update(cross, 0.016f, feedback);
+        ++snapshot.account;
+        snapshot.login_link_ready = true;
+        wait();
+        assert(choice_up() && submitted.size() == 5);
+        snapshot.login_link_ready = false;
+        snapshot.login_link = false;
     }
     snapshot.connection = discord::Connection::ready;
-    snapshot.login_scanned = false;
 
     // All quit entry points enqueue one informational toast; other Settings actions do not.
     for (int path = 0; path < 3; ++path)
@@ -1694,6 +1904,110 @@ int main()
         draw_app(*app);
         assert(g_confirm_titles.empty());
         assert(g_busy_titles.size() == 1 && g_busy_titles[0] == "Couldn't join raid");
+
+        // Closing the card asks the core to forget the failure, with either button, once, and
+        // without a "Leaving the call" card; not when a call or join has come up since.
+        const auto close = [&](hui::Action button, discord::VoiceState now, const char *channel) {
+            snapshot.voice.state = now;
+            snapshot.voice.channel_id = channel;
+            submitted.clear();
+            hui::InputFrame press;
+            press.pressed = hui::action_bit(button);
+            app->update(press, 0.016f, feedback);
+            draw_app(*app);
+            assert(g_busy_titles.empty());
+            return submitted;
+        };
+        const auto fail_again = [&] {
+            snapshot.voice = {};
+            g_home_next_open = screens::HomeOpen{"guild1", "raid", "", true};
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            snapshot.voice.state = discord::VoiceState::joining;
+            snapshot.voice.channel_id = "raid";
+            app->update(hui::InputFrame{}, 1.0f, feedback);
+            snapshot.voice.state = discord::VoiceState::error;
+            snapshot.voice.channel_id.clear();
+            submitted.clear();
+            app->update(hui::InputFrame{}, 1.0f, feedback);
+            draw_app(*app);
+            assert(submitted.empty() && g_busy_titles.size() == 1 && g_busy_titles[0] == "Couldn't join raid");
+        };
+        for (const hui::Action button : {hui::Action::back, hui::Action::confirm})
+        {
+            if (button == hui::Action::confirm)
+                fail_again();
+            const auto sent = close(button, discord::VoiceState::error, "");
+            assert(sent.size() == 1 && sent[0].kind == discord::Request::Kind::voice_dismiss);
+        }
+        for (const auto now : {discord::VoiceState::joining, discord::VoiceState::connecting,
+                               discord::VoiceState::connected, discord::VoiceState::idle})
+        {
+            fail_again();
+            assert(close(hui::Action::back, now, now == discord::VoiceState::idle ? "" : "other").empty());
+        }
+    }
+
+    // The open chat's newest message is reported once, and not while something covers the chat,
+    // the PS5's home screen is in front or nobody has pressed a button for five minutes.
+    {
+        const auto saved = snapshot;
+        snapshot.voice = {};
+        snapshot.update = {};
+        snapshot.calls.clear();
+        snapshot.connection = discord::Connection::ready;
+        auto app = make_app();
+        settle(*app);
+        const auto seen = [&](const hui::InputFrame &input, float dt) {
+            submitted.clear();
+            app->update(input, dt, feedback);
+            std::string out = "-"; // nothing said
+            for (const discord::Request &r : submitted)
+                if (r.kind == discord::Request::Kind::mark_read)
+                {
+                    assert(out == "-" && r.channel_id == "dm1");
+                    out = r.message_id;
+                }
+            return out;
+        };
+        g_newest = "501";
+        g_home_next_open = screens::HomeOpen{"", "dm1", "", false};
+        assert(seen({}, 0.016f) == "-"); // the frame that opens it
+        assert(seen({}, 0.016f) == "501" && seen({}, 0.016f) == "-");
+        g_newest = "502";
+        assert(seen({}, 0.016f) == "502");
+        g_newest.clear(); // scrolled up
+        assert(seen({}, 0.016f).empty() && seen({}, 0.016f) == "-");
+        g_newest = "503";
+        snapshot.in_background = true;
+        assert(seen({}, 0.016f) == "-");
+        snapshot.in_background = false;
+        assert(seen({}, 0.016f) == "503");
+        discord::Call ring;
+        ring.channel_id = "incoming";
+        ring.ringing = {snapshot.me.id};
+        snapshot.calls = {ring};
+        assert(seen({}, 0.016f).empty());
+        snapshot.calls.clear();
+        assert(seen({}, 0.016f) == "503");
+        snapshot.connection = discord::Connection::reconnecting;
+        assert(seen({}, 0.016f).empty());
+        snapshot.connection = discord::Connection::ready;
+        assert(seen({}, 0.016f) == "503" && seen({}, 200.0f) == "-" && seen({}, 200.0f).empty());
+        hui::InputFrame resting; // a controller lying on a trigger is nobody
+        resting.held = hui::action_bit(hui::Action::west);
+        assert(seen(resting, 0.016f) == "-" && seen(right, 0.016f) == "503");
+        // The touchpad opens a banner's chat: the old chat's message is not the new one's.
+        discord::Notice notice;
+        notice.seq = 900;
+        notice.channel_id = "dm2";
+        snapshot.notices = {notice};
+        snapshot.prefs.notify_dm = true;
+        assert(seen({}, 0.016f) == "-");
+        hui::InputFrame touch;
+        touch.pressed = hui::action_bit(hui::Action::touch);
+        assert(seen(touch, 0.016f).empty());
+        g_newest.clear();
+        snapshot = saved;
     }
 
     // The first pages. Each step: a press, then what is in front.
@@ -1888,21 +2202,24 @@ int main()
             assert(top() == start);
             move(*app, hui::Direction::down);
             idle(*app);
-            assert(top() < start);
+            // The rest of the last line and the gap below it are 22, the page shows 756. Few notes (0.9.2) fit on it.
+            const float beyond = std::max(0.0f, g_notes_end + 22.0f - 756.0f);
+            const bool scrolls = beyond > 0.0f;
+            assert(scrolls ? top() < start : top() == start);
             for (int i = 0; i < 60; ++i)
                 move(*app, hui::Direction::down);
             app->update(hui::InputFrame{}, 1.0f, feedback); // the glide is over
             const float end = top();
             move(*app, hui::Direction::down);
             app->update(hui::InputFrame{}, 1.0f, feedback);
-            assert(std::fabs(top() - end) < 0.1f && end < start - 200.0f);
+            assert(std::fabs(top() - end) < 0.1f && std::fabs(start - end - beyond) < 0.5f);
             idle(*app);
             hui::InputFrame stick;
             stick.stick2_y = -1.0f;
             for (int i = 0; i < 5; ++i)
                 app->update(stick, 0.016f, feedback);
             idle(*app);
-            assert(top() > end + 1.0f && top() < start);
+            assert(scrolls ? top() > end + 1.0f && top() < start : top() == start);
             press(*app, hui::Action::confirm); // nothing to select
             assert(front(*app, "Release notes") && !front(*app, "What's new"));
         };
@@ -2246,6 +2563,37 @@ int main()
     }
 
     {
+        // Signed out, Triangle asks as well: Circle leads back to the same page, Cross quits.
+        const auto saved = snapshot;
+        snapshot = discord::Snapshot{};
+        snapshot.connection = discord::Connection::signing_in;
+        snapshot.health = all_ok;
+        auto app = make_app();
+        app->update({}, 1.0f, feedback);
+        draw_app(*app);
+        if (!g_sign_in_drawn)
+            app->update(confirm, 0.016f, feedback);
+        app->update({}, 1.0f, feedback);
+        draw_app(*app);
+        assert(g_sign_in_drawn == 1 && g_confirm_titles.empty());
+        const auto asked = [&] {
+            draw_app(*app);
+            return std::count(g_confirm_titles.begin(), g_confirm_titles.end(), "Quit Dcord?") == 1;
+        };
+        hui::InputFrame triangle;
+        triangle.pressed = hui::action_bit(hui::Action::north);
+        submitted.clear();
+        app->update(triangle, 0.016f, feedback);
+        assert(asked() && submitted.empty());
+        app->update(back, 0.016f, feedback);
+        assert(!asked() && g_sign_in_drawn == 1 && submitted.empty());
+        app->update(triangle, 0.016f, feedback);
+        app->update(confirm, 0.016f, feedback);
+        assert(submitted.size() == 1 && submitted[0].kind == discord::Request::Kind::quit);
+        snapshot = saved;
+    }
+
+    {
         // "Swap Cross and Circle" switched with Cross: Cross still held is no press of Back.
         hui::InputTracker tracker;
         hui::PadSample cross;
@@ -2263,5 +2611,76 @@ int main()
     }
 
     std::puts("App: system checks, health warnings, overlay prompt, join completion/timeout, and quit toast passed");
+    // Discord's captcha opens over the app once, keeps the controller, and goes when answered.
+    {
+        const auto saved = snapshot;
+        int opened = 0, closed = 0;
+        bool up = false, refuse = false;
+        std::string shown;
+        art.web_open = [&](const std::string &url) {
+            if (up || refuse) return false;
+            ++opened;
+            shown = url;
+            return up = true;
+        };
+        art.web_poll = [&] { return up; };
+        art.web_close = [&] { closed += up; up = false; };
+        snapshot.connection = discord::Connection::signing_in;
+        snapshot.health = all_ok;
+        auto app = make_app();
+        app->update({}, 0.016f, feedback);
+        acknowledge(*app);
+        app->update({}, 4.0f, feedback);
+        submitted.clear();
+        snapshot.login_captcha = "http://192.0.2.1:5/a";
+        app->update({}, 0.016f, feedback);
+        assert(opened == 1 && shown == snapshot.login_captcha);
+        app->update(confirm, 0.016f, feedback); // these belong to the page
+        app->update(back, 0.016f, feedback);
+        assert(opened == 1 && submitted.empty());
+        up = false; // closed too soon: not again by itself, but with Cross
+        app->update({}, 0.016f, feedback); // the pad is not ours again yet
+        hui::InputFrame closing = back;
+        closing.held = closing.pressed;
+        app->update(closing, 0.016f, feedback); // the button that closed it does nothing here
+        closing.pressed = 0;
+        app->update(closing, 1.0f, feedback);
+        app->update({}, 1.0f, feedback);
+        assert(opened == 1 && submitted.empty());
+        app->update(confirm, 0.016f, feedback);
+        assert(opened == 2 && submitted.empty());
+        snapshot.login_captcha = "http://192.0.2.1:6/b"; // refused by Discord: the next one
+        app->update({}, 0.016f, feedback);
+        assert(closed == 1 && opened == 3 && shown == snapshot.login_captcha);
+        snapshot.connection = discord::Connection::reconnecting; // the core went away with its page
+        app->update({}, 0.016f, feedback);
+        assert(closed == 2 && opened == 3 && !up);
+        snapshot.in_background = true; // behind the home screen: it waits
+        snapshot.connection = discord::Connection::signing_in;
+        snapshot.login_captcha = "http://192.0.2.1:6/c";
+        app->update({}, 0.016f, feedback);
+        assert(opened == 3);
+        snapshot.in_background = false;
+        app->update({}, 0.016f, feedback);
+        assert(opened == 4 && shown == snapshot.login_captcha);
+        snapshot.login_captcha.clear(); // answered
+        app->update({}, 0.016f, feedback);
+        assert(closed == 3 && opened == 4 && !up);
+        app->update({}, 1.0f, feedback); // back in front: confirm counts again
+        // The console refuses the page: Cross asks the core for the console's browser.
+        refuse = true;
+        snapshot.login_captcha = "http://192.0.2.1:7/d";
+        app->update({}, 0.016f, feedback);
+        app->update(confirm, 0.016f, feedback);
+        assert(opened == 4 && submitted.size() == 1 &&
+               submitted[0].kind == discord::Request::Kind::captcha_browser);
+        submitted.clear();
+        art.web_open = {};
+        art.web_poll = {};
+        art.web_close = {};
+        snapshot = saved;
+    }
+
+    std::puts("App: captcha page, system checks, health warnings, overlay prompt, join completion/timeout, and quit toast passed");
     return 0;
 }

@@ -5,14 +5,14 @@ with the project's keys.
 
 ## Update from inside the app
 
-Coming from 0.6 or earlier? If you see **v0.9.1 must be installed by hand**,
+Coming from 0.6 or earlier? If you see **v0.9.2 must be installed by hand**,
 [install it by hand once](from-0.6.md).
 
 In-app updates work only in `/data/homebrew`. If you see **In-app updates need the app
 in /data/homebrew**, open the [releases page](https://github.com/abhi245y/dcord/releases), choose
 the release with the version number that Dcord shows, download its zip and unzip it. Use FTP to replace `PPSA99072` where you installed Dcord.
 
-On 0.8.2-alpha.1, 0.8.3-alpha or 0.9.0-rc.1 in `/data/homebrew`, follow these steps to get a new
+On 0.8.2-alpha.1 or later in `/data/homebrew`, follow these steps to get a new
 version. If 0.8.2 or 0.8.3 says **Could not reach GitHub**, press **Check** again.
 
 1. Open **Settings → About → Updates** and press **Check**.

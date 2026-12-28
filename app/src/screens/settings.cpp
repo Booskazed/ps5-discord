@@ -1618,7 +1618,7 @@ void SettingsScreen::draw(const discord::Snapshot &s, const hui::Settings &app, 
     if (confirm_ == Confirm::sign_out)
         confirm_card(list, ink_, T("Sign out?"),
                      T("Discord ends this console's session and the app forgets it. A call or Go Live stops. To "
-                       "come back, scan the QR code again."),
+                       "come back, sign in again."),
                      T("Sign out"));
     else if (confirm_ == Confirm::quit)
         confirm_card(list, ink_, T("Quit Dcord?"), T(kQuitText), T("Quit"));

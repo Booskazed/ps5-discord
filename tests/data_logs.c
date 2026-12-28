@@ -189,7 +189,7 @@ static void migration(const char *root)
     assert(chmod(path, 0644) == 0); // copied tokens must still become owner-only
     snprintf(path, sizeof path, "%s/prefs-1234", old);
     assert(chmod(path, 0640) == 0);
-    const char *kept[] = {"remoteplay-1234.bin", "remoteplay-1234.txt", "remoteplay-use", "update-bad", "people-1234"};
+    const char *kept[] = {"remoteplay-1234.bin", "remoteplay-1234.txt", "remoteplay-use", "update-bad", "people-1234", "agent-1234"};
     for (size_t i = 0; i < sizeof kept / sizeof *kept; i++)
         put(old, kept[i], "important");
     const char *excluded[] = {"capture.log", "core.log", "capture.lock", "capture.conn", "voice_session",
@@ -893,6 +893,17 @@ static void tv_marker(const char *directory)
     assert(data_tv_muted(directory, 0) == 0);
 }
 
+// What the core does with a console user at a start (main.c use_user): 1 when they are signed in.
+static int next_start(const char *current, const char *name)
+{
+    char path[600];
+    struct stat st;
+    if (!present(current, name))
+        data_token_migrate(current, name);
+    snprintf(path, sizeof path, "%s/%s", current, name);
+    return stat(path, &st) == 0 && st.st_size > 0;
+}
+
 static void token_owner_and_copy_limits(const char *root)
 {
     char current[400], old[400], path[600];
@@ -902,17 +913,110 @@ static void token_owner_and_copy_limits(const char *root)
     put(current, "token", "legacy sign-in");
     assert(data_prepare(old, current) == DATA_COPIED);
     assert(data_token_migrate(current, "token-00000001") == 0);
-    data_token_forget_legacy(current, old, "token-00000002");
-    same_text(old, "token", "legacy sign-in");
+    put(current, "token-00000002", "other user");
     put(old, "token-00000002", "other user");
-    data_token_forget_legacy(current, old, "token-00000001");
-    assert(!present(old, "token"));
+    data_token_forget(current, old, "token-00000002");
+    same_text(old, "token", "legacy sign-in");
+    same_text(current, "token-00000001", "legacy sign-in");
+    assert(!present(old, "token-00000002"));
+    put(old, "token-00000002", "other user");
+    data_token_forget(current, old, "token-00000001");
+    assert(!present(old, "token") && !present(current, "token-00000001"));
     same_text(old, "token-00000002", "other user");
-    // A receipt from a failed rename cannot claim a still-unmigrated token.
-    put(current, "token", "unclaimed");
-    put(old, "token", "unclaimed rollback");
-    data_token_forget_legacy(current, old, "token-00000001");
-    same_text(old, "token", "unclaimed rollback");
+    remove_all(old); remove_all(current);
+
+    // The 0.6 sign-in could not be moved, with (1) or without (0) a receipt. A signs in anew and
+    // out again: the old one must not become A's at the next start, and is not lost for B.
+    for (int receipt = 0; receipt < 2; receipt++) {
+        assert(mkdir(current, 0700) == 0 && mkdir(old, 0700) == 0);
+        put(current, "token", "old sign-in");
+        put(old, "token", "old sign-in");
+        if (receipt) put(current, ".legacy-token-owner", "token-00000001");
+        for (int again = 0; again < 2; again++) { // the second time over the empty file
+            put(current, "token-00000001", "new sign-in of A");
+            data_token_forget(current, old, "token-00000001");
+            assert(next_start(current, "token-00000001") == 0);
+            same_text(current, "token-00000001", "");
+            same_text(current, "token", "old sign-in");
+            same_text(old, "token", "old sign-in");
+        }
+        assert(next_start(current, "token-00000002") == 1);
+        same_text(current, "token-00000002", "old sign-in");
+        assert(next_start(current, "token-00000001") == 0);
+        data_token_forget(current, old, "token-00000001"); // B's stays B's
+        same_text(current, "token-00000002", "old sign-in");
+        data_token_forget(current, old, "token-00000002");
+        assert(!present(current, "token") && !present(old, "token") && !present(current, "token-00000002"));
+        assert(next_start(current, "token-00000001") == 0 && next_start(current, "token-00000002") == 0);
+        remove_all(old); remove_all(current);
+    }
+    // Only the copy in the old folder is left, and a later start brings it back.
+    assert(mkdir(current, 0700) == 0 && mkdir(old, 0700) == 0);
+    put(old, "token", "old sign-in");
+    put(current, "token-00000001", "new sign-in of A");
+    data_token_forget(current, old, "token-00000001");
+    data_recover(old, current);
+    same_text(current, "token", "old sign-in");
+    assert(next_start(current, "token-00000001") == 0 && next_start(current, "token-00000002") == 1);
+    // Their new sign-in could not be saved: signed out all the same at the next start.
+    remove_all(current); assert(mkdir(current, 0700) == 0);
+    put(current, "token", "old sign-in");
+    data_token_forget(current, old, "token-00000001");
+    assert(next_start(current, "token-00000001") == 0 && next_start(current, "token-00000002") == 1);
+    // A flush that fails still leaves the empty file.
+    remove_all(current); assert(mkdir(current, 0700) == 0);
+    put(current, "token", "old sign-in");
+    put(current, "token-00000001", "new sign-in of A");
+    data_test_fail_fsync_file = 1;
+    data_token_forget(current, old, "token-00000001");
+    data_test_fail_fsync_file = 0;
+    assert(next_start(current, "token-00000001") == 0);
+    // Something in the way that cannot be emptied (a link) goes, and is not followed.
+    remove(strcat(strcpy(path, current), "/token-00000001"));
+    put(old, "elsewhere", "kept");
+    char to[600];
+    snprintf(to, sizeof to, "%s/elsewhere", old);
+    assert(symlink(to, path) == 0);
+    data_token_forget(current, old, "token-00000001");
+    same_text(old, "elsewhere", "kept");
+    same_text(current, "token-00000001", "");
+    // The move never writes over a sign-in of their own.
+    put(current, "token-00000001", "new sign-in of A");
+    assert(data_token_migrate(current, "token-00000001") == -1);
+    same_text(current, "token-00000001", "new sign-in of A");
+    same_text(current, "token", "old sign-in");
+    // An old folder that is a link to this one.
+    remove_all(old);
+    assert(symlink(current, old) == 0);
+    data_token_forget(current, old, "token-00000001");
+    assert(next_start(current, "token-00000001") == 0);
+    same_text(current, "token", "old sign-in");
+    assert(unlink(old) == 0 && mkdir(old, 0700) == 0);
+    // Nothing old left, but their file cannot be removed: emptied instead.
+    remove_all(old); assert(mkdir(old, 0700) == 0);
+    assert(unlink(strcat(strcpy(path, current), "/token")) == 0);
+    put(current, "token-00000001", "new sign-in of A");
+    strcat(strcpy(path, current), "/token-00000001");
+    data_test_fail_unlink = path;
+    const int fail_errno = data_test_fail_errno;
+    const int errors[] = {EIO, EPERM};
+    for (int i = 0; i < 2; i++) {
+        put(current, "token-00000001", "new sign-in of A");
+        data_test_fail_errno = errors[i];
+        data_token_forget(current, old, "token-00000001");
+        same_text(current, "token-00000001", "");
+    }
+    data_test_fail_errno = fail_errno;
+    data_test_fail_unlink = NULL;
+    put(current, "token", "old sign-in");
+    // An earlier copy that cannot be removed (here a folder with something in it) does not matter.
+    assert(unlink(strcat(strcpy(path, current), "/token")) == 0);
+    put(current, "token-00000001", "new sign-in of A");
+    assert(mkdir(strcat(strcpy(path, old), "/token-00000001"), 0700) == 0);
+    put(path, "x", "");
+    data_token_forget(current, old, "token-00000001");
+    data_recover(old, current);
+    same_text(current, "token-00000001", "");
     remove_all(old); remove_all(current);
 
     assert(mkdir(current, 0700) == 0);

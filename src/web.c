@@ -53,6 +53,8 @@
 #include "rp_pair.h"
 #include "stream.h"
 #include "browser_auth.h"
+#include "captcha.h"
+#include "link_auth.h"
 #include "remote_auth.h"
 #include "notify.h"
 #include "playing.h"
@@ -75,6 +77,8 @@ static int64_t web_mono_ms(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
+
+int web_leaving(void) { return atomic_load(&quitting) != QUIT_NONE; }
 
 int web_begin_quit(void)
 {
@@ -282,6 +286,19 @@ static http_response rest(const char *method, const char *path, const char *json
     return rest_as(&who, method, path, json);
 }
 
+// What somebody typed or pressed. in: the request of the app or the menu; "me" there is the account it was
+// done under (older ones do not say), and it never goes out through another one.
+static http_response rest_from(const cJSON *in, const char *method, const char *path, const char *json)
+{
+    struct rest_caller who = {0};
+    who.session = chat_token(who.token, sizeof who.token); // first: rest_as sees a change after it
+    const cJSON *from = cJSON_GetObjectItem(in, "me");
+    char me[32];
+    if (from && (!chat_me_id(me, sizeof me) || !cJSON_IsString(from) || strcmp(from->valuestring, me) != 0))
+        return (http_response){.status = 409};
+    return rest_as(&who, method, path, json);
+}
+
 // newest: the channel's newest message, or NULL when that was not the question.
 static void reply_page(int c, http_response res, const char *newest)
 {
@@ -397,15 +414,14 @@ static void api_ack(int c, const char *body)
         reply(c, "400 Bad Request", "text/plain", "ack", 3);
         return;
     }
-    char upto[32], path[96];
-    const int unread = chat_read_upto(channel, message, upto, sizeof upto);
+    char upto[32], path[96], json[48] = "{\"token\":null}";
+    int flags;
+    const int unread = chat_read_upto(channel, message, upto, sizeof upto, &flags);
+    if (flags >= 0)
+        snprintf(json, sizeof json, "{\"token\":null,\"flags\":%d}", flags);
     snprintf(path, sizeof path, "/channels/%s/messages/%s/ack", channel, upto);
+    reply_rest(c, unread ? rest_from(in, "POST", path, json) : (http_response){.status = 204});
     cJSON_Delete(in);
-    if (!unread) {
-        reply_rest(c, (http_response){.status = 204});
-        return;
-    }
-    reply_rest(c, rest("POST", path, "{\"token\":null}"));
 }
 
 static void api_send(int c, const char *body)
@@ -429,8 +445,8 @@ static void api_send(int c, const char *body)
                                    reply_to && is_id(reply_to) ? reply_to : NULL),
          path[64];
     snprintf(path, sizeof path, "/channels/%s/messages", channel);
+    reply_rest(c, rest_from(in, "POST", path, json));
     cJSON_Delete(in);
-    reply_rest(c, rest("POST", path, json));
     free(json);
 }
 
@@ -492,8 +508,8 @@ static void api_react(int c, const char *body)
     for (const unsigned char *e = (const unsigned char *)emoji; *e && n < (int)sizeof path - 16; e++)
         n += snprintf(path + n, sizeof path - n, "%%%02X", *e);
     snprintf(path + n, sizeof path - n, "/@me?location=Message");
+    reply_rest(c, rest_from(in, remove ? "DELETE" : "PUT", path, NULL));
     cJSON_Delete(in);
-    reply_rest(c, rest(remove ? "DELETE" : "PUT", path, NULL));
 }
 
 // Edits or deletes one of the account's messages: {channel, message[, content]}.
@@ -518,8 +534,8 @@ static void api_change(int c, const char *body, int remove)
         json = cJSON_PrintUnformatted(out);
         cJSON_Delete(out);
     }
+    reply_rest(c, rest_from(in, remove ? "DELETE" : "PATCH", path, json));
     cJSON_Delete(in);
-    reply_rest(c, rest(remove ? "DELETE" : "PATCH", path, json));
     free(json);
 }
 
@@ -535,8 +551,8 @@ static void api_dm(int c, const char *body)
     }
     char json[96];
     snprintf(json, sizeof json, "{\"recipients\":[\"%s\"]}", user);
+    reply_rest(c, rest_from(in, "POST", "/users/@me/channels", json));
     cJSON_Delete(in);
-    reply_rest(c, rest("POST", "/users/@me/channels", json));
 }
 
 // Read and write of one pick go to the same sign-in, and stop once a newer pick came.
@@ -1852,14 +1868,25 @@ static void handle(int c, int local)
     } else if (post && strcmp(path, "/api/qr-restart") == 0) {
         remote_auth_restart();
         reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
-    } else if (post && strcmp(path, "/api/browser-login") == 0) {
-        if (browser_auth_request() == 0)
+    } else if (post && (strcmp(path, "/api/link-login") == 0 || strcmp(path, "/api/qr-login") == 0 ||
+                        strcmp(path, "/api/browser-login") == 0)) {
+        if ((path[5] != 'b' || THEIRS_OFFERED) &&
+            browser_auth_choose(path[5] == 'q' ? SIGN_IN_QR : path[5] == 'b' ? SIGN_IN_THEIRS : SIGN_IN_LINK) == 0)
             reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
         else
             reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);
-    } else if (post && strcmp(path, "/api/browser-cancel") == 0) {
-        browser_auth_cancel();
-        reply(c, "200 OK", "application/json", "{\"ok\":true}", 11);
+    } else if (post && (strcmp(path, "/api/link-browser") == 0 || strcmp(path, "/api/captcha-browser") == 0)) {
+        if ((path[5] == 'c' ? captcha_open() : link_auth_open()) == 0)
+            reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
+        else
+            reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);
+    } else if (post && (strcmp(path, "/api/login-keep") == 0 || strcmp(path, "/api/login-other") == 0)) {
+        console_user_poll(); // someone else may have come on screen since the last look
+        const int keep = strcmp(path, "/api/login-keep") == 0;
+        if (!(keep && console_effective_user() < 0) && link_auth_answer(keep) == 0) // nobody known: not a yes
+            reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
+        else
+            reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);
     } else if (get && strcmp(path, "/api/chat") == 0) {
         // ?v=: the version the app holds; unchanged, nothing is sent.
         char v[24] = "";
@@ -1929,6 +1956,10 @@ static void handle(int c, int local)
             api_voice_decline(c, body);
         else if (strcmp(path, "/api/voice/leave") == 0)
             api_voice_leave(c);
+        else if (strcmp(path, "/api/voice/dismiss") == 0) {
+            voice_dismiss_error();
+            reply_ok(c);
+        }
         else if (strcmp(path, "/api/voice/set") == 0)
             api_voice_set(c, body);
         else if (strcmp(path, "/api/voice/output") == 0)
@@ -1970,13 +2001,13 @@ static void handle(int c, int local)
     } else if (post && strcmp(path, "/api/signout") == 0) {
         LOG("sign out requested");
         char token[256];
-        chat_token(token, sizeof token);
+        const unsigned session = chat_token(token, sizeof token);
         if (!token[0]) { // nobody signed in (a second press): nothing to end, no restart
             reply(c, "200 OK", "application/json", "{\"ok\":true}", 11);
         } else if (!web_begin_signout()) {
             static const char marker[] = "{\"quitting\":true}";
             reply_raw(c, "503 Service Unavailable", "application/json", marker, sizeof marker - 1);
-        } else if (core_sign_out() != 0) {
+        } else if (core_sign_out(session) != 0) {
             int quit = web_finish_signout(0);
             refuse(c, "502 Bad Gateway", "Could not reach Discord to sign out. Try again.");
             if (quit) {

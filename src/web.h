@@ -22,8 +22,9 @@ static inline const char *web_room_lock(pthread_mutex_t *lock, int wait)
 }
 int web_app_on_screen(void); // the app asked something in the last few seconds
 void web_app_close_tick(void); // user watcher: one reminder after the app's heartbeat stops
-int core_sign_out(void);         // main.c: ends the session with Discord; 0 when it did
+int core_sign_out(unsigned session); // main.c: ends this one with Discord (chat_token); 0 when it did
 void core_quit(int forget_token); // main.c: teardown; only the web_begin_quit winner calls this
+int web_leaving(void);            // a sign-out is under way (it may still fail), or the core quits
 int web_begin_quit(void);         // publish quitting atomically; 1 for the sole teardown owner
 void web_drain_requests(int timeout_ms); // wait for in-flight request handlers before teardown
 void core_end_calls(void);        // main.c: stops Go Live (controller back) and leaves the call

@@ -59,9 +59,6 @@ msgstr "@você em #"
 msgid "@you in {0}"
 msgstr "@você em {0}"
 
-msgid "A game with no sound no longer interrupts the call or mutes the TV."
-msgstr "Um jogo sem som não interrompe mais a chamada nem deixa a TV muda."
-
 msgid "A new version is available"
 msgstr "Há uma nova versão disponível"
 
@@ -191,9 +188,6 @@ msgstr "Auto"
 msgid "Auto adjusts for Nitro. Lower it if viewers stutter. Applies to your next Go Live."
 msgstr "Auto se ajusta ao Nitro. Reduza se a transmissão travar para quem assiste. Vale para a próxima Transmissão ao vivo."
 
-msgid "Auto is the new default bitrate: about 4 Mbit/s without Nitro, 6 to 9 Mbit/s with it."
-msgstr "Auto é a nova taxa de bits padrão: cerca de 4 Mbit/s sem Nitro e de 6 a 9 Mbit/s com Nitro."
-
 msgid "Automatic"
 msgstr "Automático"
 
@@ -215,8 +209,8 @@ msgstr "Voltar"
 msgid "Back to chat"
 msgstr "Voltar ao chat"
 
-msgid "Back to the QR code in a moment."
-msgstr "Voltando ao código QR em instantes."
+msgid "Back to sign-in in a moment."
+msgstr "Voltando ao login em instantes."
 
 msgid "Background opacity"
 msgstr "Opacidade do fundo"
@@ -263,17 +257,8 @@ msgstr "A transmissão precisa do console."
 msgid "Browser login"
 msgstr "Login pelo navegador"
 
-msgid "Browser login cancelled. Scan the QR code or try again."
-msgstr "Login pelo navegador cancelado. Escaneie o código QR ou tente de novo."
-
-msgid "Browser login is available on PS5."
-msgstr "O login pelo navegador está disponível no PS5."
-
-msgid "Browser login timed out. Try again when ready."
-msgstr "O login pelo navegador expirou. Tente de novo quando quiser."
-
-msgid "Browser session was rejected. Sign in again in Discord, then return here."
-msgstr "A sessão do navegador foi recusada. Entre de novo no Discord e volte para cá."
+msgid "Browser login now gets Dcord its own sign-in from Discord, instead of using the sign-in of the PS5's web browser."
+msgstr "Agora, ao fazer login pelo navegador, o Dcord recebe uma sessão própria do Discord em vez de usar a sessão do navegador do PS5."
 
 msgid "Button hold time"
 msgstr "Tempo segurando o botão"
@@ -363,7 +348,7 @@ msgid "Chat audio to headphones"
 msgstr "Áudio do chat no headset"
 
 msgid "Chats"
-msgstr "Conversas"
+msgstr "Chats"
 
 msgid "Check"
 msgstr "Verificar"
@@ -416,11 +401,11 @@ msgstr "Limpar tudo"
 msgid "Close"
 msgstr "Fechar"
 
-msgid "Close browser to return here"
-msgstr "Feche o navegador para voltar aqui"
-
 msgid "Closed the browser too soon? Open it again."
 msgstr "Fechou o navegador cedo demais? Abra de novo."
+
+msgid "Closed the check too soon?"
+msgstr "Fechou a verificação cedo demais?"
 
 msgid "Colour blends"
 msgstr "Misturas de cores"
@@ -428,8 +413,8 @@ msgstr "Misturas de cores"
 msgid "Compact"
 msgstr "Compacto"
 
-msgid "Complete any verification"
-msgstr "Conclua as verificações"
+msgid "Complete the check"
+msgstr "Conclua a verificação"
 
 msgid "Connect"
 msgstr "Conectar"
@@ -467,9 +452,6 @@ msgstr "Menu do centro de controle"
 msgid "Control Center menu is coming back. Ready within a minute."
 msgstr "O menu do centro de controle volta em até 1 minuto."
 
-msgid "Controller and menus"
-msgstr "Controle e menus"
-
 msgid "Controller audio is still releasing. Try Go Live again."
 msgstr "O áudio do controle ainda está sendo liberado. Tente a Transmissão ao vivo de novo."
 
@@ -478,9 +460,6 @@ msgstr "Controles"
 
 msgid "Could not connect. Is the headset on and close by?"
 msgstr "Não foi possível conectar. O headset está ligado e por perto?"
-
-msgid "Could not open Discord again. Try again in a moment."
-msgstr "Não foi possível abrir o Discord de novo. Tente novamente em instantes."
 
 msgid "Could not open Discord. Try browser login again."
 msgstr "Não foi possível abrir o Discord. Tente o login pelo navegador de novo."
@@ -527,8 +506,14 @@ msgstr "Não foi possível entrar em {0}"
 msgid "Couldn't load messages. Switch channels to try again."
 msgstr "Não foi possível carregar as mensagens. Troque de canal para tentar de novo."
 
+msgid "Couldn't open the browser. Scan the code with your phone's camera."
+msgstr "Não foi possível abrir o navegador. Escaneie o código com a câmera do celular."
+
 msgid "Couldn't save audio settings"
 msgstr "Não foi possível salvar as configurações de áudio"
+
+msgid "Couldn't show Discord's check. Try browser login instead."
+msgstr "Não foi possível mostrar a verificação. Selecione “Tentar login pelo navegador”."
 
 msgid "Couldn’t confirm the request. Check the selected source."
 msgstr "Não foi possível confirmar o pedido. Verifique a fonte selecionada."
@@ -620,17 +605,17 @@ msgstr "O Dcord agora está disponível em nove idiomas e usa o do seu PS5."
 msgid "Dcord restored the previous settings."
 msgstr "O Dcord restaurou as configurações anteriores."
 
+msgid "Dcord signs you in automatically"
+msgstr "O Dcord faz login por você"
+
 msgid "Dcord uses your PS5's language. You can change it in Settings."
 msgstr "O Dcord usa o idioma do seu PS5. Você pode mudar em Configurações."
 
 msgid "Dcord will activate this user on this PS5 only. After the restart, Dcord also turns on Remote Play for this user. Your own account isn't touched. No PSN sign-in."
 msgstr "O Dcord vai ativar este usuário somente neste PS5. Depois de reiniciar, o Dcord também ativa o Uso Remoto para este usuário. Sua conta não é alterada. Sem login na PSN."
 
-msgid "Dcord's overlay and Control Center menu come back by themselves after a home screen restart."
-msgstr "A sobreposição e o menu do centro de controle do Dcord voltam sozinhos após a tela inicial reiniciar."
-
-msgid "Dcord's overlay and Control Center menu work with nexHEN 1.10, loaded before or after Dcord."
-msgstr "A sobreposição e o menu do centro de controle do Dcord funcionam com nexHEN 1.10, carregado antes ou depois."
+msgid "Dcord will use this Discord account for this PS5 user."
+msgstr "O Dcord vai usar esta conta do Discord para este usuário do PS5."
 
 msgid "Dcord's own Bluetooth, through a USB Bluetooth adapter plugged into the PS5. The PS5's built-in Bluetooth can't carry headset audio for apps."
 msgstr "O Bluetooth do próprio Dcord, por um adaptador Bluetooth USB conectado ao PS5. O Bluetooth interno do PS5 não transmite áudio de headset para apps."
@@ -677,14 +662,44 @@ msgstr "O Discord não confirmou esse canal. Você continua em {0}."
 msgid "Discord did not confirm the voice channel."
 msgstr "O Discord não confirmou o canal de voz."
 
-msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, scan the QR code again."
-msgstr "O Discord encerra a sessão deste console e o app a esquece. Chamadas ou Transmissão ao vivo param. Para voltar, escaneie o código QR de novo."
+msgid "Discord didn't accept that sign-in. Try again, or scan the QR code."
+msgstr "O Discord não aceitou o login. Tente de novo ou escaneie o código QR."
+
+msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
+msgstr "O Discord não aceitou o login. Seu navegador e o Dcord podem ter usado conexões de internet diferentes. Tente de novo ou escaneie o código QR."
+
+msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
+msgstr "O Discord não aceitou a sessão do navegador. Entre de novo no navegador do PS5 e depois volte ao Dcord."
+
+msgid "Discord didn't accept the check. Try browser login instead."
+msgstr "O Discord não aceitou a verificação. Selecione “Tentar login pelo navegador”."
+
+msgid "Discord didn't accept the check. Try the new one."
+msgstr "O Discord não aceitou a verificação. Tente a nova."
+
+msgid "Discord ended your saved sign-in. Choose how to sign in again."
+msgstr "O Discord encerrou sua sessão salva. Escolha como entrar de novo."
+
+msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, sign in again."
+msgstr "O Discord encerra a sessão deste console e o app esquece os dados da sessão. A chamada ou a Transmissão ao vivo é interrompida. Para voltar, faça login de novo."
 
 msgid "Discord first"
 msgstr "Discord primeiro"
 
+msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
+msgstr "O Discord precisa confirmar que você é humano. Se preferir usar o celular, conecte-o à mesma rede do PS5 e escaneie o código com a câmera."
+
 msgid "Discord rate limited the voice connection. Wait a minute and try again."
 msgstr "O Discord limitou a conexão de voz. Espere um minuto e tente de novo."
+
+msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+msgstr "O Discord recusou este login. Espere algumas horas antes de tentar de novo. Insistir agora pode dificultar o acesso."
+
+msgid "Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again."
+msgstr "O Discord recusou este login, então as mensagens não serão carregadas. Saia da conta em Configurações e entre de novo."
+
+msgid "Discord wants to check that you're human, and Dcord can't show that check. Try the QR code."
+msgstr "O Discord quer verificar se você é humano, mas o Dcord não consegue exibir essa verificação. Tente usar o código QR."
 
 msgid "Discord would not stop the ring."
 msgstr "O Discord não parou o toque."
@@ -728,9 +743,6 @@ msgstr "Remoção de eco"
 msgid "Echo removal (experimental)"
 msgstr "Remoção de eco (experimental)"
 
-msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
-msgstr "Remoção de eco (experimental) tira do seu microfone as vozes da chamada que saem da TV. Ela vem ativada e você pode desativar em Configurações, em Voz."
-
 msgid "Echo removal is on"
 msgstr "Remoção de eco ativada"
 
@@ -742,9 +754,6 @@ msgstr "A remoção de eco não está funcionando nesta chamada. Desative e ativ
 
 msgid "Edit"
 msgstr "Editar"
-
-msgid "Editing a message keeps its links, mentions and formatting."
-msgstr "Editar uma mensagem mantém os links, as menções e a formatação."
 
 msgid "Editing your message"
 msgstr "Editando sua mensagem"
@@ -797,6 +806,9 @@ msgstr "Corrija os itens abaixo para continuar."
 msgid "Fix the username"
 msgstr "Corrija o nome de usuário"
 
+msgid "Fixed a rare home screen freeze after Dcord starts: if it could still be stuck, the PS5 now reopens it by itself."
+msgstr "Corrigimos um travamento raro da tela inicial depois que o Dcord abre: se ela ainda puder ficar travada, agora o PS5 a abre de novo sozinho."
+
 msgid "Follow Discord"
 msgstr "Seguir o Discord"
 
@@ -832,6 +844,9 @@ msgstr "Som do jogo em chamadas"
 
 msgid "Game sound in a USB or Bluetooth headset while you are in a call. Lowered while talking turns the game down whenever someone speaks. Off plays only the call."
 msgstr "Som do jogo em um headset USB ou Bluetooth durante uma chamada. Reduzido ao falar abaixa o jogo sempre que alguém fala. Desativado toca só a chamada."
+
+msgid "Games that Discord lists without an icon, such as GTA VI, show their icon again in your Discord status."
+msgstr "Os jogos que o Discord lista sem ícone, como GTA VI, voltam a mostrar o ícone no seu status do Discord."
 
 msgid "Get Started > Skip and Play Offline"
 msgstr "Começar > Pular e jogar offline"
@@ -980,23 +995,26 @@ msgstr "Como o app soa e se movimenta."
 msgid "How you open the overlay menu in a game: hold Options, or a combo of 2 or more buttons. Record a combo in the overlay: Settings, Overlay, Record button combo."
 msgstr "Como abrir o menu da sobreposição em um jogo: segurar Options ou uma combinação de 2 ou mais botões. Grave uma combinação na sobreposição: Configurações, Sobreposição, Gravar combinação de botões."
 
-msgid "If GitHub cuts off the list of releases, Dcord checks again by itself."
-msgstr "Se o GitHub cortar a lista de versões, o Dcord verifica de novo sozinho."
-
-msgid "If a call server accepts the connection but never replies, Dcord closes it after 15 seconds instead of staying on Connecting."
-msgstr "Se um servidor de chamada aceita a conexão mas não responde, o Dcord a fecha após 15 segundos em vez de ficar em Conectando."
-
 msgid "If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it."
 msgstr "Se a sobreposição não estiver carregada quando o Dcord iniciar, a tela inicial recarrega uma vez para carregá-la."
+
+msgid "If the search for a game's icon fails because of the connection, Dcord tries again a few times during the next half hour."
+msgstr "Se a busca pelo ícone de um jogo falhar por causa da conexão, o Dcord tenta de novo algumas vezes na próxima meia hora."
+
+msgid "If you signed in with the browser before and Dcord keeps signing you out, sign out once in Dcord and sign in again."
+msgstr "Se você já entrou pelo navegador e o Dcord continua te desconectando, saia uma vez no Dcord e entre de novo."
+
+msgid "If you switch Discord accounts just as you send, edit, delete or react, it no longer happens from the other account."
+msgstr "Se você trocar de conta do Discord bem na hora de enviar, editar, apagar ou reagir, isso não acontece mais pela outra conta."
 
 msgid "If your controller stops responding, press the PS button and choose your account."
 msgstr "Se o controle parar de responder, aperte o botão PS e escolha sua conta."
 
+msgid "In Settings, under Privacy, you can choose where Dcord looks for your game's cover first."
+msgstr "Em Configurações, em Privacidade, você pode escolher onde o Dcord procura primeiro a capa do seu jogo."
+
 msgid "In call"
 msgstr "Em chamada"
-
-msgid "In the overlay's settings, pressing Down and Cross together no longer opens the wrong choice or crashes the PS5's interface."
-msgstr "Nos ajustes da sobreposição, apertar Baixo e Cruz juntos não abre mais a opção errada nem trava a interface do PS5."
 
 msgid "In use"
 msgstr "Em uso"
@@ -1021,6 +1039,9 @@ msgstr "Dispositivo de entrada"
 
 msgid "Internet and Discord"
 msgstr "Internet e Discord"
+
+msgid "Is this your account?"
+msgstr "Esta é sua conta?"
 
 msgid "It downloads in the background; you restart to finish."
 msgstr "Ele é baixado em segundo plano; reinicie para concluir."
@@ -1087,9 +1108,6 @@ msgstr "Saia da chamada para concluir a configuração."
 
 msgid "Leave the call to turn on H.265."
 msgstr "Saia da chamada para ativar o H.265."
-
-msgid "Leaving a call closes the microphone at once."
-msgstr "Sair de uma chamada fecha o microfone na hora."
 
 msgid "Leaving the call"
 msgstr "Saindo da chamada"
@@ -1193,11 +1211,11 @@ msgstr "Mensagem para {0}"
 msgid "Messages"
 msgstr "Mensagens"
 
-msgid "Messages deleted together now disappear together in the app and the overlay."
-msgstr "Mensagens apagadas juntas agora somem juntas no app e na sobreposição."
-
 msgid "Messages in servers that don't mention you. Follow Discord uses each server's setting from your account. All messages notifies for every one."
 msgstr "Mensagens em servidores que não mencionam você. Seguir o Discord usa a configuração de cada servidor na sua conta. Todas as mensagens notifica cada uma."
+
+msgid "Messages that arrive while their chat is open are now marked as read."
+msgstr "As mensagens que chegam com o chat delas aberto agora são marcadas como lidas."
 
 msgid "Messages that mention you show up here."
 msgstr "As mensagens que mencionam você aparecem aqui."
@@ -1243,6 +1261,9 @@ msgstr "Silenciar para mim"
 
 msgid "Muted"
 msgstr "Silenciado"
+
+msgid "Muted direct chats no longer count in the red number in the Control Center menu."
+msgstr "Chats diretos silenciados não contam mais no número vermelho do menu do centro de controle."
 
 msgid "Navigation sounds"
 msgstr "Sons de navegação"
@@ -1327,9 +1348,6 @@ msgstr "Remoção de ruído"
 
 msgid "Noise removal (experimental)"
 msgstr "Remoção de ruído (experimental)"
-
-msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
-msgstr "Remoção de ruído (experimental) remove ruído de ventoinha, som ambiente e cliques de botões do seu microfone. Ela vem ativada e você pode desativar em Configurações, em Voz."
 
 msgid "Noise removal is on"
 msgstr "Remoção de ruído ativada"
@@ -1433,6 +1451,9 @@ msgstr "Ativado"
 msgid "On this message"
 msgstr "Nesta mensagem"
 
+msgid "One more check"
+msgstr "Mais uma verificação"
+
 msgid "One more step to finish the update"
 msgstr "Falta um passo para concluir a atualização"
 
@@ -1460,8 +1481,8 @@ msgstr "Abrir de novo"
 msgid "Open call"
 msgstr "Abrir chamada"
 
-msgid "Open chats refresh after Discord reconnects."
-msgstr "Conversas abertas são atualizadas depois que o Discord reconecta."
+msgid "Open check"
+msgstr "Abrir"
 
 msgid "Open guide"
 msgstr "Abrir guia"
@@ -1469,14 +1490,14 @@ msgstr "Abrir guia"
 msgid "Open the Getting started page again."
 msgstr "Abra de novo a página Primeiros passos."
 
+msgid "Open the check"
+msgstr "Abrir a verificação"
+
 msgid "Open {0}"
 msgstr "Abra {0}"
 
 msgid "Opening Discord. Sign in, then close the browser to return here."
 msgstr "Abrindo o Discord. Entre e depois feche o navegador para voltar aqui."
-
-msgid "Opening a channel marks it as read even if its newest message was deleted."
-msgstr "Abrir um canal o marca como lido mesmo que a mensagem mais recente tenha sido apagada."
 
 msgid "Opening your Discord session."
 msgstr "Abrindo sua sessão do Discord."
@@ -1516,9 +1537,6 @@ msgstr "Sobreposição não carregada. Carregue-a para usar o microfone do conso
 
 msgid "Overlay stopped. Press \"Reload overlay\" in Settings."
 msgstr "Parou. “Recarregar sobreposição” está em Configurações."
-
-msgid "Overlays"
-msgstr "Sobreposições"
 
 msgid "PS > Power > Restart PS5"
 msgstr "PS > Energia > Reiniciar PS5"
@@ -1610,9 +1628,6 @@ msgstr "Aperte um botão..."
 msgid "Press again to delete"
 msgstr "Aperte de novo para excluir"
 
-msgid "Pressing a button twice quickly while reopening Dcord no longer confirms Quit, which ended your call."
-msgstr "Apertar um botão duas vezes rápido ao reabrir o Dcord não confirma mais “Sair”, o que encerrava sua chamada."
-
 msgid "Previous version"
 msgstr "Versão anterior"
 
@@ -1643,9 +1658,6 @@ msgstr "Sair interrompe chamadas e alertas até você reabrir o Dcord. Para mant
 msgid "Quitting Dcord"
 msgstr "Saindo do Dcord"
 
-msgid "Re-adding the Dcord home screen icon keeps navigation and notification sounds, Reduce motion, Swap Cross and Circle and chat text size."
-msgstr "Se você apagar o ícone do Dcord e adicioná-lo de novo, ficam os sons de navegação e notificação, Reduzir movimento, Trocar Cruz e Círculo e o tamanho do texto do chat."
-
 msgid "React"
 msgstr "Reagir"
 
@@ -1660,6 +1672,9 @@ msgstr "Pronto: reinicie para concluir"
 
 msgid "Recent conversations"
 msgstr "Conversas recentes"
+
+msgid "Recommended"
+msgstr "Recomendado"
 
 msgid "Reconnecting…"
 msgstr "Reconectando…"
@@ -1826,6 +1841,12 @@ msgstr "Headset USB salvo"
 msgid "Saving sign-in"
 msgstr "Salvando login"
 
+msgid "Scan a QR code"
+msgstr "Escanear um código QR"
+
+msgid "Scan with the Discord app on your phone, then approve. No typing needed."
+msgstr "Escaneie com o app do Discord no celular e aprove o login. Não precisa digitar nada."
+
 msgid "Scanned. Approve the login on your phone."
 msgstr "Escaneado. Aprove o login no celular."
 
@@ -1946,8 +1967,8 @@ msgstr "Mostra sua chamada sobre os jogos: quem está falando, o menu da sobrepo
 msgid "Sign in first."
 msgstr "Entre primeiro."
 
-msgid "Sign in on Discord's website"
-msgstr "Entre no site do Discord"
+msgid "Sign in to Discord"
+msgstr "Entrar no Discord"
 
 msgid "Sign in with your phone"
 msgstr "Entre com o celular"
@@ -1955,14 +1976,26 @@ msgstr "Entre com o celular"
 msgid "Sign out"
 msgstr "Sair da conta"
 
+msgid "Sign out of Discord in the browser and close it. Then choose Browser login."
+msgstr "Saia do Discord no navegador e feche o navegador. Depois, escolha Login pelo navegador."
+
+msgid "Sign out of Discord in your browser, then try again."
+msgstr "Saia do Discord no navegador e tente de novo."
+
 msgid "Sign out?"
 msgstr "Sair da conta?"
+
+msgid "Sign-in"
+msgstr "Login"
 
 msgid "Sign-in worked but couldn't be saved."
 msgstr "O login funcionou, mas não pôde ser salvo."
 
 msgid "Signed out. Open the app to sign in again."
 msgstr "Você saiu da conta. Abra o app para entrar de novo."
+
+msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
+msgstr "Sair do Discord no Dcord também desconecta você no navegador do PS5, e vice-versa."
 
 msgid "Signing out…"
 msgstr "Saindo da conta…"
@@ -1984,6 +2017,9 @@ msgstr "Alguns recursos podem não funcionar."
 
 msgid "Someone"
 msgstr "Alguém"
+
+msgid "Someone who joins a Go Live that others already watch now gets the picture sooner."
+msgstr "Quem entra em uma transmissão ao vivo que outros já assistem agora recebe a imagem mais rápido."
 
 msgid "Something may not work right."
 msgstr "Algo pode não funcionar direito."
@@ -2081,9 +2117,6 @@ msgstr "Transmita seu jogo para a chamada e escolha a qualidade da imagem."
 msgid "Streaming your game to the call."
 msgstr "Transmitindo seu jogo na chamada."
 
-msgid "Streams no longer get stuck on Starting after a call has ended."
-msgstr "Transmissões não ficam mais presas ao iniciar depois que uma chamada termina."
-
 msgid "Swap Cross and Circle"
 msgstr "Trocar Cruz e Círculo"
 
@@ -2092,9 +2125,6 @@ msgstr "Volte para sua conta"
 
 msgid "Switch back to your account and reopen Dcord"
 msgstr "Volte para sua conta e reabra o Dcord"
-
-msgid "Switch back to your console user to open Discord."
-msgstr "Volte para seu usuário do console para abrir o Discord."
 
 msgid "Switch group"
 msgstr "Trocar grupo"
@@ -2141,6 +2171,9 @@ msgstr "Tamanho do texto"
 msgid "Text size: {0}"
 msgstr "Tamanho do texto: {0}"
 
+msgid "The \"Voice lost\" message now goes away when you close the card about a failed join."
+msgstr "A mensagem “Voz perdida” agora some quando você fecha o aviso de que não deu para entrar."
+
 msgid "The Discord account signed in for this PS5 user. Each PS5 user signs in separately."
 msgstr "A conta do Discord conectada para este usuário do PS5. Cada usuário do PS5 entra separadamente."
 
@@ -2156,11 +2189,14 @@ msgstr "A tela inicial do PS5 reinicia para carregá-la. Sua chamada continua co
 msgid "The PS5 home screen restarts to load the overlay. Open games and apps keep running; reopen them from the home screen."
 msgstr "A tela inicial do PS5 reinicia para carregar a sobreposição. Jogos e apps abertos seguem rodando; reabra-os pela tela inicial."
 
-msgid "The PS5 keyboard opens with your draft."
-msgstr "O teclado do PS5 abre com o seu rascunho."
+msgid "The PS5's clock is off by more than five minutes. Set the date and time in the PS5's settings."
+msgstr "O relógio do PS5 está com mais de cinco minutos de diferença. Ajuste a data e a hora nas configurações do PS5."
 
 msgid "The USB headset Dcord uses in Manual mode. Plug it in, then pick it here."
 msgstr "O headset USB que o Dcord usa no modo Manual. Conecte-o e escolha aqui."
+
+msgid "The USB installer now sorts out an unfinished earlier install by itself."
+msgstr "O instalador USB agora resolve sozinho uma instalação anterior que foi interrompida."
 
 msgid "The adapter did not start; retrying."
 msgstr "O adaptador não iniciou; tentando de novo."
@@ -2198,6 +2234,9 @@ msgstr "O auxiliar de captura está ausente."
 msgid "The capture helper stopped responding."
 msgstr "O auxiliar de captura parou de responder."
 
+msgid "The check timed out. Scan the QR code to try again."
+msgstr "O tempo acabou. Escaneie o código QR para tentar de novo."
+
 msgid "The console can't tell how your controller is connected. If USB call audio used it since it was plugged in, unplug and replug it first, or the PS button may end the stream."
 msgstr "O console não consegue saber como o controle está conectado. Se o áudio de chamada USB o usou desde que foi conectado, desconecte e reconecte antes, ou o botão PS pode encerrar a transmissão."
 
@@ -2234,6 +2273,9 @@ msgstr "O codificador não funcionou. Saia da chamada para verificar novamente o
 msgid "The encoder is stuck. Restart the PS5."
 msgstr "O codificador travou. Reinicie o PS5."
 
+msgid "The first person who starts watching your Go Live no longer waits about 3 seconds for the picture, as could happen before."
+msgstr "Não acontece mais de a primeira pessoa que começa a assistir à sua transmissão ter que esperar cerca de 3 segundos pela imagem."
+
 msgid "The full notes are on the release page at github.com/abhi245y/dcord"
 msgstr "As notas completas estão na página de versões em github.com/abhi245y/dcord"
 
@@ -2245,9 +2287,6 @@ msgstr "O idioma dos menus e da sobreposição do Dcord. Automático usa o idiom
 
 msgid "The last update failed"
 msgstr "A última atualização falhou"
-
-msgid "The live badge says you are live, then shrinks to a small red light for the whole stream."
-msgstr "O selo avisa que você está ao vivo e depois vira uma pequena luz vermelha durante a transmissão."
 
 msgid "The microphone the call uses. Automatic picks for you. TV / Controller uses the PS5's own microphone."
 msgstr "O microfone usado na chamada. Automático escolhe por você. TV / Controle usa o microfone do próprio PS5."
@@ -2357,6 +2396,9 @@ msgstr "Digite algo primeiro"
 msgid "Type with Cross. Square erases, Triangle adds a space."
 msgstr "Digite com Cruz. Quadrado apaga, Triângulo adiciona um espaço."
 
+msgid "Type your email and password on Discord's website, here on your TV."
+msgstr "Digite seu e-mail e sua senha no site do Discord, aqui na sua TV."
+
 msgid "USB and Bluetooth headsets for games and calls."
 msgstr "Headsets USB e Bluetooth para jogos e chamadas."
 
@@ -2411,6 +2453,9 @@ msgstr "Atualizar"
 msgid "Update recovery required; backup kept"
 msgstr "É preciso recuperar a atualização; backup mantido"
 
+msgid "Updated Discord's encryption library to 1.2.2."
+msgstr "A biblioteca de criptografia do Discord foi atualizada para a versão 1.2.2."
+
 msgid "Updates"
 msgstr "Atualizações"
 
@@ -2419,6 +2464,9 @@ msgstr "Atualizando…"
 
 msgid "Use"
 msgstr "Usar"
+
+msgid "Use another account"
+msgstr "Usar outra conta"
 
 msgid "Use either menu, both or neither. Change them later in Settings."
 msgstr "Use um menu, os dois ou nenhum. Mude depois em Configurações."
@@ -2431,6 +2479,9 @@ msgstr "Usar"
 
 msgid "Use lowercase letters."
 msgstr "Use letras minúsculas."
+
+msgid "Use the PS5 browser's sign-in"
+msgstr "Usar a sessão do navegador do PS5"
 
 msgid "Use the encoder"
 msgstr "Usar o codificador"
@@ -2477,9 +2528,6 @@ msgstr "Sala de voz"
 msgid "Voice rooms"
 msgstr "Salas de voz"
 
-msgid "Voices break up less: late pieces of a voice are put back in order and short gaps are filled."
-msgstr "As vozes falham menos: partes atrasadas voltam à ordem e pequenas lacunas são preenchidas."
-
 msgid "Volume"
 msgstr "Volume"
 
@@ -2494,9 +2542,6 @@ msgstr "Espere o pareamento terminar antes de ativar o Uso Remoto."
 
 msgid "Wait for pairing to finish first."
 msgstr "Espere o pareamento terminar primeiro."
-
-msgid "Waiting for Discord to verify your session. Keep this app open."
-msgstr "Esperando o Discord verificar sua sessão. Mantenha este app aberto."
 
 msgid "Waiting for scan…"
 msgstr "Esperando o escaneamento…"
@@ -2549,9 +2594,6 @@ msgstr "Quem está conectado neste console."
 msgid "You"
 msgstr "Você"
 
-msgid "You can select a Bluetooth headset's microphone as often as you need in the same call."
-msgstr "Você pode escolher o microfone de um fone Bluetooth quantas vezes quiser na mesma chamada."
-
 msgid "You can't read this channel."
 msgstr "Você não pode ler este canal."
 
@@ -2575,9 +2617,6 @@ msgstr "Seu headset Bluetooth não está conectado. Conecte-o ou escolha outro d
 
 msgid "Your Discord account on this console."
 msgstr "Sua conta do Discord neste console."
-
-msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
-msgstr "Seu perfil do Discord agora mostra que você está jogando no PlayStation, acima do nome do seu jogo de PS5 ou PS4."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Seu PS5 precisa ser reiniciado depois."

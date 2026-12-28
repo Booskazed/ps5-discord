@@ -10,7 +10,7 @@ an in-game overlay, all with the controller.
 ![Dcord home screen](screenshots/02-home.jpg)
 
 This guide covers
-[Dcord 0.9.1](https://github.com/abhi245y/dcord/releases/tag/v0.9.1).
+[Dcord 0.9.2](https://github.com/abhi245y/dcord/releases/tag/v0.9.2).
 
 ## Start here
 
@@ -22,7 +22,7 @@ This guide covers
 
 - **[Sign in](start/sign-in.md)**
 
-    Scan a QR code with the Discord app on your phone.
+    Use Discord's website in a browser, or scan a QR code with your phone.
 
 - **[Join a call](guides/calls.md)**
 

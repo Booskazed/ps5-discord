@@ -624,6 +624,14 @@ struct Snapshot
     int login_qr_size = 0;
     bool login_scanned = false; // waiting for approval on the phone
     bool login_key_problem = false;
+    bool login_link = false;       // browser login, or nothing picked yet
+    bool login_theirs = false;     // the core waits for the sign-in the PS5's browser itself has
+    bool login_returning = false;  // the app was closed for Dcord's own browser and is back in the same sign-in
+    bool login_link_ready = false; // and the core waits: a browser may open
+    bool login_confirm = false; // the core asks if login_name's account is the right one
+    std::string login_name;
+    std::string login_captcha;  // the address of Discord's captcha page, also in the QR; empty: none asked
+    bool login_refused = false; // Discord refused; the core waits for "New QR" or the browser login
     bool login_browser = false; // browser login/import attempt is active
     std::string login_note;     // why the last sign-in failed, from the core
     std::int64_t now_ms = 0; // for "12m ago"

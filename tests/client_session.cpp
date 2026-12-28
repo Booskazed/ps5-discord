@@ -178,7 +178,23 @@ int main()
             });
             chat.handle(open);
             server.join();
-            assert(ack.starts_with("POST /api/ack ") && ack.ends_with("{\"channel\":\"5\",\"message\":\"501\"}"));
+            assert(ack.starts_with("POST /api/ack ") && ack.ends_with("{\"channel\":\"5\",\"me\":\"\",\"message\":\"501\"}"));
+        }
+        // What is typed or pressed says under which account, as known at that moment.
+        open.message_id = open.user_id = "7";
+        open.content = open.emoji = "x";
+        using K = discord::Request::Kind;
+        for (const K kind : {K::send, K::react, K::edit, K::remove, K::open_dm})
+        {
+            open.kind = kind;
+            chat.snapshot_.me.id = "1";
+            chat.submit(open);
+            chat.snapshot_.me.id = "2"; // before the client thread comes to it
+            std::string sent;
+            std::thread server([&] { serve_one("{\"status\":200}", 200, &sent); });
+            chat.handle(chat.queue_.back());
+            server.join();
+            assert(sent.find("\"me\":\"1\"") != std::string::npos);
         }
         open.kind = discord::Request::Kind::prefetch; // nobody opened it
         exchange(page("501", "400"), 200, [&] { chat.handle(open); });
@@ -255,6 +271,15 @@ int main()
             server.join();
             const auto posted = nlohmann::json::parse(request.substr(request.find("\r\n\r\n") + 4));
             assert(posted.size() == 1 && posted[which] == false);
+        }
+        {
+            discord::Request r;
+            r.kind = discord::Request::Kind::voice_dismiss;
+            std::string request;
+            std::thread server([&] { serve_one("{}", 202, &request); });
+            call.handle(r);
+            server.join();
+            assert(request.starts_with("POST /api/voice/dismiss "));
         }
         // Restart pressed twice: the refused second one does not keep the app open.
         discord::Request r;
@@ -566,6 +591,56 @@ int main()
         server.join();
         assert(posted.find("POST /api/qr-restart ") == 0);
         assert(timed.snapshot_.connection == discord::Connection::signing_in);
+        restart.kind = discord::Request::Kind::link_browser;
+        std::thread opened([&] {
+            serve_one(R"({"ok":true})", 202, &posted);
+            serve_one(R"({"api_version":6,"state":"link"})", 200);
+        });
+        timed.handle(restart);
+        opened.join();
+        assert(posted.find("POST /api/link-browser ") == 0);
+        std::thread refused([&] {
+            serve_one(R"({"ok":false})", 409, &posted);
+            serve_one(R"({"api_version":6,"state":"link_wait"})", 200);
+        });
+        timed.handle(restart);
+        refused.join();
+        assert(!timed.browser_error_.empty() && timed.snapshot_.login_link && !timed.snapshot_.login_link_ready);
+        std::thread fresh([&] { serve_one(R"({"api_version":6,"state":"link"})", 200); });
+        timed.poll_state();
+        fresh.join();
+        assert(timed.browser_error_.empty() && timed.snapshot_.login_link_ready); // the core waits anew: the old error is gone
+        for (const bool keep : {true, false})
+        {
+            restart.kind = keep ? discord::Request::Kind::login_keep : discord::Request::Kind::login_other;
+            timed.snapshot_.login_confirm = true;
+            timed.snapshot_.login_name = "Nice Name";
+            restart.content = "Old Name";
+            timed.handle(restart); // for an earlier question: nothing is sent, or this would wait for a server
+            restart.content = "Nice Name";
+            std::thread answered([&] {
+                serve_one(R"({"ok":true})", 202, &posted);
+                serve_one(R"({"api_version":6,"state":"confirm","user":"Nice Name"})", 200);
+            });
+            timed.handle(restart);
+            answered.join();
+            assert(posted.find(keep ? "POST /api/login-keep " : "POST /api/login-other ") == 0);
+            assert(timed.snapshot_.connection == discord::Connection::signing_in && timed.snapshot_.login_confirm &&
+                   timed.snapshot_.login_name == "Nice Name");
+        }
+        for (const bool link : {true, false})
+        {
+            restart.kind = link ? discord::Request::Kind::link_login : discord::Request::Kind::qr_login;
+            std::thread ways([&] {
+                serve_one(R"({"ok":true})", 202, &posted);
+                serve_one(link ? R"({"api_version":6,"state":"link"})"
+                               : R"({"api_version":6,"state":"login"})", 200);
+            });
+            timed.handle(restart);
+            ways.join();
+            assert(posted.find(link ? "POST /api/link-login " : "POST /api/qr-login ") == 0);
+            assert(timed.snapshot_.connection == discord::Connection::signing_in && timed.snapshot_.login_link == link);
+        }
     }
     {
         discord::Client login(ntohs(address.sin_port));
@@ -585,6 +660,25 @@ int main()
         assert(login.snapshot_.login_key_problem);
         assert(login.snapshot_.login_note == "No core key: /app0/control.key missing or short");
         hui::ps5::fixture_key.assign(64, 'a');
+    }
+    {
+        // The captcha page belongs to the console user it was asked for.
+        const auto asked = [&](const char *user, const char *page) {
+            const std::string more = std::string(",\"session\":1,\"captcha\":true,\"qr\":\"01\",\"qr_url\":\"") + page +
+                                     "\",\"console_user\":" + user;
+            poll("login", more.c_str());
+            return client.snapshot_.login_captcha;
+        };
+        for (const char *user : {"-1", "17", "-1"}) // unknown is no switch
+            assert(asked(user, "http://192.0.2.1:5/a") == "http://192.0.2.1:5/a" && client.snapshot_.login_qr == "01");
+        assert(asked("18", "http://192.0.2.1:5/a").empty() && client.snapshot_.login_qr.empty());
+        assert(asked("18", "http://192.0.2.1:6/b") == "http://192.0.2.1:6/b");
+        client.browser_error_ = "about the check"; // over with it: the core's reason counts
+        poll("login", ",\"session\":1,\"refused\":true,\"note\":\"refused\"");
+        assert(client.snapshot_.login_captcha.empty() && client.snapshot_.login_refused &&
+               client.snapshot_.login_note == "refused");
+        poll("login", ",\"session\":1");
+        assert(!client.snapshot_.login_refused);
     }
     poll("starting", ",\"session\":1,\"console_user\":-1,\"console_generation\":0");
     assert(client.snapshot_.console_user == -1 && client.snapshot_.console_generation == 0);
@@ -848,6 +942,113 @@ int main()
         exchange(R"({"next":11,"events":[)" + msg_event(t0, "first") + "]}", 200,
                  [&] { assert(client.poll_events()); });
         assert(client.snapshot_.notices.size() == 1 && client.snapshot_.notices.back().text == "first");
+
+        // What comes in while its chat is on screen is read: a second later, all in one request, with the app in front.
+        discord::Request seen;
+        seen.kind = discord::Request::Kind::mark_read;
+        seen.channel_id = "c1";
+        seen.account = client.account_;
+        const auto at = [&](std::int64_t ms, const char *message) {
+            fake_mono = ms;
+            seen.message_id = message;
+            client.submit(seen);
+        };
+        const auto nothing = [&] {
+            client.read_seen();
+            no_connection();
+        };
+        const auto read = [&](const char *message, const char *answer) {
+            std::string ack;
+            std::thread server([&] { serve_one(answer, 200, &ack); });
+            client.read_seen();
+            server.join();
+            assert(ack.starts_with("POST /api/ack ") && ack.find(std::string("\"message\":\"") + message + "\"") != std::string::npos &&
+                   ack.find("\"channel\":\"c1\"") != std::string::npos && ack.find("\"me\":\"" + client.snapshot_.me.id + "\"") != std::string::npos);
+        };
+        const std::string me = client.snapshot_.me.id;
+        at(5000, "");
+        nothing();
+        at(5100, "601");
+        assert(client.queue_.empty());
+        nothing();
+        at(5500, "602");
+        nothing();
+        at(6100, "603"); // a second after the first
+        read("603", "{\"status\":200,\"body\":{}}");
+        at(9000, "603");
+        nothing();
+        at(9100, "602"); // an older one: the newest was deleted
+        nothing();
+        at(9200, "604");
+        client.set_front(false); // a game is in front
+        fake_mono = 10900;
+        nothing();
+        fake_mono = 12000;
+        nothing();
+        client.set_front(true);
+        fake_mono = 12500;
+        nothing();
+        at(12600, ""); // gone again before the second was over
+        nothing();
+        at(12700, "604");
+        nothing();
+        at(13700, "604");
+        read("604", "{\"status\":403,\"body\":{}}"); // refused: not again
+        at(50000, "604");
+        nothing();
+        at(60000, "604");
+        nothing();
+        at(60100, "605");
+        nothing();
+        at(61200, "605");
+        read("605", "{\"status\":429,\"body\":{}}"); // later, once
+        at(62500, "606");
+        nothing();
+        at(65000, "606");
+        nothing();
+        at(71300, "606");
+        read("606", "{\"status\":204,\"body\":null}");
+        at(71400, "607"); // right after it, with nothing in between: a second of its own
+        nothing();
+        at(72300, "608");
+        nothing();
+        at(72400, "608");
+        read("608", "{"); // cut off: again, but not before ten seconds
+        at(73000, "608");
+        nothing();
+        at(82300, "608");
+        nothing();
+        at(82400, "608");
+        read("608", "{\"status\":200,\"body\":{}}");
+        seen.channel_id = "c2"; // the next chat has a second of its own
+        at(83000, "609");
+        nothing();
+        seen.channel_id = "c1";
+        at(84100, "609");
+        nothing();
+        at(85100, "609");
+        read("609", "{\"status\":200,\"body\":{}}");
+        at(85200, "6091");
+        nothing();
+        at(86300, "6091");
+        read("6091", "{\"status\":409,\"body\":null}"); // the account is not known yet: again later
+        at(87400, "6091");
+        nothing();
+        at(96300, "6091");
+        read("6091", "{\"status\":200,\"body\":{}}");
+        ++client.account_; // another account: what was on the old one's screen is not its own
+        at(97000, "610");
+        nothing();
+        fake_mono = 99000;
+        nothing();
+        seen.account = client.account_;
+        at(100000, "601"); // read by the other account, not by this one
+        nothing();
+        at(101000, "601");
+        read("601", "{\"status\":200,\"body\":{}}");
+        at(102000, "");
+        --client.account_;
+        nothing();
 
         // Resume with only queued messages, while the monotonic clock advanced
         // less than Discord's clock. No queued message may establish a new skew anchor.

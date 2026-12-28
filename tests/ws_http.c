@@ -26,10 +26,7 @@ void log_printf(const char *fmt, ...)
     va_end(args);
 }
 
-char *props_header(void)
-{
-    return strdup("");
-}
+#include "../src/props.h"
 
 // Include http.c under a small mockable TLS wrapper to verify overall deadline enforcement
 // across trickling reads in both exchange() and http_get_url().
@@ -40,7 +37,7 @@ static size_t fake_reply_len, fake_reply_pos;
 static int64_t fake_step_ms;
 static int fake_tls_reads, fake_connects;
 static size_t fake_piece = 1; // bytes a read gives at most
-static char fake_sent[4096];
+static char fake_sent[8192]; // the last request
 static const char *fake_next; // the reply of the second connection and later ones, or NULL
 
 static int64_t http_test_now_ms(void)
@@ -66,7 +63,8 @@ static int http_test_connect_deadline(tls_conn *c, const char *host, const char 
 static int http_test_write_all(tls_conn *c, const void *buf, size_t len)
 {
     (void)c;
-    snprintf(fake_sent, sizeof fake_sent, "%.*s", (int)len, (const char *)buf);
+    const size_t at = strlen(fake_sent);
+    snprintf(fake_sent + at, sizeof fake_sent - at, "%.*s", (int)len, (const char *)buf);
     return 0;
 }
 
@@ -205,6 +203,7 @@ static void test_r1_10_ws_partial_frame_wake(void)
 static void fake_serve(const char *first, const char *next)
 {
     fake_reply = first, fake_next = next;
+    fake_sent[0] = 0;
     fake_reply_len = strlen(first);
     fake_reply_pos = 0;
     fake_connects = 0;
@@ -311,6 +310,53 @@ static void test_cut_reply(void)
     r = http_get("example.com", "/");
     assert(r.status == 200 && r.body_len == 4 && strcmp(r.body, "0123") == 0);
     free(r.body);
+
+    // For the log: Discord's clock from a reply's head, and how old the sign-in is.
+    assert(http_date("HTTP/1.1 200 OK\r\ndate: Mon, 28 Dec 2026 07:10:05 GMT\r\n\r\n") == 1798441805);
+    assert(http_date("HTTP/1.1 200 OK\r\nX: Date: a\r\n\r\nDate: Mon, 28 Dec 2026 07:10:05 GMT\r\n") == -1);
+    assert(http_date("HTTP/1.1 200 OK\r\nDate: Mon, 28 ecM 2026 07:10:05 GMT\r\n\r\n") == -1 && http_date("") == -1);
+    assert(http_date("HTTP/1.1 200 OK\r\nDate: Mon, 28 Dec 2026 07:10\r\n:05 GMT\r\n\r\n") == -1); // cut short
+    assert(http_date("HTTP/1.1 200 OK\r\nDate: Mon, 28 Dec 2026 27:10:05 GMT\r\n\r\n") == -1);
+    assert(http_date("HTTP/1.1 200 OK\r\nDate: Mon, 28 Dec 2026 07:10:05 GMT") == -1); // no end of the head
+    char age[48], when[64], head[160];
+    assert(http_clock_off() == 0);
+    const time_t earlier = time(NULL) - 2760; // Discord's clock: this one is 46 minutes ahead
+    struct tm tm;
+    strftime(when, sizeof when, "%a, %d %b %Y %H:%M:%S GMT", gmtime_r(&earlier, &tm));
+    snprintf(head, sizeof head, "HTTP/1.1 200 OK\r\nDate: %s\r\n\r\n", when);
+    http_check_clock(head);
+    assert(http_clock_off() >= 2760 && http_clock_off() < 2770);
+    http_check_clock("HTTP/1.1 200 OK\r\n\r\n"); // says nothing
+    assert(http_clock_off() >= 2760);
+
+    assert(strcmp(http_sign_in_age(age), "with the saved sign-in") == 0);
+    http_signed_in(1);
+    assert(strcmp(http_sign_in_age(age), "0 s after the sign-in") == 0);
+    // Refused for everything, for a while: told once. Not for one kind of request, or after Discord took one.
+    const unsigned run = sign_in_run;
+#define REFUSE(n, path) for (int k = 0; k < (n); k++) note_answer(run, "GET", path, 401)
+    REFUSE(9, "/channels/1/messages");
+    refused.first -= 20000;
+    assert(!http_sign_in_refused());
+    REFUSE(1, "/users/@me/mentions?limit=25");
+    note_answer(run, "GET", "/users/@me", 200);
+    assert(!http_sign_in_refused());
+    REFUSE(4, "/channels/1/messages");
+    REFUSE(1, "/users/@me/mentions?limit=25");
+    assert(!http_sign_in_refused()); // too soon
+    refused.first -= 20000;
+    assert(http_sign_in_refused() && !http_sign_in_refused());
+    REFUSE(9, "/users/@me/mentions?limit=25");
+    assert(!http_sign_in_refused());
+    note_answer(run, "GET", "/users/@me", 200); // Discord takes it again; a second time is a new one
+    REFUSE(4, "/channels/1/messages");
+    REFUSE(1, "/users/@me/mentions?limit=25");
+    refused.first -= 20000;
+    assert(http_sign_in_refused());
+    http_signed_in(0);
+    REFUSE(9, "/channels/1/messages"); // late answers to the sign-in of before
+    assert(refused.count == 0 && !strstr(last_log, "@me"));
+#undef REFUSE
 
     // An answer of Discord's in chunks is not read. A download is, whatever else the head says.
     const char *chunked[] = {"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n",
@@ -456,7 +502,7 @@ static void test_r14_12_ws_open_cancel(void)
     assert(pthread_create(&th, NULL, cancel_soon, NULL) == 0);
     ws_conn ws;
     int64_t began = tls_now_ms();
-    int rc = ws_open_cancel(&ws, url, check_cancel, NULL);
+    int rc = ws_open_cancel(&ws, url, DCORD_AGENT, check_cancel, NULL);
     int64_t elapsed = tls_now_ms() - began;
     tls_close(&ws.tls);
     assert(pthread_join(th, NULL) == 0);
@@ -464,11 +510,58 @@ static void test_r14_12_ws_open_cancel(void)
     assert(rc == -1 && elapsed < 1500);
 }
 
+// One name per request, in the User-Agent and in the properties, and it is that of the sign-in.
+static int went_as(const char *agent)
+{
+    char want[AGENT_MAX + 32];
+    snprintf(want, sizeof want, "\r\nUser-Agent: %s\r\n", agent);
+    char *props = props_header(agent);
+    const char *at = strstr(fake_sent, "X-Super-Properties: ");
+    const int same = !at || strncmp(at + 20, props, strlen(props)) == 0;
+    free(props);
+    const char *first = strstr(fake_sent, "User-Agent: ");
+    return same && strstr(fake_sent, want) && !strstr(first + 1, "User-Agent: ");
+}
+
+static void test_names(void)
+{
+    const char *ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    char ps5[AGENT_MAX];
+    size_t n = 0;
+#define SENT(call) (fake_serve(ok, NULL), free((call).body))
+#define DOWNLOAD(url) (fake_serve(ok, NULL), (void)http_get_url(url, allow_all, 100, sink_count, &n))
+    fake_tls_active = 1;
+    props_account(NULL);
+    props_new_agent(ps5);
+    SENT(http_request("POST", "/auth/handoff/exchange", "{}", NULL)); // signing in
+    assert(went_as(ps5) && strstr(fake_sent, "X-Super-Properties: "));
+    props_name("new", ps5);
+    for (int turn = 0; turn < 2; turn++) { // two people, and requests that arrive after the other came on
+        props_account(turn ? "new" : "old");
+        SENT(http_request("GET", "/users/@me", NULL, "new"));
+        assert(went_as(ps5));
+        SENT(http_request("GET", "/users/@me", NULL, "old"));
+        assert(went_as(DCORD_AGENT));
+        SENT(http_request("GET", "/gateway", NULL, NULL));
+        assert(went_as(turn ? ps5 : DCORD_AGENT));
+        SENT(http_get("cdn.discordapp.com", "/a.png"));
+        assert(went_as(turn ? ps5 : DCORD_AGENT));
+        DOWNLOAD("https://cdn.discordapp.com/a.png");
+        assert(went_as(turn ? ps5 : DCORD_AGENT));
+        DOWNLOAD("https://api.github.com/x"); // no sign-in there
+        assert(went_as(DCORD_AGENT));
+    }
+#undef SENT
+#undef DOWNLOAD
+    fake_tls_active = 0;
+}
+
 int main(void)
 {
     test_r1_10_ws_partial_frame_wake();
     test_r12_7_http_overall_deadline();
     test_cut_reply();
+    test_names();
     test_chunks();
     test_r14_12_ws_open_cancel();
     puts("ws/http: partial-frame wake, overall TLS/HTTP deadlines, and ws_open_cancel passed");

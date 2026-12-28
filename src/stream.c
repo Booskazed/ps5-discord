@@ -29,6 +29,7 @@
 #include "broadcast.h"
 #include "capture_proto.h"
 #include "log.h"
+#include "props.h"
 #include "tls.h"
 #include "voice.h"
 #include "voice_proto.h"
@@ -49,13 +50,14 @@
 typedef struct {
     unsigned gen; // the stream_start it serves (see gen below)
     char endpoint[256], token[256], server_id[IDS], user_id[IDS], session_id[64];
+    char agent[AGENT_MAX]; // of the account that went live
     ws_conn ws;
     int udp;
     uint32_t audio_ssrc, video_ssrc, rtx_ssrc;
     uint8_t key[32];
     int64_t seq_ack, hb_ms, next_hb, hb_sent;
     int hb_acked, healthy, announced;
-    int dave_version, pending_version, dave_ready;
+    int dave_version, pending_version, dave_ready, new_epoch; // new_epoch: key not set yet
     int readds; // consecutive MLS re-add requests, capped at three
     DAVESessionHandle dave;
     DAVEEncryptorHandle enc;
@@ -68,6 +70,7 @@ typedef struct {
     int encrypt_error_logged;
     int64_t last_encrypt_error_ms;
     int media_ok, need_idr; // need_idr: viewers start from a keyframe, so P-frames wait
+    unsigned key_owed; // counts up: the group changed, and no keyframe has gone out since: who joined sees nothing yet
     uint16_t seq_a, seq_v, seq_rtx;
     uint32_t ts_a, ts_v, counter;
     _Atomic int spent; // the 32-bit GCM nonce is nearly used up: the stream must end
@@ -355,6 +358,7 @@ static void send_rtp(conn *c, int pt, uint32_t ssrc, uint16_t seq, uint32_t ts, 
 // PACE_BATCH packets at no more than PACE_BITS_PER_S, with mlock released between batches so
 // sound keeps flowing. ponytail: fixed cap, the knob to tune if Wi-Fi still drops bursts.
 #define KEY_EVERY_MS 3000 // a keyframe at least this often (and whenever a viewer asks)
+#define KEY_AGAIN_MS 500 // the one that was asked for did not come
 #define PACE_BATCH 8
 // 80 Mbit/s (was 40): a 200 KB keyframe at 40 took 45-68 ms, over a 33 ms frame period, and
 // delayed the next frame (console 2026-11-10). At 80 it leaves in about 25 ms.
@@ -623,8 +627,11 @@ static void process_video(const uint8_t *au, size_t n, int h265, int64_t arrived
         }
         c->last_ts_us = rtp_us;
         c->ts_v = rtp_ts;
+        const unsigned owed = c->key_owed; // mlock is open between the packets: the group can change meanwhile
         if (send_frame_rtp(c, send_buf, out_len, rtp_ts)) {
             c->need_idr = 0;
+            if (has_idr && c->key_owed == owed)
+                c->key_owed = 0;
             c->sent_frames++;
             c->video_bytes += n;
             if (mono_us() - stamp_us > c->longest_send_us)
@@ -926,20 +933,6 @@ static int udp_open(conn *c, const char *ip, int port)
     return 0;
 }
 
-static int discover(conn *c, char address[64], uint16_t *port)
-{
-    uint8_t req[74], rep[74];
-    voice_ip_discovery_request(req, c->audio_ssrc);
-    for (int i = 0; i < 5; i++) {
-        if (send(c->udp, req, sizeof req, 0) != (ssize_t)sizeof req)
-            return -1;
-        ssize_t n = recv(c->udp, rep, sizeof rep, 0);
-        if (n == (ssize_t)sizeof rep && voice_ip_discovery_parse(rep, sizeof rep, address, port) == 0)
-            return 0;
-    }
-    return -1;
-}
-
 static int fatal(conn *c, const char *msg)
 {
     copy(c->err, sizeof c->err, msg);
@@ -951,13 +944,14 @@ static void update_media(conn *c)
 {
     int ok = c->healthy;
     if (ok && c->dave_version > 0) {
-        DAVEKeyRatchetHandle r = c->dave_ready ? daveSessionGetKeyRatchet(c->dave, c->user_id) : NULL;
+        DAVEKeyRatchetHandle r = c->dave_ready && c->new_epoch ? daveSessionGetKeyRatchet(c->dave, c->user_id) : NULL;
         if (r) {
             daveEncryptorSetKeyRatchet(c->enc, r);
             daveKeyRatchetDestroy(r);
+            c->new_epoch = 0;
         }
-        // A new group (op 24, epoch 1) clears dave_ready: the old key must not be used.
-        ok = c->dave_ready && (r != NULL || daveEncryptorHasKeyRatchet(c->enc));
+        // Only with the current group's key.
+        ok = c->dave_ready && !c->new_epoch && daveEncryptorHasKeyRatchet(c->enc);
     }
     if (!c->enc)
         ok = 0;
@@ -1021,7 +1015,7 @@ static int on_ready(conn *c, cJSON *d)
     uint16_t port = 0;
     if (video_attributes(c, 0) != 0)
         return -1;
-    if (!ip || udp_open(c, ip, (int)num(d, "port")) != 0 || discover(c, address, &port) != 0)
+    if (!ip || udp_open(c, ip, (int)num(d, "port")) != 0 || voice_discover(c->udp, c->audio_ssrc, NULL, address, &port) != 0)
         return fatal(c, "Could not reach Discord's stream server.");
     return select_protocol(c, address, port) == 0 ? 0 : -1;
 }
@@ -1124,8 +1118,13 @@ static void dave_ready(conn *c)
     pthread_mutex_lock(&mlock);
     c->dave_ready = 1;
     update_media(c);
+    c->key_owed++;
+    const int on = c->media_ok;
     pthread_mutex_unlock(&mlock);
-    bc_request_keyframe(); // a new viewer needs a picture to start from
+    // A new viewer needs a picture to start from. Not before pictures may go out: that keyframe is thrown away, and
+    // the next request, some ms later, falls to the encoder's limit of one in 200 ms.
+    if (on)
+        bc_request_keyframe();
 }
 
 static void on_binary(conn *c, const uint8_t *msg, size_t len)
@@ -1177,6 +1176,8 @@ static void on_binary(conn *c, const uint8_t *msg, size_t len)
             if (r)
                 daveWelcomeResultDestroy(r);
         }
+        if (!failed && !ignored)
+            c->new_epoch = 1;
         pthread_mutex_unlock(&mlock);
         LOG("stream: DAVE %s %s", b.op == 29 ? "commit" : "welcome", failed ? "failed" : "ok");
         if (failed) {
@@ -1262,6 +1263,7 @@ static int on_text(conn *c, const char *json)
                 daveSessionDestroy(c->dave);
             c->dave = NULL;
             c->dave_ready = 0;
+            c->new_epoch = 1;
             c->readds = 0; // a new epoch gets its own re-add budget
             dave_start(c, (int)num(d, "protocol_version"));
             update_media(c);
@@ -1291,13 +1293,20 @@ static int still_wanted(const conn *c)
     return w && voice_wanted();
 }
 
+// Is it time to ask the encoder for a keyframe? While viewers wait for one (nothing but a keyframe is sent),
+// soon again: on 2026-12-28 the first request came to nothing twice, and the picture began 3 s later.
+static int key_due(int64_t now, int64_t last_key, int waiting, int asked, int64_t last_asked)
+{
+    return now - last_key >= (waiting ? KEY_AGAIN_MS : KEY_EVERY_MS) || (asked && now - last_asked >= 500);
+}
+
 // The websocket's life. Returns the close code, 0 when stopped, -1 dropped, -2 fatal.
 static int serve(conn *c)
 {
     if (identify(c) != 0)
         return -1;
     c->hb_acked = 1;
-    int64_t next_key = 0, next_log = mono_ms() + 5000, last_asked = 0;
+    int64_t last_key = mono_ms() - KEY_EVERY_MS, next_log = mono_ms() + 5000, last_asked = 0;
     const int64_t hello_by = mono_ms() + HELLO_TIMEOUT_MS;
     for (;;) {
         if (!still_wanted(c))
@@ -1321,9 +1330,12 @@ static int serve(conn *c)
         // A viewer who lost the picture asks (PLI/FIR); otherwise one every KEY_EVERY_MS for late
         // joiners. Each keyframe is several times a normal frame, so not every second any more.
         const int asked = read_rtcp(c);
-        if (c->media_ok && (now >= next_key || (asked && now - last_asked >= 500))) {
+        pthread_mutex_lock(&mlock); // the sender clears it
+        const int waiting = c->need_idr || c->key_owed;
+        pthread_mutex_unlock(&mlock);
+        if (c->media_ok && key_due(now, last_key, waiting, asked, last_asked)) {
             bc_request_keyframe();
-            next_key = now + KEY_EVERY_MS;
+            last_key = now;
             if (asked)
                 last_asked = now;
         }
@@ -1405,7 +1417,7 @@ static void *stream_main(void *arg)
     int code = -1;
     if (!video_started) {
         code = fatal(c, "Could not start the video sender.");
-    } else if (ws_open_cancel(&c->ws, url, stream_cancelled, c) == 0) {
+    } else if (ws_open_cancel(&c->ws, url, c->agent, stream_cancelled, c) == 0) {
         code = serve(c);
         if (c->announced) {
             send_plain(c, voice_json_speaking(0, c->audio_ssrc));
@@ -1475,6 +1487,7 @@ static void connect_locked(void)
     c->seq_ack = -1;
     copy(c->endpoint, sizeof c->endpoint, endpoint);
     copy(c->token, sizeof c->token, token);
+    props_account_agent(c->agent);
     copy(c->server_id, sizeof c->server_id, rtc_server);
     copy(c->user_id, sizeof c->user_id, self);
     copy(c->session_id, sizeof c->session_id, session);

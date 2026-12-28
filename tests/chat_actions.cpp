@@ -91,6 +91,15 @@ int main()
         move(hui::Direction::down); // the message's reactions
     };
 
+    // Whichever row has the focus, Cross stands there and nowhere else.
+    {
+        const std::vector<screens::Action_> rows = screens::actions_for(m, true);
+        assert(rows.size() == 4 && rows[0].act == screens::Act::reply);
+        for (std::size_t focus = 0; focus <= rows.size(); ++focus) // the last: in the reactions below
+            for (std::size_t i = 0; i < rows.size(); ++i)
+                assert((screens::row_button(rows[i], i == focus) == hui::ui::Button::cross) == (i == focus));
+    }
+
     // The focused (last) of two reactions goes: the focus falls back onto the remaining one.
     m.reactions = {{kHeart, "", 1, false}, {kThumbs, "", 2, true}};
     to_first_reaction();
@@ -401,6 +410,34 @@ int main()
     s.live_rooms.clear();
     s.calls.clear();
     assert(!cross() && !cross());
+
+    // The newest message is seen only while its end is on screen and nothing of the chat lies over it.
+    {
+        const auto many = std::make_shared<std::vector<discord::Message>>(40);
+        s.messages["dm11"] = many;
+        for (int i = 0; i < 40; ++i)
+        {
+            (*many)[i].id = std::to_string(100 + i);
+            (*many)[i].content = "x";
+        }
+        chat.open(s, "", "dm11", requests);
+        idle();
+        assert(chat.newest_seen(s) == "139");
+        many->back().pending = true; // Discord does not know it yet
+        assert(chat.newest_seen(s) == "138");
+        many->back().pending = false;
+        chat.scroll_.snap(400.0f); // reading further up
+        assert(chat.newest_seen(s).empty());
+        chat.scroll_.snap(0.0f);
+        for (int mode = 1; mode <= static_cast<int>(screens::Chat::Mode::emoji); ++mode)
+        {
+            chat.mode_ = static_cast<screens::Chat::Mode>(mode);
+            assert(chat.newest_seen(s).empty());
+        }
+        chat.mode_ = screens::Chat::Mode::browse;
+        many->clear();
+        assert(chat.newest_seen(s).empty());
+    }
 
     puts("Chat actions: removed focused reaction clamps the menu focus, no out-of-range react passed");
     return 0;

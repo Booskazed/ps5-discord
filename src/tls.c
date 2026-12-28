@@ -6,8 +6,10 @@
 #include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -190,6 +192,8 @@ static int is_dead(const struct sockaddr *sa)
     return 0;
 }
 
+#include "tls_unblock.h"
+
 static int tls_bio_recv(void *ctx, unsigned char *buf, size_t len)
 {
     tls_conn *c = ctx;
@@ -357,7 +361,8 @@ static int connect_one(const char *host, const struct sockaddr *sa, socklen_t le
 
 // TCP connect with a deadline (mbedtls_net_connect blocks for the system's minute or more)
 // to each address in turn, the ones that timed out lately last. 0 or an mbedTLS net error.
-static int connect_timed(tls_conn *c, const char *host, const char *port,
+// at: the addresses when they are known already.
+static int connect_timed(tls_conn *c, const char *host, const char *port, const struct in_addr *at, int n_at,
                          int64_t deadline_ms, tls_cancel_fn cancel, void *cancel_ctx)
 {
     if (cancel && cancel(cancel_ctx))
@@ -366,7 +371,15 @@ static int connect_timed(tls_conn *c, const char *host, const char *port,
         return MBEDTLS_ERR_SSL_TIMEOUT;
     struct sockaddr_storage addrs[10];
     socklen_t lens[10];
-    int n = resolve_timed(host, port, addrs, lens, deadline_ms, cancel, cancel_ctx);
+    int n = n_at > 0 ? n_at : resolve_timed(host, port, addrs, lens, deadline_ms, cancel, cancel_ctx);
+    for (int i = 0; i < n_at; i++) {
+        struct sockaddr_in *a = (struct sockaddr_in *)&addrs[i];
+        *a = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons((uint16_t)atoi(port)), .sin_addr = at[i]};
+#ifdef __PROSPERO__
+        a->sin_len = sizeof *a;
+#endif
+        lens[i] = sizeof *a;
+    }
     if (n < 0) {
         c->dns_failed = !(cancel && cancel(cancel_ctx));
         return n;
@@ -389,8 +402,8 @@ static int connect_timed(tls_conn *c, const char *host, const char *port,
     return MBEDTLS_ERR_NET_CONNECT_FAILED;
 }
 
-int tls_connect_cancel(tls_conn *c, const char *host, const char *port, int64_t deadline_ms,
-                       tls_cancel_fn cancel, void *ctx)
+static int connect_once(tls_conn *c, const char *host, const char *port, int64_t deadline_ms, tls_cancel_fn cancel,
+                        void *ctx, const struct in_addr *at, int n_at, int split)
 {
     int ret;
     memset(c, 0, sizeof *c);
@@ -400,16 +413,20 @@ int tls_connect_cancel(tls_conn *c, const char *host, const char *port, int64_t 
     c->cancel_ctx = ctx;
     mbedtls_net_init(&c->net);
     mbedtls_ssl_init(&c->ssl);
-    if ((ret = connect_timed(c, host, port, deadline_ms, cancel, ctx)) != 0)
+    if ((ret = connect_timed(c, host, port, at, n_at, deadline_ms, cancel, ctx)) != 0)
         return log_err("connect", ret), ret;
     if ((ret = mbedtls_ssl_setup(&c->ssl, &conf)) != 0 ||
         (ret = mbedtls_ssl_set_hostname(&c->ssl, host)) != 0)
         return log_err("setup", ret), ret;
-    mbedtls_ssl_set_bio(&c->ssl, c, tls_bio_send, tls_bio_recv, NULL);
+    c->split = split ? host : NULL;
+    mbedtls_ssl_set_bio(&c->ssl, c, hello_bio_send, tls_bio_recv, NULL);
     while ((ret = mbedtls_ssl_handshake(&c->ssl)) != 0) {
-        if (c->cancel && c->cancel(c->cancel_ctx))
+        if (c->cancel && c->cancel(c->cancel_ctx)) {
+            c->split = NULL;
             return MBEDTLS_ERR_NET_CONNECT_FAILED;
+        }
         if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            c->split = NULL;
             if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
                 uint32_t flags = mbedtls_ssl_get_verify_result(&c->ssl);
                 c->cert_date_invalid = flags != UINT32_MAX &&
@@ -418,7 +435,15 @@ int tls_connect_cancel(tls_conn *c, const char *host, const char *port, int64_t 
             return log_err("handshake", ret), ret;
         }
     }
+    c->split = NULL; // the caller's string
     return 0;
+}
+
+int tls_connect_cancel(tls_conn *c, const char *host, const char *port, int64_t deadline_ms,
+                       tls_cancel_fn cancel, void *ctx)
+{
+    return discord_host(host) ? connect_discord(c, host, port, deadline_ms, cancel, ctx)
+                              : connect_once(c, host, port, deadline_ms, cancel, ctx, NULL, 0, 0);
 }
 
 int tls_connect_deadline(tls_conn *c, const char *host, const char *port, int64_t deadline_ms)

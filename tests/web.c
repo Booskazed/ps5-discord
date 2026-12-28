@@ -21,6 +21,7 @@ static int status_save_ms = 25000;
 #define ga_tv_app_ready web_ga_tv_app_ready
 #define hs_power web_hs_power
 #define remote_auth_restart web_remote_auth_restart
+#define link_auth_answer web_link_auth_answer
 #define voice_wanted web_voice_wanted
 #define bc_state web_bc_state
 #define stream_state web_stream_state
@@ -154,6 +155,7 @@ int32_t console_effective_user(void)
 uint32_t console_identity_generation(void) { return fake_console_gen; }
 #else
 #include "console_user_test.h"
+#include "tls.h"
 #endif
 
 static rp_user web_rp_list[RP_MAX_USERS];
@@ -536,18 +538,23 @@ static void usb_prefs_api(void)
     assert(unlink(path) == 0 && rmdir(directory) == 0);
 }
 
-static void person_post(const char *key, const char *body, const char *status, const char *entry)
+static void voice_post(const char *key, const char *what, const char *body, const char *status, const char *entry)
 {
     int sv[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
     char request[512], response[1024];
     int length = snprintf(request, sizeof request,
-        "POST /api/voice/person HTTP/1.0\r\nHost: localhost\r\nX-Discord-Native: 1\r\n"
-        "X-Core-Key: %s\r\nContent-Length: %zu\r\n\r\n%s", key, strlen(body), body);
+        "POST /api/voice/%s HTTP/1.0\r\nHost: localhost\r\nX-Discord-Native: 1\r\n"
+        "X-Core-Key: %s\r\nContent-Length: %zu\r\n\r\n%s", what, key, strlen(body), body);
     assert(write(sv[1], request, (size_t)length) == length);
     handle(sv[0], 1); close(sv[0]);
     ssize_t n = recv(sv[1], response, sizeof response - 1, MSG_WAITALL); close(sv[1]);
     assert(n > 0); response[n] = 0;
     assert(strstr(response, status) && (!entry || strstr(response, entry)));
+}
+
+static void person_post(const char *key, const char *body, const char *status, const char *entry)
+{
+    voice_post(key, "person", body, status, entry);
 }
 
 static void person_api(const char *key)
@@ -570,6 +577,7 @@ static void person_api(const char *key)
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
         person_post(key, bad[i], "400 Bad Request", NULL);
+    voice_post(key, "dismiss", "{}", "202 Accepted", NULL);
     person_post("wrong", "{\"user\":\"2\",\"volume\":20}", "403 Forbidden", NULL);
     person_post(key, "{\"user\":\"2\",\"muted\":true}", "200 OK", "\"volume\":100,\"muted\":true");
     person_post(key, "{\"user\":\"2\",\"volume\":0}", "200 OK", "\"volume\":0,\"muted\":true");
@@ -933,8 +941,9 @@ static void remoteplay_dummy_api(void)
 static pthread_mutex_t signout_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t signout_cv = PTHREAD_COND_INITIALIZER;
 static int signout_arm, signout_entered, signout_release, signout_rc = -1;
-int core_sign_out(void)
+int core_sign_out(unsigned session)
 {
+    (void)session;
     pthread_mutex_lock(&signout_mu);
     int rc = signout_rc;
     if (signout_arm) {
@@ -1090,10 +1099,93 @@ static void qr_restart_auth(const char *key)
     }
 }
 
+static atomic_int link_stop_now;
+static int link_stop(void) { return link_stop_now; }
+static void *link_attempt(void *arg)
+{
+    char token[64];
+    assert(link_auth_login(token, sizeof token, 77, link_stop, 0) == -1);
+    return arg;
+}
+
+static void ask_core(const char *key, const char *path, const char *want)
+{
+    int sv[2];
+    char request[512], response[512];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    int n = snprintf(request, sizeof request,
+                     "POST %s HTTP/1.0\r\nHost: localhost\r\nX-Discord-Native: 1\r\n"
+                     "X-Core-Key: %s\r\nContent-Length: 0\r\n\r\n", path, key);
+    assert(write(sv[1], request, (size_t)n) == n);
+    handle(sv[0], 1);
+    close(sv[0]);
+    ssize_t got = read(sv[1], response, sizeof response - 1);
+    assert(got > 0);
+    response[got] = 0;
+    close(sv[1]);
+    assert(strstr(response, want));
+}
+
+static int state_has(const char *text, int tries) // tries: 10 ms each
+{
+    for (;; usleep(10000)) {
+        char *state = status_json(1, NULL);
+        const int has = strstr(state, text) != NULL;
+        free(state);
+        if (has || --tries <= 0)
+            return has;
+    }
+}
+
+// A browser opens only while the core waits for its answer. Here none does, and the note tells that it was asked for.
+static void link_browser_api(const char *key)
+{
+    static const char tried[] = "Could not open Discord";
+    pthread_t t;
+    assert(tls_global_init() == 0); // as main() does before any sign-in
+    ask_core(key, "/api/link-browser", "409");
+    assert(pthread_create(&t, NULL, link_attempt, NULL) == 0);
+    assert(state_has("\"state\":\"link\"", 500));
+    ask_core(key, "/api/link-browser", "202");
+    assert(state_has(tried, 200));
+    link_stop_now = 1;
+    assert(pthread_join(t, NULL) == 0);
+    ask_core(key, "/api/link-browser", "409");
+    status_note(NULL);
+}
+
+static int answered = -1, answer_wanted;
+int web_link_auth_answer(int keep)
+{
+    answered = keep;
+    return answer_wanted ? 0 : -1;
+}
+
+static void account_answer_api(const char *key)
+{
+    const int32_t was = console_effective_user();
+    console_user_test_foreground(77);
+    for (int i = 0; i < 4; i++) {
+        answer_wanted = i < 2;
+        answered = -1;
+        ask_core(key, i % 2 ? "/api/login-other" : "/api/login-keep", i < 2 ? "202" : "409");
+        assert(answered == !(i % 2));
+    }
+    answer_wanted = 1; // nobody known on screen: no yes, but a no
+    answered = -1;
+    console_user_test_foreground(-1);
+    ask_core(key, "/api/login-keep", "409");
+    assert(answered == -1);
+    ask_core(key, "/api/login-other", "202");
+    assert(answered == 0);
+    console_user_test_foreground(was);
+}
+
 static void quitting_api(const char *key)
 {
     const char *targets[] = {"/api/quit", "/api/state", "/api/chat", "/api/voice",
-                             "/api/events?wait=20", "/api/reconnect", "/api/browser-login",
+                             "/api/events?wait=20", "/api/reconnect", "/api/link-login", "/api/qr-login", "/api/link-browser",
+                             "/api/login-keep", "/api/login-other",
                              "/api/prefs", "/api/quit"};
     int preference = prefs_get("speaker");
     for (size_t i = 0; i < sizeof targets / sizeof *targets; ++i) {
@@ -1593,6 +1685,7 @@ static void menu_text(void)
 }
 
 // Messages: the lists, their order and unread marks, and one chat's messages as text.
+// Names and text in styled letters arrive as plain ones: the menu's font would show empty boxes.
 static void menu_chats(const char *key)
 {
     const char *menu = "x-dcord-menu: 1\r\n";
@@ -1604,12 +1697,12 @@ static void menu_chats(const char *key)
         "{\"user\":{\"id\":\"1\",\"username\":\"me\"},\"users\":[{\"id\":\"2\",\"username\":\"bob\",\"avatar\":\"b0b\"},"
         "{\"id\":\"3\",\"username\":\"Al\"},{\"id\":\"4\",\"username\":\"zoe\"}],"
         "\"relationships\":[{\"id\":\"3\",\"type\":1},{\"id\":\"4\",\"type\":1},{\"id\":\"2\",\"type\":1},{\"id\":\"9\",\"type\":2}],"
-        "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"Alpha\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"10\",\"permissions\":\"3072\"}],"
+        "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"𝗔lpha\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"10\",\"permissions\":\"3072\"}],"
         "\"channels\":[{\"id\":\"11\",\"name\":\"later\",\"type\":0,\"position\":1,\"parent_id\":\"15\",\"last_message_id\":\"900\"},"
         "{\"id\":\"12\",\"name\":\"top\",\"type\":0,\"position\":7},{\"id\":\"13\",\"name\":\"Voice\",\"type\":2},"
-        "{\"id\":\"14\",\"name\":\"news\",\"type\":5,\"position\":0,\"parent_id\":\"15\",\"last_message_id\":\"800\","
+        "{\"id\":\"14\",\"name\":\"𝗻ews\",\"type\":5,\"position\":0,\"parent_id\":\"15\",\"last_message_id\":\"800\","
         "\"permission_overwrites\":[{\"id\":\"10\",\"type\":0,\"allow\":\"0\",\"deny\":\"2048\"}]},"
-        "{\"id\":\"15\",\"name\":\"Chat\",\"type\":4,\"position\":0}]},"
+        "{\"id\":\"15\",\"name\":\"𝗖𝗵𝗮𝘁\",\"type\":4,\"position\":0}]},"
         "{\"id\":\"30\",\"properties\":{\"name\":\"Mine\",\"owner_id\":\"1\"},\"roles\":[{\"id\":\"30\",\"permissions\":\"3072\"}],"
         "\"channels\":[{\"id\":\"31\",\"name\":\"dev\",\"type\":0,\"last_message_id\":\"700\"}]}],"
         "\"merged_members\":[[{\"user_id\":\"1\",\"roles\":[]}],[{\"user_id\":\"1\",\"roles\":[]}]],\"private_channels\":["
@@ -1623,7 +1716,7 @@ static void menu_chats(const char *key)
     assert(ready);
     chat_dispatch("READY", ready);
     cJSON_Delete(ready);
-    cJSON *p = cJSON_Parse("{\"user\":{\"id\":\"4\"},\"status\":\"idle\",\"activities\":[]}");
+    cJSON *p = cJSON_Parse("{\"user\":{\"id\":\"4\"},\"status\":\"idle\",\"activities\":[{\"type\":0,\"name\":\"𝗗oom\"}]}");
     chat_dispatch("PRESENCE_UPDATE", p);
     cJSON_Delete(p);
     assert(!cJSON_GetObjectItem((o = menu_get(key, "?rooms=1", menu)), "audio")); // only for the page that shows it
@@ -1644,7 +1737,7 @@ static void menu_chats(const char *key)
     assert(!strcmp(text_of(r, "name"), "bob, Al") && !strcmp(text_of(r, "server"), "Group") && !*text_of(r, "icon"));
     list = cJSON_GetObjectItem(chats, "friends"); // online first, then by name
     assert(cJSON_GetArraySize(list) == 3 && !strcmp(text_of(cJSON_GetArrayItem(list, 0), "name"), "zoe"));
-    assert(!strcmp(text_of(cJSON_GetArrayItem(list, 0), "status"), "idle") && !*text_of(cJSON_GetArrayItem(list, 0), "chat"));
+    assert(!strcmp(text_of(cJSON_GetArrayItem(list, 0), "status"), "idle") && !strcmp(text_of(cJSON_GetArrayItem(list, 0), "game"), "Doom") && !*text_of(cJSON_GetArrayItem(list, 0), "chat"));
     assert(!strcmp(text_of(cJSON_GetArrayItem(list, 1), "name"), "Al") && !strcmp(text_of(cJSON_GetArrayItem(list, 1), "chat"), "22"));
     list = cJSON_GetObjectItem(chats, "servers");
     r = cJSON_GetArrayItem(list, 0);
@@ -1656,10 +1749,20 @@ static void menu_chats(const char *key)
     assert(!strcmp(text_of(cJSON_GetArrayItem(list, 1), "name"), "news") && !strcmp(text_of(cJSON_GetArrayItem(list, 1), "category"), "Chat"));
     assert(!strcmp(text_of(o, "chat"), "11") && !strcmp(text_of(o, "newest"), "900"));
     cJSON_Delete(o);
+    for (int muted = 1; muted >= 0; muted--) { // a muted direct chat stays in the list and out of the number
+        p = cJSON_Parse(muted ? "{\"guild_id\":null,\"channel_overrides\":[{\"channel_id\":\"20\",\"muted\":true}]}" : "{\"guild_id\":null,\"channel_overrides\":[]}");
+        chat_dispatch("USER_GUILD_SETTINGS_UPDATE", p);
+        cJSON_Delete(p);
+        o = menu_get(key, "?counts=1&chats=1", menu);
+        assert(json_int(o, "waiting", -1) == (muted ? 1 : 3));
+        list = cJSON_GetObjectItem(cJSON_GetObjectItem(o, "chats"), "recent");
+        assert(cJSON_GetArraySize(list) == 3 && !strcmp(text_of(cJSON_GetArrayItem(list, 1), "name"), "bob")); // with the unread ones
+        cJSON_Delete(o);
+    }
 
     menu_status = 200;
     menu_body = "[{\"id\":\"503\",\"channel_id\":\"20\",\"type\":6,\"author\":{\"id\":\"2\"}},"
-                "{\"id\":\"502\",\"channel_id\":\"20\",\"type\":0,\"content\":\"hi <@2> <@77> <@!78> <#79>\",\"mentions\":[{\"id\":\"77\",\"username\":\"new\"}],\"timestamp\":\"2026-11-06T18:14:03\",\"author\":{\"id\":\"1\",\"username\":\"me\"}},"
+                "{\"id\":\"502\",\"channel_id\":\"20\",\"type\":0,\"content\":\"𝗵𝗶 <@2> <@77> <@!78> <#79>\",\"mentions\":[{\"id\":\"77\",\"username\":\"new\"}],\"timestamp\":\"2026-11-06T18:14:03\",\"author\":{\"id\":\"1\",\"username\":\"me\"}},"
                 "{\"id\":\"501\",\"channel_id\":\"20\",\"type\":0,\"content\":\"\",\"attachments\":[{}],\"author\":{\"id\":\"2\",\"username\":\"bob\",\"avatar\":\"b0b\"}}]";
     o = menu_messages("channel=20&before=777");
     assert(!strcmp(menu_path, "/channels/20/messages?limit=30&before=777"));
@@ -2124,6 +2227,78 @@ static void broken_names(void)
     }
 }
 
+// What Discord gets from one of the app's or the menu's requests, and what they hear back.
+static char asked[256];
+static int asks;
+static http_response note_discord(const char *method, const char *path, const char *json, const char *token)
+{
+    snprintf(asked, sizeof asked, "%s %s %s %s", method, path, json ? json : "", token);
+    asks++;
+    return (http_response){.status = 200};
+}
+static int answer_of(void (*route)(int, const char *), const char *body)
+{
+    char out[1024];
+    int sv[2], status = 0;
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    route(sv[0], body);
+    close(sv[0]);
+    const ssize_t n = read(sv[1], out, sizeof out - 1);
+    assert(n > 0);
+    out[n] = 0;
+    close(sv[1]);
+    const char *s = strstr(out, "\"status\":");
+    assert(s && sscanf(s, "\"status\":%d", &status) == 1);
+    return status;
+}
+
+static void api_edit(int c, const char *body) { api_change(c, body, 0); }
+static void api_delete(int c, const char *body) { api_change(c, body, 1); }
+static void whose_words(void)
+{
+    chat_reset();
+    chat_set_token("first");
+    cJSON *ready = cJSON_Parse("{\"user\":{\"id\":\"1\"},\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"G\",\"owner_id\":\"1\"},"
+                               "\"channels\":[{\"id\":\"11\",\"name\":\"a\",\"type\":0}]}],"
+                               "\"read_state\":{\"entries\":[{\"id\":\"20\",\"flags\":4}]}}");
+    chat_dispatch("READY", ready);
+    cJSON_Delete(ready);
+    status_discord = note_discord;
+    assert(answer_of(api_ack, "{\"channel\":\"11\",\"message\":\"5\"}") == 200);
+    assert(!strcmp(asked, "POST /channels/11/messages/5/ack {\"token\":null,\"flags\":1} first"));
+    assert(answer_of(api_ack, "{\"channel\":\"20\",\"message\":\"5\"}") == 200);
+    assert(!strcmp(asked, "POST /channels/20/messages/5/ack {\"token\":null} first"));
+    // Discord has the flag now; an answer without flags says nothing of them.
+    for (int i = 0; i < 2; i++) {
+        cJSON *ack = cJSON_Parse(i ? "{\"channel_id\":\"11\",\"message_id\":\"6\"}" : "{\"channel_id\":\"11\",\"message_id\":\"5\",\"flags\":1}");
+        chat_dispatch("MESSAGE_ACK", ack);
+        cJSON_Delete(ack);
+    }
+    assert(answer_of(api_ack, "{\"channel\":\"11\",\"message\":\"7\"}") == 200);
+    assert(!strcmp(asked, "POST /channels/11/messages/7/ack {\"token\":null} first"));
+
+    // Typed or pressed under an account: never sent through another one, nor before we know whose it is.
+    static const struct { void (*route)(int, const char *); const char *body; } ways[] = {
+        {api_send, "\"channel\":\"11\",\"content\":\"hi\"}"}, {api_react, "\"channel\":\"11\",\"message\":\"5\",\"emoji\":\"x\"}"},
+        {api_edit, "\"channel\":\"11\",\"message\":\"5\",\"content\":\"hi\"}"}, {api_delete, "\"channel\":\"11\",\"message\":\"5\"}"},
+        {api_dm, "\"user\":\"7\"}"}, {api_ack, "\"channel\":\"11\",\"message\":\"8\"}"}};
+    for (int signed_in = 1; signed_in >= 0; signed_in--) {
+        for (size_t i = 0; i < sizeof ways / sizeof *ways; i++) {
+            char body[256];
+            static const char *const from[] = {"\"me\":\"1\",", "", "\"me\":\"2\",", "\"me\":1,", "\"me\":\"\","};
+            for (int k = 0; k < 5; k++) {
+                const int before = asks, sent = k == 1 || (k == 0 && signed_in);
+                snprintf(body, sizeof body, "{%s%s", from[k], ways[i].body);
+                assert(answer_of(ways[i].route, body) == (sent ? 200 : 409) && asks == before + sent);
+            }
+        }
+        chat_reset(); // the next account's token is there, but not yet who it is
+        chat_set_token("second");
+    }
+    status_discord = NULL;
+    chat_reset();
+}
+
 int main(void)
 {
     // Replies may land on a socketpair end the test already closed (R20-11); the core ignores SIGPIPE too.
@@ -2229,14 +2404,28 @@ int main(void)
 
     health_api(disk);
     menu_api(disk);
+    whose_words();
     rp_setup_api(disk, 0);
     rp_setup_api(disk, 1);
     qr_restart_auth(disk);
+    link_browser_api(disk);
+    account_answer_api(disk);
     person_api(disk);
     relay_api(disk);
     audio_ready_auth(disk);
     request_deadline_and_bounds(disk);
     quit_drain_and_signout(disk);
+
+    // The way to sign in: the link first, then what the person picks, and the link again for the next person.
+    assert(browser_auth_choose(SIGN_IN_QR) == -1); // signed in
+    browser_auth_allow(1);
+    assert(!browser_auth_pending() && browser_auth_next() == SIGN_IN_LINK);
+    assert(browser_auth_choose(SIGN_IN_LINK) == 0 && !browser_auth_pending()); // already this one
+    assert(browser_auth_choose(SIGN_IN_QR) == 0 && browser_auth_pending());
+    assert(browser_auth_next() == SIGN_IN_QR && !browser_auth_pending());
+    browser_auth_allow(1);
+    assert(!browser_auth_pending() && browser_auth_next() == SIGN_IN_LINK);
+    browser_auth_allow(0);
 
     // /api/state is open: the login QR only goes to the key holder.
     status_state("login");
@@ -2245,7 +2434,28 @@ int main(void)
     assert(!strstr(state, "\"qr"));
     free(state);
     state = status_json(1, NULL);
-    assert(strstr(state, "\"qr_url\":\"https://discord.com/ra/test\""));
+    assert(strstr(state, "\"qr_url\":\"https://discord.com/ra/test\"") && !strstr(state, "\"captcha\""));
+    free(state);
+    // The captcha page's code is marked, with the same key rule; a sign-in code ends it.
+    status_captcha("http://192.0.2.1:5/x");
+    state = status_json(0, NULL);
+    assert(!strstr(state, "\"qr") && !strstr(state, "\"captcha\""));
+    free(state);
+    state = status_json(1, NULL);
+    assert(strstr(state, "\"captcha\":true"));
+    free(state);
+    status_qr("https://discord.com/ra/test");
+    state = status_json(1, NULL);
+    assert(!strstr(state, "\"captcha\""));
+    free(state);
+    // Refused: the app may say so without the key; it ends with the state.
+    status_refused(1);
+    state = status_json(0, NULL);
+    assert(strstr(state, "\"refused\":true"));
+    free(state);
+    status_refused(0);
+    state = status_json(0, NULL);
+    assert(!strstr(state, "\"refused\""));
     free(state);
     // R12-3: a FIFO at param.json must not block status_reinstall_init / read_title.
     {

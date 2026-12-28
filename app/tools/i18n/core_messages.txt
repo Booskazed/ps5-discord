@@ -10,10 +10,6 @@ Bluetooth adapter disconnected; waiting for it.
 Bluetooth is not available.
 Broadcasting could not start.
 Broadcasting needs the console.
-Browser login cancelled. Scan the QR code or try again.
-Browser login is available on PS5.
-Browser login timed out. Try again when ready.
-Browser session was rejected. Sign in again in Discord, then return here.
 Can't reach Discord.
 Can't reach Discord. Check your network or DNS blocker.
 Cannot write next to the app
@@ -24,7 +20,6 @@ Capture stopped.
 Control Center menu is coming back. Ready within a minute.
 Controller audio is still releasing. Try Go Live again.
 Could not connect. Is the headset on and close by?
-Could not open Discord again. Try again in a moment.
 Could not open Discord. Try browser login again.
 Could not reach Discord to sign out. Try again.
 Could not reach Discord's stream server.
@@ -44,7 +39,13 @@ Dcord couldn't turn on Remote Play.
 Discord asked for end-to-end encryption the stream did not set up.
 Discord did not accept H.265; turn it off in Settings.
 Discord did not confirm the voice channel.
+Discord didn't accept that sign-in. Try again, or scan the QR code.
+Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord.
+Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code.
+Discord ended your saved sign-in. Choose how to sign in again.
 Discord rate limited the voice connection. Wait a minute and try again.
+Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again.
+Discord wants to check that you're human, and Dcord can't show that check. Try the QR code.
 Discord would not stop the ring.
 Discord's stream server did not take H.264.
 Discord's stream server offered no setup this build supports.
@@ -99,14 +100,16 @@ Rollback snapshot is not ready yet
 Rollback stopped: another version was installed; backup kept
 Set the console's date and time.
 Sign in first.
+Sign out of Discord in the browser and close it. Then choose Browser login.
+Sign out of Discord in your browser, then try again.
 Signed out. Open the app to sign in again.
 Staged files are not ready
 Stop Go Live before activating the user.
 Stop Go Live before turning on Remote Play.
-Switch back to your console user to open Discord.
 Switch to your own console account.
 System checks couldn't start. Try again.
 The PIN has 8 digits.
+The PS5's clock is off by more than five minutes. Set the date and time in the PS5's settings.
 The adapter did not start; retrying.
 The app and core keys don't match. Restart Dcord.
 The app is still open
@@ -133,5 +136,11 @@ Update recovery required; backup kept
 Wait for pairing to finish before activating the user.
 Wait for pairing to finish before turning on Remote Play.
 Wait for pairing to finish first.
-Waiting for Discord to verify your session. Keep this app open.
 Waiting for the console user.
+Couldn't open the browser. Scan the code with your phone's camera.
+Couldn't show Discord's check. Try browser login instead.
+Discord didn't accept the check. Try the new one.
+Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in.
+Discord didn't accept the check. Try browser login instead.
+Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera.
+The check timed out. Scan the QR code to try again.

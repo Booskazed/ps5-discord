@@ -16,6 +16,7 @@ typedef struct {
     int woke;                 // set when wake_fd or read timeout interrupted tls_read_wake
     int dns_failed;
     int cert_date_invalid;
+    const char *split;        // connecting: this name goes out in two parts (tls_unblock.h)
     int timed_out;            // set when overall deadline_ms expired
     tls_cancel_fn cancel;
     void *cancel_ctx;

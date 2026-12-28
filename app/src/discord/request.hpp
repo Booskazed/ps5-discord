@@ -14,8 +14,14 @@ struct Request
 {
     enum class Kind
     {
-        browser_login, // open Discord and import its session on-console
+        browser_login, // take over the sign-in the PS5's browser itself has
         browser_cancel,
+        link_login, // back from the QR code to browser login
+        link_browser, // open the browser, which brings the answer back
+        captcha_browser, // Discord's captcha page in the PS5's browser, when it cannot open over the app
+        qr_login,   // sign in with the phone's Discord app
+        login_keep, // login_confirm: yes, this account (content: its name)
+        login_other,
         qr_restart,
         open_channel, // load history and subscribe to the guild
         load_older,   // the next page of history above what is loaded
@@ -23,6 +29,7 @@ struct Request
         react,        // add (or remove) emoji to message_id in channel_id: Unicode, or a server's name:id
         open_dm,      // find or create the DM with user_id (Snapshot::dm_by_user)
         prefetch,     // load history ahead of an open, without marking it read
+        mark_read,    // message_id, the newest of channel_id, is on screen ("": it is not): read it
         edit,         // replace message_id's content (the account's own message)
         remove,       // delete message_id (the account's own message)
         load_sticker_packs, // Discord's own sticker packs, for the picker (Snapshot::sticker_packs)
@@ -39,6 +46,7 @@ struct Request
         voice_answer, // join a DM's call that rings us: channel_id
         voice_decline,// stop ringing us in channel_id
         voice_leave,  // leave whatever we are in
+        voice_dismiss,// forget a failed join or call that has been told; a call or join under way goes on
         voice_set,    // self mute and deafen: content = the one to change ("mute" or "deaf"), its value there
         voice_person, // local playback: user_id, value (0..200 percent), mute
         voice_output, // the call's audio while the app is on screen: tv, or the USB controller
@@ -56,6 +64,7 @@ struct Request
     };
     Kind kind = Kind::open_channel;
     unsigned account = 0; // generation of the screen snapshot that created this request
+    std::string me; // whose it is, "" when that was not known: submit() fills it in
     std::string guild_id; // empty for a DM
     std::string channel_id;
     std::string content;

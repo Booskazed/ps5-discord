@@ -19,6 +19,7 @@
 
 #include <dave/dave.h>
 #include "log.h"
+#include "props.h"
 #include "tls.h"
 #include "voice_audio.h"
 #include "voice_proto.h"
@@ -42,6 +43,7 @@ static const char *state_names[] = {"idle", "joining", "connecting", "securing",
 typedef struct {
     // copied from the gateway when the thread starts
     char endpoint[256], token[128], session_id[64], server_id[IDS], channel_id[IDS], user_id[IDS];
+    char agent[AGENT_MAX]; // of the account that joined
     _Atomic int stop;   // set (under lock) when a newer state replaces this connection
     ws_conn ws;
     int udp;            // -1 until READY
@@ -671,6 +673,21 @@ void voice_leave_deferred(void)
     pthread_mutex_unlock(&lock);
 }
 
+// Only the failure: a join or call that came up since goes on, and so does one on another device
+// (the failure queued our leave already, a second one could end that call).
+void voice_dismiss_error(void)
+{
+    pthread_mutex_lock(&lock);
+    if (state == V_ERROR) {
+        leaving = 1; // the failed join's answer may still come, or has set the room below again
+        want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
+        session_id[0] = token[0] = endpoint[0] = 0;
+        err_text[0] = 0;
+        set_state_locked(V_IDLE);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 int voice_wait_stopped(int timeout_ms)
 {
     struct timespec until;
@@ -1038,20 +1055,6 @@ static int udp_open(vthread *t, const char *ip, int port)
     return 0;
 }
 
-static int discover(vthread *t, char address[64], uint16_t *port)
-{
-    uint8_t req[74], rep[74];
-    voice_ip_discovery_request(req, t->ssrc);
-    for (int i = 0; i < 5 && !t->stop; i++) {
-        if (send(t->udp, req, sizeof req, 0) != (ssize_t)sizeof req)
-            return -1;
-        ssize_t n = recv(t->udp, rep, sizeof rep, 0);
-        if (n == (ssize_t)sizeof rep && voice_ip_discovery_parse(rep, sizeof rep, address, port) == 0)
-            return 0;
-    }
-    return -1;
-}
-
 // libdave's own reasons (a bad welcome, an unrecognized member, ...).
 static void dave_failed(const char *source, const char *reason, void *user)
 {
@@ -1128,7 +1131,7 @@ static int on_ready(vthread *t, cJSON *d)
     const char *ip = str(d, "ip");
     char address[64];
     uint16_t port = 0;
-    if (!ip || udp_open(t, ip, (int)num(d, "port")) != 0 || discover(t, address, &port) != 0)
+    if (!ip || udp_open(t, ip, (int)num(d, "port")) != 0 || voice_discover(t->udp, t->ssrc, &t->stop, address, &port) != 0)
         return -1; // transport trouble: the caller retries
     LOG("voice: discovered our address, selecting %s", VOICE_MODE_GCM);
     return send_json(t, voice_json_select_udp(address, port, t->mode)) == 0 ? 0 : -1;
@@ -1535,7 +1538,7 @@ static int connect_once(vthread *t)
     if (t->stop)
         return 0;
     snprintf(url, sizeof url, "wss://%s%s", t->endpoint, VOICE_QUERY);
-    if (ws_open_cancel(&t->ws, url, voice_cancelled, t) != 0) {
+    if (ws_open_cancel(&t->ws, url, t->agent, voice_cancelled, t) != 0) {
         tls_close(&t->ws.tls);
         return t->stop ? 0 : VOICE_UNREACHABLE;
     }
@@ -1682,6 +1685,7 @@ static void start_locked(void)
     t->seq_ack = -1;
     copy(t->endpoint, sizeof t->endpoint, endpoint);
     copy(t->token, sizeof t->token, token);
+    props_account_agent(t->agent);
     copy(t->session_id, sizeof t->session_id, session_id);
     copy(t->server_id, sizeof t->server_id, guild[0] ? guild : channel);
     copy(t->channel_id, sizeof t->channel_id, channel);

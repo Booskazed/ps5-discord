@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +65,16 @@ static int id_fail, id_zero;
 static uint64_t available = 20 * 1024 * 1024;
 static char from_path[128], to_path[128];
 
+static int logged;
+static char last_log[200];
+void log_printf(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(last_log, sizeof last_log, fmt, ap);
+    va_end(ap);
+    ++logged;
+}
 int32_t console_effective_user(void) { return effective; }
 int32_t console_foreground_raw(void) { return foreground; }
 int console_is_dummy(int32_t uid) { return uid >= 0 && uid == dummy; }
@@ -95,11 +106,33 @@ int tls_connect_cancel(tls_conn *c, const char *host, const char *port, int64_t 
     assert(i < 2 && net_closes == i);
     assert(!strcmp(host, i ? "remote-auth-gateway.discord.gg" : "discord.com"));
     assert(!strcmp(port, "443") && deadline == mono + 6000);
-    assert(mono == (i + 1) * 1000 && !cancel && !ctx);
+    assert(mono == (i ? 3000 : 1000) && !cancel && !ctx);
+    c->deadline_ms = deadline;
     c->dns_failed = net_fail[i] == 1 || net_fail[i] == 4;
     c->cert_date_invalid = net_fail[i] == 2 || net_fail[i] == 4;
     return net_fail[i] ? -1 : 0;
 }
+static int asked, answered;
+static long long clock_off;
+int tls_write_all(tls_conn *c, const void *buf, size_t len)
+{
+    (void)c;
+    assert(net_calls == 1 && len < 300 && !strncmp(buf, "HEAD /api/v9/gateway HTTP/1.0\r\nHost: discord.com\r\n", 50));
+    ++asked;
+    answered = 0;
+    return 0;
+}
+void tls_set_deadline(tls_conn *c, int64_t deadline) { (void)c; assert(deadline == mono + 3000); }
+int tls_read(tls_conn *c, void *buf, size_t len)
+{
+    static const char *const parts[] = {"HTTP/1.1 200 OK\r\nDate: x\r\n", "\r\n"};
+    (void)c;
+    assert(answered < 2 && len > 100); // not read past the end of the head
+    memcpy(buf, parts[answered], strlen(parts[answered]));
+    return (int)strlen(parts[answered++]);
+}
+void http_check_clock(const char *head) { assert(!strcmp(head, "HTTP/1.1 200 OK\r\nDate: x\r\n\r\n")); }
+long long http_clock_off(void) { return clock_off; }
 void tls_close(tls_conn *c)
 {
     assert(net_closes < net_calls);
@@ -289,8 +322,18 @@ static void lifecycle(void)
     assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(j, "finished_ms")) ==
            (double)wall * 1000 + 123);
     cJSON_Delete(j);
-    assert(launches == 1 && net_calls == 2 && net_closes == 2);
+    assert(launches == 1 && net_calls == 2 && net_closes == 2 && asked == 1 && !logged);
+    // The clock against Discord's: a warning from five minutes on, in either direction, never a block.
+    static const struct { long long off; const char *status; } clocks[] = {{299, "ok"}, {300, "warn"}, {-2760, "warn"}, {0, "ok"}};
+    for (unsigned i = 0; i < sizeof clocks / sizeof *clocks; i++) {
+        clock_off = clocks[i].off;
+        j = snapshot(0);
+        cJSON *c = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(j, "checks"), 2);
+        assert(!strcmp(field(c, "status"), clocks[i].status) && !*field(c, "detail") == !strcmp(clocks[i].status, "ok"));
+        cJSON_Delete(j);
+    }
     reset_probes();
+    resolved = 0; // one check fails: the log says which
     health_start(); // POST after finish starts fresh, clearing all previous results
     wait_entered();
     j = snapshot(1);
@@ -299,6 +342,7 @@ static void lifecycle(void)
     cJSON_Delete(j);
     assert(launches == 2);
     finish_worker();
+    assert(logged == 1 && strstr(last_log, "system check: block: ") && strstr(last_log, "(install)"));
     j = snapshot(0); cJSON_Delete(j);
 
     reset_probes();

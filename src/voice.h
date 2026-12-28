@@ -24,6 +24,7 @@ void voice_join(const char *guild_id, const char *channel_id); // guild_id NULL 
 void voice_join_live(const char *guild_id, const char *channel_id); // never starts a call: see voice_check_live_join
 void voice_check_live_join(int (*live)(const char *channel_id)); // before voice_take_request: drops a waiting voice_join_live whose DM call is over
 void voice_leave(void);
+void voice_dismiss_error(void); // the user has read why it failed: idle again, Discord is told nothing
 // End the call now; the controller worker retains and releases console mute ownership.
 // No console IPC or transaction-lock wait: safe before capture/controller teardown.
 void voice_leave_deferred(void);

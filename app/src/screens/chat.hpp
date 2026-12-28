@@ -46,6 +46,8 @@ class Chat
     bool update(const discord::Snapshot &snapshot, const hui::InputFrame &input, float dt,
                 hui::ui::Feedback &feedback, std::vector<discord::Request> &requests);
     void draw(const discord::Snapshot &snapshot, DrawList &list) const;
+    // The newest message, when its end is on screen and nothing of the chat lies over it; else "".
+    std::string newest_seen(const discord::Snapshot &snapshot) const;
     // Square (or Cross on the DM's profile) asked for voice: once, then false.
     bool take_voice()
     {

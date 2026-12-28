@@ -621,6 +621,40 @@ static void test_ip_discovery(void)
     assert(voice_ip_discovery_parse(rep, 73, addr, &port) != 0);
 }
 
+// Nobody answers the first try; the second one starts with the other packets and gets its address, the third is as usual.
+static void test_voice_discover(void)
+{
+    char addr[64];
+    uint16_t port = 0;
+    uint8_t in[1300], rep[74] = {0, 2, 0, 70};
+    memcpy(rep + 8, "203.0.113.7", 11);
+    rep[73] = 80;
+    for (int call = 0; call < 3; call++) {
+        int s[2];
+        struct timeval tv = {.tv_usec = 1000};
+        assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, s) == 0);
+        assert(setsockopt(s[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) == 0);
+        if (call)
+            assert(send(s[1], rep, sizeof rep, 0) == sizeof rep);
+        assert(voice_discover(s[0], 1, NULL, addr, &port) == (call ? 0 : -1));
+        if (call == 1) // 1182 bytes follow its header
+            assert(recv(s[1], in, sizeof in, MSG_DONTWAIT) == 1200 && in[0] == 0xc3 && in[4] == 1 && in[16] == 0x44 && in[17] == 0x9e);
+        for (int b = 0; call == 1 && b < 2; b++)
+            assert(recv(s[1], in, sizeof in, MSG_DONTWAIT) == 1 && in[0] == b);
+        for (int i = 0; i < (call ? 1 : 5); i++)
+            assert(recv(s[1], in, sizeof in, MSG_DONTWAIT) == 74 && in[1] == 1);
+        assert(recv(s[1], in, sizeof in, MSG_DONTWAIT) == -1);
+        close(s[0]);
+        close(s[1]);
+    }
+    assert(port == 80 && strcmp(addr, "203.0.113.7") == 0);
+    int s[2]; // nothing can be sent: given up at once
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, s) == 0 && close(s[1]) == 0);
+    const int64_t from = tls_now_ms();
+    assert(voice_discover(s[0], 1, NULL, addr, &port) == -1 && tls_now_ms() - from < 150);
+    close(s[0]);
+}
+
 static void test_voice_json(void)
 {
     cJSON *j = parse_free(voice_json_identify("41", "2", "sess", "tok", 1));
@@ -682,6 +716,15 @@ void voice_test_join_timeout(void);
 static int no_call(const char *id) { (void)id; return 0; }
 static int in_call(const char *id) { (void)id; return 1; }
 
+static int voice_shows(const char *state, const char *channel)
+{
+    cJSON *j = parse_free(voice_state_json());
+    const int same = !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "state")), state) &&
+                     !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "channel")), channel);
+    cJSON_Delete(j);
+    return same;
+}
+
 static void test_voice_state(void)
 {
     voice_op4 op;
@@ -741,6 +784,24 @@ static void test_voice_state(void)
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "state")), "error"));
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "channel")), ""));
     cJSON_Delete(j);
+    // Dismissed: idle, and nothing goes to Discord (a leave could end a call on the phone).
+    // The failed join's late answer brings nothing back, before or after, not even at a later READY.
+    cJSON *late = cJSON_Parse("{\"user_id\":\"1\",\"guild_id\":\"9\",\"channel_id\":\"denied\",\"session_id\":\"late\"}");
+    voice_on_state(late);
+    voice_dismiss_error();
+    assert(voice_shows("idle", "") && !voice_take_request(&op));
+    voice_on_state(late);cJSON_Delete(late);
+    assert(voice_shows("idle", "") && !voice_take_request(&op));
+    cJSON *ready_after = cJSON_Parse("{\"session_id\":\"after-dismiss\",\"guilds\":[]}");
+    voice_on_ready(ready_after);cJSON_Delete(ready_after);
+    assert(voice_shows("idle", "") && !voice_take_request(&op));
+    // A join that has started since is not touched.
+    voice_join("9", "next");assert(voice_take_request(&op) && !strcmp(op.channel, "next"));
+    voice_dismiss_error();
+    assert(voice_shows("joining", "next") && !voice_take_request(&op));
+    voice_leave();(void)voice_take_request(&op);
+    voice_join("9", "denied");assert(voice_take_request(&op));
+    voice_test_join_timeout();assert(voice_take_request(&op) && !op.channel[0]);
     cJSON *later_ready = cJSON_Parse("{\"session_id\":\"after-timeout\",\"guilds\":[]}");
     voice_on_ready(later_ready);cJSON_Delete(later_ready);
     assert(!voice_take_request(&op));voice_leave();(void)voice_take_request(&op);
@@ -2206,7 +2267,8 @@ static void test_overlay_feed(void)
         "\"channels\":[{\"id\":\"11\",\"name\":\"raid-night\",\"type\":0},{\"id\":\"12\",\"name\":\"Raid Voice\",\"type\":2}]}],"
         "\"merged_members\":[[{\"user_id\":\"1\",\"roles\":[\"77\"]}]],"
         "\"private_channels\":[{\"id\":\"20\",\"type\":1,\"recipient_ids\":[\"2\"]},"
-        "{\"id\":\"21\",\"type\":3,\"name\":\"Crew\",\"recipient_ids\":[\"2\",\"3\"]}]}");
+        "{\"id\":\"21\",\"type\":3,\"name\":\"Crew\",\"recipient_ids\":[\"2\",\"3\"]},"
+        "{\"id\":\"22\",\"type\":3,\"recipient_ids\":[\"2\",\"3\"]}]}");
     chat_dispatch("READY", ready);
     cJSON_Delete(ready);
     chat_place p;
@@ -2230,6 +2292,8 @@ static void test_overlay_feed(void)
     assert(chat_call_people("12", call, sizeof call, server, people, 8, &self) == 8);
     assert(!strcmp(server, "Night Shift"));
     assert(!chat_call_people("21", call, sizeof call, server, people, 8, &self) && !server[0]);
+    assert(!strcmp(call, "Crew") && !chat_call_people("20", call, sizeof call, server, people, 8, &self) && !strcmp(call, "Bob"));
+    assert(!chat_call_people("22", call, sizeof call, server, people, 8, &self) && !strcmp(call, "Bob, cy")); // no title: everybody in it
     chat_msg cm;
     cJSON *j = cJSON_Parse("{\"id\":\"900\",\"channel_id\":\"11\",\"type\":0,\"content\":\"<@1> hi <@2>!\","
                            "\"timestamp\":\"2026-11-06T18:14:03.123000+00:00\",\"mentions\":[{\"id\":\"1\"}],"
@@ -2539,6 +2603,7 @@ int main(void)
     test_rtcp();
     test_rtx();
     test_ip_discovery();
+    test_voice_discover();
     test_voice_json();
     test_bin_frame();
     test_voice_state();

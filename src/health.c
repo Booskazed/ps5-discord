@@ -3,6 +3,9 @@
 #include "app_path.h"
 #include "console_user.h"
 #include "core_key.h"
+#include "http.h"
+#include "props.h"
+#include "log.h"
 #include "tls.h"
 
 #include <errno.h>
@@ -27,6 +30,8 @@ int sceKernelGetOpenPsId(void *out);
 // 2026-12-25 UTC: bump each release.
 #define HEALTH_CLOCK_FLOOR INT64_C(1798156800)
 #define HEALTH_CLOCK_SPAN ((INT64_C(20) * 365 + 5) * 24 * 60 * 60) // through 2046-12-25 UTC
+
+#define HEALTH_CLOCK_OFF 300 // seconds
 
 struct health_check {
     const char *id, *status, *detail, *fix;
@@ -92,6 +97,22 @@ static struct health_check health_clock(void)
     return c;
 }
 
+// Over the connection to discord.com that is open already.
+static void health_ask_time(tls_conn *c)
+{
+    static const char ask[] = "HEAD /api/v9/gateway HTTP/1.0\r\nHost: discord.com\r\nUser-Agent: " DCORD_AGENT "\r\n\r\n";
+    char head[8192] = "";
+    size_t n = 0;
+    const int64_t end = tls_now_ms() + 3000; // nice to know, not worth more of a wait
+    if (c->deadline_ms > end)
+        tls_set_deadline(c, end);
+    if (tls_write_all(c, ask, sizeof ask - 1) != 0)
+        return;
+    for (int r; n < sizeof head - 1 && !strstr(head, "\r\n\r\n") && (r = tls_read(c, head + n, sizeof head - 1 - n)) > 0;)
+        head[n += (size_t)r] = 0;
+    http_check_clock(head);
+}
+
 static struct health_check health_network(void)
 {
     struct health_check result = {"network", "ok", "", ""};
@@ -100,6 +121,8 @@ static struct health_check health_network(void)
         tls_conn c = {0};
         int rc = tls_connect_cancel(&c, hosts[i], "443", tls_now_ms() + 6000, NULL, NULL);
         int dns = c.dns_failed, date = c.cert_date_invalid;
+        if (rc == 0 && i == 0)
+            health_ask_time(&c);
         tls_close(&c); // connect initializes the connection even on failure
         if (rc == 0) continue;
         // discord.com worked, so a failure on the QR host is that host alone. Browser
@@ -183,6 +206,8 @@ static void *health_worker(void *unused)
         pthread_mutex_lock(&health_lock);
         health_checks[i] = c;
         pthread_mutex_unlock(&health_lock);
+        if (strcmp(c.status, "ok") != 0)
+            LOG("system check: %s: %s (%s)", c.status, c.detail, c.id);
     }
     pthread_mutex_lock(&health_lock);
     health_finished_ms = health_epoch_ms();
@@ -219,6 +244,7 @@ static void health_launch(void)
         pthread_attr_destroy(&attr);
     }
     if (rc != 0) {
+        LOG("system check: could not start (%d)", rc);
         for (int i = 0; i < HEALTH_CHECK_COUNT; ++i) {
             health_checks[i].status = "block"; // nothing ran: never let Continue through
             health_checks[i].detail = "System checks couldn't start. Try again.";
@@ -248,6 +274,9 @@ char *health_json(const char *voice_error)
     // Who is on screen changes without a rerun, and costs nothing to look up. "retry": no check ran.
     if (strcmp(snapshot[0].status, "running") != 0 && strcmp(snapshot[0].fix, "retry") != 0)
         snapshot[0] = health_console();
+    // A certificate is good for weeks, so Discord works with a clock that is off by less. Known only once it has answered.
+    if (strcmp(snapshot[2].status, "ok") == 0 && llabs(http_clock_off()) >= HEALTH_CLOCK_OFF)
+        snapshot[2] = (struct health_check){"clock", "warn", "The PS5's clock is off by more than five minutes. Set the date and time in the PS5's settings.", "set_clock"};
 
     cJSON *j = cJSON_CreateObject();
     if (!j) return NULL;

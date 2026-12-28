@@ -6,8 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-28
+
+Dcord is unofficial and is not affiliated with Discord or Sony.
+
+### How to get it
+
+- On 0.8.2-alpha.1 or later in `/data/homebrew`, open **Settings → About → Updates → Check**. If
+  0.8.2 or 0.8.3 says **Could not reach GitHub**, press **Check** again.
+- On 0.6 or earlier, install 0.9.2 by hand once. 0.5 and 0.6 say so: **v0.9.2 must be installed by
+  hand**. Use one of the installers (recommended): `dcord-installer.elf` with the zip on a USB
+  drive, `dcord-installer-online.elf` with internet, or `dcord-installer-offline.elf` without
+  internet. Use FTP if you can't use an installer. New users do the same. Get it from the [release
+  page](https://github.com/abhi245y/dcord/releases/tag/v0.9.2). Your sign-in and settings stay.
+- If Dcord is on USB or extended storage, update by FTP there.
+- If you sign in with 0.9.2 and later go back to 0.9.1, you may have to sign in again. If you only
+  update and go back without signing in again, this does not affect you.
+
 ### Added
 
+- **QR sign-in**: If Discord asks for a captcha after you approve the login on your phone,
+  Dcord now shows it in a window over the app. Before, you had to use **Browser login**.
+  You complete the check yourself. Sometimes it passes without a puzzle. Dcord does not
+  solve or skip captchas. Tested on one PS5 with firmware 14.42 so far.
 - **Game cover source**: In **Settings → Privacy** you can now choose whether Dcord looks for your
   game's cover in Discord's list or on the patch sites first. A change also applies to the game
   you're playing. Thanks to [Saanicc](https://github.com/Saanicc) (#169).
@@ -16,13 +37,86 @@ All notable changes to this project are documented here. The format follows
   app, Dcord downloads a public homebrew list from GitHub, at most once a day. Turning off **Share
   game activity** stops all of this. Thanks to [Saanicc](https://github.com/Saanicc) (#182).
 
+### Changed
+
+- **Browser login**: It opens the PS5's web browser on Discord's website, where you sign in and then
+  close the browser yourself. Dcord now gets its own sign-in from Discord instead of using the
+  browser's. Before it is saved, Dcord asks **Is this your account?**
+  If you signed in with the browser before 0.9.2 and Dcord keeps signing you out, sign out once in
+  Dcord and sign in again. The browser then asks for your password again.
+- **New sign-ins**: Dcord now uses the same browser name as the PS5's own browser from start to
+  finish when it talks to Discord. Before, Dcord used a sign-in from the PS5's browser under a
+  different browser name, and Discord could end it. Dcord leaves saved sign-ins that still work
+  alone. Thanks to [skrimming](https://github.com/skrimming) for finding this and sending a change
+  for it (#185).
+- **New sign-in page**: When you're signed out, the sign-in page now shows two large choices,
+  **Browser login** and **Scan a QR code**.
+- **Quit on the sign-in pages**: You could not quit Dcord while you were signed out. Every sign-in
+  page now shows **Quit**: press Triangle and confirm.
+- **Two internet connections**: If Discord refuses a browser login because your network uses two
+  internet connections at once, Dcord now sends the PS5's browser back to Discord for a new sign-in
+  code up to twice without you having to type anything again. If it still fails, Dcord explains what
+  may have gone wrong and suggests **Scan a QR code**.
+- **Sign-in notices**: Dcord now tells you when Discord ended your saved sign-in, when Discord refuses
+  everything Dcord asks for, and when the PS5's clock is off by more than five minutes.
+- **Blocked networks**: If a network blocks Discord, Dcord now tries a second way to connect, but only
+  after the usual one failed. For this it asks Cloudflare or Google for Discord's address, and keeps
+  doing so for up to ten minutes if it works. This does not change the PS5's own web browser.
+- Update libdave to 1.2.2.
+
 ### Fixed
 
+- **Frozen home screen**: Very rarely, adding Dcord's menu and overlay went wrong shortly after
+  Dcord started, and the home screen stood still until you restarted the PS5. Dcord now copes with
+  the most likely cause. If the home screen could still be stuck, Dcord closes it and the PS5 opens
+  it again by itself.
+- **Browser closing during sign-in**: Shortly after starting, Dcord sometimes reloaded the PS5's
+  home screen to load or update its overlay or Control Center menu. This closed the browser in the
+  middle of a sign-in. Dcord now leaves the home screen alone while you're signed out. If a reload
+  is needed after the sign-in, it waits until any game or call has ended.
+- **Empty chats**: If Discord has ended your saved sign-in, Dcord now shows the sign-in page instead
+  of opening with empty chats. If you're in a call or using Go Live, Dcord waits until you're done.
+- **Unfinished sign-ins**: If you quit at **Is this your account?**, Dcord first ends that sign-in
+  at Discord. If a sign-in finishes just as another PS5 user takes over, Dcord does not save it.
+- **Refused new sign-ins**: If Discord refuses a sign-in you just made, Dcord now waits a few seconds
+  and tries once more, and the sign-in page tells you if it is refused again. Dcord's log now also says
+  when and why you have to sign in again.
+- **Signed out stays signed out**: After you signed out, Dcord could sign in again with an old 0.6
+  sign-in that the update could not move. Now you stay signed out, and another PS5 user's sign-in
+  is not touched.
+- **Account switch while sending**: If you switched Discord accounts just as you sent, edited,
+  deleted or reacted to a message in the app or the Control Center menu, it could happen from the
+  other account. Dcord now does not send it in that case (calls, your status and signing out are not
+  part of this fix).
 - **Missing game icons**: Games that Discord lists without an icon, such as GTA VI, show their
   icon again in your status (#177).
 - **Icon search retries**: If the search for a game's icon fails because of the connection, Dcord
   now tries again a few times during the next half hour. Before, the icon stayed missing until you
   restarted Dcord.
+- **Late picture on your stream**: When the first person started watching your Go Live, the picture
+  could sometimes arrive about 3 seconds after the sound. Dcord now asks for the first picture at
+  the right moment, and asks again after half a second if none has come.
+- **Second viewer in Go Live**: When another person joined a stream that already had a viewer, they
+  could wait up to 3 seconds for the first picture. Dcord now asks for a new picture for them right
+  away, and again after half a second if none has gone out. This was tested on a computer only, not
+  with two people watching at the same time.
+- **USB installer**: If an earlier install was cut short, the USB installer stopped with **previous
+  backup needs attention**. Now it sorts that out by itself, like the online and offline installers.
+- **Open chats are marked as read**: Messages that arrive while their chat is open are now marked as
+  read, as long as Dcord is in front, the newest message is visible and nothing covers the chat. This
+  does not happen if no button has been pressed for five minutes.
+- **Muted chats and the Messages number**: Muted direct chats no longer add to the red number at
+  **Messages** in the Control Center menu.
+- **"Voice lost" after a failed join**: Closing the "Couldn't join" card now also removes "Voice
+  lost" from the top of the screen. Before, it stayed until you joined another room, pressed Leave
+  or quit Dcord, even though you had never been in a call.
+- **Calls in group chats without a title**: In a call in a group chat without a title, Dcord named
+  only one person of the group. It now names everybody in it.
+- **Styled letters in the Control Center menu**: Names of channels, servers, categories and games,
+  and message text, showed empty boxes when they used styled letters, such as bold or fancy Unicode
+  letters. They now show in normal letters.
+- **Cross button symbol on message actions**: In the app, the Cross button symbol always stood
+  beside "Reply", even when another action was selected. It now stands beside the selected action.
 
 ## [0.9.1] - 2026-12-27
 
@@ -523,7 +617,8 @@ First alpha of the native app. Text chat works; voice does not exist yet.
 - The session token is stored unencrypted on the console.
 - The status web UI has no authentication on the local network.
 
-[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/abhi245y/dcord/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/abhi245y/dcord/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/abhi245y/dcord/compare/v0.9.0-rc.1...v0.9.1
 [0.9.0-rc.1]: https://github.com/abhi245y/dcord/compare/v0.8.3-alpha...v0.9.0-rc.1
 [0.8.3-alpha]: https://github.com/abhi245y/dcord/compare/v0.8.2-alpha.1...v0.8.3-alpha

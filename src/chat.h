@@ -108,6 +108,7 @@ int chat_newest(const char *channel_id, char *out, size_t cap);
 void chat_last_id(const char *channel_id, char *out, size_t cap);
 const char *chat_later_id(const char *a, const char *b);
 // The id to acknowledge once message_id was shown, never one behind what is read; 0: nothing to send.
-int chat_read_upto(const char *channel_id, const char *message_id, char *out, size_t cap);
+// flags: the read mark's flags as Discord's own app sends them, or -1 when Discord has them already.
+int chat_read_upto(const char *channel_id, const char *message_id, char *out, size_t cap, int *flags);
 // Another number after a message was edited or deleted in the channel chat_newest was last asked for.
 unsigned chat_edits(void);

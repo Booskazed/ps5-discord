@@ -59,9 +59,6 @@ msgstr "@sen, #"
 msgid "@you in {0}"
 msgstr "@sen, {0}"
 
-msgid "A game with no sound no longer interrupts the call or mutes the TV."
-msgstr "Sesi olmayan bir oyun artık aramayı kesmiyor ve televizyonun sesini kapatmıyor."
-
 msgid "A new version is available"
 msgstr "Yeni bir sürüm var"
 
@@ -191,9 +188,6 @@ msgstr "Otomatik"
 msgid "Auto adjusts for Nitro. Lower it if viewers stutter. Applies to your next Go Live."
 msgstr "Otomatik, Nitro'ya göre ayarlar. İzleyiciler takılma yaşıyorsa düşür. Bir sonraki Yayın Aç için geçerlidir."
 
-msgid "Auto is the new default bitrate: about 4 Mbit/s without Nitro, 6 to 9 Mbit/s with it."
-msgstr "Yeni varsayılan bit hızı Otomatik: Nitro olmadan yaklaşık 4 Mbit/sn, Nitro ile 6 ila 9 Mbit/sn."
-
 msgid "Automatic"
 msgstr "Otomatik"
 
@@ -215,8 +209,8 @@ msgstr "Geri"
 msgid "Back to chat"
 msgstr "Sohbete dön"
 
-msgid "Back to the QR code in a moment."
-msgstr "Birazdan QR koda dönülecek."
+msgid "Back to sign-in in a moment."
+msgstr "Birazdan giriş ekranına dönülecek."
 
 msgid "Background opacity"
 msgstr "Arka plan opaklığı"
@@ -263,17 +257,8 @@ msgstr "Yayın için konsol gerekir."
 msgid "Browser login"
 msgstr "Tarayıcıyla giriş"
 
-msgid "Browser login cancelled. Scan the QR code or try again."
-msgstr "Tarayıcıyla giriş iptal edildi. QR kodu okut veya tekrar dene."
-
-msgid "Browser login is available on PS5."
-msgstr "Tarayıcıyla giriş PS5'te kullanılabilir."
-
-msgid "Browser login timed out. Try again when ready."
-msgstr "Tarayıcıyla giriş zaman aşımına uğradı. Hazır olunca tekrar dene."
-
-msgid "Browser session was rejected. Sign in again in Discord, then return here."
-msgstr "Tarayıcı oturumu reddedildi. Discord'da yeniden giriş yap, sonra buraya dön."
+msgid "Browser login now gets Dcord its own sign-in from Discord, instead of using the sign-in of the PS5's web browser."
+msgstr "Tarayıcıyla giriş artık PS5'in web tarayıcısındaki oturumu kullanmak yerine Dcord için Discord'da ayrı bir oturum açıyor."
 
 msgid "Button hold time"
 msgstr "Tuşu basılı tutma süresi"
@@ -416,11 +401,11 @@ msgstr "Tümünü temizle"
 msgid "Close"
 msgstr "Kapat"
 
-msgid "Close browser to return here"
-msgstr "Buraya dönmek için tarayıcıyı kapat"
-
 msgid "Closed the browser too soon? Open it again."
 msgstr "Tarayıcıyı çok mu erken kapattın? Tekrar aç."
+
+msgid "Closed the check too soon?"
+msgstr "Kontrolü çok erken mi kapattın?"
 
 msgid "Colour blends"
 msgstr "Renk geçişleri"
@@ -428,8 +413,8 @@ msgstr "Renk geçişleri"
 msgid "Compact"
 msgstr "Kompakt"
 
-msgid "Complete any verification"
-msgstr "Varsa doğrulamayı tamamla"
+msgid "Complete the check"
+msgstr "Kontrolü tamamla"
 
 msgid "Connect"
 msgstr "Bağlan"
@@ -467,9 +452,6 @@ msgstr "Kontrol Merkezi menüsü"
 msgid "Control Center menu is coming back. Ready within a minute."
 msgstr "Kontrol Merkezi menüsü 1 dakika içinde geri gelecek."
 
-msgid "Controller and menus"
-msgstr "Kumanda ve menüler"
-
 msgid "Controller audio is still releasing. Try Go Live again."
 msgstr "Oyun kumandası sesi hâlâ serbest bırakılıyor. Yayın Aç'ı tekrar dene."
 
@@ -478,9 +460,6 @@ msgstr "Kontroller"
 
 msgid "Could not connect. Is the headset on and close by?"
 msgstr "Bağlanılamadı. Kulaklık açık ve yakında mı?"
-
-msgid "Could not open Discord again. Try again in a moment."
-msgstr "Discord yeniden açılamadı. Birazdan tekrar dene."
 
 msgid "Could not open Discord. Try browser login again."
 msgstr "Discord açılamadı. Tarayıcıyla girişi tekrar dene."
@@ -527,8 +506,14 @@ msgstr "{0} kanalına katılınamadı"
 msgid "Couldn't load messages. Switch channels to try again."
 msgstr "Mesajlar yüklenemedi. Tekrar denemek için kanal değiştir."
 
+msgid "Couldn't open the browser. Scan the code with your phone's camera."
+msgstr "Tarayıcı açılamadı. Kodu telefonunun kamerasıyla tara."
+
 msgid "Couldn't save audio settings"
 msgstr "Ses ayarları kaydedilemedi"
+
+msgid "Couldn't show Discord's check. Try browser login instead."
+msgstr "Discord kontrolü gösterilemedi. “Tarayıcıyla girişi dene” seçeneğini seç."
 
 msgid "Couldn’t confirm the request. Check the selected source."
 msgstr "İstek doğrulanamadı. Seçili kaynağı kontrol et."
@@ -620,17 +605,17 @@ msgstr "Dcord artık dokuz dili destekliyor ve PS5'inin dilini kullanıyor."
 msgid "Dcord restored the previous settings."
 msgstr "Dcord önceki ayarları geri yükledi."
 
+msgid "Dcord signs you in automatically"
+msgstr "Dcord otomatik olarak giriş yapar"
+
 msgid "Dcord uses your PS5's language. You can change it in Settings."
 msgstr "Dcord PS5'inin dilini kullanır. Bunu Ayarlar'dan değiştirebilirsin."
 
 msgid "Dcord will activate this user on this PS5 only. After the restart, Dcord also turns on Remote Play for this user. Your own account isn't touched. No PSN sign-in."
 msgstr "Dcord bu kullanıcıyı yalnızca bu PS5'te etkinleştirecek. Yeniden başlatmadan sonra Dcord bu kullanıcı için Uzaktan Oynatma'yı da açar. Kendi hesabına dokunulmaz. PSN girişi yapılmaz."
 
-msgid "Dcord's overlay and Control Center menu come back by themselves after a home screen restart."
-msgstr "Dcord'un kaplaması ve Kontrol Merkezi menüsü, ana ekran yeniden başlayınca kendiliğinden geri gelir."
-
-msgid "Dcord's overlay and Control Center menu work with nexHEN 1.10, loaded before or after Dcord."
-msgstr "Dcord'un kaplaması ve Kontrol Merkezi menüsü nexHEN 1.10 ile çalışır; Dcord'dan önce veya sonra yüklenebilir."
+msgid "Dcord will use this Discord account for this PS5 user."
+msgstr "Dcord bu PS5 kullanıcısı için bu Discord hesabını kullanacak."
 
 msgid "Dcord's own Bluetooth, through a USB Bluetooth adapter plugged into the PS5. The PS5's built-in Bluetooth can't carry headset audio for apps."
 msgstr "PS5'e takılı bir USB Bluetooth adaptörü üzerinden Dcord'un kendi Bluetooth'u. PS5'in yerleşik Bluetooth'u uygulamalar için kulaklık sesi taşıyamaz."
@@ -677,14 +662,44 @@ msgstr "Discord o kanalı onaylamadı. Hâlâ {0} kanalındasın."
 msgid "Discord did not confirm the voice channel."
 msgstr "Discord ses kanalını onaylamadı."
 
-msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, scan the QR code again."
-msgstr "Discord bu konsolun oturumunu sonlandırır ve uygulama oturumu unutur. Arama veya Yayın Aç durur. Geri dönmek için QR kodu yeniden okut."
+msgid "Discord didn't accept that sign-in. Try again, or scan the QR code."
+msgstr "Discord bu girişi kabul etmedi. Tekrar dene veya QR kodunu tara."
+
+msgid "Discord didn't accept that sign-in. Your browser and Dcord may have used different internet connections. Try again, or scan the QR code."
+msgstr "Discord bu girişi kabul etmedi. Tarayıcın ve Dcord farklı internet bağlantıları kullanmış olabilir. Tekrar dene veya QR kodunu tara."
+
+msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
+msgstr "Discord tarayıcıdaki oturumu kabul etmedi. PS5 tarayıcısında yeniden giriş yap, sonra Dcord'a dön."
+
+msgid "Discord didn't accept the check. Try browser login instead."
+msgstr "Discord doğrulamayı kabul etmedi. “Tarayıcıyla girişi dene” seçeneğini seç."
+
+msgid "Discord didn't accept the check. Try the new one."
+msgstr "Discord kontrolü kabul etmedi. Yenisini dene."
+
+msgid "Discord ended your saved sign-in. Choose how to sign in again."
+msgstr "Discord kayıtlı oturumunu sonlandırdı. Tekrar nasıl giriş yapacağını seç."
+
+msgid "Discord ends this console's session and the app forgets it. A call or Go Live stops. To come back, sign in again."
+msgstr "Discord bu konsoldaki oturumu sonlandırır ve uygulama oturumu unutur. Arama veya Yayın Aç durur. Geri dönmek için yeniden giriş yap."
 
 msgid "Discord first"
 msgstr "Önce Discord"
 
+msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
+msgstr "Discord insan olduğunu doğrulamalı. Telefonunu kullanmak istersen onu PS5’inle aynı ağa bağla ve kamerayla kodu tara."
+
 msgid "Discord rate limited the voice connection. Wait a minute and try again."
 msgstr "Discord ses bağlantısını hız sınırına taktı. Bir dakika bekleyip tekrar dene."
+
+msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+msgstr "Discord bu giriş denemesini reddetti. Tekrar denemeden önce birkaç saat bekle. Şimdi tekrar denemek giriş yapmanı zorlaştırabilir."
+
+msgid "Discord refuses this sign-in, so messages won't load. Sign out in Settings, then sign in again."
+msgstr "Discord bu girişi reddettiği için mesajlar yüklenemiyor. Ayarlar'dan çıkış yapıp tekrar giriş yap."
+
+msgid "Discord wants to check that you're human, and Dcord can't show that check. Try the QR code."
+msgstr "Discord insan olduğunu doğrulamak istiyor ama Dcord bu doğrulamayı gösteremiyor. QR kodunu dene."
 
 msgid "Discord would not stop the ring."
 msgstr "Discord zili durdurmadı."
@@ -728,9 +743,6 @@ msgstr "Yankı giderme"
 msgid "Echo removal (experimental)"
 msgstr "Yankı giderme (deneysel)"
 
-msgid "Echo removal (experimental) takes your call's voices coming from the TV out of your microphone. It's on, and you can turn it off in Settings, under Voice."
-msgstr "Yankı giderme (deneysel), görüşmedekilerin TV'den gelen seslerini mikrofonundan çıkarır. Açık durumdadır ve Ayarlar'da, Ses bölümünden kapatabilirsin."
-
 msgid "Echo removal is on"
 msgstr "Yankı giderme açık"
 
@@ -742,9 +754,6 @@ msgstr "Bu aramada yankı giderme çalışmıyor. Yeniden denemek için kapatıp
 
 msgid "Edit"
 msgstr "Düzenle"
-
-msgid "Editing a message keeps its links, mentions and formatting."
-msgstr "Bir mesajı düzenlemek bağlantılarını, bahsetmelerini ve biçimini korur."
 
 msgid "Editing your message"
 msgstr "Mesajın düzenleniyor"
@@ -797,6 +806,9 @@ msgstr "Devam etmek için aşağıdakileri düzelt."
 msgid "Fix the username"
 msgstr "Kullanıcı adını düzelt"
 
+msgid "Fixed a rare home screen freeze after Dcord starts: if it could still be stuck, the PS5 now reopens it by itself."
+msgstr "Dcord açıldıktan sonra ana ekranın nadiren donması giderildi: ana ekran yine de takılı kalabilecekse PS5 artık onu kendiliğinden yeniden açıyor."
+
 msgid "Follow Discord"
 msgstr "Discord'u izle"
 
@@ -832,6 +844,9 @@ msgstr "Aramalarda oyun sesi"
 
 msgid "Game sound in a USB or Bluetooth headset while you are in a call. Lowered while talking turns the game down whenever someone speaks. Off plays only the call."
 msgstr "Aramadayken oyun sesi USB veya Bluetooth kulaklığa gelir. Konuşulurken kısılır seçeneği, biri konuştuğunda oyunun sesini kısar. Kapalı yalnızca aramayı çalar."
+
+msgid "Games that Discord lists without an icon, such as GTA VI, show their icon again in your Discord status."
+msgstr "Discord'un listesinde simgesi olmayan oyunlar, örneğin GTA VI, Discord durumunda simgelerini yeniden gösteriyor."
 
 msgid "Get Started > Skip and Play Offline"
 msgstr "Başla > Atla ve Çevrimdışı Oyna"
@@ -980,23 +995,26 @@ msgstr "Uygulamanın sesleri ve hareketleri."
 msgid "How you open the overlay menu in a game: hold Options, or a combo of 2 or more buttons. Record a combo in the overlay: Settings, Overlay, Record button combo."
 msgstr "Oyunda kaplama menüsünü nasıl açtığın: OPTIONS'ı basılı tut veya 2 ya da daha fazla tuşlu bir kombinasyon kullan. Kombinasyonu kaplamada kaydet: Ayarlar, Kaplama, Tuş kombinasyonu kaydet."
 
-msgid "If GitHub cuts off the list of releases, Dcord checks again by itself."
-msgstr "GitHub sürüm listesini yarıda keserse Dcord kendisi yeniden denetler."
-
-msgid "If a call server accepts the connection but never replies, Dcord closes it after 15 seconds instead of staying on Connecting."
-msgstr "Arama sunucusu bağlantıyı kabul edip yanıt vermezse Dcord, Bağlanıyor'da kalmak yerine bağlantıyı 15 saniye sonra kapatır."
-
 msgid "If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it."
 msgstr "Dcord başladığında kaplama yüklü değilse, yüklemek için ana ekran bir kez yeniden yüklenir."
+
+msgid "If the search for a game's icon fails because of the connection, Dcord tries again a few times during the next half hour."
+msgstr "Bir oyunun simgesi bağlantı sorunu yüzünden bulunamazsa Dcord sonraki yarım saat içinde birkaç kez daha dener."
+
+msgid "If you signed in with the browser before and Dcord keeps signing you out, sign out once in Dcord and sign in again."
+msgstr "Daha önce tarayıcıyla giriş yaptıysan ve Dcord sürekli çıkış yaptırıyorsa, Dcord'da bir kez çıkış yap ve yeniden giriş yap."
+
+msgid "If you switch Discord accounts just as you send, edit, delete or react, it no longer happens from the other account."
+msgstr "Gönderirken, düzenlerken, silerken veya tepki verirken Discord hesabını değiştirirsen işlem artık diğer hesaptan yapılmıyor."
 
 msgid "If your controller stops responding, press the PS button and choose your account."
 msgstr "Oyun kumandan yanıt vermeyi bırakırsa PS tuşuna bas ve hesabını seç."
 
+msgid "In Settings, under Privacy, you can choose where Dcord looks for your game's cover first."
+msgstr "Ayarlar'da, Gizlilik altında, Dcord'un oyununun kapağını ilk nerede arayacağını seçebilirsin."
+
 msgid "In call"
 msgstr "Aramada"
-
-msgid "In the overlay's settings, pressing Down and Cross together no longer opens the wrong choice or crashes the PS5's interface."
-msgstr "Kaplama ayarlarında Aşağı ve Çarpı'ya birlikte basmak artık yanlış seçeneği açmıyor ve PS5 arayüzünü çökertmiyor."
 
 msgid "In use"
 msgstr "Kullanımda"
@@ -1021,6 +1039,9 @@ msgstr "Giriş cihazı"
 
 msgid "Internet and Discord"
 msgstr "İnternet ve Discord"
+
+msgid "Is this your account?"
+msgstr "Bu senin hesabın mı?"
 
 msgid "It downloads in the background; you restart to finish."
 msgstr "Arka planda indirilir; bitirmek için yeniden başlatırsın."
@@ -1087,9 +1108,6 @@ msgstr "Kurulumu bitirmek için aramadan ayrıl."
 
 msgid "Leave the call to turn on H.265."
 msgstr "H.265'i açmak için aramadan ayrıl."
-
-msgid "Leaving a call closes the microphone at once."
-msgstr "Aramadan çıkınca mikrofon hemen kapanır."
 
 msgid "Leaving the call"
 msgstr "Aramadan ayrılınıyor"
@@ -1193,11 +1211,11 @@ msgstr "{0} mesaj gönder"
 msgid "Messages"
 msgstr "Mesajlar"
 
-msgid "Messages deleted together now disappear together in the app and the overlay."
-msgstr "Birlikte silinen mesajlar artık uygulamada ve kaplamada birlikte kaybolur."
-
 msgid "Messages in servers that don't mention you. Follow Discord uses each server's setting from your account. All messages notifies for every one."
 msgstr "Sunucularda senden bahsetmeyen mesajlar. Discord'u izle, hesabındaki her sunucunun ayarını kullanır. Tüm mesajlar hepsi için bildirim gönderir."
+
+msgid "Messages that arrive while their chat is open are now marked as read."
+msgstr "Sohbeti açıkken gelen mesajlar artık okundu olarak işaretleniyor."
 
 msgid "Messages that mention you show up here."
 msgstr "Senden bahseden mesajlar burada görünür."
@@ -1243,6 +1261,9 @@ msgstr "Benim için sustur"
 
 msgid "Muted"
 msgstr "Susturuldu"
+
+msgid "Muted direct chats no longer count in the red number in the Control Center menu."
+msgstr "Sessize alınan özel sohbetler artık Kontrol Merkezi menüsündeki kırmızı sayıya dahil edilmiyor."
 
 msgid "Navigation sounds"
 msgstr "Gezinme sesleri"
@@ -1327,9 +1348,6 @@ msgstr "Gürültü giderme"
 
 msgid "Noise removal (experimental)"
 msgstr "Gürültü giderme (deneysel)"
-
-msgid "Noise removal (experimental) cuts fan noise, room noise and button clicks from your microphone. It's on, and you can turn it off in Settings, under Voice."
-msgstr "Gürültü giderme (deneysel), fan sesini, oda gürültüsünü ve tuş tıklamalarını mikrofonundan temizler. Açık durumdadır ve Ayarlar'da, Ses bölümünden kapatabilirsin."
 
 msgid "Noise removal is on"
 msgstr "Gürültü giderme açık"
@@ -1433,6 +1451,9 @@ msgstr "Açık"
 msgid "On this message"
 msgstr "Bu mesajda"
 
+msgid "One more check"
+msgstr "Bir kontrol daha"
+
 msgid "One more step to finish the update"
 msgstr "Güncellemeyi bitirmek için bir adım kaldı"
 
@@ -1460,8 +1481,8 @@ msgstr "Yeniden aç"
 msgid "Open call"
 msgstr "Aramayı aç"
 
-msgid "Open chats refresh after Discord reconnects."
-msgstr "Discord yeniden bağlanınca açık sohbetler yenilenir."
+msgid "Open check"
+msgstr "Kontrolü aç"
 
 msgid "Open guide"
 msgstr "Rehberi aç"
@@ -1469,14 +1490,14 @@ msgstr "Rehberi aç"
 msgid "Open the Getting started page again."
 msgstr "Başlarken sayfasını yeniden aç."
 
+msgid "Open the check"
+msgstr "Kontrolü aç"
+
 msgid "Open {0}"
 msgstr "{0} aç"
 
 msgid "Opening Discord. Sign in, then close the browser to return here."
 msgstr "Discord açılıyor. Giriş yap, sonra buraya dönmek için tarayıcıyı kapat."
-
-msgid "Opening a channel marks it as read even if its newest message was deleted."
-msgstr "En yeni mesajı silinmiş olsa bile kanalı açmak onu okundu olarak işaretler."
 
 msgid "Opening your Discord session."
 msgstr "Discord oturumun açılıyor."
@@ -1516,9 +1537,6 @@ msgstr "Kaplama yüklenmedi. Oyunlarda konsol mikrofonunu kullanmak için yükle
 
 msgid "Overlay stopped. Press \"Reload overlay\" in Settings."
 msgstr "Kaplama durdu. Ayarlar'da “Kaplamayı yeniden yükle”."
-
-msgid "Overlays"
-msgstr "Kaplamalar"
 
 msgid "PS > Power > Restart PS5"
 msgstr "PS > Güç > PS5'i Yeniden Başlat"
@@ -1610,9 +1628,6 @@ msgstr "Bir tuşa bas..."
 msgid "Press again to delete"
 msgstr "Silmek için tekrar bas"
 
-msgid "Pressing a button twice quickly while reopening Dcord no longer confirms Quit, which ended your call."
-msgstr "Dcord'u yeniden açarken bir düğmeye hızlıca iki kez basmak artık aramanı bitiren “Çık” seçimini onaylamıyor."
-
 msgid "Previous version"
 msgstr "Önceki sürüm"
 
@@ -1643,9 +1658,6 @@ msgstr "Çıkmak, Dcord'u yeniden açana kadar aramaları ve uyarıları durduru
 msgid "Quitting Dcord"
 msgstr "Dcord'dan çıkılıyor"
 
-msgid "Re-adding the Dcord home screen icon keeps navigation and notification sounds, Reduce motion, Swap Cross and Circle and chat text size."
-msgstr "Dcord simgesini silip yeniden eklersen gezinme ve bildirim sesleri, Hareketi azalt, Çarpı ve Daire'nin yerini değiştir ve sohbet yazı boyutu korunur."
-
 msgid "React"
 msgstr "Tepki ver"
 
@@ -1660,6 +1672,9 @@ msgstr "Hazır: bitirmek için yeniden başlat"
 
 msgid "Recent conversations"
 msgstr "Son konuşmalar"
+
+msgid "Recommended"
+msgstr "Önerilen"
 
 msgid "Reconnecting…"
 msgstr "Yeniden bağlanılıyor…"
@@ -1826,6 +1841,12 @@ msgstr "Kayıtlı USB kulaklık cihazı"
 msgid "Saving sign-in"
 msgstr "Giriş kaydediliyor"
 
+msgid "Scan a QR code"
+msgstr "QR kodu tara"
+
+msgid "Scan with the Discord app on your phone, then approve. No typing needed."
+msgstr "Telefonundaki Discord uygulamasıyla tara, ardından onayla. Bir şey yazmana gerek yok."
+
 msgid "Scanned. Approve the login on your phone."
 msgstr "Okutuldu. Girişi telefonunda onayla."
 
@@ -1946,8 +1967,8 @@ msgstr "Aramanı oyunların üstünde gösterir: kimin konuştuğu, kaplama men�
 msgid "Sign in first."
 msgstr "Önce giriş yap."
 
-msgid "Sign in on Discord's website"
-msgstr "Discord'un web sitesinde giriş yap"
+msgid "Sign in to Discord"
+msgstr "Discord'a giriş yap"
 
 msgid "Sign in with your phone"
 msgstr "Telefonunla giriş yap"
@@ -1955,14 +1976,26 @@ msgstr "Telefonunla giriş yap"
 msgid "Sign out"
 msgstr "Çıkış yap"
 
+msgid "Sign out of Discord in the browser and close it. Then choose Browser login."
+msgstr "Tarayıcıda Discord'dan çıkış yap ve tarayıcıyı kapat. Ardından Tarayıcıyla giriş seçeneğini seç."
+
+msgid "Sign out of Discord in your browser, then try again."
+msgstr "Tarayıcında Discord'dan çıkış yap, ardından tekrar dene."
+
 msgid "Sign out?"
 msgstr "Çıkış yapılsın mı?"
+
+msgid "Sign-in"
+msgstr "Giriş"
 
 msgid "Sign-in worked but couldn't be saved."
 msgstr "Giriş başarılı ama kaydedilemedi."
 
 msgid "Signed out. Open the app to sign in again."
 msgstr "Çıkış yapıldı. Tekrar giriş yapmak için uygulamayı aç."
+
+msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
+msgstr "Dcord'da Discord'dan çıkış yaparsan PS5 tarayıcısında da çıkış yapılır; tersi de geçerli."
 
 msgid "Signing out…"
 msgstr "Çıkış yapılıyor…"
@@ -1984,6 +2017,9 @@ msgstr "Bazı özellikler çalışmayabilir."
 
 msgid "Someone"
 msgstr "Biri"
+
+msgid "Someone who joins a Go Live that others already watch now gets the picture sooner."
+msgstr "Başkalarının zaten izlediği bir yayına katılan kişiye görüntü artık daha çabuk geliyor."
 
 msgid "Something may not work right."
 msgstr "Bir şeyler düzgün çalışmayabilir."
@@ -2081,9 +2117,6 @@ msgstr "Oyununu aramaya yayınla ve görüntü kalitesini seç."
 msgid "Streaming your game to the call."
 msgstr "Oyunun aramaya yayınlanıyor."
 
-msgid "Streams no longer get stuck on Starting after a call has ended."
-msgstr "Bir arama bittikten sonra yayınlar artık başlatılırken takılı kalmıyor."
-
 msgid "Swap Cross and Circle"
 msgstr "Çarpı ve Daire'nin yerini değiştir"
 
@@ -2092,9 +2125,6 @@ msgstr "Kendi hesabına geri dön"
 
 msgid "Switch back to your account and reopen Dcord"
 msgstr "Kendi hesabına geri dön ve Dcord'u tekrar aç"
-
-msgid "Switch back to your console user to open Discord."
-msgstr "Discord'u açmak için kendi konsol kullanıcına geri dön."
 
 msgid "Switch group"
 msgstr "Grup değiştir"
@@ -2141,6 +2171,9 @@ msgstr "Metin boyutu"
 msgid "Text size: {0}"
 msgstr "Metin boyutu: {0}"
 
+msgid "The \"Voice lost\" message now goes away when you close the card about a failed join."
+msgstr "Başarısız katılma kartını kapattığında “Ses koptu” mesajı da artık kayboluyor."
+
 msgid "The Discord account signed in for this PS5 user. Each PS5 user signs in separately."
 msgstr "Bu PS5 kullanıcısı için giriş yapılan Discord hesabı. Her PS5 kullanıcısı ayrı giriş yapar."
 
@@ -2156,11 +2189,14 @@ msgstr "Yüklemek için PS5 ana ekranı yeniden başlar. Araman bağlı kalır v
 msgid "The PS5 home screen restarts to load the overlay. Open games and apps keep running; reopen them from the home screen."
 msgstr "Kaplamayı yüklemek için PS5 ana ekranı yeniden başlar. Açık oyunlar ve uygulamalar çalışmaya devam eder; onları ana ekrandan yeniden aç."
 
-msgid "The PS5 keyboard opens with your draft."
-msgstr "PS5 klavyesi taslağınla açılır."
+msgid "The PS5's clock is off by more than five minutes. Set the date and time in the PS5's settings."
+msgstr "PS5'in saati beş dakikadan fazla sapmış. PS5 ayarlarından tarih ve saati ayarla."
 
 msgid "The USB headset Dcord uses in Manual mode. Plug it in, then pick it here."
 msgstr "Dcord'un Elle modunda kullandığı USB kulaklık. Tak, sonra buradan seç."
+
+msgid "The USB installer now sorts out an unfinished earlier install by itself."
+msgstr "USB yükleyici artık yarıda kesilen önceki bir kurulumu kendisi düzeltiyor."
 
 msgid "The adapter did not start; retrying."
 msgstr "Adaptör başlamadı; tekrar deneniyor."
@@ -2198,6 +2234,9 @@ msgstr "Yakalama yardımcısı eksik."
 msgid "The capture helper stopped responding."
 msgstr "Yakalama yardımcısı yanıt vermeyi bıraktı."
 
+msgid "The check timed out. Scan the QR code to try again."
+msgstr "Kontrol süresi doldu. Tekrar denemek için QR kodunu tara."
+
 msgid "The console can't tell how your controller is connected. If USB call audio used it since it was plugged in, unplug and replug it first, or the PS button may end the stream."
 msgstr "Konsol, oyun kumandanın nasıl bağlı olduğunu anlayamıyor. Takıldığından beri USB arama sesi onu kullandıysa önce çıkarıp tekrar tak, yoksa PS tuşu yayını sonlandırabilir."
 
@@ -2234,6 +2273,9 @@ msgstr "Kodlayıcı çalışmadı. Yeniden denetlemek veya Uzaktan Oynatma'yı a
 msgid "The encoder is stuck. Restart the PS5."
 msgstr "Kodlayıcı takıldı. PS5'i yeniden başlat."
 
+msgid "The first person who starts watching your Go Live no longer waits about 3 seconds for the picture, as could happen before."
+msgstr "Artık yayınını izlemeye başlayan ilk kişinin görüntü için yaklaşık 3 saniye beklemesi gibi bir durum yaşanmıyor."
+
 msgid "The full notes are on the release page at github.com/abhi245y/dcord"
 msgstr "Notların tamamı sürüm sayfasında: github.com/abhi245y/dcord"
 
@@ -2245,9 +2287,6 @@ msgstr "Dcord'un menülerinde ve kaplamasında kullanılan dil. Otomatik, PS5'in
 
 msgid "The last update failed"
 msgstr "Son güncelleme başarısız oldu"
-
-msgid "The live badge says you are live, then shrinks to a small red light for the whole stream."
-msgstr "Canlı rozeti yayında olduğunu söyler, sonra yayın boyunca küçük bir kırmızı ışığa dönüşür."
 
 msgid "The microphone the call uses. Automatic picks for you. TV / Controller uses the PS5's own microphone."
 msgstr "Aramanın kullandığı mikrofon. Otomatik senin için seçer. TV / Oyun kumandası PS5'in kendi mikrofonunu kullanır."
@@ -2357,6 +2396,9 @@ msgstr "Önce bir şey yaz"
 msgid "Type with Cross. Square erases, Triangle adds a space."
 msgstr "Çarpı ile yaz. Kare siler, Üçgen boşluk ekler."
 
+msgid "Type your email and password on Discord's website, here on your TV."
+msgstr "TV ekranında Discord'un web sitesine e-posta adresini ve şifreni gir."
+
 msgid "USB and Bluetooth headsets for games and calls."
 msgstr "Oyunlar ve aramalar için USB ve Bluetooth kulaklıklar."
 
@@ -2411,6 +2453,9 @@ msgstr "Güncelle"
 msgid "Update recovery required; backup kept"
 msgstr "Güncelleme kurtarması gerekiyor; yedek saklandı"
 
+msgid "Updated Discord's encryption library to 1.2.2."
+msgstr "Discord'un şifreleme kitaplığı 1.2.2 sürümüne güncellendi."
+
 msgid "Updates"
 msgstr "Güncellemeler"
 
@@ -2419,6 +2464,9 @@ msgstr "Güncelleniyor…"
 
 msgid "Use"
 msgstr "Kullan"
+
+msgid "Use another account"
+msgstr "Başka bir hesap kullan"
 
 msgid "Use either menu, both or neither. Change them later in Settings."
 msgstr "Menülerden birini veya ikisini kullan ya da hiçbirini kullanma. Sonra Ayarlar'dan değiştir."
@@ -2431,6 +2479,9 @@ msgstr "Bunu kullan"
 
 msgid "Use lowercase letters."
 msgstr "Küçük harf kullan."
+
+msgid "Use the PS5 browser's sign-in"
+msgstr "PS5 tarayıcısındaki oturumu kullan"
 
 msgid "Use the encoder"
 msgstr "Kodlayıcıyı kullan"
@@ -2477,9 +2528,6 @@ msgstr "Ses odası"
 msgid "Voice rooms"
 msgstr "Ses odaları"
 
-msgid "Voices break up less: late pieces of a voice are put back in order and short gaps are filled."
-msgstr "Sesler daha az kesiliyor: geç gelen parçalar sıraya konuyor ve kısa boşluklar dolduruluyor."
-
 msgid "Volume"
 msgstr "Ses düzeyi"
 
@@ -2494,9 +2542,6 @@ msgstr "Uzaktan Oynatma'yı açmadan önce eşleştirmenin bitmesini bekle."
 
 msgid "Wait for pairing to finish first."
 msgstr "Önce eşleştirmenin bitmesini bekle."
-
-msgid "Waiting for Discord to verify your session. Keep this app open."
-msgstr "Discord'un oturumunu doğrulaması bekleniyor. Bu uygulamayı açık tut."
 
 msgid "Waiting for scan…"
 msgstr "Okutma bekleniyor…"
@@ -2549,9 +2594,6 @@ msgstr "Bu konsolda kimin giriş yaptığı."
 msgid "You"
 msgstr "Sen"
 
-msgid "You can select a Bluetooth headset's microphone as often as you need in the same call."
-msgstr "Aynı aramada Bluetooth kulaklığın mikrofonunu istediğin kadar seçebilirsin."
-
 msgid "You can't read this channel."
 msgstr "Bu kanalı okuyamazsın."
 
@@ -2575,9 +2617,6 @@ msgstr "Bluetooth kulaklığın bağlı değil. Bağla veya başka bir cihaz se�
 
 msgid "Your Discord account on this console."
 msgstr "Bu konsoldaki Discord hesabın."
-
-msgid "Your Discord profile now says you are playing on PlayStation, above the name of your PS5 or PS4 game."
-msgstr "Discord profilinde artık PS5 veya PS4 oyununun adının üzerinde PlayStation'da oynadığın görünüyor."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Sonrasında PS5'in yeniden başlatılması gerekir."

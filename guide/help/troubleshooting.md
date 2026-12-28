@@ -37,10 +37,19 @@ If it repeats, check free space and folder permissions, and share `/data/dcord/l
 
 ## Signing in
 
-**The QR code does not work, or Discord asks for a captcha.** The app cannot show Discord's
-captcha. Press Cross on **Try browser login**, sign in on Discord's website, complete any
-check, then close the browser to come back. Closed it too soon? Cross opens it again;
-Square goes back to the QR code.
+**Discord asks for a captcha after you approve the login on your phone.** Complete it in
+**One more check**. Closed the window too soon? Press <kbd>Cross</kbd> (**Open the check**).
+You can also scan the code on the TV with your phone's camera if the phone is on the same
+network as the PS5. You have five minutes.
+
+**Discord asks again.** Discord may ask again if it does not accept your answer. If Discord
+refuses the sign-in, Dcord does not make a new QR code by itself. Wait a few hours before
+you try again. More tries can make it harder to sign in.
+
+**The QR code does not work.** Choose **Browser login**.
+Sign in on Discord's website and complete any check. Close the PS5's browser when the page
+says **Go back to Dcord**. Closed it too soon? On **Finish signing in**, press <kbd>Cross</kbd>
+(**Open again**).
 
 **"Discord closed the session."** You were signed out elsewhere (a password change, Discord's
 security check, or "Log out all devices"). Quit the app, open it again and sign in.
@@ -49,7 +58,7 @@ security check, or "Log out all devices"). Quit the app, open it again and sign 
 the user who is on screen. Switch to your PS5 user, or sign in with your own account there.
 
 **Signing out.** Settings, Account, **Sign out** ends the session with Discord too and goes
-back to the QR code. If it fails, the message says whether Discord or the Dcord core
+back to **Sign in to Discord**. If it fails, the message says whether Discord or the Dcord core
 could not be reached. Try again once the connection is back.
 
 ## Connection
@@ -191,19 +200,14 @@ instead. In `/data/homebrew`, use FTP only if you can't use the installer. Repla
 with the folder from the same version's zip, then open Dcord. Your Dcord sign-in and settings
 stay either way.
 
-**The USB installer says "previous backup needs attention".** An earlier install was cut short
-or couldn't clean up, so the version before it is still in `/data/homebrew/.PPSA99072.old`. Don't
-delete that folder. Run the
-[online or offline installer](../start/install.md#which-installer) instead; it sorts this out itself.
+**The USB installer says "previous backup needs attention".** The USB installer of 0.9.1 and older
+stops with this message when an earlier install was cut short or couldn't clean up. The version
+before it is then still in `/data/homebrew/.PPSA99072.old`. Don't delete that folder. Download the
+USB installer from the 0.9.2 release or later, or use the
+[online or offline installer](../start/install.md#which-installer). All three sort this out
+themselves.
 
-If you can only use the USB installer, do this over FTP first, then run it again:
-
-- `/data/homebrew/PPSA99072` is missing: rename `.PPSA99072.old` to `PPSA99072`.
-- `/data/homebrew/PPSA99072` is there: move `.PPSA99072.old` to `/data/dcord-old`, and keep it until
-  Dcord opens.
-
-If the online or offline installer shows this message, see
-`/data/homebrew/.dcord-installer/installer.log`.
+If one of them still shows this message, see `/data/homebrew/.dcord-installer/installer.log`.
 
 **Roll back.** Settings, About, **Previous version, Roll back** puts back the version you had
 before the last update; the app closes and you open it again. It is there until the next

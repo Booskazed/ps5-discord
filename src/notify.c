@@ -204,7 +204,7 @@ static void load_notification(void)
 void notify_system(const char *context, const char *text, const char *icon)
 {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
-    static unsigned id;
+    static _Atomic unsigned id; // from several threads
     pthread_once(&once, load_notification);
     char t[200], b[200]; // t on top, small and grey; b the main line
     snprintf(t, sizeof t, "%s", context);
