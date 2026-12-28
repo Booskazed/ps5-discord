@@ -1723,7 +1723,7 @@ static int menu_ref_order(const void *a, const void *b)
 }
 
 // Direct chats, and server channels that mention you. Returns how many messages wait for you:
-// the sum of the red numbers, and one for an unread chat without a number.
+// the sum of the red numbers, and one for an unread chat without a number; muted direct chats are left out.
 #define MENU_RECENT 8 // and every unread one
 static int menu_recent(cJSON *out)
 {
@@ -1736,7 +1736,7 @@ static int menu_recent(cJSON *out)
     cJSON_ArrayForEach(c, cJSON_GetObjectItem(tree, "dms"))
         if (target_channel_id(c) && str(c, "last_message_id")) {
             all[n] = (menu_ref){NULL, c, unread_chat(c, &mentions)};
-            if (all[n++].waiting) waiting += mentions > 0 ? mentions : 1;
+            if (all[n++].waiting && !muted_now(override_of(cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "notify"), "@me"), str(c, "id")))) waiting += mentions > 0 ? mentions : 1;
         }
     cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds"))
         cJSON_ArrayForEach(c, cJSON_GetObjectItem(g, "channels"))

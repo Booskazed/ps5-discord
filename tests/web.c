@@ -1742,6 +1742,16 @@ static void menu_chats(const char *key)
     assert(!strcmp(text_of(cJSON_GetArrayItem(list, 1), "name"), "news") && !strcmp(text_of(cJSON_GetArrayItem(list, 1), "category"), "Chat"));
     assert(!strcmp(text_of(o, "chat"), "11") && !strcmp(text_of(o, "newest"), "900"));
     cJSON_Delete(o);
+    for (int muted = 1; muted >= 0; muted--) { // a muted direct chat stays in the list and out of the number
+        p = cJSON_Parse(muted ? "{\"guild_id\":null,\"channel_overrides\":[{\"channel_id\":\"20\",\"muted\":true}]}" : "{\"guild_id\":null,\"channel_overrides\":[]}");
+        chat_dispatch("USER_GUILD_SETTINGS_UPDATE", p);
+        cJSON_Delete(p);
+        o = menu_get(key, "?counts=1&chats=1", menu);
+        assert(json_int(o, "waiting", -1) == (muted ? 1 : 3));
+        list = cJSON_GetObjectItem(cJSON_GetObjectItem(o, "chats"), "recent");
+        assert(cJSON_GetArraySize(list) == 3 && !strcmp(text_of(cJSON_GetArrayItem(list, 1), "name"), "bob")); // with the unread ones
+        cJSON_Delete(o);
+    }
 
     menu_status = 200;
     menu_body = "[{\"id\":\"503\",\"channel_id\":\"20\",\"type\":6,\"author\":{\"id\":\"2\"}},"
