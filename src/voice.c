@@ -1476,15 +1476,8 @@ static int want_camera(vthread *t)
     pthread_mutex_lock(&lock);
     const int n_wants = cur == t ? camera_wanted(wants) : 0;
     pthread_mutex_unlock(&lock);
-    for (int i = 0; i < t->n_wants; i++) { // one that was wanted is not any more: its memory may be waiting
-        int k = 0;
-        while (k < n_wants && wants[k].ssrc != t->wants[i].ssrc)
-            k++;
-        if (k == n_wants) {
-            camera_tidy();
-            break;
-        }
-    }
+    if (camera_ended()) // also one that came and went before anything was asked for it
+        camera_tidy();
     uint32_t all[PICTURES];
     int n = 0;
     for (int i = 0; i < t->n_pictures; i++) { // in order, each once; a voice's number is never touched, whoever claims it
@@ -1607,7 +1600,7 @@ static int run_session(vthread *t)
     } else {
         cameras_gone(t); // a new session has other numbers, and says them
         if (t->video)
-            camera_tidy(); // n_wants is forgotten here, so want_camera() would not see that they ended
+            camera_tidy();
         t->video = cameras;
         t->n_pictures = t->n_said = 0;
         t->n_voices = 0;

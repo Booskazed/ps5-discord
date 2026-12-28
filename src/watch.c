@@ -1073,6 +1073,7 @@ static void *watch_main(void *arg)
         close(c->udp);
     free(c);
     stream_hold(0);
+    camera_beside_stream(0);
     pthread_mutex_lock(&lock);
     running = 0;
     pthread_cond_broadcast(&changed);
@@ -1136,12 +1137,14 @@ int watch_start(const char *owner, const char **why)
         created = asked = 0;
         want_call = id;
         vau_show_begin(id);
+        camera_beside_stream(1);
         if (start_thread(watch_main, c, NULL) == 0) {
             copy(state, sizeof state, "starting");
             gw_push(20);
         } else {
             want = running = 0;
             vau_show_end();
+            camera_beside_stream(0);
             no = "Could not start.";
             undo = 1;
         }

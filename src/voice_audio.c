@@ -1666,22 +1666,74 @@ static int peer_listen(peer *p)
 
 #define RX_SOUNDS 64   // packets one tick takes at most
 #define RX_VIDEOS 1024 // apart from the sounds: a camera's whole picture comes as one burst, and speech may stand behind it
-static void (*video_take)(const uint8_t *pkt, size_t n);
+static vau_take video_take;
 static unsigned line_number, line_count, line_keys;
+static unsigned video_timed, video_untimed; // packets given away with a time of arrival, and without
 
 // Lock held. A burst has to fit between two ticks; without a camera the socket stays as it always was.
 static void video_room(void)
 {
-    const int room = 1 << 20;
+    const int room = 1 << 20, timed = video_take != NULL;
     if (video_take && udp >= 0)
         setsockopt(udp, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
+    if (udp >= 0)
+        setsockopt(udp, SOL_SOCKET, SO_TIMESTAMP, &timed, sizeof timed); // refused: the packets come without a time
+}
+
+// The clock that only goes forward, minus the wall clock the system stamps packets with. One look for all packets of a tick:
+// a pause between the two readings must not move one packet against its neighbours. The shortest of three looks counts.
+// NO_TIME: the wall clock was set since the last look.
+#define NO_TIME INT64_MIN
+static int64_t clock_apart(void)
+{
+    static int64_t before;
+    int64_t apart = 0, best = INT64_MAX;
+    for (int i = 0; i < 3; i++) {
+        struct timespec a, real, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        clock_gettime(CLOCK_REALTIME, &real);
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        const int64_t from = (int64_t)a.tv_sec * 1000000 + a.tv_nsec / 1000, to = (int64_t)b.tv_sec * 1000000 + b.tv_nsec / 1000;
+        if (to - from < best)
+            best = to - from, apart = from + (to - from) / 2 - ((int64_t)real.tv_sec * 1000000 + real.tv_nsec / 1000);
+    }
+    const int64_t moved = apart - before;
+    before = apart;
+    return moved > -2000 && moved < 2000 ? apart : NO_TIME;
+}
+
+// The socket is read every 20 ms, so the system says when a packet came. *at: 0 when it does not, or its clock was set.
+static ssize_t receive_timed(uint8_t *pkt, size_t cap, int64_t apart, int64_t *at)
+{
+    union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(struct timeval))]; } note;
+    struct iovec v = {pkt, cap};
+    struct msghdr m = {.msg_iov = &v, .msg_iovlen = 1, .msg_control = &note, .msg_controllen = sizeof note};
+    const ssize_t n = recvmsg(udp, &m, MSG_DONTWAIT);
+    if (n < 0)
+        return n;
+    *at = 0;
+    for (struct cmsghdr *c = apart == NO_TIME ? NULL : CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
+        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_TIMESTAMP) {
+            struct timeval came;
+            memcpy(&came, CMSG_DATA(c), sizeof came);
+            const int64_t t = (int64_t)came.tv_sec * 1000000 + came.tv_usec + apart;
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            const int64_t waited = (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000 - t;
+            if (waited > -1000 && waited < 1000000)
+                *at = t;
+        }
+    *(*at ? &video_timed : &video_untimed) += 1;
+    return n;
 }
 
 static void rx(void)
 {
     uint8_t pkt[VAU_MAX_PKT], opus[VAU_MAX_PKT];
+    const int64_t apart = video_take ? clock_apart() : 0;
     for (int sounds = 0, videos = 0; sounds < RX_SOUNDS && videos < RX_VIDEOS && udp >= 0; sounds++) {
-        ssize_t n = recv(udp, pkt, sizeof pkt, MSG_DONTWAIT);
+        int64_t at = 0;
+        ssize_t n = video_take ? receive_timed(pkt, sizeof pkt, apart, &at) : recv(udp, pkt, sizeof pkt, MSG_DONTWAIT);
         if (n < 0) {
             udp_error("receive");
             break;
@@ -1690,9 +1742,11 @@ static void rx(void)
         if (n >= 12 && !report && (pkt[1] & 0x7f) != VAU_RTP_PT) { // before everything about voices: not a missing one
             sounds--, videos++;
             if (video_take && attached)
-                video_take(pkt, (size_t)n);
+                video_take(pkt, (size_t)n, at, line_number);
             continue;
         }
+        if (n >= 12 && !report && video_take && attached) // voices stand in the same count of arrivals; deafened too
+            video_take(pkt, (size_t)n, at, line_number);
         if (n < 12 || deaf || !attached)
             continue;
         st_rx++;
@@ -1737,7 +1791,7 @@ static void rx(void)
     }
 }
 
-void vau_video(void (*take)(const uint8_t *pkt, size_t n))
+void vau_video(vau_take take)
 {
     pthread_mutex_lock(&mu);
     video_take = take;
@@ -1748,7 +1802,7 @@ void vau_video(void (*take)(const uint8_t *pkt, size_t n))
 void vau_line_now(vau_line *out)
 {
     pthread_mutex_lock(&mu);
-    *out = (vau_line){.number = line_number, .keys = line_keys, .ssrc = my_ssrc, .dave_version = dave_version};
+    *out = (vau_line){.number = line_number, .keys = line_keys, .ssrc = my_ssrc, .dave_version = dave_version, .timed = video_timed, .untimed = video_untimed};
     memcpy(out->key, key, sizeof out->key);
     pthread_mutex_unlock(&mu);
 }

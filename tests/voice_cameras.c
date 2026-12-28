@@ -107,7 +107,7 @@ static int told(const char *text)
     "{\"rid\":\"100\",\"quality\":100,\"ssrc\":555,\"rtx_ssrc\":556,\"active\":" on "}]}}"
 #define NOBODY "{\"op\":15,\"d\":{\"any\":100}}"
 #define NOTHING "{\"op\":15,\"d\":{\"any\":100,\"555\":0,\"560\":0}}"
-#define THAT_ONE "{\"op\":15,\"d\":{\"any\":100,\"555\":70,\"560\":0}}"
+#define THAT_ONE "{\"op\":15,\"d\":{\"any\":100,\"555\":100,\"560\":0}}"
 
 static int ends;
 static int seen(int slot, const uint8_t *p, size_t n, uint32_t ts, int key_picture, int turn) { (void)slot, (void)n, (void)ts, (void)key_picture, (void)turn; ends += !p; return 1; }

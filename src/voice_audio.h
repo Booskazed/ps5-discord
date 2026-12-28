@@ -124,10 +124,12 @@ int vau_show_packet(DAVEDecryptorHandle dec, const uint8_t *plain, size_t n);
 #define VAU_SHOW_STEPS 25
 void vau_show_delay(int steps);
 void vau_show_end(void); // silent at once, whatever still arrives
-// Cameras (camera.c) come over the call's own connection, whose socket only the engine reads. Packets that are not sound go
-// to `take` as they came, still sealed; it is called by the engine's thread and must not wait. NULL: they are thrown away.
+// Cameras (camera.c) come over the call's own connection, whose socket only the engine reads. Every packet but RTCP goes
+// to `take` as it came, still sealed, voices too, with the time it arrived (microseconds, 0: the
+// system does not say) and the number of the connection it came on; it is called by the engine's thread and must not wait. NULL: they are thrown away.
 // Returns when `take` is no longer running.
-void vau_video(void (*take)(const uint8_t *pkt, size_t n));
+typedef void (*vau_take)(const uint8_t *pkt, size_t n, int64_t at_us, unsigned line);
+void vau_video(vau_take take);
 // The connection as it is now. number: 0 while there is none, another one after every attach. keys: changes whenever a
 // person's DAVE key may have changed.
 typedef struct {
@@ -135,6 +137,7 @@ typedef struct {
     uint8_t key[32];
     uint32_t ssrc;
     int dave_version;
+    unsigned timed, untimed; // packets given to `take` with a time of arrival, and without
 } vau_line;
 void vau_line_now(vau_line *out);
 // Gives the caller's decryptor the person's present key. 0 when there is none yet.

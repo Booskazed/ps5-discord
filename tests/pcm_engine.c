@@ -70,6 +70,7 @@ static int engine_fcntl(int fd, int command, ...)
     return fcntl(fd, command, value);
 }
 static ssize_t engine_recv(int fd, void *bytes, size_t count, int flags);
+static ssize_t engine_recvmsg(int fd, struct msghdr *m, int flags);
 static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags);
 static int engine_encode(OpusEncoder *encoder, const opus_int16 *pcm, int frames,
                          unsigned char *data, opus_int32 max_bytes);
@@ -109,6 +110,7 @@ static void engine_transition(DAVEDecryptorHandle d, DAVEKeyRatchetHandle r)
 #define overlay_state engine_overlay_state
 #define fcntl engine_fcntl
 #define recv engine_recv
+#define recvmsg engine_recvmsg
 #define send engine_send
 #define opus_encode engine_encode
 #define clock_gettime engine_clock_gettime
@@ -228,6 +230,7 @@ static struct {
     unsigned out;
     uint8_t report[VAU_MAX_PKT];
     size_t report_n;
+    int came, came_from, came_count; // packets the last arrival report spoke of, its first number, and the report's own
     int wanted; // the first number the last request for missing packets named
 } wire_by_hand = {.fd = -1};
 
@@ -245,6 +248,23 @@ static ssize_t engine_recv(int fd, void *bytes, size_t count, int flags)
     return recv(fd, bytes, count, flags);
 }
 
+// By hand a packet waited as long in the socket as the test says; -1: this system does not tell.
+static int wire_waited_us = -1;
+static ssize_t engine_recvmsg(int fd, struct msghdr *m, int flags)
+{
+    const ssize_t n = engine_recv(fd, m->msg_iov->iov_base, m->msg_iov->iov_len, flags);
+    if (n < 0 || wire_waited_us < 0) { m->msg_controllen = 0; return n; }
+    struct timespec t;
+    engine_clock_gettime(CLOCK_REALTIME, &t);
+    const int64_t came = (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000 - wire_waited_us;
+    const struct timeval v = {came / 1000000, came % 1000000};
+    struct cmsghdr *c = CMSG_FIRSTHDR(m);
+    c->cmsg_level = SOL_SOCKET, c->cmsg_type = SCM_TIMESTAMP, c->cmsg_len = CMSG_LEN(sizeof v);
+    memcpy(CMSG_DATA(c), &v, sizeof v);
+    m->msg_controllen = CMSG_SPACE(sizeof v);
+    return n;
+}
+
 static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags)
 {
     if (fd == failed_fd && failed_fd >= 0) { errno = ETIMEDOUT; return -1; }
@@ -258,7 +278,8 @@ static ssize_t engine_send(int fd, const void *bytes, size_t count, int flags)
             wire_by_hand.reports++;
             const uint8_t *r = wire_by_hand.report;
             for (size_t i = 0; i + 4 <= wire_by_hand.report_n; i += 4 * (size_t)(1 + (r[i + 2] << 8 | r[i + 3])))
-                if (r[i + 1] == 205) __atomic_store_n(&wire_by_hand.wanted, r[i + 12] << 8 | r[i + 13], __ATOMIC_SEQ_CST);
+                if (r[i] == 0x81 && r[i + 1] == 205) __atomic_store_n(&wire_by_hand.wanted, r[i + 12] << 8 | r[i + 13], __ATOMIC_SEQ_CST);
+                else if (r[i + 1] == 205) wire_by_hand.came_from = r[i + 12] << 8 | r[i + 13], wire_by_hand.came_count = r[i + 19], __atomic_store_n(&wire_by_hand.came, r[i + 14] << 8 | r[i + 15], __ATOMIC_SEQ_CST);
         }
         return (ssize_t)count;
     }
@@ -3695,7 +3716,9 @@ static void one_tick(void)
 }
 
 static unsigned taken;
-static void take_count(const uint8_t *p, size_t n) { assert(n > 12 && (p[1] & 0x7f) != VAU_RTP_PT); taken++; }
+static unsigned taken_voices;
+static int64_t taken_at;
+static void take_count(const uint8_t *p, size_t n, int64_t at, unsigned line) { assert(n > 12 && line == line_number); (p[1] & 0x7f) == VAU_RTP_PT ? taken_voices++ : taken++; taken_at = at; }
 
 static struct { unsigned pictures, keys, ends; int turn; size_t last_n; uint8_t last[8]; } seen_cameras[CAMERAS];
 #define seen_camera seen_cameras[0]
@@ -3749,7 +3772,7 @@ static void cameras(void)
         vau_video(round == 2 ? take_count : NULL);
         memset(&st_net, 0, sizeof st_net);
         const unsigned strangers = st_nopeer, failed = st_open_fail;
-        taken = 0;
+        taken = taken_voices = 0;
         unsigned sent = 0;
         for (unsigned i = 0; i < 300; i++) {
             const unsigned burst = !round ? 0 : i % 50 ? 20 : 700;
@@ -3766,6 +3789,7 @@ static void cameras(void)
         }
         voices[round] = st_net.voices;
         assert(voices[round].lost && st_nopeer == strangers && st_open_fail == failed);
+        assert(taken_voices == (round == 2 ? 300 - 6 - 5 : 0));
         assert(taken == (round == 2 ? sent : 0) && !memcmp(&voices[round], &voices[0], sizeof voices[0]));
     }
     // More than a tick takes: the rest waits, the sound is not forgotten.
@@ -3783,6 +3807,18 @@ static void cameras(void)
     arrives(VAU_RTP_PT, 99, 302, 302 * VAU_FRAME, opus, (size_t)n);
     one_tick();
     assert(taken == 1 && st_rx == before);
+    // When it came, not when it was read; without word from the system no time at all.
+    for (int waited = -1; waited <= 17000; waited += waited < 0 ? 1 : 8500) {
+        struct timespec t;
+        const unsigned timed = video_timed, untimed = video_untimed;
+        wire_waited_us = waited;
+        arrives(101, 555, 1, 1, video, sizeof video);
+        one_tick();
+        engine_clock_gettime(CLOCK_MONOTONIC, &t);
+        const int64_t late = (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000 - taken_at - waited;
+        assert((waited < 0 ? !taken_at : late > -1000 && late < 5000) && video_timed == timed + (waited >= 0) && video_untimed == untimed + (waited < 0));
+    }
+    wire_waited_us = -1;
     vau_set_flags(1, 0);
     vau_video(NULL);
 
@@ -3833,21 +3869,21 @@ static void cameras(void)
     assert(camera_smaller(&size, 0, 9300) && size.wish == 30);
     for (int i = 0; i < 20; i++) assert(!camera_smaller(&size, 0, 10000 + i * 1000) && size.wish == 30); // no smaller one
     assert(!camera_larger(&size, 30000) && !camera_larger(&size, 90000)); // and never up from there
-    // The largest is tried once, after 20 s without a refusal; refused, it goes back to where it was and stays.
+    // The largest after 5 s without a refusal; refused, it goes back to where it was and stays.
     size = (camera_size){.wish = CAMERA_WISH};
-    assert(!camera_larger(&size, 1000) && !camera_smaller(&size, 0, 15000) && !camera_larger(&size, 16000) && !camera_larger(&size, 35000));
-    assert(!camera_smaller(&size, 1, 35900) && camera_larger(&size, 36000) && size.wish == 100 && !camera_larger(&size, 99000));
+    assert(!camera_larger(&size, 1000) && !camera_smaller(&size, 0, 15000) && !camera_larger(&size, 16000) && !camera_larger(&size, 20900));
+    assert(!camera_smaller(&size, 1, 20950) && camera_larger(&size, 21000) && size.wish == 100 && !camera_larger(&size, 99000));
     assert(!camera_smaller(&size, 0, 100000) && !camera_smaller(&size, 0, 101000) && camera_smaller(&size, 0, 102500) && size.wish == CAMERA_WISH);
     assert(!camera_larger(&size, 103000) && !camera_larger(&size, 200000) && size.wish == CAMERA_WISH);
     // No picture at all in the large size: back as well. The small one waits as long as ever.
     assert(!camera_stuck(&size, 200000, 210000));
-    size.wish = 100;
-    assert(!camera_stuck(&size, 200000, 203900) && camera_stuck(&size, 200000, 204000) && size.wish == CAMERA_WISH);
-    // The largest is for one camera alone: a second one takes it back, and that was its one try.
     size = (camera_size){.wish = 100};
-    assert(camera_shared(&size) && size.wish == CAMERA_WISH && size.tried && !camera_larger(&size, 1) && !camera_larger(&size, 90000));
+    assert(!camera_stuck(&size, 200000, 203900) && camera_stuck(&size, 200000, 204000) && size.wish == CAMERA_WISH && !camera_larger(&size, 1) && !camera_larger(&size, 90000));
+    // The largest is for one camera alone: a second one takes it back, and alone again it gets it again.
+    size = (camera_size){.wish = 100};
+    assert(camera_shared(&size) && size.wish == CAMERA_WISH && !camera_larger(&size, 1) && !camera_larger(&size, 4900) && camera_larger(&size, 5001) && size.wish == 100);
     size = (camera_size){.wish = CAMERA_WISH};
-    assert(!camera_shared(&size) && !size.tried); // one that was not large keeps its try
+    assert(!camera_shared(&size));
     camera_numbers("123", 0, 0);
     assert(!camera_on("123") && !camera_watch(0, "123", camera_seen) && !camera_watch(0, "", camera_seen) && !camera_watch(0, NULL, camera_seen));
     vau_attach(fds[0], transport_key, 42, "self", 0);
@@ -3880,10 +3916,39 @@ static void cameras(void)
     memcpy(turned + 8, next, sizeof next);
     arrives(0x1000 | 101 | 0x80, 555, 3, 65539u * 3000, turned, sizeof turned);
     assert(camera_within(3000, 5, 0) && seen_camera.turn == 1 && seen_camera.last_n == 4 + sizeof next);
+    // Discord's server hears when its numbered packets came (header note 5): voices, others' pictures and ours, in one count.
+    assert(!wire_by_hand.came);
+    wire_waited_us = 3000;
+    uint8_t counted[8 + sizeof next] = {0xbe, 0xde, 0, 1, 0x51, 0, 7};
+    memcpy(counted + 8, next, sizeof next);
+    arrives(0x1000 | 101 | 0x80, 555, 4, 65540u * 3000, counted, sizeof counted);
+    counted[6] = 8;
+    arrives(0x1000 | VAU_RTP_PT, 99, 500, 1, counted, sizeof counted);
+    counted[6] = 10; // 9 is missing
+    arrives(0x1000 | 101 | 0x80, 557, 2, 6000, counted, sizeof counted);
+    for (int i = 0; i < 200 && !__atomic_load_n(&wire_by_hand.came, __ATOMIC_SEQ_CST); i++) camera_within(5, 99, 0);
+    assert(wire_by_hand.came == 4 && wire_by_hand.came_from == 7);
+    wire_waited_us = -1; // no time of arrival, no word about it
+    wire_by_hand.came = 0;
+    counted[6] = 11;
+    arrives(0x1000 | 101 | 0x80, 555, 5, 65541u * 3000, counted, sizeof counted);
+    for (int i = 0; i < 60; i++) camera_within(5, 99, 0);
+    assert(!wire_by_hand.came);
     camera_stop(0);
     assert(seen_camera.ends == 1 && !camera_watched(0, user) && !user[0]);
     camera_stop(0); // nothing left to close
     assert(seen_camera.ends == 1);
+    // Another camera on the same connection: the reports go on counting where they were.
+    const int told = wire_by_hand.came_count;
+    wire_waited_us = 3000;
+    assert(camera_watch(1, "456", camera_seen));
+    usleep(120000);
+    counted[6] = 200;
+    arrives(0x1000 | 101 | 0x80, 557, 7, 6000, counted, sizeof counted);
+    for (int i = 0; i < 200 && !__atomic_load_n(&wire_by_hand.came, __ATOMIC_SEQ_CST); i++) slot_within(1, 5, 99, 0);
+    assert(wire_by_hand.came == 1 && wire_by_hand.came_from == 200 && wire_by_hand.came_count == ((told + 1) & 255));
+    wire_waited_us = -1;
+    camera_stop(1);
 
     // Off, other numbers, the call's end: closed at once, and it does not open again by itself.
     for (int how = 0; how < 3; how++) {
@@ -3910,6 +3975,28 @@ static void cameras(void)
     PICTURE(2, next);
     assert(camera_within(3000, 1, 1) && seen_camera.pictures == 1 && !camera_watched(0, NULL));
     close_after = 0;
+    // One that ended by itself, and another before it was tidied up: what came between is not told as lost.
+    wire_waited_us = 3000;
+    camera_numbers("456", 557, 558);
+    memset(&seen_camera, 0, sizeof seen_camera);
+    assert(camera_watch(1, "456", camera_seen));
+    counted[6] = 210;
+    arrives(0x1000 | 101 | 0x80, 557, 8, 6000, counted, sizeof counted);
+    slot_within(1, 150, 99, 0);
+    camera_ended(); // of those before
+    camera_numbers("456", 0, 0);
+    int over = 0;
+    for (int i = 0; i < 200 && !(over = camera_ended()); i++) usleep(5000);
+    assert(over && !camera_ended() && !video_take);
+    wire_by_hand.came = 0;
+    memset(seen_cameras, 0, sizeof seen_cameras);
+    assert(camera_watch(0, "123", camera_seen));
+    counted[6] = 215;
+    arrives(0x1000 | 101 | 0x80, 555, 9, 6000, counted, sizeof counted);
+    for (int i = 0; i < 200 && !__atomic_load_n(&wire_by_hand.came, __ATOMIC_SEQ_CST); i++) camera_within(5, 99, 0);
+    assert(wire_by_hand.came == 1 && wire_by_hand.came_from == 215);
+    wire_waited_us = -1;
+    camera_stop(0), camera_stop(1);
     // The other person's camera replaces the first; a repeated op 12 with the same numbers changes nothing.
     memset(&seen_camera, 0, sizeof seen_camera);
     camera_numbers("456", 557, 558);
@@ -3920,12 +4007,12 @@ static void cameras(void)
     assert(camera_watch(0, "456", camera_seen) && seen_camera.ends == 1);
     seen_camera.ends = 0;
     assert(camera_watched(0, user) == 557 && !strcmp(user, "456"));
-    vau_detach(); // the connection drops and is taken up again: the camera waits
-    camera_within(50, 99, 0);
+    vau_detach(); // the connection drops and is taken up again: the camera waits, and its size is not to blame
+    camera_within(4200, 99, 0);
     vau_attach(fds[0], transport_key, 42, "self", 0);
     arrives(101 | 0x80, 557, 1, 3000, whole, sizeof whole);
     assert(camera_within(3000, 1, 0));
-    assert(!seen_camera.ends);
+    { camera_want one[CAMERAS]; assert(!seen_camera.ends && camera_wanted(one) == 1 && one[0].wish == CAMERA_LARGE); }
     camera_stop(0);
     assert(seen_camera.ends == 1 && !video_take);
     #undef PICTURE
@@ -3935,6 +4022,10 @@ static void cameras(void)
     camera_want wants[CAMERAS];
     memset(seen_cameras, 0, sizeof seen_cameras);
     assert(camera_watch(0, "123", camera_seen));
+    assert(camera_wanted(wants) == 1 && wants[0].ssrc == 555 && wants[0].wish == CAMERA_LARGE); // alone, so large
+    camera_beside_stream(1); // not beside a stream
+    assert(camera_wanted(wants) == 1 && wants[0].wish == CAMERA_WISH);
+    camera_beside_stream(0);
     assert(!camera_watch(1, "123", camera_seen) && !camera_watched(1, NULL) && camera_watched(0, NULL) == 555);
     assert(camera_watch(1, "456", camera_seen) && video_take);
     assert(camera_wanted(wants) == 2 && wants[0].ssrc == 555 && wants[0].wish == CAMERA_WISH && wants[1].ssrc == 557 && wants[1].wish == CAMERA_WISH);

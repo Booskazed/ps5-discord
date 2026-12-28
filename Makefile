@@ -35,7 +35,7 @@ OPUS_INCLUDES := -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/
 
 DS5 := tools/ds5-usb-bridge
 APP_SRC := src/main.c src/data_paths.c src/log.c src/status.c src/health.c src/web.c src/chat.c src/gateway.c src/account_status.c src/remote_auth.c src/captcha.c src/link_auth.c src/loopback.c src/browser_auth.c src/browser_storage.c src/http.c src/props.c src/ws.c src/tls.c src/zstream.c src/ratelimit.c \
-	src/core_key.c src/app_path.c src/voice.c src/voice_proto.c src/voice_audio.c src/voice_jitter.c src/voice_people.c src/controller_voice.c src/broadcast.c src/encoder_check.c src/capture_bc.c src/capture_layouts.c src/golive_opus.c src/rp_pair.c src/rp_activate.c src/console_user.c src/prefs.c src/welcome.c src/notify.c src/stream.c src/playing.c src/update.c src/update_verify.c src/update_zip.c src/resample.c src/overlay.c src/overlay_paint.c src/png_circle.c $(DS5)/pcm_stream.c src/video_rx.c src/camera.c src/watch.c src/h264_order.c
+	src/core_key.c src/app_path.c src/voice.c src/voice_proto.c src/voice_audio.c src/voice_jitter.c src/voice_people.c src/controller_voice.c src/broadcast.c src/encoder_check.c src/capture_bc.c src/capture_layouts.c src/golive_opus.c src/rp_pair.c src/rp_activate.c src/console_user.c src/prefs.c src/welcome.c src/notify.c src/stream.c src/playing.c src/update.c src/update_verify.c src/update_zip.c src/resample.c src/overlay.c src/overlay_paint.c src/png_circle.c $(DS5)/pcm_stream.c src/video_rx.c src/camera.c src/watch.c src/h264_order.c src/arrivals.c
 # Go Live (console only): a loopback Remote Play session (vendored chiaki-ng,
 # third_party/README.md) and the DualSense USB runtime from tools/ds5-usb-bridge.
 CHIAKI := third_party/chiaki-ng
@@ -806,7 +806,7 @@ $(HOST_BUILD)/ds5-usb-test: $(DS5)/test_usb.c $(DS5)/pcm_stream.c $(DS5)/ds5_usb
 	$(HOST_CC) $(HOST_SAN_FLAGS) -std=gnu11 -Wall -Wextra -Werror -g -Itests/ds5_usb_stubs -I$(DS5) -o $@ $(DS5)/test_usb.c $(DS5)/pcm_stream.c tests/ds5_usb_runtime.c $(HOST_LDFLAGS) -lm
 # From the same objects as the host build: our sources with -Werror, the libraries quiet.
 SELFTEST_SRC := tests/selftest.c src/resample.c src/overlay.c src/overlay_paint.c src/png_circle.c src/ws.c src/tls.c src/zstream.c src/log.c src/status.c src/chat.c src/ratelimit.c src/http.c src/props.c \
-	src/core_key.c src/app_path.c src/console_user.c src/voice.c src/voice_proto.c src/voice_audio.c $(VOICE_MODEL_SRC) src/voice_jitter.c src/voice_people.c src/video_rx.c src/camera.c src/h264_order.c src/prefs.c src/notify.c $(DS5)/pcm_stream.c $(OPUS_SRC) \
+	src/core_key.c src/app_path.c src/console_user.c src/voice.c src/voice_proto.c src/voice_audio.c $(VOICE_MODEL_SRC) src/voice_jitter.c src/voice_people.c src/video_rx.c src/arrivals.c src/camera.c src/h264_order.c src/prefs.c src/notify.c $(DS5)/pcm_stream.c $(OPUS_SRC) \
 	$(HOST_DAVE_SRC) $(CJSON)/cJSON.c $(QRGEN)/qrcodegen.c $(ZLIB_SRC) $(ZLIB)/deflate.c $(ZLIB)/trees.c \
 	$(wildcard $(MBED)/library/*.c) build/ca_bundle.c
 $(HOST_BUILD)/selftest: $(patsubst %.c,$(HOST_BUILD)/%.o,$(SELFTEST_SRC)) $(VOICE_MODEL_ECHO_OBJ) | build/build_config.h
@@ -826,8 +826,13 @@ $(HOST_BUILD)/h264-order-test: tests/h264_order.c src/h264_order.c src/h264_orde
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_LEGACY_ASAN) -o $@ tests/h264_order.c src/h264_order.c
 h264-order-test: $(HOST_BUILD)/h264-order-test
 	./$<
-.PHONY: h264-order-test
-test: h264-order-test
+$(HOST_BUILD)/arrivals-test: tests/arrivals.c src/arrivals.c src/arrivals.h src/video_rx.c src/video_rx.h src/h264_order.c
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_LEGACY_ASAN) -o $@ tests/arrivals.c src/arrivals.c src/video_rx.c src/h264_order.c
+arrivals-test: $(HOST_BUILD)/arrivals-test
+	./$<
+.PHONY: h264-order-test arrivals-test
+test: h264-order-test arrivals-test
 
 # What a call says to Discord, with and without friends' cameras: tests/voice_cameras.c includes voice.c.
 $(HOST_BUILD)/tests/voice_cameras.o: src/voice.c src/voice_proto.h src/camera.h | build/build_config.h

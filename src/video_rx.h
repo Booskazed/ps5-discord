@@ -58,6 +58,8 @@ typedef struct {
 void video_rx_init(video_rx *r, vrx_codec codec);
 // A plain (transport-opened) RTP packet of the video SSRC, or with rtx=1 of its RTX SSRC. 0 when malformed.
 int video_rx_put(video_rx *r, const uint8_t *rtp, size_t n, int rtx, int64_t now_ms);
+// The header note of that number in a plain RTP packet, and its length. NULL without one.
+const uint8_t *video_rx_note(const uint8_t *rtp, size_t n, unsigned number, size_t *len);
 // The next whole frame, as the decoder and DAVE want it (Annex B with 4-byte start codes for H.264 and
 // H.265). Returns its length, 0 when none is ready. Call until 0.
 size_t video_rx_get(video_rx *r, uint8_t *out, size_t cap, uint32_t *ts, int *key, int64_t now_ms);

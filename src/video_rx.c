@@ -21,31 +21,42 @@ static vrx_slot *have(video_rx *r, int64_t seq)
     return s->used && s->have && s->seq == seq ? s : NULL;
 }
 
-// The notes in a header extension (RFC 8285, one-byte and two-byte form), of the block b[0..n): which there are and the
-// turn. A block that lies is read as far as it goes.
-static void read_notes(const uint8_t *b, size_t n, unsigned profile, uint8_t *turn, uint16_t notes[VRX_NOTES])
+// The next note in a header extension (RFC 8285, one-byte and two-byte form), of the block b[0..n), from *i on. Returns
+// its number, 0 at the end. A block that lies is read as far as it goes.
+static unsigned next_note(const uint8_t *b, size_t n, unsigned profile, size_t *i, const uint8_t **at, size_t *len)
 {
     const int two = (profile & 0xfff0) == 0x1000;
     if (!two && profile != 0xbede)
-        return;
-    for (size_t i = 0, k = 0; i < n;) {
-        const unsigned id = two ? b[i] : b[i] >> 4;
-        if (!id) { // padding
-            i++;
-            continue;
-        }
-        if (two ? i + 2 > n : id == 15)
-            return;
-        const size_t len = two ? b[i + 1] : (size_t)(b[i] & 15) + 1;
-        i += two ? 2 : 1;
-        if (len > n - i)
-            return;
-        if (k < VRX_NOTES)
-            notes[k++] = (uint16_t)(id << 8 | len);
-        if (id == VRX_EXT_TURN && len == 1)
-            *turn = b[i] & 3; // the other bits say mirrored and which camera
-        i += len;
-    }
+        return 0;
+    while (*i < n && !b[*i]) // padding
+        ++*i;
+    if (*i >= n)
+        return 0;
+    const unsigned id = two ? b[*i] : b[*i] >> 4;
+    if (two ? *i + 2 > n : !id || id == 15) // number 0 with a length is no padding: the block ends there
+        return 0;
+    *len = two ? b[*i + 1] : (size_t)(b[*i] & 15) + 1;
+    *i += two ? 2 : 1;
+    if (*len > n - *i)
+        return 0;
+    *at = b + *i;
+    *i += *len;
+    return id;
+}
+
+const uint8_t *video_rx_note(const uint8_t *p, size_t n, unsigned wanted, size_t *len)
+{
+    const size_t x = n ? 12 + 4 * (size_t)(p[0] & 0x0f) : 0;
+    if (n < 12 || (p[0] >> 6) != 2 || !(p[0] & 0x10) || n < x + 4)
+        return NULL;
+    const size_t size = 4 * (size_t)(p[x + 2] << 8 | p[x + 3]);
+    if (size > n - x - 4)
+        return NULL;
+    const uint8_t *at;
+    for (size_t i = 0, id; (id = next_note(p + x + 4, size, (unsigned)(p[x] << 8 | p[x + 1]), &i, &at, len));)
+        if (id == wanted)
+            return at;
+    return NULL;
 }
 
 int video_rx_put(video_rx *r, const uint8_t *p, size_t n, int rtx, int64_t now)
@@ -70,7 +81,14 @@ int video_rx_put(video_rx *r, const uint8_t *p, size_t n, int rtx, int64_t now)
     uint16_t notes[VRX_NOTES] = {0};
     if (p[0] & 0x10) {
         const size_t x = 12 + 4 * (size_t)(p[0] & 0x0f);
-        read_notes(p + x + 4, off - x - 4, (unsigned)(p[x] << 8 | p[x + 1]), &turn, notes);
+        const uint8_t *b;
+        size_t len, k = 0;
+        for (size_t i = 0, id; (id = next_note(p + x + 4, off - x - 4, (unsigned)(p[x] << 8 | p[x + 1]), &i, &b, &len));) {
+            if (k < VRX_NOTES)
+                notes[k++] = (uint16_t)(id << 8 | len);
+            if (id == VRX_EXT_TURN && len == 1)
+                turn = b[0] & 3; // the other bits say mirrored and which camera
+        }
     }
     uint16_t seq16 = (uint16_t)(p[2] << 8 | p[3]);
     const uint32_t ts = (uint32_t)p[4] << 24 | (uint32_t)p[5] << 16 | (uint32_t)p[6] << 8 | p[7];
