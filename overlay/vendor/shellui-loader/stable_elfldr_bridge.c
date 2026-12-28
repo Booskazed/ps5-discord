@@ -77,12 +77,12 @@ static int commonfps_trace_stop(pid_t pid) {
         return 0;
     if (kill(pid, SIGSTOP) != 0)
         return -1;
-    // Bound each stop attempt across signal redelivery.
+    // However many signals come first (Mono pauses all its threads with one each): the time is the bound.
     // Each invocation is at most 3 s; two attempts plus final 1 s stop fit below 90 s.
     struct timespec start, now;
     if (clock_gettime(CLOCK_MONOTONIC, &start))
         return -1;
-    for (unsigned attempt = 0; attempt < 8; ++attempt) {
+    for (;;) {
         if (clock_gettime(CLOCK_MONOTONIC, &now))
             return -1;
         const int64_t elapsed = (int64_t)(now.tv_sec - start.tv_sec) * 1000 +
@@ -97,13 +97,10 @@ static int commonfps_trace_stop(pid_t pid) {
             g_trace_stopped = true;
             return 0;
         }
-        if (attempt + 1 == 8)
-            return -1;
         // Another signal arrived before our pending SIGSTOP; deliver it and wait again.
         if (pt_continue(pid, sig == SIGCONT ? 0 : sig) != 0)
             return -1;
     }
-    return -1;
 }
 
 static intptr_t commonfps_resolve_external(pid_t pid, const char* name) {

@@ -135,7 +135,7 @@ struct Kernel {
     std::vector<Stop> waiting, passed, resent;
     pid_t current = kLwp1; // the thread that stopped last: what a request for the process acts on
     bool stepping = false; // the borrowed thread stops after its instruction
-    bool step_refused = false, step_lost = false, mute = false, stager = false;
+    bool setstep_refused = false, step_refused = false, step_lost = false, mute = false, stager = false;
     int setsteps = 0;
 } k;
 
@@ -187,6 +187,7 @@ int pt_copyout(pid_t pid, intptr_t addr, void* buf, size_t len) {
 
 int pt_setstep(pid_t lwp) {
     assert(k.on && k.stopped && lwp == kLwp1);
+    if (k.setstep_refused) { errno = EINVAL; return -1; }
     ++k.setsteps;
     k.stepping = true;
     return 0;
@@ -282,7 +283,7 @@ int pt_lwpid(pid_t pid, pid_t* out) {
 int pt_getregs(pid_t target, struct reg* r) {
     if (k.on) assert(k.stopped);
     if (target == kPid && k.on) assert(k.current == kLwp1);
-    if (target == kPid || (target == kLwp1 && g.pid_in_syscall)) {
+    if (target == kPid || (g.pid_in_syscall && (target == kLwp1 || target == g.stop_lwp))) {
         *r = g.pid_regs;
         return 0;
     }
@@ -310,7 +311,7 @@ int pt_getfpregs(pid_t target, struct fpreg* r) {
 int pt_setregs(pid_t target, const struct reg* r) {
     if (k.on) assert(k.stopped);
     if (target == kPid && k.on) assert(k.current == kLwp1);
-    if (target == kPid || (target == kLwp1 && g.pid_in_syscall)) {
+    if (target == kPid || (g.pid_in_syscall && (target == kLwp1 || target == g.stop_lwp))) {
         if (!g.pid_in_syscall) {
             g.pid_in_syscall = true;
             g.active_sysno = static_cast<int>(r->r_rax);
@@ -569,17 +570,7 @@ int main() {
         assert(g.munmap_calls == 0);
     }
 
-    // 4. Multi-thread LWP mismatch: another thread stops; call fails, LWP1 is still restored.
-    {
-        reset_fake();
-        g.stop_lwp = kLwp2;
-        bool restored = false;
-        const long rc = call_until_breakpoint_on_private_stack(
-            kPid, kEntry, 0x11, 0, 0, 0, 0, 0, kTrap, &restored);
-        assert(rc == -1 && restored && !pt_regs_dirty() && !g.saw_wrong_lwp);
-        assert(g.setfpregs_restore_attempted && g.setregs_restore_attempted);
-        assert(g.munmap_calls == 1);
-    }
+    // 4. Another thread stops while the stager runs: section 20, with the tracing rules.
 
     // 5. Timeout and SIGSTOP failure: never writes registers/memory, reports unrestored.
     {
@@ -835,6 +826,18 @@ int main() {
         kernel({{kLwp2, SIGSTOP}});
         assert(map(nullptr) == 0 && k.passed.empty() && put_back());
     }
+    // So is an earlier call's trap, on the thread that was borrowed then: it is not this step's.
+    {
+        kernel({{kLwp2, SIGTRAP}});
+        assert(map(nullptr) == 0 && k.passed.empty() && k.setsteps == 1 && put_back());
+    }
+    // Should the kernel refuse to arm the step again, the call fails, and the signal still arrives.
+    {
+        kernel({{kLwp2, SIGUSR1}});
+        k.setstep_refused = true;
+        assert(map(nullptr) == -1 && put_back() && !pt_regs_dirty() && fake_kill_calls == 0);
+        assert(k.passed.empty() && pt_take_kept(kPid) == SIGUSR1 && std::strstr(pt_trouble(), "failed=setstep errno=22"));
+    }
     // Our call crashed on the borrowed thread: a failure of ours. Registers back, nothing handed on.
     {
         kernel({{kLwp1, SIGSEGV}});
@@ -889,7 +892,7 @@ int main() {
     {
         kernel({{kLwp2, SIGUSR1}});
         k.stager = true;
-        k.during_start = {{kLwp2, SIGUSR2}, {kLwp1, SIGUSR1}};
+        k.during_start = {{kLwp2, SIGTRAP}, {kLwp2, SIGUSR2}, {kLwp1, SIGUSR1}};
         bool restored = false, executed = false;
         assert(call_until_breakpoint_on_private_stack(kPid, kEntry, 0x11, 0, 0, 0, 0, 0, kTrap, &restored, &executed) == 7);
         assert(restored && executed && !pt_regs_dirty() && put_back() && fake_kill_calls == 0);

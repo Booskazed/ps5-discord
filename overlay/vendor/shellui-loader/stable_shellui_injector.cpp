@@ -368,9 +368,12 @@ StableInjectionResult inject_shellui_stable(
             (void)kill(shellui_pid, SIGCONT);
         } else {
             // Neither resume unrestored stager registers nor leave SceShellUI stopped: that is a
-            // frozen screen only a restart of the PS5 clears. End it, the system starts a new one.
-            (void)pt_detach(shellui_pid, SIGKILL);
+            // frozen screen. End it, the system starts a new one. A traced process that is still
+            // running cannot be let go: the signal stops it first.
+            const bool gone = pt_detach(shellui_pid, SIGKILL) == 0;
             result.target_ended = kill(shellui_pid, SIGKILL) == 0;
+            if (!gone && pt_wait_stop(shellui_pid, 0, 1000) == 0)
+                (void)pt_detach(shellui_pid, SIGKILL);
             result.detached = false;
         }
     }

@@ -153,21 +153,26 @@ pt_wait_trap(pid_t pid, pid_t lwp, unsigned timeout_ms, int flags) {
     if((flags & PT_WAIT_CLEANUP) ? pt_wait_stop(pid, &status, left) :
        pt_wait_call_stop(pid, &status, left)) return pt_failed("wait", 0);
     pass = WSTOPSIG(status);
-    if(pass == SIGTRAP) return 0;
     if(pt_lwpid(pid, &at)) return pt_failed("lwpid", 0);
+    if(pass == SIGTRAP && at == lwp) return 0;
     g_signals++;
     g_last_signal = pass;
     g_last_lwp = at;
-    if(pass == SIGSTOP || pass == SIGCONT) {
-      pass = 0; /* left over from attaching or from an own stop */
+    if(pass == SIGSTOP || pass == SIGCONT || pass == SIGTRAP) {
+      pass = 0; /* left over from attaching, from an own stop or from an earlier call's step */
     } else if(at == lwp) {
       if(pt_is_crash(pass)) return pt_failed("call", pass); /* our call's doing: not the target's to handle */
       if(pt_keep(at, pass)) return pt_failed("keep", 0);
       pass = 0;
     }
     /* Everything runs again, lwp too: it must still stop after its one instruction. */
-    if((flags & PT_WAIT_STEPPING) && pt_setstep(lwp)) return pt_failed("setstep", 0);
-    if(pt_continue(pid, pass)) return pt_failed("continue", 0);
+    const char* const failed = (flags & PT_WAIT_STEPPING) && pt_setstep(lwp) ? "setstep" :
+                               pt_continue(pid, pass) ? "continue" : NULL;
+    if(failed) {
+      const int rc = pt_failed(failed, 0);
+      if(pass) (void)pt_keep(at, pass); /* not handed on: later */
+      return rc;
+    }
   }
 }
 
@@ -561,7 +566,6 @@ pt_run_call(pid_t pid, struct reg* jmp_reg, const struct reg* bak_reg,
   int failed = 0;
   int regs_fresh = 1;
   pid_t lwp = 0; /* the borrowed thread: after a failed step another one may be the stopped one */
-  pid_t regs = pid;
   if(out) {
     out->completed = 0;
     out->value = -1;
@@ -585,14 +589,13 @@ pt_run_call(pid_t pid, struct reg* jmp_reg, const struct reg* bak_reg,
         g_pt_regs_dirty = 1;
         return -1;
       }
-      regs = lwp;
       // The final remote step may have already completed before timeout/cancellation fired.
-      if(pt_getregs(regs, jmp_reg))
+      if(pt_getregs(lwp, jmp_reg))
         regs_fresh = 0;
       failed = 1;
       break;
     }
-    if(pt_getregs(pid, jmp_reg)) {
+    if(pt_getregs(lwp, jmp_reg)) {
       regs_fresh = 0;
       failed = 1;
       break;
@@ -604,7 +607,7 @@ pt_run_call(pid_t pid, struct reg* jmp_reg, const struct reg* bak_reg,
   }
   if((!cleanup && overlay_cancelled()) || pt_now_ms() >= deadline)
     failed = 1;
-  if(pt_setregs(regs, bak_reg)) {
+  if(pt_setregs(lwp, bak_reg)) {
     g_pt_regs_dirty = 1;
     return -1;
   }

@@ -111,7 +111,8 @@ int nid_encode(const char*, char* nid) { strcpy(nid, "fake"); return 1; }
 intptr_t pt_resolve(pid_t, const char*) { return 0x5000; }
 int pt_attach(pid_t) { return 0; }
 int pt_take_kept(pid_t) { return kept_signal; }
-int pt_detach(pid_t, int sig) { detached_with = sig; return 0; }
+static int refuse_detach;
+int pt_detach(pid_t, int sig) { if (refuse_detach) return --refuse_detach, detached_with = 0, -1; detached_with = sig; return 0; }
 void pt_clear_regs_dirty() { dirty = false; }
 int pt_regs_dirty() { return dirty; }
 int pt_wait_stop(pid_t, int*, unsigned) { return 0; }
@@ -369,6 +370,13 @@ int main()
         dirty_after_mmap = true;
         const auto res = common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf);
         assert(!res.elf_loaded && !res.registers_restored && !res.detached && res.target_ended);
+        assert(detached_with == SIGKILL && killed == std::vector<int>{SIGKILL});
+        maps.clear();
+        // It would not be let go at first: once more after the signal.
+        reset();
+        cancel_after_mmap = refuse_detach = 1;
+        dirty_after_mmap = true;
+        assert(common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf).target_ended && !refuse_detach);
         assert(detached_with == SIGKILL && killed == std::vector<int>{SIGKILL});
         assert(maps.size() == 1 && fds.empty() && munmap_cleanup_calls == 0);
         maps.clear();
