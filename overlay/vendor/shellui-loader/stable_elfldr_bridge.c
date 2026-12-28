@@ -65,7 +65,8 @@ static const char* const g_resolve_libraries[] = {
 };
 
 static int commonfps_trace_continue(pid_t pid) {
-    if (pt_continue(pid, SIGCONT) != 0)
+    const int kept = pt_take_kept(pid);
+    if (pt_continue(pid, kept ? kept : SIGCONT) != 0)
         return -1;
     g_trace_continued = true;
     return 0;

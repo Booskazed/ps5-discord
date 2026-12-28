@@ -67,7 +67,7 @@ static void make_elf(uint8_t (&elf)[image_size])
 }
 
 static std::vector<int> killed; // signals sent to the home screen, after a detach only
-static int detached_with = -1;
+static int detached_with = -1, kept_signal = 0;
 static int kill_stub(pid_t, int sig) { assert(detached_with >= 0); killed.push_back(sig); return 0; }
 // Put an unrelated 0xcc before the end marker, inside the copied span.
 // The trap must come from its instruction label, not a raw byte count.
@@ -110,6 +110,7 @@ intptr_t kernel_get_proc_file(pid_t, int) { return 0x1234; }
 int nid_encode(const char*, char* nid) { strcpy(nid, "fake"); return 1; }
 intptr_t pt_resolve(pid_t, const char*) { return 0x5000; }
 int pt_attach(pid_t) { return 0; }
+int pt_take_kept(pid_t) { return kept_signal; }
 int pt_detach(pid_t, int sig) { detached_with = sig; return 0; }
 void pt_clear_regs_dirty() { dirty = false; }
 int pt_regs_dirty() { return dirty; }
@@ -294,6 +295,14 @@ int main()
         assert(detached_with == 0 && killed == std::vector<int>{SIGCONT});
         assert(maps.empty() && fds.empty());
         assert((closed == std::vector<int>{13, 12, 11, 10}));
+    }
+    // A signal kept for the borrowed thread goes with the detach.
+    {
+        reset();
+        kept_signal = SIGUSR1;
+        assert(common_fps::ps5::inject_shellui_stable(42, elf, sizeof elf).detached && detached_with == SIGUSR1);
+        assert(maps.empty() && fds.empty());
+        kept_signal = 0;
     }
     // Contrast: once target execution began, nothing may be released.
     {

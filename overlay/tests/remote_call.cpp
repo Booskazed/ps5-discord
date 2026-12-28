@@ -15,6 +15,7 @@
 #include <ctime>
 #include <initializer_list>
 #include <type_traits>
+#include <vector>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
@@ -22,10 +23,12 @@ static int fake_kill_calls = 0;
 static pid_t fake_kill_pid = 0;
 static int fake_kill_sig = 0;
 static int fake_kill_rc = 0;
+static void kernel_kill(int sig);
 static int fake_kill(pid_t pid, int sig) {
     ++fake_kill_calls;
     fake_kill_pid = pid;
     fake_kill_sig = sig;
+    kernel_kill(sig);
     return fake_kill_rc;
 }
 
@@ -70,6 +73,7 @@ struct FakeTrace {
     pid_t initial_lwp = kLwp1;
     pid_t stop_lwp = kLwp1;
     bool fail_lwpid = false;
+    bool running = false; // a step that did not come back
     int wait_rc_1 = 0;
     int wait_rc_2 = 0;
     int wait_status = (SIGTRAP << 8) | 0x7f;
@@ -121,7 +125,21 @@ struct FakeTrace {
     bool setfpregs_restore_attempted = false;
 } g;
 
+// The tracing rules the freeze came from: a signal for any thread stops the whole target and is
+// reported once; a stopped target reports nothing more and answers requests, a running one does not.
+struct Stop { pid_t lwp; int sig; };
+struct Kernel {
+    bool on = false, stopped = true;
+    std::vector<Stop> during_step; // they arrive while the next step runs
+    std::vector<Stop> waiting, passed, resent;
+    pid_t current = kLwp1; // the thread that stopped last: what a request for the process acts on
+    bool stepping = false; // the borrowed thread stops after its instruction
+    bool step_refused = false, mute = false;
+    int setsteps = 0;
+} k;
+
 void reset_fake() {
+    k = Kernel{};
     g = FakeTrace{};
     fake_time_ms = 0;
     overlay_abort_requested = 0;
@@ -143,6 +161,10 @@ void reset_fake() {
 
 } // namespace
 
+static void kernel_kill(int sig) {
+    if (k.on && !k.mute) k.waiting.push_back({kLwp2, sig}); // any thread may take it
+}
+
 extern "C" {
 
 intptr_t pt_resolve(pid_t pid, const char* nid) {
@@ -162,8 +184,32 @@ int pt_copyout(pid_t pid, intptr_t addr, void* buf, size_t len) {
     return 0;
 }
 
-int pt_step_timeout(pid_t pid, unsigned timeout_ms) {
-    assert(pid == kPid && g.pid_in_syscall);
+int pt_setstep(pid_t lwp) {
+    assert(k.on && k.stopped && lwp == kLwp1);
+    ++k.setsteps;
+    k.stepping = true;
+    return 0;
+}
+
+int pt_thr_kill(pid_t pid, pid_t lwp, int sig) {
+    assert(pid == kPid);
+    k.resent.push_back({lwp, sig});
+    return 0;
+}
+
+// The real function's order: PT_STEP, then the real wait.
+static int kernel_step(pid_t pid, pid_t lwp, unsigned timeout_ms, int flags) {
+    assert(k.stopped && k.current == lwp);
+    if (k.step_refused) { errno = EBUSY; return pt_failed("step", 0); }
+    k.waiting.insert(k.waiting.end(), k.during_step.begin(), k.during_step.end());
+    k.during_step.clear();
+    k.stepping = true;
+    k.stopped = false;
+    return pt_wait_trap(pid, lwp, timeout_ms, flags);
+}
+
+int pt_step_timeout(pid_t pid, pid_t lwp, unsigned timeout_ms) {
+    assert(pid == kPid && lwp == (g.wait_calls ? g.stop_lwp : g.initial_lwp) && g.pid_in_syscall);
     ++g.step_calls;
     g.last_step_timeout = timeout_ms;
     if (g.abort_step) overlay_cancel();
@@ -171,10 +217,16 @@ int pt_step_timeout(pid_t pid, unsigned timeout_ms) {
         fake_time_ms += timeout_ms < 2900 ? timeout_ms : 2900;
         return 0; // Successful stop, unchanged RSP: cumulative latency.
     }
-    if (g.active_sysno == SYS_mmap && g.fail_mmap_step)
+    if (g.active_sysno == SYS_mmap && g.fail_mmap_step) {
+        g.running = true;
         return -1;
-    if (g.active_sysno == SYS_munmap && g.fail_munmap_step)
+    }
+    if (g.active_sysno == SYS_munmap && g.fail_munmap_step) {
+        g.running = true;
         return -1;
+    }
+    if (k.on)
+        if (const int rc = kernel_step(pid, lwp, timeout_ms, PT_WAIT_STEPPING)) return rc;
     fake_time_ms += g.step_delay_ms;
     g.pid_regs.r_rsp += 8;
     if (g.active_sysno == SYS_mmap)
@@ -186,21 +238,25 @@ int pt_step_timeout(pid_t pid, unsigned timeout_ms) {
     else
         assert(!"unexpected syscall");
     if (g.abort_after_complete) overlay_cancel();
-    if (g.fail_step_after_complete) return -1;
+    if (g.fail_step_after_complete) { g.running = true; return -1; }
     return 0;
 }
 
-int pt_cleanup_step_timeout(pid_t pid, unsigned timeout_ms) {
-    assert(pid == kPid && g.pid_in_syscall);
+int pt_cleanup_step_timeout(pid_t pid, pid_t lwp, unsigned timeout_ms) {
+    assert(pid == kPid && lwp == (g.wait_calls ? g.stop_lwp : g.initial_lwp) && g.pid_in_syscall);
     ++g.cleanup_step_calls;
     g.last_cleanup_timeout = timeout_ms;
     if (g.cleanup_slow_steps) {
         fake_time_ms += timeout_ms < 1900 ? timeout_ms : 1900;
         return 0; // Successful stop, unchanged RSP: cumulative latency.
     }
-    if (g.active_sysno == SYS_munmap && g.fail_munmap_step)
+    if (g.active_sysno == SYS_munmap && g.fail_munmap_step) {
+        g.running = true;
         return -1;
+    }
     assert(g.active_sysno == SYS_munmap);
+    if (k.on)
+        if (const int rc = kernel_step(pid, lwp, timeout_ms, PT_WAIT_STEPPING | PT_WAIT_CLEANUP)) return rc;
     fake_time_ms += g.step_delay_ms;
     g.pid_regs.r_rsp += 8;
     g.pid_regs.r_rax = g.munmap_result;
@@ -210,14 +266,22 @@ int pt_cleanup_step_timeout(pid_t pid, unsigned timeout_ms) {
 int pt_lwpid(pid_t pid, pid_t* out) {
     assert(pid == kPid);
     ++g.lwpid_calls;
-    if (g.fail_lwpid)
+    if (k.on) {
+        if (!k.stopped) { errno = EBUSY; return -1; }
+        *out = k.current;
+        return 0;
+    }
+    // Between steps of a call the target answers; a failed step leaves it running.
+    if ((g.fail_lwpid && !g.pid_in_syscall) || g.running)
         return -1;
-    *out = g.lwpid_calls == 1 ? g.initial_lwp : g.stop_lwp;
+    *out = g.wait_calls == 0 ? g.initial_lwp : g.stop_lwp;
     return 0;
 }
 
 int pt_getregs(pid_t target, struct reg* r) {
-    if (target == kPid) {
+    if (k.on) assert(k.stopped);
+    if (target == kPid && k.on) assert(k.current == kLwp1);
+    if (target == kPid || (target == kLwp1 && g.pid_in_syscall)) {
         *r = g.pid_regs;
         return 0;
     }
@@ -243,7 +307,9 @@ int pt_getfpregs(pid_t target, struct fpreg* r) {
 }
 
 int pt_setregs(pid_t target, const struct reg* r) {
-    if (target == kPid) {
+    if (k.on) assert(k.stopped);
+    if (target == kPid && k.on) assert(k.current == kLwp1);
+    if (target == kPid || (target == kLwp1 && g.pid_in_syscall)) {
         if (!g.pid_in_syscall) {
             g.pid_in_syscall = true;
             g.active_sysno = static_cast<int>(r->r_rax);
@@ -296,13 +362,34 @@ int pt_setfpregs(pid_t target, const struct fpreg* r) {
 }
 
 int pt_continue(pid_t pid, int sig) {
-    assert(pid == kPid && sig == 0);
+    assert(pid == kPid);
+    if (k.on) {
+        assert(k.stopped);
+        if (sig) k.passed.push_back({k.current, sig});
+        k.stopped = false;
+        return 0;
+    }
+    assert(sig == 0);
     return 0;
 }
 
 int pt_wait_stop(pid_t pid, int* status, unsigned timeout_ms) {
     assert(pid == kPid);
     ++g.wait_calls;
+    if (k.on) {
+        if (!k.stopped && !k.mute && (!k.waiting.empty() || k.stepping)) {
+            const Stop next = k.waiting.empty() ? Stop{kLwp1, SIGTRAP} : k.waiting.front();
+            if (k.waiting.empty()) k.stepping = false;
+            else k.waiting.erase(k.waiting.begin());
+            k.current = next.lwp;
+            k.stopped = true;
+            *status = (next.sig << 8) | 0x7f;
+            return 0;
+        }
+        fake_time_ms += timeout_ms;
+        errno = ETIMEDOUT;
+        return -1;
+    }
     if (g.polling_wait) {
         // The bootstrap wait must poll; only the 1 s recovery stop may block.
         assert(timeout_ms <= PT_CALL_POLL_MS || g.wait_calls > 1);
@@ -310,8 +397,10 @@ int pt_wait_stop(pid_t pid, int* status, unsigned timeout_ms) {
         if (g.trap_after_ms && fake_time_ms >= g.trap_after_ms) {
             if (status)
                 *status = g.wait_status;
+            g.running = false;
             return 0;
         }
+        g.running = true;
         if (g.abort_wait_at_ms && fake_time_ms >= g.abort_wait_at_ms)
             overlay_cancel();
         errno = ETIMEDOUT;
@@ -319,14 +408,18 @@ int pt_wait_stop(pid_t pid, int* status, unsigned timeout_ms) {
     }
     errno = EIO; // Deliberate failures are not polling timeouts.
     if (g.wait_calls == 1) {
-        if (g.wait_rc_1 != 0)
+        if (g.wait_rc_1 != 0) {
+            g.running = true;
             return -1;
+        }
+        g.running = false;
         if (status)
             *status = g.wait_status;
         return 0;
     }
     if (g.wait_rc_2 != 0)
         return -1;
+    g.running = false;
     if (status)
         *status = (SIGSTOP << 8) | 0x7f;
     return 0;
@@ -697,6 +790,86 @@ int main() {
         overlay_cancel();
         assert(!pt_attach_retry_ms(EBUSY, 0));
         reset_fake();
+    }
+
+    // 20. The freeze of 28 December 2026: a signal for another thread stops the home screen in
+    //     the middle of a step. It is passed on at once and the call goes on as if nothing was.
+    const auto map = [](pt_call_result* res) {
+        return pt_mmap_ex(kPid, 0, 128 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0, res);
+    };
+    const auto put_back = [] { return std::memcmp(&g.pid_regs, &g.pid_orig_regs, sizeof(reg)) == 0 && !g.pid_in_syscall; };
+    const auto kernel = [](std::vector<Stop> stops) { reset_fake(); pt_forget_signals(); k.on = true; k.during_step = stops; };
+    {
+        kernel({{kLwp2, SIGUSR1}, {kLwp2, SIGSEGV}});
+        pt_call_result res{0, -1};
+        assert(map(&res) == 0 && res.completed && res.value == kFakeStack);
+        assert(k.passed.size() == 2 && k.passed[0].sig == SIGUSR1 && k.passed[1].sig == SIGSEGV && k.passed[0].lwp == kLwp2);
+        assert(k.setsteps == 2 && fake_kill_calls == 0 && fake_time_ms == 0 && put_back() && !pt_regs_dirty());
+        assert(pt_take_kept(kPid) == 0 && std::strstr(pt_trouble(), "signals=2 last=11 lwp=100002 failed=none"));
+    }
+    // One for the borrowed thread waits until its registers are back, then it gets it; a second
+    // one is sent to it again. One that waits already is not doubled.
+    {
+        kernel({{kLwp1, SIGUSR1}, {kLwp1, SIGUSR2}, {kLwp1, SIGUSR1}});
+        assert(map(nullptr) == 0 && k.passed.empty() && k.resent.empty() && put_back());
+        assert(pt_take_kept(kPid) == SIGUSR1);
+        assert(k.resent.size() == 1 && k.resent[0].lwp == kLwp1 && k.resent[0].sig == SIGUSR2);
+        assert(pt_take_kept(kPid) == 0);
+    }
+    // Kept for a thread that is no longer the stopped one: sent to that thread, not to this one.
+    {
+        kernel({{kLwp1, SIGUSR1}});
+        assert(map(nullptr) == 0);
+        k.current = kLwp2;
+        assert(pt_take_kept(kPid) == 0 && k.resent.size() == 1 && k.resent[0].lwp == kLwp1);
+    }
+    // A stop left over from attaching is swallowed, not passed on.
+    {
+        kernel({{kLwp2, SIGSTOP}});
+        assert(map(nullptr) == 0 && k.passed.empty() && put_back());
+    }
+    // Our call crashed on the borrowed thread: a failure of ours. Registers back, nothing handed on.
+    {
+        kernel({{kLwp1, SIGSEGV}});
+        assert(map(nullptr) == -1 && k.passed.empty() && put_back() && !pt_regs_dirty());
+        assert(fake_kill_calls == 0 && pt_take_kept(kPid) == 0 && std::strstr(pt_trouble(), "failed=call errno=0 signal=11"));
+    }
+    // The step was refused: the target is still stopped, and no second stop is asked for.
+    {
+        kernel({});
+        k.step_refused = true;
+        assert(map(nullptr) == -1 && put_back() && !pt_regs_dirty() && fake_kill_calls == 0 && fake_time_ms == 0);
+        assert(std::strstr(pt_trouble(), "failed=step"));
+    }
+    // The step never comes back: a stop is asked for. The borrowed registers go to the borrowed
+    // thread, also when another one took the SIGSTOP; without any stop the state is unproven.
+    for (bool mute : {false, true}) {
+        kernel({});
+        overlay_abort_requested = 0;
+        pt_clear_regs_dirty();
+        pid_t lwp = kLwp1;
+        k.stopped = false;
+        k.mute = mute;
+        assert(pt_confirm_stop(kPid, lwp) == (mute ? -1 : 0) && fake_kill_calls == 1 && fake_kill_sig == SIGSTOP);
+        assert(k.stopped == !mute && (mute || k.current == kLwp2));
+    }
+    // Attaching takes its own stop only: a signal that comes first is passed on.
+    {
+        kernel({});
+        k.stopped = false;
+        k.waiting = {{kLwp2, SIGUSR1}, {kLwp1, SIGSTOP}};
+        assert(pt_wait_attached(kPid, 3000) == 0 && k.passed.size() == 1 && k.passed[0].sig == SIGUSR1 && k.waiting.empty());
+        k.stopped = false;
+        assert(pt_wait_attached(kPid, 3000) == -1 && errno == ETIMEDOUT && fake_time_ms == 3000);
+    }
+    // The start of the worker thread: the same rules while it runs free.
+    {
+        kernel({});
+        k.waiting = {{kLwp2, SIGUSR1}, {kLwp1, SIGUSR2}};
+        k.stopped = false;
+        k.stepping = true; // stands for the stager's own INT3
+        assert(pt_wait_trap(kPid, kLwp1, PT_CALL_TIMEOUT_MS, 0) == 0 && k.setsteps == 0);
+        assert(k.passed.size() == 1 && k.passed[0].sig == SIGUSR1 && pt_take_kept(kPid) == SIGUSR2);
     }
 
     std::puts("PASS: remote_call RFLAGS masking, LWP pinning, FP+GPR restore, pt_syscall helper restore propagation, bootstrap wait and cleanup budget");

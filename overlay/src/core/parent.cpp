@@ -6,6 +6,7 @@
 #include "shellui_lock.hpp"
 #include "stable_shellui_injector.hpp"
 extern "C" int pt_stub_syscall_at;
+extern "C" const char* pt_trouble(void);
 #include <ps5/kernel.h>
 #include <ps5/nid.h>
 #include <sys/sysctl.h>
@@ -177,6 +178,7 @@ static int run(){
         (unsigned long long)r.epoch,result.elf_loaded,result.pthread_create_ok,result.detached,
         result.registers_restored,result.target_ended,result.auth_restored,result.imports_unresolved,
         result.trampoline_pool_ready,result.first_unresolved?result.first_unresolved:"");
+    note("LOADER %s",pt_trouble());
     if(pt_stub_syscall_at==-1)note("getpid stub: unreadable, used +0xa");
     else if(pt_stub_syscall_at==-3)note("getpid stub: no syscall found");
     else note("getpid stub: syscall at +0x%x",pt_stub_syscall_at);

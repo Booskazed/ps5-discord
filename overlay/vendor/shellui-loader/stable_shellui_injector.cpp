@@ -364,7 +364,7 @@ StableInjectionResult inject_shellui_stable(
             result.registers_restored &&
             (!result.trace_continue_seen || result.trace_stop_seen);
         if (safe_to_resume) {
-            result.detached = pt_detach(shellui_pid, 0) == 0;
+            result.detached = pt_detach(shellui_pid, pt_take_kept(shellui_pid)) == 0;
             (void)kill(shellui_pid, SIGCONT);
         } else {
             // Neither resume unrestored stager registers nor leave SceShellUI stopped: that is a

@@ -27,6 +27,7 @@ extern const unsigned char dcord_worker_blob[];
 extern const unsigned int dcord_worker_blob_size;
 int overlay_abort_requested = 0;
 int sceKernelSetProcessName(const char* name);
+const char* pt_trouble(void); // pt.c
 }
 
 using namespace dcord_panel;
@@ -230,6 +231,7 @@ int main() {
          r.pid, res.elf_loaded, res.pthread_create_ok, res.detached,
          res.registers_restored, res.target_ended, res.auth_restored, res.imports_unresolved,
          res.trampoline_pool_ready, res.first_unresolved ? res.first_unresolved : "");
+    note("INJECT %s", pt_trouble());
 
     if (!res.elf_loaded || !res.pthread_create_ok || !res.detached ||
         !res.registers_restored || !res.auth_restored || res.imports_unresolved) {
