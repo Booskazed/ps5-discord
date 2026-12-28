@@ -43,8 +43,8 @@ HARDEN := -fstack-protector-strong -Wformat -Wformat-security
 # The offline installer: the online one with a published package behind it. Exactly this one,
 # bit for bit (from the release's update.txt).
 OFFLINE_VERSION := 0.9.2
-OFFLINE_SIZE := 70145125
-OFFLINE_SHA256 := 7c869b1021800100fafe6fd0cc3510448a68b330eca4c7e233eb6fa8b232d7ed
+OFFLINE_SIZE := 70262186
+OFFLINE_SHA256 := 0de025359e1cc0598179a78afbed2f452b63219a4c69a98e4d2334d190763d27
 OFFLINE_FLAGS := -DINSTALLER_OFFLINE '-DOFFLINE_VERSION="$(OFFLINE_VERSION)"' '-DOFFLINE_SIZE="$(OFFLINE_SIZE)"' '-DOFFLINE_SHA256="$(OFFLINE_SHA256)"'
 PACKAGE ?= dcord-app-v$(OFFLINE_VERSION).zip
 
