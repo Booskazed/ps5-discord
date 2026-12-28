@@ -899,13 +899,16 @@ static void test_group_changes(void)
     on_binary(c, proposals, sizeof proposals); // no group yet: nothing may go out, so no keyframe is asked for
     assert(c->dave_ready && !c->media_ok && fake_keyframes == requested);
     on_binary(c, welcome, sizeof welcome);
-    assert(c->media_ok && fake_keyframes == requested + 1);
+    assert(c->media_ok && fake_keyframes == requested + 1 && c->key_owed);
+    c->key_owed = 0; // it went out. A second viewer: the keyframe asked for at the proposal still has the old key
     on_binary(c, proposals, sizeof proposals);
+    assert(c->key_owed);
+    c->key_owed = 0;
     assert(!on_text(c, "{\"op\":22,\"d\":{\"transition_id\":7}}"));
     assert(c->media_ok);
     on_binary(c, commit, sizeof commit);
     assert(!on_text(c, "{\"op\":22,\"d\":{\"transition_id\":7}}"));
-    assert(c->media_ok && c->enc->epoch == 2);
+    assert(c->media_ok && c->enc->epoch == 2 && c->key_owed); // one more with the new key
     fake_commit_ignored = 1;
     on_binary(c, commit, sizeof commit);
     fake_commit_ignored = 0;
@@ -1045,13 +1048,15 @@ static void test_remote_video_queue(void)
     // An already-popped IDR preceding the loss must not clear recovery state.
     process_video(idr, sizeof idr, 0, 100000000, media_id, 1, video_loss_seq, 0);
     assert(c->need_idr && !c->sent_frames);
+    c->key_owed = 1;
     // Keep the original arrival timestamp, even though sending happens much later.
     process_video(idr, sizeof idr, 0, 100033333, media_id, ++video_seq, video_loss_seq, 0);
-    assert(!c->need_idr && c->sent_frames == 1);
+    assert(!c->need_idr && !c->key_owed && c->sent_frames == 1);
+    c->key_owed = 1;
     assert(c->last_in_us == 100033333 && c->last_ts_us == 100033333);
     process_video(ps, sizeof ps, 0, 100066666, media_id, 0, 0, 0);
     process_video(p, sizeof p, 0, 100066666, media_id, ++video_seq, video_loss_seq, 0);
-    assert(!c->need_idr && c->sent_frames == 2); // PS replay must not reset the loss boundary
+    assert(c->key_owed && !c->need_idr && c->sent_frames == 2); // PS replay must not reset the loss boundary
     process_video(p, sizeof p, 0, 100066666, media_id + 1, ++video_seq, video_loss_seq, 0);
     assert(c->sent_frames == 2); // stale generation cannot reach a replacement
     // Allocation failure can lose a newer AU before an older queued AU is evicted.

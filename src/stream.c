@@ -68,6 +68,7 @@ typedef struct {
     int encrypt_error_logged;
     int64_t last_encrypt_error_ms;
     int media_ok, need_idr; // need_idr: viewers start from a keyframe, so P-frames wait
+    unsigned key_owed; // counts up: the group changed, and no keyframe has gone out since: who joined sees nothing yet
     uint16_t seq_a, seq_v, seq_rtx;
     uint32_t ts_a, ts_v, counter;
     _Atomic int spent; // the 32-bit GCM nonce is nearly used up: the stream must end
@@ -624,8 +625,11 @@ static void process_video(const uint8_t *au, size_t n, int h265, int64_t arrived
         }
         c->last_ts_us = rtp_us;
         c->ts_v = rtp_ts;
+        const unsigned owed = c->key_owed; // mlock is open between the packets: the group can change meanwhile
         if (send_frame_rtp(c, send_buf, out_len, rtp_ts)) {
             c->need_idr = 0;
+            if (has_idr && c->key_owed == owed)
+                c->key_owed = 0;
             c->sent_frames++;
             c->video_bytes += n;
             if (mono_us() - stamp_us > c->longest_send_us)
@@ -1126,6 +1130,7 @@ static void dave_ready(conn *c)
     pthread_mutex_lock(&mlock);
     c->dave_ready = 1;
     update_media(c);
+    c->key_owed++;
     const int on = c->media_ok;
     pthread_mutex_unlock(&mlock);
     // A new viewer needs a picture to start from. Not before pictures may go out: that keyframe is thrown away, and
@@ -1338,7 +1343,7 @@ static int serve(conn *c)
         // joiners. Each keyframe is several times a normal frame, so not every second any more.
         const int asked = read_rtcp(c);
         pthread_mutex_lock(&mlock); // the sender clears it
-        const int waiting = c->need_idr;
+        const int waiting = c->need_idr || c->key_owed;
         pthread_mutex_unlock(&mlock);
         if (c->media_ok && key_due(now, last_key, waiting, asked, last_asked)) {
             bc_request_keyframe();
