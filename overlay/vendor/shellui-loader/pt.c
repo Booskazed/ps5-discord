@@ -411,7 +411,7 @@ pt_await_exec(pid_t pid) {
 int
 pt_step_timeout(pid_t pid, pid_t lwp, unsigned timeout_ms) {
   if(overlay_cancelled()) return -1;
-  if(sys_ptrace(PT_STEP, pid, (caddr_t)1, 0)) {
+  if(pt_setstep(lwp) || pt_continue(pid, 0)) {
     return pt_failed("step", 0);
   }
 
@@ -435,7 +435,7 @@ pt_thr_kill(pid_t pid, pid_t lwp, int sig) {
  * released, but stops on the call's own short deadline instead. */
 int
 pt_cleanup_step_timeout(pid_t pid, pid_t lwp, unsigned timeout_ms) {
-  if(sys_ptrace(PT_STEP, pid, (caddr_t)1, 0)) {
+  if(pt_setstep(lwp) || pt_continue(pid, 0)) {
     return pt_failed("step", 0);
   }
 
@@ -553,6 +553,18 @@ pt_getlong(pid_t pid, intptr_t addr) {
 
 #endif
 
+/* A request to the pid acts on the thread that stopped last, and that may change between two
+ * requests: one thread's registers ended up in another (13.00, 28 December 2026). Ask once. */
+static int
+pt_borrow(pid_t pid, pid_t* lwp, struct reg* saved) {
+  return pt_lwpid(pid, lwp) || pt_getregs(*lwp, saved) ? pt_failed("borrow", 0) : 0;
+}
+
+/* A thread that ran freely a moment ago may go on with its own registers although writing ours
+ * succeeded. A system call leaves rbx alone: without this mark after the first step, ours did not take. */
+#define PT_MARK 0x44434f52444dL
+#define PT_NOT_TAKEN 1
+
 /* One budget for the whole call, not one budget per instruction. A failed
  * step may still be running: never restore until a stop is confirmed.
  * cleanup mode ignores the abort flag: it only releases resources that are
@@ -560,20 +572,14 @@ pt_getlong(pid_t pid, intptr_t addr) {
  * out records completed-call r_rax separately from cancellation or restore failure
  * so callers retain ownership of allocated remote mappings/descriptors. */
 static int
-pt_run_call(pid_t pid, struct reg* jmp_reg, const struct reg* bak_reg,
-            uint64_t deadline, int cleanup, pt_call_result* out) {
+pt_run_call(pid_t pid, pid_t lwp, struct reg* jmp_reg, const struct reg* bak_reg,
+            uint64_t deadline, int cleanup, long mark, pt_call_result* out) {
   unsigned steps = 0;
   int failed = 0;
   int regs_fresh = 1;
-  pid_t lwp = 0; /* the borrowed thread: after a failed step another one may be the stopped one */
   if(out) {
     out->completed = 0;
     out->value = -1;
-  }
-  if(pt_lwpid(pid, &lwp)) {
-    pt_failed("lwpid", 0);
-    if(pt_setregs(pid, bak_reg)) g_pt_regs_dirty = 1;
-    return -1;
   }
   while(jmp_reg->r_rsp <= bak_reg->r_rsp) {
     const uint64_t now = pt_now_ms();
@@ -600,6 +606,8 @@ pt_run_call(pid_t pid, struct reg* jmp_reg, const struct reg* bak_reg,
       failed = 1;
       break;
     }
+    if(steps == 1 && mark && jmp_reg->r_rbx != mark)
+      return PT_NOT_TAKEN; /* one instruction of its own ran: nothing to put back */
   }
   if(regs_fresh && jmp_reg->r_rsp > bak_reg->r_rsp && out) {
     out->completed = 1;
@@ -620,6 +628,7 @@ pt_call_ex(pid_t pid, intptr_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint
   const uint64_t deadline = pt_now_ms() + PT_CALL_TIMEOUT_MS;
   struct reg jmp_reg;
   struct reg bak_reg;
+  pid_t lwp = 0;
 
   if(out) {
     out->completed = 0;
@@ -627,7 +636,7 @@ pt_call_ex(pid_t pid, intptr_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint
   }
   if(overlay_cancelled() || g_pt_regs_dirty) return -1;
 
-  if(pt_getregs(pid, &bak_reg)) {
+  if(pt_borrow(pid, &lwp, &bak_reg)) {
     return -1;
   }
 
@@ -642,11 +651,11 @@ pt_call_ex(pid_t pid, intptr_t addr, uint64_t a0, uint64_t a1, uint64_t a2, uint
   jmp_reg.r_r8  = a4;
   jmp_reg.r_r9  = a5;
 
-  if(pt_setregs(pid, &jmp_reg)) {
+  if(pt_setregs(lwp, &jmp_reg)) {
     return -1;
   }
 
-  return pt_run_call(pid, &jmp_reg, &bak_reg, deadline, 0, out);
+  return pt_run_call(pid, lwp, &jmp_reg, &bak_reg, deadline, 0, 0, out);
 }
 
 long
@@ -667,6 +676,7 @@ pt_syscall_run(pid_t pid, int sysno, uint64_t deadline, int cleanup,
   intptr_t addr = pt_resolve(pid, "HoLVWNanBBc");
   struct reg jmp_reg;
   struct reg bak_reg;
+  pid_t lwp = 0;
 
   if(out) {
     out->completed = 0;
@@ -697,26 +707,32 @@ pt_syscall_run(pid_t pid, int sysno, uint64_t deadline, int cleanup,
   }
   addr += at;
 
-  if(pt_getregs(pid, &bak_reg)) {
-    return -1;
+  for(int tries = 0; tries < 4; tries++) {
+    if(pt_borrow(pid, &lwp, &bak_reg)) {
+      return -1;
+    }
+
+    memcpy(&jmp_reg, &bak_reg, sizeof(jmp_reg));
+    jmp_reg.r_rip = addr;
+    jmp_reg.r_rax = sysno;
+    jmp_reg.r_rbx = PT_MARK;
+
+    jmp_reg.r_rdi = args[0];
+    jmp_reg.r_rsi = args[1];
+    jmp_reg.r_rdx = args[2];
+    jmp_reg.r_r10 = args[3];
+    jmp_reg.r_r8  = args[4];
+    jmp_reg.r_r9  = args[5];
+
+    if(pt_setregs(lwp, &jmp_reg)) {
+      return -1;
+    }
+
+    const int rc = pt_run_call(pid, lwp, &jmp_reg, &bak_reg, deadline, cleanup, PT_MARK, out);
+    if(rc != PT_NOT_TAKEN) return rc;
+    pt_failed("registers", 0);
   }
-
-  memcpy(&jmp_reg, &bak_reg, sizeof(jmp_reg));
-  jmp_reg.r_rip = addr;
-  jmp_reg.r_rax = sysno;
-
-  jmp_reg.r_rdi = args[0];
-  jmp_reg.r_rsi = args[1];
-  jmp_reg.r_rdx = args[2];
-  jmp_reg.r_r10 = args[3];
-  jmp_reg.r_r8  = args[4];
-  jmp_reg.r_r9  = args[5];
-
-  if(pt_setregs(pid, &jmp_reg)) {
-    return -1;
-  }
-
-  return pt_run_call(pid, &jmp_reg, &bak_reg, deadline, cleanup, out);
+  return -1;
 }
 
 int

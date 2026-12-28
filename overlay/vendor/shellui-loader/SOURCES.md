@@ -57,3 +57,6 @@ keeps one for the borrowed thread until its registers are back (`pt_take_kept`);
 borrowed thread counts as a failure of our call. `pt_confirm_stop` recognises a target that is
 stopped already. When the state cannot be proven, `stable_shellui_injector.cpp` ends SceShellUI, and
 the system starts a new one. `pt_trouble` gives the loaders' logs the signals and the failed step.
+`pt.c` asks once which thread it borrows and sends every register request and step to that thread: a
+request to the process reaches whichever thread stopped last. It marks `rbx` for a system call and
+tries again when the thread went on with its own registers.

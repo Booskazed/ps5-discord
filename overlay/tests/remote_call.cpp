@@ -72,7 +72,7 @@ constexpr std::uint64_t kDirtyFlags = 0x54500ULL; // TF | DF | NT | RF | AC
 struct FakeTrace {
     pid_t initial_lwp = kLwp1;
     pid_t stop_lwp = kLwp1;
-    bool fail_lwpid = false;
+    bool fail_lwpid = false; // the second question only: the one for the stager
     bool running = false; // a step that did not come back
     int wait_rc_1 = 0;
     int wait_rc_2 = 0;
@@ -102,7 +102,9 @@ struct FakeTrace {
 
     reg pid_orig_regs{};
     reg pid_regs{};
-    bool pid_in_syscall = false;
+    bool pid_in_syscall = false, on_stager = false; // what the one thread is doing
+    int not_taken = 0; // so often it goes on with its own registers although writing ours succeeded
+    bool own_step = false;
     int active_sysno = 0;
     int syscall_at = 0xa;   // where 0f 05 sits in the fake getpid stub; -1 = none
     int copyout_calls = 0;
@@ -134,6 +136,7 @@ struct Kernel {
     std::vector<Stop> during_start; // and these while the stager starts the worker thread
     std::vector<Stop> waiting, passed, resent;
     pid_t current = kLwp1; // the thread that stopped last: what a request for the process acts on
+    bool drifts = false; // another thread reports its stop later: requests for the process then reach that one
     bool stepping = false; // the borrowed thread stops after its instruction
     bool setstep_refused = false, step_refused = false, step_lost = false, mute = false, stager = false;
     int setsteps = 0;
@@ -144,14 +147,11 @@ void reset_fake() {
     g = FakeTrace{};
     fake_time_ms = 0;
     overlay_abort_requested = 0;
-    g.pid_orig_regs.r_rip = 0x111111;
-    g.pid_orig_regs.r_rsp = 0x7ffe0000;
-    g.pid_orig_regs.r_rax = 55;
-    g.pid_regs = g.pid_orig_regs;
     g.lwp1_regs.r_rip = 0x123456;
     g.lwp1_regs.r_rsp = 0x7fff0000;
     g.lwp1_regs.r_rax = 99;
     g.lwp1_regs.r_rflags = static_cast<std::int64_t>(0x202ULL | kDirtyFlags);
+    g.pid_regs = g.pid_orig_regs = g.lwp1_regs;
     g.lwp1_fp.fpr_env[0] = 0xdeadbeefULL;
     fake_kill_calls = 0;
     fake_kill_rc = 0;
@@ -199,9 +199,9 @@ int pt_thr_kill(pid_t pid, pid_t lwp, int sig) {
     return 0;
 }
 
-// The real function's order: PT_STEP, then the real wait.
+// The real function's order: arm the thread, let all run, then the real wait.
 static int kernel_step(pid_t pid, pid_t lwp, unsigned timeout_ms, int flags) {
-    assert(k.stopped && k.current == lwp);
+    assert(k.stopped && lwp == kLwp1);
     if (k.step_refused) { errno = EBUSY; return pt_failed("step", 0); }
     k.waiting.insert(k.waiting.end(), k.during_step.begin(), k.during_step.end());
     k.during_step.clear();
@@ -218,6 +218,12 @@ int pt_step_timeout(pid_t pid, pid_t lwp, unsigned timeout_ms) {
     if (g.slow_steps || g.abort_step) {
         fake_time_ms += timeout_ms < 2900 ? timeout_ms : 2900;
         return 0; // Successful stop, unchanged RSP: cumulative latency.
+    }
+    if (g.own_step) {
+        g.own_step = g.pid_in_syscall = false;
+        g.pid_orig_regs.r_rip += 2;
+        g.pid_regs = g.pid_orig_regs;
+        return 0;
     }
     if (g.active_sysno == SYS_mmap && g.fail_mmap_step) {
         g.running = true;
@@ -274,7 +280,7 @@ int pt_lwpid(pid_t pid, pid_t* out) {
         return 0;
     }
     // Between steps of a call the target answers; a failed step leaves it running.
-    if ((g.fail_lwpid && !g.pid_in_syscall) || g.running)
+    if ((g.fail_lwpid && g.lwpid_calls == 2) || g.running)
         return -1;
     *out = g.wait_calls == 0 ? g.initial_lwp : g.stop_lwp;
     return 0;
@@ -282,17 +288,14 @@ int pt_lwpid(pid_t pid, pid_t* out) {
 
 int pt_getregs(pid_t target, struct reg* r) {
     if (k.on) assert(k.stopped);
-    if (target == kPid && k.on) assert(k.current == kLwp1);
-    if (target == kPid || (g.pid_in_syscall && (target == kLwp1 || target == g.stop_lwp))) {
-        *r = g.pid_regs;
-        return 0;
-    }
-    if (target != kLwp1) {
+    assert(target != kPid); // it would act on whichever thread stopped last
+    if (target != kLwp1 && !(g.pid_in_syscall && target == g.stop_lwp)) {
         g.saw_wrong_lwp = true;
         return -1;
     }
-    *r = g.lwp1_regs;
-    if (g.wait_calls > 0) {
+    if (k.drifts) k.current = kLwp2;
+    *r = g.pid_regs;
+    if (g.on_stager) {
         r->r_rip = static_cast<std::int64_t>(g.trap_rip);
         r->r_rax = g.trap_rax;
     }
@@ -310,10 +313,16 @@ int pt_getfpregs(pid_t target, struct fpreg* r) {
 
 int pt_setregs(pid_t target, const struct reg* r) {
     if (k.on) assert(k.stopped);
-    if (target == kPid && k.on) assert(k.current == kLwp1);
-    if (target == kPid || (g.pid_in_syscall && (target == kLwp1 || target == g.stop_lwp))) {
+    assert(target != kPid);
+    const bool stager = !g.pid_in_syscall && r->r_rsp > kFakeStack && r->r_rsp < kFakeStack + 128 * 1024;
+    if (!stager && !g.on_stager && (target == kLwp1 || (g.pid_in_syscall && target == g.stop_lwp))) {
         if (!g.pid_in_syscall) {
             g.pid_in_syscall = true;
+            if (g.not_taken) {
+                --g.not_taken;
+                g.own_step = true;
+                return 0;
+            }
             g.active_sysno = static_cast<int>(r->r_rax);
             if (g.active_sysno == SYS_mmap) {
                 assert(r->r_rip == kSyscallGadget + g.syscall_at);
@@ -345,10 +354,12 @@ int pt_setregs(pid_t target, const struct reg* r) {
     ++g.lwp_setregs_calls;
     if (g.lwp_setregs_calls == 1) {
         g.setregs_call = *r;
+        g.on_stager = true;
         return 0;
     }
     g.setregs_restore_attempted = true;
     g.restored_regs = *r;
+    g.on_stager = false;
     return g.fail_setregs_restore ? -1 : 0;
 }
 
@@ -813,6 +824,24 @@ int main() {
         assert(pt_take_kept(kPid) == SIGUSR1);
         assert(k.resent.size() == 1 && k.resent[0].lwp == kLwp1 && k.resent[0].sig == SIGUSR2);
         assert(pt_take_kept(kPid) == 0);
+    }
+    // Another thread reports its stop between two requests: all of them still go to the one that was
+    // asked for first, and nothing is written into the other.
+    {
+        kernel({});
+        k.drifts = true;
+        assert(map(nullptr) == 0 && k.current == kLwp2 && put_back() && !g.saw_wrong_lwp);
+    }
+    // The thread goes on with its own registers although writing ours succeeded: noticed after one
+    // step, read again, tried again. It is never put back to where it was before that step.
+    for (int times : {1, 3, 4}) {
+        kernel({});
+        g.not_taken = times;
+        pt_call_result res{0, -1};
+        assert(map(&res) == (times < 4 ? 0 : -1) && res.completed == (times < 4));
+        assert(g.step_calls == (times < 4 ? times + 1 : 4) && g.mmap_calls == (times < 4 ? 1 : 0));
+        assert(g.pid_regs.r_rip == g.lwp1_regs.r_rip + 2 * times && put_back() && !pt_regs_dirty());
+        assert(std::strstr(pt_trouble(), "failed=registers"));
     }
     // Kept for a thread that is no longer the stopped one: sent to that thread, not to this one.
     {
