@@ -40,8 +40,6 @@ struct StableInjectionResult {
     bool registers_restored = true;
     bool target_ended = false; // its state could not be proven: ended, the system starts a new one
     bool detached = false;
-    bool trace_continue_seen = false;
-    bool trace_stop_seen = false;
     bool trampoline_pool_ready = false;
     int pthread_create_rc = -1;
     unsigned imports_resolved = 0;

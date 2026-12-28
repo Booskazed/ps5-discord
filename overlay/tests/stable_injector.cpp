@@ -229,8 +229,6 @@ intptr_t commonfps_stable_elfldr_payload_args(pid_t pid, elfldr_payload_resource
 {
     return elfldr_payload_args_owned(pid, owned);
 }
-int commonfps_stable_trace_continue_seen() { return 0; }
-int commonfps_stable_trace_stop_seen() { return 0; }
 unsigned commonfps_stable_import_resolved_count() { return 0; }
 unsigned commonfps_stable_import_unresolved_count() { return 0; }
 const char* commonfps_stable_first_unresolved() { return ""; }

@@ -60,3 +60,5 @@ the system starts a new one. `pt_trouble` gives the loaders' logs the signals an
 `pt.c` asks once which thread it borrows and sends every register request and step to that thread: a
 request to the process reaches whichever thread stopped last. It marks `rbx` for a system call and
 tries again when the thread went on with its own registers.
+`stable_elfldr_bridge.c` keeps SceShellUI stopped while it prepares the image, about 0.3 s for the
+whole load, in place of letting it run on and stopping it a second time.
