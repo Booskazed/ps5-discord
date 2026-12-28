@@ -46,6 +46,10 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
 
 ### Fixed
 
+- **Frozen home screen**: Very rarely, adding Dcord's menu and overlay went wrong shortly after
+  Dcord started, and the home screen stood still until you restarted the PS5. Dcord now copes with
+  the most likely cause. If the home screen could still be stuck, Dcord closes it and the PS5 opens
+  it again by itself.
 - **Refused new sign-ins**: If Discord refuses a sign-in you just made, Dcord now waits a few seconds
   and tries once more, and the sign-in page tells you if it is refused again. Dcord's log now also says
   when and why you have to sign in again.

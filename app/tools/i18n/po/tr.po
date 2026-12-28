@@ -776,6 +776,9 @@ msgstr "Devam etmek için aşağıdakileri düzelt."
 msgid "Fix the username"
 msgstr "Kullanıcı adını düzelt"
 
+msgid "Fixed a rare home screen freeze after Dcord starts: if it could still be stuck, the PS5 now reopens it by itself."
+msgstr "Dcord açıldıktan sonra ana ekranın nadiren donması giderildi: ana ekran yine de takılı kalabilecekse PS5 artık onu kendiliğinden yeniden açıyor."
+
 msgid "Follow Discord"
 msgstr "Discord'u izle"
 

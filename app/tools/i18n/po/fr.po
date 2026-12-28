@@ -776,6 +776,9 @@ msgstr "Corrige les éléments ci-dessous pour continuer."
 msgid "Fix the username"
 msgstr "Corriger le nom d'utilisateur"
 
+msgid "Fixed a rare home screen freeze after Dcord starts: if it could still be stuck, the PS5 now reopens it by itself."
+msgstr "Correction d'un rare blocage de l'écran d'accueil après le démarrage de Dcord : s'il risque encore d'être bloqué, la PS5 le rouvre maintenant toute seule."
+
 msgid "Follow Discord"
 msgstr "Suivre Discord"
 

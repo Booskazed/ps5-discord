@@ -37,6 +37,8 @@ inline constexpr ReleaseNote kReleaseNotes[] = {
     {TN("Go Live"), true},
     {TN("The first person who starts watching your Go Live no longer waits about 3 seconds for the picture, as could happen before.")},
     {TN("Someone who joins a Go Live that others already watch now gets the picture sooner.")},
+    {TN("Overlay"), true},
+    {TN("Fixed a rare home screen freeze after Dcord starts: if it could still be stuck, the PS5 now reopens it by itself.")},
     {TN("Updates"), true},
     {TN("The USB installer now sorts out an unfinished earlier install by itself.")},
 };
