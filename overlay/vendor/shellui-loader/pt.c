@@ -198,6 +198,7 @@ pt_attach(pid_t pid) {
     kill(pid,SIGSTOP);
     (void)pt_wait_stop(pid,0,1000);
     (void)sys_ptrace(PT_DETACH,pid,0,0);
+    kill(pid,SIGCONT); /* Nothing was changed yet: let it go on, and drop a SIGSTOP still waiting. */
     return -1;
   }
 

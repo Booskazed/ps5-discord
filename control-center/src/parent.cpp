@@ -226,9 +226,9 @@ int main() {
         common_fps::ps5::StableInjectionMode::StartRendererThread,
         r.epoch, publish_pool, &r);
 
-    note("INJECT pid=%d mapped=%u thread=%u detached=%u restored=%u auth=%u unresolved=%u pool=%u first=%s",
+    note("INJECT pid=%d mapped=%u thread=%u detached=%u restored=%u ended=%u auth=%u unresolved=%u pool=%u first=%s",
          r.pid, res.elf_loaded, res.pthread_create_ok, res.detached,
-         res.registers_restored, res.auth_restored, res.imports_unresolved,
+         res.registers_restored, res.target_ended, res.auth_restored, res.imports_unresolved,
          res.trampoline_pool_ready, res.first_unresolved ? res.first_unresolved : "");
 
     if (!res.elf_loaded || !res.pthread_create_ok || !res.detached ||
