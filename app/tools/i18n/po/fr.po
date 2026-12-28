@@ -3646,3 +3646,15 @@ msgstr "Tu es en direct"
 msgctxt "overlay"
 msgid "your call"
 msgstr "ton appel"
+
+msgid "Use the PS5 browser's sign-in"
+msgstr "Utiliser la session du navigateur de la PS5"
+
+msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
+msgstr "Te déconnecter de Discord dans Dcord te déconnecte aussi dans le navigateur de la PS5, et inversement."
+
+msgid "Discord ended or didn't accept that sign-in. Try \"Use the PS5 browser's sign-in\"."
+msgstr "Discord a mis fin à cette connexion ou l'a refusée. Essaie « Utiliser la session du navigateur de la PS5 »."
+
+msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
+msgstr "Discord a refusé la session du navigateur. Reconnecte-toi dans le navigateur de la PS5, puis reviens dans Dcord."

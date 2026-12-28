@@ -3659,3 +3659,15 @@ msgstr "Ты в эфире"
 msgctxt "overlay"
 msgid "your call"
 msgstr "твой звонок"
+
+msgid "Use the PS5 browser's sign-in"
+msgstr "Использовать сеанс браузера PS5"
+
+msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
+msgstr "Если выйти из Discord в Dcord, ты выйдешь и в браузере PS5, и наоборот."
+
+msgid "Discord ended or didn't accept that sign-in. Try \"Use the PS5 browser's sign-in\"."
+msgstr "Discord завершил сеанс или отклонил вход. Попробуй «Использовать сеанс браузера PS5»."
+
+msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
+msgstr "Discord отклонил сеанс браузера. Войди снова в браузере PS5, а затем вернись в Dcord."

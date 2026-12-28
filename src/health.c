@@ -100,7 +100,7 @@ static struct health_check health_clock(void)
 // Over the connection to discord.com that is open already.
 static void health_ask_time(tls_conn *c)
 {
-    static const char ask[] = "HEAD /api/v9/gateway HTTP/1.0\r\nHost: discord.com\r\nUser-Agent: " USER_AGENT "\r\n\r\n";
+    static const char ask[] = "HEAD /api/v9/gateway HTTP/1.0\r\nHost: discord.com\r\nUser-Agent: " DCORD_AGENT "\r\n\r\n";
     char head[8192] = "";
     size_t n = 0;
     const int64_t end = tls_now_ms() + 3000; // nice to know, not worth more of a wait

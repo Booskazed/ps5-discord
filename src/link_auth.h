@@ -4,7 +4,9 @@
 #include <stdint.h>
 
 // One attempt: 0 with the user token in out, -1 with a note saying why. stop() ends it.
-int link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void)); // user: the console's, who signs in
+// user: the console's, who signs in. theirs: no sign-in of Dcord's own, the one the PS5's browser itself has is
+// taken over, as up to 0.9.1. Signing out ends both.
+int link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void), int theirs);
 // Opens Discord in a browser for the running attempt, Dcord's own one if it is there, else the PS5's; the
 // answer comes back by itself. -1 when no attempt runs. Any thread.
 int link_auth_open(void);

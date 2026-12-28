@@ -19,6 +19,7 @@
 
 #include <dave/dave.h>
 #include "log.h"
+#include "props.h"
 #include "tls.h"
 #include "voice_audio.h"
 #include "voice_proto.h"
@@ -42,6 +43,7 @@ static const char *state_names[] = {"idle", "joining", "connecting", "securing",
 typedef struct {
     // copied from the gateway when the thread starts
     char endpoint[256], token[128], session_id[64], server_id[IDS], channel_id[IDS], user_id[IDS];
+    char agent[AGENT_MAX]; // of the account that joined
     _Atomic int stop;   // set (under lock) when a newer state replaces this connection
     ws_conn ws;
     int udp;            // -1 until READY
@@ -1536,7 +1538,7 @@ static int connect_once(vthread *t)
     if (t->stop)
         return 0;
     snprintf(url, sizeof url, "wss://%s%s", t->endpoint, VOICE_QUERY);
-    if (ws_open_cancel(&t->ws, url, voice_cancelled, t) != 0) {
+    if (ws_open_cancel(&t->ws, url, t->agent, voice_cancelled, t) != 0) {
         tls_close(&t->ws.tls);
         return t->stop ? 0 : VOICE_UNREACHABLE;
     }
@@ -1683,6 +1685,7 @@ static void start_locked(void)
     t->seq_ack = -1;
     copy(t->endpoint, sizeof t->endpoint, endpoint);
     copy(t->token, sizeof t->token, token);
+    props_account_agent(t->agent);
     copy(t->session_id, sizeof t->session_id, session_id);
     copy(t->server_id, sizeof t->server_id, guild[0] ? guild : channel);
     copy(t->channel_id, sizeof t->channel_id, channel);

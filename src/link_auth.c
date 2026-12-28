@@ -5,6 +5,7 @@
 #include "http.h"
 #include "log.h"
 #include "loopback.h"
+#include "props.h"
 #include "status.h"
 #include "tls.h"
 
@@ -24,6 +25,7 @@ static const char two_lines[] = "Discord didn't accept that sign-in. Your browse
                                 "internet connections. Try again, or scan the QR code.";
 static const char sign_out_here[] = "Sign out of Discord in the browser and close it. Then choose Browser login.";
 static const char sign_out_there[] = "Sign out of Discord in your browser, then try again.";
+static const char theirs_rejected[] = "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord.";
 static const char not_opened[] = "Could not open Discord. Try browser login again.";
 
 // Discord's page (discord.com/handoff?rpc=<port>&key=<key>) makes a one-time code for the key and opens
@@ -39,6 +41,7 @@ static const char done[] =
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int running, open_asked;
+static int taken_over; // the last sign-in is the PS5 browser's own
 static int own_browser; // the last one opened was Dcord's, which forgets its sign-in when it closes
 static int asking, answer; // link_auth_confirm(); 1 keep, 2 another account
 
@@ -171,6 +174,10 @@ struct attempt {
     int reloads; // how often they came again
     char url[160];
     int (*stop)(void);
+    int theirs; // the browser's own sign-in is waited for
+    int named;  // ... and the browser came by here and said its name: its sign-in is used under no other
+    int64_t next_look;
+    char rejected[256]; // the browser's, which Discord did not take
 };
 
 // Discord's login page goes on to the handoff page by itself, at once when the browser is signed in.
@@ -184,8 +191,58 @@ static const char *login_url(struct attempt *a)
     return a->url;
 }
 
+#ifndef BROWSER_STORAGE
+#define BROWSER_STORAGE "/user/home/%08x/webkit/shell/local/https_discord.com_0.localstorage"
+#endif
+#define LOOK_MS 2000
+#define LOOKING_MS (10 * 60 * 1000) // after the browser was opened; opened again, it goes on
+
+// The browser's own sign-in, once it has one: only after the person opened the browser for it.
+static void look(struct attempt *a)
+{
+    char path[256], found[256] = "", agent[AGENT_MAX];
+    snprintf(path, sizeof path, BROWSER_STORAGE, (unsigned)a->user);
+    a->next_look = tls_now_ms() + LOOK_MS;
+    if (browser_storage_token(path, found, sizeof found) != 0 || strcmp(found, a->rejected) == 0 || strlen(found) >= a->cap)
+        goto done;
+    props_new_agent(agent); // before the first request with it
+    props_name(found, agent);
+    http_response me = http_request("GET", "/users/@me", NULL, found);
+    free(me.body);
+    if (a->stop())
+        goto done;
+    if (me.status == 200) {
+        LOG("link login: the browser's own sign-in, %d s after it opened", (int)((tls_now_ms() - a->opened) / 1000));
+        snprintf(a->out, a->cap, "%s", found);
+        a->asked = 1;
+        a->result = 0;
+        status_note(NULL);
+        status_state("connecting");
+    } else if (me.status == 401 || me.status == 403) {
+        LOG("link login: Discord answered %d to the browser's own sign-in", me.status);
+        snprintf(a->rejected, sizeof a->rejected, "%s", found);
+        status_note(theirs_rejected);
+    } else
+        a->next_look = tls_now_ms() + 30000;
+done:
+    storage_wipe(found, sizeof found);
+}
+
 static void open_browser(struct attempt *a)
 {
+    if (a->theirs) { // by way of our own address, where it says its name
+        char url[64];
+        snprintf(url, sizeof url, "http://127.0.0.1:%d/rpc?start", a->port);
+        if (browser_auth_open(url, a->user) != 0) {
+            status_note(not_opened);
+            return;
+        }
+        a->opened = tls_now_ms();
+        a->next_look = a->opened + LOOK_MS;
+        LOG("link login: PS5's browser opened for its own sign-in, port %d", a->port);
+        status_note("Opening Discord. Sign in, then close the browser to return here.");
+        return;
+    }
     own_browser = browser_auth_open_own(a->port, a->key, a->user) == 0;
     if (own_browser || browser_auth_open(login_url(a), a->user) == 0) {
         a->opened = tls_now_ms();
@@ -204,7 +261,9 @@ static int stopped(void *ctx) // asked several times a second
         return 1;
     if (set_running(1))
         open_browser(a);
-    return 0;
+    if (a->theirs && a->named && tls_now_ms() >= a->next_look && tls_now_ms() - a->opened < LOOKING_MS)
+        look(a);
+    return a->theirs && a->asked; // the other way still answers the browser
 }
 
 static void ready(int port, void *ctx)
@@ -279,6 +338,12 @@ static const char *exchange(const char *key, const char *code, char *out, size_t
 static const char *take(const char *target, void *ctx)
 {
     struct attempt *a = ctx;
+    if (a->theirs) {
+        if (!a->opened || strcmp(target, "/rpc?start") != 0)
+            return "This sign-in has ended. Start again in Dcord.";
+        a->named = 1;
+        return "https://discord.com/login";
+    }
     char code[1024];
     const char *why = read_code(target, code, sizeof code);
     if (!why && (!a->opened || a->stop())) // from a browser that an earlier attempt opened
@@ -309,9 +374,11 @@ static const char *take(const char *target, void *ctx)
     return why;
 }
 
-int link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void))
+int link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void), int theirs)
 {
-    struct attempt a = {.stop = stop, .user = user, .out = out, .cap = cap, .result = -1};
+    struct attempt a = {.stop = stop, .user = user, .out = out, .cap = cap, .result = -1, .theirs = theirs};
+    taken_over = theirs;
+    status_login_theirs(theirs);
     status_qr(NULL);
     status_state("link_wait");
     const int r = make_key(a.key) == 0 ? loopback_wait(ready, take, done, stopped, &a) : -2;
@@ -321,6 +388,7 @@ int link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void))
     storage_wipe(a.key, sizeof a.key);
     storage_wipe(a.url, sizeof a.url);
     storage_wipe(a.refused, sizeof a.refused);
+    storage_wipe(a.rejected, sizeof a.rejected);
     return a.result;
 }
 
@@ -355,9 +423,10 @@ int link_auth_confirm(const char *token, int32_t user, int (*stop)(void))
     }
     status_state("link_wait");
     status_user("", 0, 0);
-    // Discord made this session for Dcord, and nobody wants it. The browser's own one stays.
+    // Discord made this session for Dcord, and nobody wants it. The browser's own one stays; if it is this one, only
+    // "Use another account" ends it: a lost network, no answer or another user is no wish to sign out there.
     // ponytail: quitting at the question leaves it open, with its token gone; end it from core_quit() if that matters
-    for (int i = 0, ended = 0; i < 3 && !ended && (i == 0 || !stop()); i++) { // the next user does not wait for more than one
+    for (int i = 0, ended = taken_over && (given != 2 || stop()); i < 3 && !ended && (i == 0 || !stop()); i++) { // the next user does not wait for more than one
         http_response end = http_post_json("/auth/logout", "{\"provider\":null,\"voip_provider\":null}", token);
         LOG("link login: account not kept, sign out answered %d", end.status);
         ended = (end.status >= 200 && end.status < 300) || end.status == 401; // 401: gone already
@@ -365,7 +434,7 @@ int link_auth_confirm(const char *token, int32_t user, int (*stop)(void))
         if (!ended)
             sleep(1);
     }
-    if (given == 2 && !own_browser && !stop()) // the login page would go straight on with the same account
+    if (given == 2 && !own_browser && !taken_over && !stop()) // the login page would go straight on with the same account
         status_note(browser_auth_open("https://discord.com/channels/@me", user) == 0 ? sign_out_here : sign_out_there);
     return -1;
 }

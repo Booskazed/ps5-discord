@@ -199,7 +199,10 @@ static void forget_token_snapshot_case(void)
     snprintf(token_name, sizeof token_name, "token-00000001");
     pthread_mutex_unlock(&name_lock);
     forget_calls = 0;
+    FILE *name = fopen(DATA_DIR "/agent-00000001", "w"), *other = fopen(DATA_DIR "/agent-00000002", "w");
+    assert(name && other && !fclose(name) && !fclose(other));
     forget_token_files(NULL);
+    assert(access(DATA_DIR "/agent-00000001", F_OK) != 0 && remove(DATA_DIR "/agent-00000002") == 0); // only that user's
     assert(forget_calls == 1 && !strcmp(forgotten, "token-00000001"));
 }
 
@@ -334,7 +337,10 @@ static void user_lifecycle_cases(void)
 static struct {
     int saved, codes[3], ready_at, runs, saves, switch_at, leaving; // ready_at: Discord takes the sign-in in that run; leaving: for so many looks
 } run;
-static char said[1024];
+static char said[2048];
+static char notes[2][PROPS_NOTE_MAX]; // what is saved as the name of each user's sign-in, "" nothing
+static char ran_as[AGENT_MAX], took_theirs, pick, full_disk;
+static int64_t held_for;
 void account_log_printf(const char *fmt, ...)
 {
     va_list ap;
@@ -345,7 +351,12 @@ void account_log_printf(const char *fmt, ...)
 }
 int account_session_load(const char *directory, const char *name, char *out, size_t cap)
 {
-    (void)directory, (void)name;
+    (void)directory;
+    if (strncmp(name, "agent", 5) == 0) {
+        assert(strcmp(name + 5, token_name + 5) == 0);
+        snprintf(out, cap, "%s", notes[session_user == 1]);
+        return notes[session_user == 1][0] ? 0 : SESSION_NONE;
+    }
     if (run.saved == 0)
         snprintf(out, cap, "a-secret");
     errno = EACCES;
@@ -353,14 +364,27 @@ int account_session_load(const char *directory, const char *name, char *out, siz
 }
 int account_session_save(const char *directory, const char *name, const char *token)
 {
-    (void)directory, (void)name;
-    assert(!strcmp(token, "a-secret"));
+    (void)directory;
+    if (strncmp(name, "agent", 5) == 0) {
+        assert(strcmp(name + 5, token_name + 5) == 0 && !run.saves && !strstr(token, "a-secret")); // before the sign-in
+        if (full_disk)
+            return -1;
+        snprintf(notes[session_user == 1], sizeof *notes, "%s", token);
+        return 0;
+    }
+    assert(!strcmp(token, "a-secret") && notes[session_user == 1][0]);
     run.saves++;
     return 0;
 }
-int account_link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void))
+int account_link_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void), int theirs)
 {
     (void)user;
+    took_theirs = theirs;
+    if (pick != SIGN_IN_LINK) { // chosen on the sign-in page
+        assert(browser_auth_choose(pick) == 0);
+        pick = SIGN_IN_LINK;
+        return -1;
+    }
     assert(!stop());
     snprintf(out, cap, "a-secret");
     return 0;
@@ -376,6 +400,11 @@ int account_gateway_run(const char *token)
 {
     assert(!strcmp(token, "a-secret") && run.runs < 3 && !run.leaving);
     const int code = run.codes[run.runs++];
+    signed_in_at -= held_for;
+    props_agent(token, ran_as);
+    char account[AGENT_MAX];
+    props_account_agent(account);
+    assert(!strcmp(account, ran_as)); // pictures and calls go by the same name
     if (run.runs == run.switch_at)
         switch_later = 3; // in the wait
     if (run.runs == 1 && run.ready_at == 0)
@@ -405,31 +434,74 @@ static void refused_sign_in_cases(void)
 {
     // A new one is refused at once: tried again once, no more, and the page says so afterwards.
     assert(ran(SESSION_NONE, 4004, 4004, 0, 0) == 4004 && run.runs == 2 && run.saves == 1 && refused);
-    assert(strstr(said, "none saved for this") && strstr(said, "one more try") && strstr(said, "4004 to the new one, which did not"));
+    assert(strstr(said, "none saved for this") && strstr(said, "one more try") && strstr(said, "Discord ended the new one, which did not"));
     // It could not be deleted, and is there again: not used a second time.
     assert(ran(0, 4013, 0, 1, 0) == 4013 && run.runs == 1 && run.saves == 1 && !strstr(said, "using the saved one"));
     assert(ran(0, 4013, 0, 1, 0) == 4013 && strstr(said, "using the saved one"));
     // The second try works; later Discord ends it.
     dropped_user = INT32_MIN;
-    assert(ran(SESSION_EMPTY, 4004, 4004, 2, 0) == 4004 && run.runs == 2 && refused && strstr(refused, "ended your saved"));
+    assert(ran(SESSION_EMPTY, 4004, 4004, 2, 0) == 4004 && run.runs == 2 && refused == ended_soon);
     assert(strstr(said, "signed out here before") && strstr(said, "which had worked"));
     // Another code, a sign-in that had worked, and a saved one: no second try.
     dropped_user = INT32_MIN;
     assert(ran(SESSION_DAMAGED, 4013, 0, 0, 0) == 4013 && run.runs == 1 && strstr(said, "damaged") && !strstr(said, "dropped"));
     dropped_user = INT32_MIN;
+    assert(ran(SESSION_UNREADABLE, 4004, 0, 1, 0) == 4004 && run.runs == 1 && refused == ended_soon);
+    dropped_user = INT32_MIN, held_for = ENDED_SOON_MS; // later than that it is no fault of the way
     assert(ran(SESSION_UNREADABLE, 4004, 0, 1, 0) == 4004 && run.runs == 1 && strstr(refused, "ended your saved"));
+    held_for = 0;
     assert(strstr(said, "could not be read (errno 13)"));
     dropped_user = INT32_MIN;
     assert(ran(0, 4004, 0, 0, 0) == 4004 && run.runs == 1 && run.saves == 0 && strstr(refused, "ended your saved"));
-    assert(strstr(said, "using the saved one") && strstr(said, "4004 to the saved one"));
+    assert(strstr(said, "using the saved one") && strstr(said, "Discord ended the saved one"));
     // Another console user comes on screen while it waits.
     dropped_user = INT32_MIN;
     assert(ran(SESSION_NONE, 4004, 0, 0, 1) == GATEWAY_SWITCH && run.runs == 1 && !strstr(said, "dropped"));
 }
 
+static void name_cases(void)
+{
+    char ps5[AGENT_MAX];
+    props_new_agent(ps5);
+    dropped_user = INT32_MIN;
+    session_user = 1;
+    memset(notes, 0, sizeof notes);
+    // Saved by an older version, no name beside it: goes on under the old one.
+    ran(0, 4013, 0, 1, 0);
+    assert(!strcmp(ran_as, DCORD_AGENT) && !notes[1][0] && strstr(said, "the name Linux"));
+    // A new one has the PS5's, at once and after a restart.
+    ran(SESSION_NONE, 4013, 0, 1, 0);
+    assert(!strcmp(ran_as, ps5) && notes[1][0]);
+    props_name("a-secret", NULL);
+    ran(0, 4013, 0, 1, 0);
+    assert(!strcmp(ran_as, ps5) && strstr(said, "the name PS5"));
+    // The name could not be saved: then the sign-in is not either, or it would be used under the old one next time.
+    full_disk = 1;
+    ran(SESSION_NONE, 4013, 0, 1, 0);
+    assert(!strcmp(ran_as, ps5) && run.saves == 0 && strstr(said, "could not persist"));
+    full_disk = 0;
+    // Damaged: the old one, and no sign-out.
+    notes[1][2] ^= 1;
+    assert(ran(0, 4013, 0, 1, 0) == 4013 && !strcmp(ran_as, DCORD_AGENT) && run.runs == 1);
+    // Ended soon after the sign-in: the second way is named, unless it was the one; an hour later it is the plain text.
+    for (int way = SIGN_IN_LINK; way <= SIGN_IN_THEIRS; way++) {
+        dropped_user = INT32_MIN;
+        pick = (char)way;
+        assert(ran(SESSION_NONE, 4004, 0, 1, 0) == 4004 && took_theirs == (way == SIGN_IN_THEIRS));
+        assert(way == SIGN_IN_THEIRS ? strstr(refused, "ended your saved") != NULL : refused == ended_soon);
+        dropped_user = INT32_MIN;
+        pick = (char)way;
+        assert(ran(SESSION_NONE, 4004, 4004, 0, 0) == 4004 && run.runs == 2);
+        assert(way == SIGN_IN_THEIRS ? strstr(refused, "didn't accept that sign-in. Try again") != NULL : refused == ended_soon);
+        took_theirs = 0;
+    }
+    dropped_user = INT32_MIN;
+}
+
 int main(void)
 {
     user_lifecycle_cases();
+    name_cases();
     refused_sign_in_cases();
     end_calls_order_case();
     forget_token_snapshot_case();

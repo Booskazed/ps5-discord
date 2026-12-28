@@ -24,8 +24,8 @@ typedef struct {
 } ws_conn;
 
 // url like "wss://gateway.discord.gg/?v=9&encoding=json"; 0 on success.
-int ws_open(ws_conn *ws, const char *url);
-int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx);
+// agent: the User-Agent, of the sign-in it is for (props.h).
+int ws_open_cancel(ws_conn *ws, const char *url, const char *agent, tls_cancel_fn cancel, void *ctx);
 int ws_send(ws_conn *ws, int opcode, const void *data, size_t len);
 // Next data message: returns WS_TEXT/WS_BINARY (payload in ws->msg/msg_len),
 // 0 on timeout, WS_CLOSE when the server closed (ws->close_code), <0 on error.

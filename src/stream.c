@@ -29,6 +29,7 @@
 #include "broadcast.h"
 #include "capture_proto.h"
 #include "log.h"
+#include "props.h"
 #include "tls.h"
 #include "voice.h"
 #include "voice_proto.h"
@@ -49,6 +50,7 @@
 typedef struct {
     unsigned gen; // the stream_start it serves (see gen below)
     char endpoint[256], token[256], server_id[IDS], user_id[IDS], session_id[64];
+    char agent[AGENT_MAX]; // of the account that went live
     ws_conn ws;
     int udp;
     uint32_t audio_ssrc, video_ssrc, rtx_ssrc;
@@ -1415,7 +1417,7 @@ static void *stream_main(void *arg)
     int code = -1;
     if (!video_started) {
         code = fatal(c, "Could not start the video sender.");
-    } else if (ws_open_cancel(&c->ws, url, stream_cancelled, c) == 0) {
+    } else if (ws_open_cancel(&c->ws, url, c->agent, stream_cancelled, c) == 0) {
         code = serve(c);
         if (c->announced) {
             send_plain(c, voice_json_speaking(0, c->audio_ssrc));
@@ -1485,6 +1487,7 @@ static void connect_locked(void)
     c->seq_ack = -1;
     copy(c->endpoint, sizeof c->endpoint, endpoint);
     copy(c->token, sizeof c->token, token);
+    props_account_agent(c->agent);
     copy(c->server_id, sizeof c->server_id, rtc_server);
     copy(c->user_id, sizeof c->user_id, self);
     copy(c->session_id, sizeof c->session_id, session);

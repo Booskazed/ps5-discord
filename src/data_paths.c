@@ -178,7 +178,7 @@ static int cleanup_absent(const char *where, const char *name)
 static int rollback_selected(const char *name)
 {
     size_t n = strlen(name);
-    return !strcmp(name, "token") || !strncmp(name, "token-", 6) ||
+    return !strcmp(name, "token") || !strncmp(name, "token-", 6) || !strncmp(name, "agent-", 6) ||
            !strcmp(name, "prefs") || !strncmp(name, "prefs-", 6) || !strncmp(name, "people-", 7) ||
            !strcmp(name, "bt") || !strcmp(name, "remoteplay-use") || !strcmp(name, "update-bad") ||
            (n >= 15 && !strncmp(name, "remoteplay-", 11) &&

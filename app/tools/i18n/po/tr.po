@@ -3646,3 +3646,15 @@ msgstr "Yayındasın"
 msgctxt "overlay"
 msgid "your call"
 msgstr "araman"
+
+msgid "Use the PS5 browser's sign-in"
+msgstr "PS5 tarayıcısındaki oturumu kullan"
+
+msgid "Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round."
+msgstr "Dcord'da Discord'dan çıkış yaparsan PS5 tarayıcısında da çıkış yapılır; tersi de geçerli."
+
+msgid "Discord ended or didn't accept that sign-in. Try \"Use the PS5 browser's sign-in\"."
+msgstr "Discord bu oturumu sonlandırdı veya girişi kabul etmedi. \"PS5 tarayıcısındaki oturumu kullan\" seçeneğini dene."
+
+msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
+msgstr "Discord tarayıcıdaki oturumu kabul etmedi. PS5 tarayıcısında yeniden giriş yap, sonra Dcord'a dön."

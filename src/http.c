@@ -237,7 +237,7 @@ static void note_answer(unsigned run, const char *method, const char *path, int 
     if (run != sign_in_run)
         ; // asked with an earlier one
     else if (status != 401)
-        refused.count = refused.mixed = 0;
+        refused.count = refused.mixed = refused.told = 0;
     else if ((n = ++refused.count) == 1) {
         refused.first = tls_now_ms();
         snprintf(refused.kind, sizeof refused.kind, "%s", kind);
@@ -250,7 +250,12 @@ static void note_answer(unsigned run, const char *method, const char *path, int 
 
 http_response http_request(const char *method, const char *path, const char *json, const char *token)
 {
-    char *props = props_header();
+    char agent[AGENT_MAX];
+    if (token)
+        props_agent(token, agent); // a late request of the account of before goes out under its own name
+    else
+        props_account_agent(agent);
+    char *props = props_header(agent);
     char auth[300] = "";
     if (token)
         snprintf(auth, sizeof auth, "Authorization: %s\r\n", token);
@@ -265,7 +270,7 @@ http_response http_request(const char *method, const char *path, const char *jso
                      "%s %s%s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\n%s"
                      "Origin: https://discord.com\r\nX-Discord-Locale: en-US\r\n"
                      "X-Super-Properties: %s\r\n%s\r\n",
-                     method, API_BASE, path, API_HOST, USER_AGENT, body_headers, props ? props : "", auth);
+                     method, API_BASE, path, API_HOST, agent, body_headers, props ? props : "", auth);
     free(props);
     if (n <= 0 || (size_t)n >= sizeof head)
         return (http_response){.status = -1};
@@ -278,9 +283,9 @@ http_response http_request(const char *method, const char *path, const char *jso
 
 http_response http_get(const char *host, const char *path)
 {
-    char head[2048];
-    int n = snprintf(head, sizeof head, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\n\r\n", path, host,
-                     USER_AGENT);
+    char head[2048], agent[AGENT_MAX];
+    props_account_agent(agent);
+    int n = snprintf(head, sizeof head, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\n\r\n", path, host, agent);
     if (n <= 0 || (size_t)n >= sizeof head)
         return (http_response){.status = -1};
     return exchange(host, head, (size_t)n, NULL);
@@ -306,9 +311,11 @@ static int get_once(const char *host, const char *path, unsigned long long limit
 {
     if (tls_now_ms() >= deadline)
         return -1;
-    char head[4096]; // GitHub's redirect carries a signed query of about 1 KB
+    char head[4096], agent[AGENT_MAX] = DCORD_AGENT; // GitHub's redirect carries a signed query of about 1 KB
+    if (strstr(host, "discord")) // not for updates from GitHub
+        props_account_agent(agent);
     int n = snprintf(head, sizeof head, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\n\r\n", path,
-                     host, USER_AGENT);
+                     host, agent);
     if (n <= 0 || (size_t)n >= sizeof head)
         return -1;
     int64_t read_deadline = deadline;

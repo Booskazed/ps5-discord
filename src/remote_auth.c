@@ -19,6 +19,7 @@
 #include "http.h"
 #include "gateway.h"
 #include "log.h"
+#include "props.h"
 #include "status.h"
 #include "ws.h"
 
@@ -163,7 +164,9 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
     b64(fingerprint, sizeof fingerprint, hash, sizeof hash, 1);
 
     ws_conn ws;
-    if (ws_open_cancel(&ws, REMOTE_AUTH_URL, stop_opening, &generation) != 0) {
+    char agent[AGENT_MAX];
+    props_new_agent(agent);
+    if (ws_open_cancel(&ws, REMOTE_AUTH_URL, agent, stop_opening, &generation) != 0) {
         if (atomic_load(&cancel_generation) == generation && !browser_auth_pending() && !gateway_switching())
             note_failure(ws.tls.dns_failed ? "No internet connection." :
                          ws.tls.cert_date_invalid ? "Check the console's date and time." :

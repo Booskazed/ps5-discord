@@ -3,10 +3,10 @@
 #include <stdint.h>
 
 // The ways to sign in. The browser that brings its answer back comes first (link_auth.h); the QR code of the
-// Discord app once the person asked for it, until they are signed in.
-enum { SIGN_IN_LINK, SIGN_IN_QR };
+// Discord app, or the sign-in the PS5's browser itself has, once the person asked for it, until they are signed in.
+enum { SIGN_IN_LINK, SIGN_IN_QR, SIGN_IN_THEIRS };
 int browser_auth_next(void);         // the way for the next attempt; for the login thread
-int browser_auth_choose(int way);    // the link or the QR code from now on; -1 when not possible now
+int browser_auth_choose(int way);    // this way from now on; -1 when not possible now
 
 void browser_auth_allow(int allowed);
 int browser_auth_active(void); // the sign-in page waits for someone, until the sign-in is saved

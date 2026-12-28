@@ -8,7 +8,6 @@
 #include <string.h>
 
 #include "log.h"
-#include "props.h"
 
 size_t ws_frame(unsigned char *out, int opcode, const void *data, size_t len, uint32_t mask)
 {
@@ -85,7 +84,7 @@ static int msg_reserve(ws_conn *ws, size_t need)
     return 0;
 }
 
-int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx)
+int ws_open_cancel(ws_conn *ws, const char *url, const char *agent, tls_cancel_fn cancel, void *ctx)
 {
     char host[256], path[512];
     memset(ws, 0, sizeof *ws);
@@ -114,15 +113,15 @@ int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx
     if (tls_connect_cancel(&ws->tls, name, port, deadline, cancel, ctx) != 0)
         return -1;
 
-    char req[1024];
+    char req[1280];
     // ponytail: fixed Sec-WebSocket-Key; we do not verify Sec-WebSocket-Accept either.
     int n = snprintf(req, sizeof req,
                      "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
                      "Origin: https://discord.com\r\n"
-                     "User-Agent: " USER_AGENT "\r\n\r\n",
-                     path, host);
-    if (tls_write_all(&ws->tls, req, (size_t)n) != 0)
+                     "User-Agent: %s\r\n\r\n",
+                     path, host, agent);
+    if (n < 0 || (size_t)n >= sizeof req || tls_write_all(&ws->tls, req, (size_t)n) != 0)
         return -1;
 
     // Read the response headers byte by byte so frame bytes after them stay in rbuf.
@@ -144,11 +143,6 @@ int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx
     }
     tls_set_deadline(&ws->tls, 0); // handshake done; normal per-frame timeouts apply
     return 0;
-}
-
-int ws_open(ws_conn *ws, const char *url)
-{
-    return ws_open_cancel(ws, url, NULL, NULL);
 }
 
 int ws_recv(ws_conn *ws, int timeout_ms)

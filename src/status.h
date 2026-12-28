@@ -11,6 +11,7 @@ void status_session_unsaved(void);
 void status_note_clear_if(const char *note); // clears the note only while it is still this text
 void status_session_begin(void); // new account/sign-in attempt; also sets state to starting
 void status_state(const char *state); // "starting", "login", "link_wait", "link" (a browser may open now), "confirm" (whose account?), "scanned", "connecting", "ready", ...
+void status_login_theirs(int on);     // the browser sign-in that runs takes over the PS5 browser's own
 void status_login_returning(void);    // Dcord's own browser closes the app, which opens again in the middle of this sign-in
 void status_qr(const char *url);      // NULL clears
 void status_user(const char *name, int guilds, int dms);

@@ -28,7 +28,7 @@ static char state[32] = "starting", user[172]; // a name of 32 characters of up 
 static int guilds, dms, attempt;
 static long events;
 static uint64_t session;
-static int session_unsaved, login_returning;
+static int session_unsaved, login_returning, login_theirs;
 static char qr_url[128], note[256];
 static char qr_bits[177 * 177 + 1]; // row-major '1' = dark module
 static int qr_size;
@@ -147,8 +147,15 @@ void status_session_begin(void)
 {
     pthread_mutex_lock(&lock);
     ++session;
-    session_unsaved = login_returning = 0;
+    session_unsaved = login_returning = login_theirs = 0;
     snprintf(state, sizeof state, "starting");
+    pthread_mutex_unlock(&lock);
+}
+
+void status_login_theirs(int on)
+{
+    pthread_mutex_lock(&lock);
+    login_theirs = on;
     pthread_mutex_unlock(&lock);
 }
 
@@ -262,6 +269,7 @@ char *status_json(int with_qr, cJSON *update)
     cJSON_AddStringToObject(j, "state", state);
     cJSON_AddNumberToObject(j, "session", (double)session);
     if (session_unsaved) cJSON_AddBoolToObject(j, "session_unsaved", 1);
+    if (login_theirs) cJSON_AddBoolToObject(j, "login_theirs", 1);
     if (login_returning) cJSON_AddBoolToObject(j, "login_returning", 1);
     cJSON_AddStringToObject(j, "user", user);
     cJSON_AddNumberToObject(j, "guilds", guilds);

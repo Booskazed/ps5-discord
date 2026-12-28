@@ -2,6 +2,7 @@
 
 #include "browser_storage.h"
 #include "log.h"
+#include "props.h"
 #include "tls.h"
 
 #include <arpa/inet.h>
@@ -114,6 +115,11 @@ static int serve(struct client *c, const char *(*take)(const char *target, void 
     if (end - (c->buf + 4) > LOOPBACK_TARGET_MAX) {
         answer(c, "400 Bad Request", "text/plain", "bad request");
         return 0;
+    }
+    const char *agent = strcasestr(end, "\r\nUser-Agent: "); // Discord knows this browser by it
+    if (agent) {
+        agent += strlen("\r\nUser-Agent: ");
+        props_browser_said(agent, strcspn(agent, "\r\n"));
     }
     *end = 0;
     const char *why = take(c->buf + 4, ctx);

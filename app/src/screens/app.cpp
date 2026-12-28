@@ -1284,7 +1284,8 @@ class DiscordApp final : public app::Concept
             request.kind = kind;
             request.content = s.login_name; // the account an answer is about
             requests.push_back(request);
-            browser_cooldown_ = 3.0f;
+            // Another way: the page is there at once, and asked twice it is the same.
+            browser_cooldown_ = kind == Kind::browser_login || kind == Kind::link_login ? 0.5f : 3.0f;
         };
         bool heard = cross;
         if (s.login_confirm && !asked_whose_)
@@ -1302,22 +1303,35 @@ class DiscordApp final : public app::Concept
         }
         else if (choosing_way())
         {
-            if ((input.nav == hui::Direction::left && way_focus_ == 1) || (input.nav == hui::Direction::right && way_focus_ == 0))
+            // 0 and 1 side by side, 2 below them.
+            const int to = way_focus_ == 2                             ? (input.nav == hui::Direction::up ? 0 : 2)
+                           : input.nav == hui::Direction::down         ? 2
+                           : input.nav == hui::Direction::left         ? 0
+                           : input.nav == hui::Direction::right        ? 1
+                                                                       : way_focus_;
+            if (to != way_focus_)
             {
-                way_focus_ ^= 1;
+                way_focus_ = to;
                 feedback.play(hui::audio::Cue::focus);
             }
             if (cross)
             {
-                way_chosen_ = want_browser_ = way_focus_ == 0;
+                way_chosen_ = want_browser_ = way_focus_ != 1;
+                want_theirs_ = way_focus_ == 2;
                 if (!want_browser_) // the choice stays up until the core shows the code
                     ask(Kind::qr_login);
+                else if (want_theirs_ || s.login_theirs)
+                    ask(want_theirs_ ? Kind::browser_login : Kind::link_login);
             }
+            else if (s.login_theirs) // gone back from it: the core must not go on reading the browser's sign-in
+                ask(Kind::link_login);
         }
         else if (s.login_link)
         {
             want_browser_ |= cross;
             heard = cross || back;
+            if (cross && s.login_theirs != want_theirs_) // the core did not hear it the first time
+                ask(want_theirs_ ? Kind::browser_login : Kind::link_login);
             if (back)
                 way_chosen_ = want_browser_ = false;
         }
@@ -1336,11 +1350,13 @@ class DiscordApp final : public app::Concept
             {
                 way_chosen_ = want_browser_ = cross;
                 way_focus_ = 0;
+                want_theirs_ = false;
             }
         }
         if (heard)
             feedback.play(hui::audio::Cue::select);
-        if (want_browser_ && s.login_link_ready)
+        // Not in the same breath as a change of way: what the core said until now is about the one before.
+        if (want_browser_ && s.login_link_ready && s.login_theirs == want_theirs_ && browser_cooldown_ == 0.0f)
         {
             want_browser_ = false;
             ask(Kind::link_browser);
@@ -1350,8 +1366,9 @@ class DiscordApp final : public app::Concept
     // Signed out, and neither the browser nor the QR code is picked yet.
     bool choosing_way() const { return !way_chosen_ && context_.snapshot.login_link; }
     bool way_chosen_ = false, want_browser_ = false; // want: opens as soon as the core waits for its answer
+    bool want_theirs_ = false;                       // ... for the sign-in the browser itself has
     bool asked_whose_ = false;                       // the account question is up
-    int way_focus_ = 0;                              // 0 the browser, 1 the QR code
+    int way_focus_ = 0;                              // 0 the browser, 1 the QR code, 2 the browser's own sign-in
     std::string waiting_dm_; // a friend whose new DM is being made, opened when it lands
     // A call being joined or left: a spinner until the core says it is done, so the voice room
     // opens only once connected and Leave goes back only once out of the call.

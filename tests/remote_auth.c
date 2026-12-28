@@ -23,7 +23,7 @@ int tls_random(void *unused, unsigned char *out, size_t len)
     return 0;
 }
 void tls_close(tls_conn *tls) { (void)tls; }
-int ws_open(ws_conn *ws, const char *url)
+static int open_ws(ws_conn *ws, const char *url)
 {
     assert(strcmp(url, REMOTE_AUTH_URL) == 0);
     if (open_error) {
@@ -35,9 +35,12 @@ int ws_open(ws_conn *ws, const char *url)
     if (opens == 1 && cancel_on_open) remote_auth_restart();
     return 0;
 }
-int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx)
+int ws_open_cancel(ws_conn *ws, const char *url, const char *agent, tls_cancel_fn cancel, void *ctx)
 {
-    int r = ws_open(ws, url);
+    char want[AGENT_MAX];
+    props_new_agent(want);
+    assert(!strcmp(agent, want) && strstr(agent, "PlayStation 5/13.60"));
+    int r = open_ws(ws, url);
     assert(!(opens == 1 && cancel_on_open) || cancel(ctx)); // a new QR code was asked for meanwhile
     return r;
 }

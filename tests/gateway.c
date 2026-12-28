@@ -5,6 +5,7 @@
 // unanswered ends the connection. Title names for "Playing" from param.json and param.sfo.
 #include <unistd.h>
 #include <time.h>
+#include "../src/http.h"
 #include "../src/playing.h"
 #include "../src/prefs.h"
 
@@ -21,6 +22,16 @@ static int fake_prefs_get(const char *key);
 #define playing_now fake_playing_now
 #define playing_cover fake_playing_cover
 #define prefs_get fake_prefs_get
+static http_response fake_me(const char *method, const char *path, const char *json, const char *token);
+static int fake_wanted(void);
+static const char *fake_live(void);
+static int fake_refused(void);
+static void fake_notify(const char *context, const char *text, const char *icon);
+#define http_request fake_me
+#define voice_wanted fake_wanted
+#define bc_state fake_live
+#define http_sign_in_refused fake_refused
+#define notify_system fake_notify
 // docs: 1-5 s before a fresh identify; not in a test
 #define sleep(s) ((void)(s))
 #include "../src/gateway.c"
@@ -31,6 +42,11 @@ static int fake_prefs_get(const char *key);
 #undef playing_now
 #undef playing_cover
 #undef prefs_get
+#undef http_request
+#undef voice_wanted
+#undef bc_state
+#undef http_sign_in_refused
+#undef notify_system
 
 #include <assert.h>
 #include <sys/stat.h>
@@ -298,20 +314,17 @@ static void title_names(void)
 static int sent_op = -1, heartbeats;
 static char sent_session[128];
 static double sent_seq = -2;
-static const char *script;
+static const char *script, *script_after;
 
-int ws_open(ws_conn *ws, const char *url)
+static char opened_as[AGENT_MAX], identified_as[AGENT_MAX];
+int ws_open_cancel(ws_conn *ws, const char *url, const char *agent, tls_cancel_fn cancel, void *ctx)
 {
     (void)url;
+    snprintf(opened_as, sizeof opened_as, "%s", agent);
     memset(ws, 0, sizeof *ws);
-    return 0;
-}
-
-int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx)
-{
     (void)cancel;
     (void)ctx;
-    return ws_open(ws, url);
+    return 0;
 }
 
 static int sent_self_mute;
@@ -336,6 +349,9 @@ int ws_send(ws_conn *ws, int opcode, const void *data, size_t len)
     snprintf(sent_session, sizeof sent_session, "%s", sid ? sid : "");
     if (sent_op == OP_VOICE_STATE)
         sent_self_mute = cJSON_IsTrue(cJSON_GetObjectItem(d, "self_mute"));
+    const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(d, "properties"), "browser_user_agent"));
+    if (name)
+        snprintf(identified_as, sizeof identified_as, "%s", name);
     cJSON *seq = cJSON_GetObjectItem(d, "seq");
     sent_seq = cJSON_IsNumber(seq) ? seq->valuedouble : -2;
     cJSON_Delete(m);
@@ -349,7 +365,8 @@ int ws_recv(ws_conn *ws, int timeout_ms)
         free(ws->msg);
         ws->msg = (unsigned char *)strdup(script);
         ws->msg_len = n;
-        script = NULL;
+        script = script_after;
+        script_after = NULL;
         return WS_TEXT;
     }
     usleep((useconds_t)timeout_ms * 1000);
@@ -591,8 +608,114 @@ static void game_presence(void)
     fake_clock = 0;
 }
 
+// What Discord answers to "who is signed in", one after the other; the last one stays.
+static int answers[16], asked_me, wanted, all_refused, notices, leaves_at;
+static const char *live = "off", *asked_with = "t";
+static http_response fake_me(const char *method, const char *path, const char *json, const char *token)
+{
+    assert(!strcmp(method, "GET") && !strcmp(path, "/users/@me") && !json && !strcmp(token, asked_with));
+    int i = asked_me < 16 ? asked_me : 15;
+    asked_me++;
+    while (i > 0 && !answers[i])
+        i--;
+    if (asked_me == leaves_at)
+        who_reset();
+    return (http_response){.status = answers[i]};
+}
+static int fake_wanted(void) { return wanted; }
+static const char *fake_live(void) { return live; }
+static int fake_refused(void)
+{
+    const int now = all_refused;
+    all_refused = 0;
+    return now;
+}
+static void fake_notify(const char *context, const char *text, const char *icon)
+{
+    (void)context, (void)icon;
+    assert(strstr(text, "refuses this sign-in"));
+    notices++;
+}
+static int looks(gateway *g) // until Discord's answer is there
+{
+    int ended = sign_in_ended(g);
+    while (!ended && who == WHO_ASKING)
+        usleep(1000);
+    return ended || sign_in_ended(g);
+}
+
+static void ended_sign_ins(void)
+{
+    static const struct { int answers[16], asked, found, leaves_at; } cases[] = {
+        {{200}, 1, WHO_GOOD, 0},
+        {{401}, 4, WHO_ENDED, 0},
+        {{401, 401, 401, 200}, 4, WHO_GOOD, 0},
+        {{401, 401, 401, -1, 401}, 8, WHO_ENDED, 0}, // no network in between: from the start
+        {{403, 429, 500, -1, 200}, 5, WHO_GOOD, 0},
+        {{429}, WHO_TRIES, WHO_UNKNOWN, 0},
+        {{-1}, WHO_TRIES, WHO_UNKNOWN, 0},
+        {{401}, 2, WHO_UNKNOWN, 2}, // another person comes on meanwhile
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        memcpy(answers, cases[i].answers, sizeof answers);
+        asked_me = 0, leaves_at = cases[i].leaves_at;
+        assert(ask_who("t", who_run) == cases[i].found && asked_me == cases[i].asked);
+    }
+    asked_me = 0;
+    assert(ask_who("t", who_run - 1) == WHO_UNKNOWN && !asked_me); // the next account is on by now
+    leaves_at = 0;
+    static const int gone[16] = {401}, good[16] = {200}, silent[16] = {-1};
+    // Asked once after a start, never before Discord took the connection.
+    gateway g = {.token = "t", .seq = -1};
+    memcpy(answers, good, sizeof answers), asked_me = 0;
+    assert(!sign_in_ended(&g) && !asked_me);
+    g.ready = 1;
+    for (int i = 0; i < 5; i++)
+        assert(!looks(&g));
+    assert(asked_me == 1 && !notices);
+    // Requests are refused although Discord knows the sign-in, or cannot be asked: said once, nothing is signed out.
+    all_refused = 1;
+    assert(!looks(&g) && !looks(&g) && asked_me == 2 && notices == 1);
+    // Again soon after: later, and by then it is over.
+    all_refused = 1;
+    assert(!looks(&g) && !looks(&g) && asked_me == 2);
+    memcpy(answers, gone, sizeof answers), asked_me = 0;
+    g.next_question = now_ms();
+    assert(looks(&g) == 1 && asked_me == 4 && notices == 1);
+    who_reset();
+    gateway h = {.token = "t", .seq = -1, .ready = 1};
+    memcpy(answers, silent, sizeof answers), asked_me = 0, all_refused = 1;
+    assert(!looks(&h) && !looks(&h) && notices == 2 && asked_me == WHO_TRIES);
+    memcpy(answers, gone, sizeof answers), asked_me = 0; // the network is back: asked again, without a new sign of it
+    h.next_question = now_ms();
+    assert(looks(&h) == 1 && asked_me == 4);
+    // Over: in a call or Go Live it is only said, and acted on afterwards.
+    for (int i = 0; i < 2; i++) {
+        gateway c = {.token = "t", .seq = -1, .ready = 1};
+        who_reset();
+        memcpy(answers, gone, sizeof answers), asked_me = 0;
+        wanted = i == 0, live = i ? "live" : "off", notices = 0;
+        assert(!looks(&c) && !looks(&c) && notices == 1);
+        memcpy(answers, silent, sizeof answers), all_refused = 1; // what is known stays known
+        assert(!looks(&c) && asked_me == 4);
+        wanted = 0, live = "off";
+        assert(sign_in_ended(&c) && notices == 1);
+    }
+    // The whole way, under the name of the sign-in; the same as if Discord had closed the connection.
+    char ps5[AGENT_MAX];
+    props_new_agent(ps5);
+    props_name("mine", ps5);
+    memcpy(answers, gone, sizeof answers);
+    asked_with = "mine", notices = asked_me = 0;
+    script = "{\"op\":10,\"d\":{\"heartbeat_interval\":45000}}";
+    script_after = "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"s\",\"user\":{\"id\":\"1\"}}}";
+    assert(gateway_run("mine") == 4004 && !notices && who == WHO_NOBODY_ASKED);
+    assert(!strcmp(opened_as, ps5) && !strcmp(identified_as, ps5));
+}
+
 int main(void)
 {
+    ended_sign_ins();
     gateway g = {.token = "t", .seq = -1};
 
     // UMM is serialized as self_mute independently of the saved user mute.

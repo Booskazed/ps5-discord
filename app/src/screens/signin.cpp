@@ -108,10 +108,10 @@ void draw_sign_in_choice(DrawList &list, const Ink &ink, const discord::Snapshot
 {
     paint_page(list);
     const float left = 104.0f, gap = 48.0f, w = (1920.0f - 2 * left - gap) * 0.5f;
-    ui::text(list, ink.fonts.display, T("Sign in to Discord"), left, 170.0f, 66.0f, kText);
+    ui::text(list, ink.fonts.display, T("Sign in to Discord"), left, 146.0f, 66.0f, kText);
     // The refusal or network problem of the last try.
     if (!s.login_note.empty())
-        ui::text(list, ink.fonts.regular, T(s.login_note), left, 222.0f,
+        ui::text(list, ink.fonts.regular, T(s.login_note), left, 196.0f,
                  fit_size(ink.fonts.regular, T(s.login_note), 28.0f, 1920.0f - 2 * left), kAccentInk);
     const char *titles[] = {T("Browser login"), T("Scan a QR code")};
     const char *texts[] = {T("Type your email and password on Discord's website, here on your TV."),
@@ -119,12 +119,12 @@ void draw_sign_in_choice(DrawList &list, const Ink &ink, const discord::Snapshot
     for (int i = 0; i < 2; ++i)
     {
         const bool on = i == focus;
-        const Rect r{left + i * (w + gap), 270.0f, w, 640.0f};
+        const Rect r{left + i * (w + gap), 232.0f, w, 612.0f};
         card(list, r, 32.0f, on ? kRaisedHigh : kRaised);
-        (i ? qr_picture : browser_picture)(list, r.cx(), r.y + 210.0f, on ? kText : kDim, kAccent);
-        ui::text(list, ink.fonts.display, titles[i], r.cx(), r.y + 450.0f, fit_size(ink.fonts.display, titles[i], 54.0f, w - 80.0f),
+        (i ? qr_picture : browser_picture)(list, r.cx(), r.y + 200.0f, on ? kText : kDim, kAccent);
+        ui::text(list, ink.fonts.display, titles[i], r.cx(), r.y + 434.0f, fit_size(ink.fonts.display, titles[i], 54.0f, w - 80.0f),
                  kText, gfx::Align::center);
-        ui::paragraph(list, ink.fonts.regular, texts[i], r.cx(), r.y + 510.0f, 30.0f, w - 140.0f, 42.0f, kDim, 3,
+        ui::paragraph(list, ink.fonts.regular, texts[i], r.cx(), r.y + 490.0f, 30.0f, w - 140.0f, 42.0f, kDim, 3,
                       gfx::Align::center);
         if (i == 0)
         {
@@ -137,7 +137,18 @@ void draw_sign_in_choice(DrawList &list, const Ink &ink, const discord::Snapshot
         if (on)
             focus_outline(list, r, 32.0f, 1.0f);
     }
-    ui::text(list, ink.fonts.regular, T("Unofficial client  ·  sign in directly with Discord"), left, 1000.0f, 25.0f, kFaint);
+    // For whom the first way does not last: the sign-in of the browser itself, as in older versions.
+    const char *other = T("Use the PS5 browser's sign-in");
+    const Rect small{left, 872.0f, ink.fonts.semibold.measure(other, 25.0f) + 56.0f, 52.0f};
+    list.rounded_rect(small, 16.0f, focus == 2 ? kRaisedHigh : kRaised);
+    ui::text(list, ink.fonts.semibold, other, small.cx(), small.cy() + 9.0f, 25.0f, focus == 2 ? kText : kDim, gfx::Align::center);
+    if (focus == 2)
+    {
+        focus_outline(list, small, 16.0f, 1.0f);
+        const char *both = T("Signing out of Discord in Dcord also signs you out in the PS5 browser, and the other way round.");
+        ui::text(list, ink.fonts.regular, both, left, 962.0f, fit_size(ink.fonts.regular, both, 24.0f, 1920.0f - 2 * left), kDim);
+    }
+    ui::text(list, ink.fonts.regular, T("Unofficial client  ·  sign in directly with Discord"), left, 1010.0f, 25.0f, kFaint);
     const ui::Hint hints[] = {{ui::Button::cross, T("Select")}, {ui::Button::triangle, T("Quit")}};
     ui::HintLayout layout;
     layout.size = 34.0f;

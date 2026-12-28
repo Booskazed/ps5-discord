@@ -2060,6 +2060,7 @@ void Client::poll_state()
     snapshot_.login_link_ready = s == "link";
     snapshot_.login_returning = flag(state, "login_returning", false);
     snapshot_.login_link = s == "link" || s == "link_wait";
+    snapshot_.login_theirs = flag(state, "login_theirs", false);
     snapshot_.login_qr = text(state, "qr");
     key_error_ = text(state, "key_error");
     const bool has_key = !hui::ps5::core_key().empty();

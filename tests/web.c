@@ -1104,7 +1104,7 @@ static int link_stop(void) { return link_stop_now; }
 static void *link_attempt(void *arg)
 {
     char token[64];
-    assert(link_auth_login(token, sizeof token, 77, link_stop) == -1);
+    assert(link_auth_login(token, sizeof token, 77, link_stop, 0) == -1);
     return arg;
 }
 

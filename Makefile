@@ -370,9 +370,9 @@ $(HOST_BUILD)/sce-module-test: tests/sce_module.cpp app/src/platform/ps5/sce_mod
 	@mkdir -p $(@D)
 	$(CXX) $(HOST_CXXFLAGS) -std=c++17 -Wall -Wextra -Werror -g -Iapp/src -isystem .deps/src -pthread -o $@ $< $(HOST_LDFLAGS)
 
-$(HOST_BUILD)/ws-http-test: tests/ws_http.c src/tls.c src/tls.h src/ws.c src/ws.h src/http.c src/http.h src/props.h src/log.h src/platform/mbedtls_config_core.h $(HOST_BUILD)/build/ca_bundle.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
+$(HOST_BUILD)/ws-http-test: tests/ws_http.c src/tls.c src/tls.h src/ws.c src/ws.h src/http.c src/http.h src/props.c src/props.h src/log.h $(HOST_BUILD)/$(CJSON)/cJSON.o src/platform/mbedtls_config_core.h $(HOST_BUILD)/build/ca_bundle.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
 	@mkdir -p $(@D)
-	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ tests/ws_http.c $(HOST_BUILD)/build/ca_bundle.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c)) -lpthread $(HOST_LDFLAGS)
+	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ tests/ws_http.c src/props.c $(HOST_BUILD)/$(CJSON)/cJSON.o $(HOST_BUILD)/build/ca_bundle.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c)) -lpthread $(HOST_LDFLAGS)
 
 $(HOST_BUILD)/mic-owner-test: tests/mic_owner.c src/mic_owner.h
 	@mkdir -p $(@D)
@@ -617,13 +617,13 @@ $(HOST_BUILD)/dave-test: tests/dave_session.c $(HOST_BUILD)/src/voice_audio.o te
 	$(CXX) $(HOST_CXXFLAGS) -std=c++17 -Wall -I$(DAVE_HOST)/include -I$(DAVE_HOST)/include/mlspp -Itests/dave -c tests/dave/external_sender_wrapper.cpp -o $(HOST_BUILD)/external_sender_wrapper.o
 	$(CXX) $(HOST_CXXFLAGS) -o $@ $(HOST_BUILD)/dave_session.o $(HOST_BUILD)/external_sender.o $(HOST_BUILD)/external_sender_wrapper.o $(DAVE_TEST_LIB) $(HOST_DAVE_LINK) $(HOST_LDFLAGS)
 
-$(HOST_BUILD)/link-auth-test: tests/link_auth.c src/link_auth.c src/link_auth.h src/loopback.c src/loopback.h src/browser_storage.h src/http.h src/status.h src/tls.h src/log.h $(HOST_BUILD)/$(CJSON)/cJSON.o
+$(HOST_BUILD)/link-auth-test: tests/link_auth.c src/link_auth.c src/link_auth.h src/loopback.c src/loopback.h src/props.c src/props.h src/browser_storage.h src/http.h src/status.h src/tls.h src/log.h $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
 	@mkdir -p $(@D)
-	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ $< src/loopback.c $(HOST_BUILD)/$(CJSON)/cJSON.o -lpthread -lm $(HOST_LDFLAGS)
+	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ $< src/loopback.c src/props.c $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c)) -lpthread -lm $(HOST_LDFLAGS)
 
-$(HOST_BUILD)/remote-auth-test: tests/remote_auth.c src/remote_auth.c src/remote_auth.h src/json_num.h src/browser_auth.h src/gateway.h src/status.h src/http.h src/ws.h src/tls.h src/log.h $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
+$(HOST_BUILD)/remote-auth-test: tests/remote_auth.c src/props.c src/props.h src/remote_auth.c src/remote_auth.h src/json_num.h src/browser_auth.h src/gateway.h src/status.h src/http.h src/ws.h src/tls.h src/log.h $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
 	@mkdir -p $(@D)
-	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ $< $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c)) -lpthread -lm $(HOST_LDFLAGS)
+	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ $< src/props.c $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c)) -lpthread -lm $(HOST_LDFLAGS)
 
 $(HOST_BUILD)/client-read-state-test: tests/client_read_state.cpp app/src/discord/read_state.hpp
 	@mkdir -p $(@D)
@@ -718,7 +718,7 @@ $(HOST_BUILD)/account-status-test: tests/account_status.c src/account_status.c s
 		$(patsubst %.c,$(HOST_BUILD)/%.o,$(CJSON)/cJSON.c $(wildcard $(MBED)/library/*.c))
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_LEGACY_ASAN) -Werror -o $@ $(filter-out src/%,$^) $(HOST_LDFLAGS)
-# The client identity: PS5 browser fields, shared by REST and gateway IDENTIFY.
+# The client identity: one name per sign-in, shared by REST and gateway IDENTIFY.
 $(HOST_BUILD)/props-test: tests/props.c src/props.c src/props.h \
 		$(patsubst %.c,$(HOST_BUILD)/%.o,$(CJSON)/cJSON.c $(wildcard $(MBED)/library/*.c))
 	@mkdir -p $(@D)

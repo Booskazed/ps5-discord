@@ -14,7 +14,7 @@ struct Request
 {
     enum class Kind
     {
-        browser_login, // open Discord and import its session on-console
+        browser_login, // take over the sign-in the PS5's browser itself has
         browser_cancel,
         link_login, // back from the QR code to browser login
         link_browser, // open the browser, which brings the answer back

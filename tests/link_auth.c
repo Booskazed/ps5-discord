@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#define SAID PS5_AGENT_START "14.40) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0 Safari/605.1.15"
 #define REQUEST 16384
 #define KEY "052a4f74-99be-4308-ad52-779cc1e60b30"
 // As Discord's page builds it: encodeURIComponent(JSON.stringify({cmd, args, evt, nonce})).
@@ -18,12 +19,13 @@
 #define GOOD LINK("%22handoffToken%22%3A%22co.de%2B1%22%2C%22fingerprint%22%3A%22f%22")
 
 static char state[16], asked[256];
-static const char *last_note, *reply;
+static const char *_Atomic last_note;
+static const char *reply;
 static int reply_status, exchanges, me_status, signed_out, tries_needed, expired; // how many codes are too old
 static unsigned keys, later_keys; // every key after the first of an attempt differs
 static const char *me;
 static char person[64];
-static atomic_int up, stop_now;
+static atomic_int up;
 
 int tls_random(void *unused, unsigned char *out, size_t len)
 {
@@ -33,11 +35,12 @@ int tls_random(void *unused, unsigned char *out, size_t len)
     keys++;
     return 0;
 }
+static atomic_int skipped; // seconds the test does not wait for
 int64_t tls_now_ms(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    return ((int64_t)t.tv_sec + skipped) * 1000 + t.tv_nsec / 1000000;
 }
 void status_qr(const char *url) { assert(!url); }
 static atomic_int confirming;
@@ -52,6 +55,21 @@ void status_login_returning(void) { returning = 1; }
 void status_note(const char *note) { last_note = note; }
 void status_user(const char *name, int g, int d) { (void)g, (void)d; snprintf(person, sizeof person, "%s", name); }
 void status_note_clear_if(const char *note) { if (last_note && !strcmp(last_note, note)) last_note = NULL; }
+static int theirs_flag;
+void status_login_theirs(int on) { theirs_flag = on; }
+// The PS5 browser's own sign-in, as it is saved.
+static const char *_Atomic in_browser;
+static atomic_int looked;
+int browser_storage_token(const char *path, char *out, size_t cap)
+{
+    assert(!strcmp(path, "/user/home/0000004d/webkit/shell/local/https_discord.com_0.localstorage"));
+    looked++;
+    if (!in_browser)
+        return -1;
+    snprintf(out, cap, "%s", in_browser);
+    return 0;
+}
+static atomic_int their_status, their_asks, stops_meanwhile, stop_now;
 void storage_wipe(void *p, size_t n) { memset(p, 0, n); }
 static char logged[4096];
 void log_printf(const char *fmt, ...)
@@ -61,11 +79,19 @@ void log_printf(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    assert(!strstr(line, KEY) && !strstr(line, "co.de") && !strstr(line, "user.token") && !strstr(line, "http://"));
+    assert(!strstr(line, KEY) && !strstr(line, "co.de") && !strstr(line, "user.token") && !strstr(line, "their.") && !strstr(line, "http://"));
     snprintf(logged + strlen(logged), sizeof logged - strlen(logged), "%s\n", line);
 }
 http_response http_request(const char *method, const char *path, const char *json, const char *token)
 {
+    if (token && !strncmp(token, "their.", 6)) { // under this browser's name from the first request on
+        char agent[AGENT_MAX];
+        props_agent(token, agent);
+        assert(!strcmp(agent, SAID) && !strcmp(method, "GET") && !strcmp(path, "/users/@me"));
+        their_asks++;
+        stop_now |= stops_meanwhile; // the person picked another way while Discord was asked
+        return (http_response){.status = !strcmp(token, "their.old") ? 401 : their_status};
+    }
     if (token) { // link_auth_confirm()
         assert(!strcmp(token, "user.token"));
         const int get = !strcmp(method, "GET");
@@ -106,12 +132,14 @@ int browser_auth_open_own(int port, const char *key, int32_t owner)
     return 0;
 }
 
-static int stop(void) { return stop_now; }
+static atomic_int other_user; // on screen: seen once the question is answered
+static int stop(void) { return stop_now || (other_user && !confirming); }
 static char token[64];
+static int theirs;
 static void *login(void *unused)
 {
     (void)unused;
-    return (void *)(intptr_t)link_auth_login(token, sizeof token, 77, stop);
+    return (void *)(intptr_t)link_auth_login(token, sizeof token, 77, stop, theirs);
 }
 
 static void *confirm_account(void *unused)
@@ -144,6 +172,10 @@ static int listen_here(int port)
 static int port_told(void) // to Discord's page, in the address the browser was opened with
 {
     int port = own_there ? own_port : 0;
+    if (theirs) {
+        assert(sscanf(opened, "http://127.0.0.1:%d/rpc?start", &port) == 1);
+        return port;
+    }
     if (!own_there) {
         char want[256];
         sscanf(opened, "https://discord.com/login?rpc=%d", &port);
@@ -173,7 +205,7 @@ static void expect(int fd, const char *want)
 static void ask(const char *method, const char *target, const char *want)
 {
     static char request[2 * REQUEST];
-    int n = snprintf(request, sizeof request, "%s %s HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", method, target);
+    int n = snprintf(request, sizeof request, "%s %s HTTP/1.0\r\nHost: 127.0.0.1\r\nUser-Agent: " SAID "\r\n\r\n", method, target);
     int fd = dial("127.0.0.1", port_told());
     assert(n < (int)sizeof request && fd >= 0 && send(fd, request, (size_t)n, MSG_NOSIGNAL) == n);
     expect(fd, want);
@@ -361,7 +393,7 @@ int main(void)
     for (int i = 0; i < 10; i++)
         assert((taken[i] = listen_here(6463 + i)) >= 0);
     stop_now = 0;
-    assert(link_auth_login(token, sizeof token, 77, stop) == -1 && !strcmp(last_note, not_opened) && !strcmp(state, "link_wait"));
+    assert(link_auth_login(token, sizeof token, 77, stop, 0) == -1 && !strcmp(last_note, not_opened) && !strcmp(state, "link_wait"));
     for (int i = 0; i < 10; i++)
         close(taken[i]);
     t = begin(0);
@@ -382,7 +414,8 @@ int main(void)
     // "Use another account" there needs no sign-out in a browser: it keeps nothing.
     stop_now = 0;
     me = "{\"username\":\"nice\"}", me_status = 200;
-    tries_needed = 1, signed_out = opened[0] = confirming = 0, last_note = NULL;
+    tries_needed = 1, signed_out = opened[0] = confirming = 0;
+    last_note = NULL;
     assert(pthread_create(&t, NULL, confirm_account, NULL) == 0);
     while (!confirming)
         usleep(1000);
@@ -397,7 +430,8 @@ int main(void)
         {NULL, 401, -1, 0, 1, not_accepted, ""}, {NULL, -1, -1, 0, 1, "Can't reach Discord.", ""}};
     for (size_t i = 0; i < sizeof ask_who / sizeof *ask_who; i++) {
         tries_needed = i == 1 ? 2 : 1; // the first sign-out finds no network
-        me = ask_who[i].me, me_status = ask_who[i].status, last_note = NULL;
+        me = ask_who[i].me, me_status = ask_who[i].status;
+        last_note = NULL;
         signed_out = stop_now = opened[0] = person[0] = state[0] = 0;
         assert(link_auth_answer(1) == -1); // nothing is asked
         assert(pthread_create(&t, NULL, confirm_account, NULL) == 0);
@@ -415,7 +449,82 @@ int main(void)
         assert(!strcmp(opened, ask_who[i].opens) && link_auth_answer(1) == -1);
         assert(!strcmp(state, i ? "link_wait" : "connecting"));
     }
+    // The browser's own sign-in: only "Use another account" ends it, no lost network, other user or missing answer.
+    taken_over = 1;
+    for (int i = 0; i < 4; i++) { // no network; another user; another account; the other user pressed that
+        tries_needed = 1, signed_out = stop_now = confirming = opened[0] = 0;
+        last_note = NULL;
+        me = i ? "{\"username\":\"nice\"}" : NULL, me_status = i ? 200 : -1;
+        assert(pthread_create(&t, NULL, confirm_account, NULL) == 0);
+        while (i && !confirming)
+            usleep(1000);
+        if (i == 1)
+            stop_now = 1;
+        else if (i >= 2) {
+            other_user = i == 3;
+            assert(link_auth_answer(0) == 0);
+        }
+        assert(end(t) == -1 && signed_out == (i == 2) && !opened[0]);
+        other_user = 0;
+    }
     stop_now = 0;
+
+    // The browser's own sign-in: it says its name on the way to Discord, then what it saves is taken.
+    theirs = 1;
+    their_status = 200;
+    in_browser = "their.old"; // one Discord ended, left from before
+    looked = 0;
+    t = begin(0);
+    usleep(300000);
+    assert(!looked && theirs_flag); // nothing is read before the person opened the browser
+    assert(link_auth_open() == 0);
+    while (!browser_up)
+        usleep(1000);
+    skipped += 5; // a browser that takes long to start: nothing is read before it said its name
+    usleep(1200000);
+    assert(!looked && !their_asks);
+    ask("GET", GOOD, "has ended"); // not from this way
+    ask("GET", "/rpc?start", "302 Found\r\nLocation: https://discord.com/login\r\n");
+    char name[AGENT_MAX];
+    props_new_agent(name);
+    assert(!strcmp(name, SAID));
+    while (last_note != theirs_rejected)
+        usleep(1000);
+    usleep(2500000);
+    assert(their_asks == 1); // the same one is not asked about again
+    in_browser = "their.new";
+    assert(end(t) == 0 && !strcmp(token, "their.new") && their_asks == 2 && !last_note && !strcmp(state, "connecting"));
+    // No answer: asked again after a while, and a stop takes nothing.
+    their_status = -1;
+    their_asks = 0;
+    t = begin(1);
+    ask("GET", "/rpc?start", "302 Found");
+    while (!their_asks)
+        usleep(1000);
+    usleep(300000); // it has noted when to ask again
+    skipped += 25;
+    usleep(1200000);
+    assert(their_asks == 1 && last_note != theirs_rejected);
+    skipped += 6;
+    while (their_asks < 2)
+        usleep(1000);
+    // Not for ever.
+    skipped += 600;
+    usleep(1200000);
+    const int by_then = looked;
+    skipped += 60;
+    usleep(1200000);
+    assert(looked == by_then && their_asks <= 3);
+    stop_now = 1;
+    assert(end(t) == -1 && !token[0]);
+    // Another way was picked while Discord was asked: its yes comes too late.
+    their_status = 200;
+    their_asks = 0;
+    stops_meanwhile = 1;
+    t = begin(1);
+    ask("GET", "/rpc?start", "302 Found");
+    assert(end(t) == -1 && their_asks == 1 && !token[0] && strcmp(state, "connecting"));
+    stops_meanwhile = 0;
 
     puts("browser sign-in: answer, exchange, refusals, ports, account question and cancel passed");
     return 0;

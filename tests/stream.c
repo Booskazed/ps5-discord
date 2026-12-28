@@ -188,7 +188,7 @@ static tls_cancel_fn fake_ws_cancel;
 static void *fake_ws_cancel_ctx;
 static int fake_ws_cancelled_on_exit;
 
-int ws_open(ws_conn *ws, const char *url)
+static int open_ws(ws_conn *ws, const char *url)
 {
     (void)ws;
     (void)url;
@@ -203,14 +203,16 @@ int ws_open(ws_conn *ws, const char *url)
     return rc;
 }
 
-int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx)
+void props_account_agent(char out[AGENT_MAX]) { snprintf(out, AGENT_MAX, "the account's"); }
+int ws_open_cancel(ws_conn *ws, const char *url, const char *agent, tls_cancel_fn cancel, void *ctx)
 {
+    assert(!strcmp(agent, "the account's"));
     pthread_mutex_lock(&ws_mu);
     fake_ws_cancel = cancel;
     fake_ws_cancel_ctx = ctx;
     fake_ws_cancelled_on_exit = 0;
     pthread_mutex_unlock(&ws_mu);
-    int rc = ws_open(ws, url);
+    int rc = open_ws(ws, url);
     if (cancel && cancel(ctx))
         fake_ws_cancelled_on_exit = 1;
     return rc;

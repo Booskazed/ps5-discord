@@ -189,7 +189,7 @@ static void migration(const char *root)
     assert(chmod(path, 0644) == 0); // copied tokens must still become owner-only
     snprintf(path, sizeof path, "%s/prefs-1234", old);
     assert(chmod(path, 0640) == 0);
-    const char *kept[] = {"remoteplay-1234.bin", "remoteplay-1234.txt", "remoteplay-use", "update-bad", "people-1234"};
+    const char *kept[] = {"remoteplay-1234.bin", "remoteplay-1234.txt", "remoteplay-use", "update-bad", "people-1234", "agent-1234"};
     for (size_t i = 0; i < sizeof kept / sizeof *kept; i++)
         put(old, kept[i], "important");
     const char *excluded[] = {"capture.log", "core.log", "capture.lock", "capture.conn", "voice_session",
