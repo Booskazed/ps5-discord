@@ -21,8 +21,8 @@ to port 9021 with elfldr running.
 
 - `dcord-installer-online.elf` downloads the latest Dcord release from GitHub. It checks the
   release signature and that the download is complete before it changes the installed app.
-- `dcord-installer-offline.elf` carries the 0.9.1 package, appended behind the ELF, and reads it
-  from stdin. If the package doesn't arrive, the progress page offers to download 0.9.1 instead.
+- `dcord-installer-offline.elf` carries the 0.9.2 package, appended behind the ELF, and reads it
+  from stdin. If the package doesn't arrive, the progress page offers to download 0.9.2 instead.
 
 Build:
 
