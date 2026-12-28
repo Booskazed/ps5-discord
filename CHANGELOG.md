@@ -25,6 +25,10 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
 
 ### Added
 
+- **QR sign-in**: If Discord asks for a captcha after you approve the login on your phone,
+  Dcord now shows it in a window over the app. Before, you had to use **Browser login**.
+  You complete the check yourself. Sometimes it passes without a puzzle. Dcord does not
+  solve or skip captchas. Tested on one PS5 with firmware 14.42 so far.
 - **Use the PS5 browser's sign-in**: If Discord keeps signing you out, you can try this new button
   on the sign-in page. If you use it, signing out of Discord in Dcord also signs you out in the
   PS5's browser, and the other way round.

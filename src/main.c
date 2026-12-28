@@ -152,9 +152,16 @@ static int link_stop(void)
     return browser_auth_pending() || gateway_switching() || (user >= 0 && user != session_user);
 }
 
+// The QR sign-in's captcha page may be up for minutes: Quit ends it too.
+static int qr_stop(void)
+{
+    return web_leaving() || link_stop();
+}
+
 // 0 when signed in; -1 when another console user came on screen first.
 static int login(char *token, size_t cap)
 {
+    browser_auth_allow(0); // drops a request the last user left behind
     browser_auth_allow(1);
     for (int backoff = 2;;) {
         if (gateway_switching()) {
@@ -165,7 +172,7 @@ static int login(char *token, size_t cap)
         if (way == SIGN_IN_QR)
             status_state("login"); // its code takes a moment, the buttons are its own at once
         const unsigned restarts = remote_auth_restarts();
-        int result = way == SIGN_IN_QR ? remote_auth_login(token, cap)
+        int result = way == SIGN_IN_QR ? remote_auth_login(token, cap, session_user, qr_stop)
                                        : link_auth_login(token, cap, session_user, link_stop, way == SIGN_IN_THEIRS);
         if (result == 0) {
             http_signed_in(1);
@@ -176,6 +183,10 @@ static int login(char *token, size_t cap)
             LOG("signed in under the name %s with the %s", props_short(agent), way == SIGN_IN_QR       ? "QR code"
                                          : way == SIGN_IN_THEIRS ? "browser's own sign-in"
                                                                  : "browser");
+        }
+        if (result == 0 && way == SIGN_IN_QR && qr_stop()) { // left while Discord was answering
+            link_auth_end(token, link_stop);
+            result = -1;
         }
         if (result == 0 && way != SIGN_IN_QR)
             result = link_auth_confirm(token, session_user, link_stop);

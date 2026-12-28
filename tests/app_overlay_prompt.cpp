@@ -2638,5 +2638,76 @@ int main()
     }
 
     std::puts("App: system checks, health warnings, overlay prompt, join completion/timeout, and quit toast passed");
+    // Discord's captcha opens over the app once, keeps the controller, and goes when answered.
+    {
+        const auto saved = snapshot;
+        int opened = 0, closed = 0;
+        bool up = false, refuse = false;
+        std::string shown;
+        art.web_open = [&](const std::string &url) {
+            if (up || refuse) return false;
+            ++opened;
+            shown = url;
+            return up = true;
+        };
+        art.web_poll = [&] { return up; };
+        art.web_close = [&] { closed += up; up = false; };
+        snapshot.connection = discord::Connection::signing_in;
+        snapshot.health = all_ok;
+        auto app = make_app();
+        app->update({}, 0.016f, feedback);
+        acknowledge(*app);
+        app->update({}, 4.0f, feedback);
+        submitted.clear();
+        snapshot.login_captcha = "http://192.0.2.1:5/a";
+        app->update({}, 0.016f, feedback);
+        assert(opened == 1 && shown == snapshot.login_captcha);
+        app->update(confirm, 0.016f, feedback); // these belong to the page
+        app->update(back, 0.016f, feedback);
+        assert(opened == 1 && submitted.empty());
+        up = false; // closed too soon: not again by itself, but with Cross
+        app->update({}, 0.016f, feedback); // the pad is not ours again yet
+        hui::InputFrame closing = back;
+        closing.held = closing.pressed;
+        app->update(closing, 0.016f, feedback); // the button that closed it does nothing here
+        closing.pressed = 0;
+        app->update(closing, 1.0f, feedback);
+        app->update({}, 1.0f, feedback);
+        assert(opened == 1 && submitted.empty());
+        app->update(confirm, 0.016f, feedback);
+        assert(opened == 2 && submitted.empty());
+        snapshot.login_captcha = "http://192.0.2.1:6/b"; // refused by Discord: the next one
+        app->update({}, 0.016f, feedback);
+        assert(closed == 1 && opened == 3 && shown == snapshot.login_captcha);
+        snapshot.connection = discord::Connection::reconnecting; // the core went away with its page
+        app->update({}, 0.016f, feedback);
+        assert(closed == 2 && opened == 3 && !up);
+        snapshot.in_background = true; // behind the home screen: it waits
+        snapshot.connection = discord::Connection::signing_in;
+        snapshot.login_captcha = "http://192.0.2.1:6/c";
+        app->update({}, 0.016f, feedback);
+        assert(opened == 3);
+        snapshot.in_background = false;
+        app->update({}, 0.016f, feedback);
+        assert(opened == 4 && shown == snapshot.login_captcha);
+        snapshot.login_captcha.clear(); // answered
+        app->update({}, 0.016f, feedback);
+        assert(closed == 3 && opened == 4 && !up);
+        app->update({}, 1.0f, feedback); // back in front: confirm counts again
+        // The console refuses the page: Cross asks the core for the console's browser.
+        refuse = true;
+        snapshot.login_captcha = "http://192.0.2.1:7/d";
+        app->update({}, 0.016f, feedback);
+        app->update(confirm, 0.016f, feedback);
+        assert(opened == 4 && submitted.size() == 1 &&
+               submitted[0].kind == discord::Request::Kind::captcha_browser);
+        submitted.clear();
+        art.web_open = {};
+        art.web_poll = {};
+        art.web_close = {};
+        snapshot = saved;
+    }
+
+    std::puts("App: captcha page, system checks, health warnings, overlay prompt, join completion/timeout, and quit toast passed");
     return 0;
 }

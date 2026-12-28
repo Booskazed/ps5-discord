@@ -37,7 +37,16 @@ If it repeats, check free space and folder permissions, and share `/data/dcord/l
 
 ## Signing in
 
-**The QR code does not work, or Discord asks for a captcha.** Choose **Browser login**.
+**Discord asks for a captcha after you approve the login on your phone.** Complete it in
+**One more check**. Closed the window too soon? Press <kbd>Cross</kbd> (**Open the check**).
+You can also scan the code on the TV with your phone's camera if the phone is on the same
+network as the PS5. You have five minutes.
+
+**Discord asks again.** Discord may ask again if it does not accept your answer. If Discord
+refuses the sign-in, Dcord does not make a new QR code by itself. Wait a few hours before
+you try again. More tries can make it harder to sign in.
+
+**The QR code does not work.** Choose **Browser login**.
 Sign in on Discord's website and complete any check. Close the PS5's browser when the page
 says **Go back to Dcord**. Closed it too soon? On **Finish signing in**, press <kbd>Cross</kbd>
 (**Open again**).

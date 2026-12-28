@@ -187,6 +187,8 @@ class Client
     std::string bundled_version_override_;     // test hook; empty uses bundled_version()
     std::atomic<bool> quit_{false}; // a quit request went through: the app closes
     std::string browser_error_;
+    std::string captcha_url_;          // the last captcha page seen,
+    std::int32_t captcha_user_ = -1;   // and the console user it was asked for
     std::string key_error_; // client thread only; retained across state polls
     CoreConnection core_connection_; // startup handoff and established-core failures (client thread)
     bool been_ready_ = false;  // signed in and connected once this launch (same account)

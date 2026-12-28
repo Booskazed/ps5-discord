@@ -467,6 +467,8 @@ class DiscordApp final : public app::Concept
         // No settings yet, or none that can be saved: the card comes all the same, or the update stays half done.
         card_wait_ = context_.snapshot.reinstall_needed ? card_wait_ + dt : 0.0f;
         app_settings_kept_ = keep_app_settings(dt) || card_wait_ >= kCardWaitSeconds;
+        if (update_captcha(input, dt))
+            return; // the page over the app has the controller
         if (account_ != context_.snapshot.account)
         {
             banners_.clear(); // the previous account's banners must not stay up while the keyboard closes
@@ -1345,6 +1347,13 @@ class DiscordApp final : public app::Concept
         else
         {
             heard = s.login_scanned ? back : cross || square || back; // mid-approval, only a new code
+            if (cross && !captcha_shown_.empty()) // the check again, in the PS5's browser when it cannot open here
+            {
+                if (!context_.art.web_open(captcha_shown_))
+                    ask(Kind::captcha_browser);
+                feedback.play(hui::audio::Cue::select);
+                return;
+            }
             if (heard)
                 ask(s.login_scanned || square ? Kind::qr_restart : Kind::link_login);
             if (heard && !s.login_scanned && !square)
@@ -1408,6 +1417,36 @@ class DiscordApp final : public app::Concept
         setup_.enter(context_.snapshot, restart_seen_);
         if (setup_.waiting_restart()) context_.settings.golive_restart = true;
     }
+
+    // Discord's captcha opens over the app by itself, once for each one asked, and goes when it
+    // is answered or no longer wanted. True while it has the controller, until the buttons
+    // that closed it are let go.
+    bool update_captcha(const hui::InputFrame &input, float dt)
+    {
+        const auto &art = context_.art;
+        const auto &s = context_.snapshot;
+        if (!art.web_open || !art.web_poll || !art.web_close)
+            return false;
+        const std::string url = s.connection == discord::Connection::signing_in ? s.login_captcha : "";
+        if (url != captcha_shown_)
+        {
+            art.web_close();
+            if (!art.web_poll() && !s.in_background) // the last page first, and only with the app in front
+            {
+                captcha_shown_ = url;
+                if (!url.empty())
+                    art.web_open(url);
+            }
+        }
+        // The pad comes back a little after the page has gone, with its button still down.
+        if (art.web_poll() || (captcha_quiet_ > 0.0f && (input.held || input.pressed)))
+            captcha_quiet_ = kArrivalSeconds;
+        else
+            captcha_quiet_ = std::max(0.0f, captcha_quiet_ - dt);
+        return captcha_quiet_ > 0.0f;
+    }
+    float captcha_quiet_ = 0.0f;
+    std::string captcha_shown_;
 
     bool update_setup(const hui::InputFrame &input, app::Feedback &feedback)
     {

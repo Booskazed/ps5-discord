@@ -1392,7 +1392,7 @@ static bool account_owned(Request::Kind kind)
     case K::prefetch: case K::edit: case K::remove: case K::voice_join: case K::voice_call:
     case K::voice_answer: case K::voice_decline: case K::voice_broadcast: case K::sign_out:
     case K::voice_person: case K::mark_read:
-    case K::browser_login: case K::browser_cancel: case K::link_login: case K::link_browser: case K::qr_login:
+    case K::browser_login: case K::browser_cancel: case K::link_login: case K::link_browser: case K::captcha_browser: case K::qr_login:
     case K::login_keep: case K::login_other: case K::qr_restart:
         return true;
     default:
@@ -2061,7 +2061,25 @@ void Client::poll_state()
     snapshot_.login_returning = flag(state, "login_returning", false);
     snapshot_.login_link = s == "link" || s == "link_wait";
     snapshot_.login_theirs = flag(state, "login_theirs", false);
-    snapshot_.login_qr = text(state, "qr");
+    snapshot_.login_refused = s == "login" && flag(state, "refused", false);
+    std::string captcha = s == "login" && flag(state, "captcha", false) ? text(state, "qr_url") : "";
+    if (!captcha.empty() && captcha != captcha_url_)
+    {
+        browser_error_.clear(); // the core's note counts now
+        captcha_url_ = captcha;
+        captcha_user_ = -1;
+    }
+    else if (captcha.empty() && !captcha_url_.empty())
+    {
+        browser_error_.clear(); // it was about the check, which is over
+        captcha_url_.clear();
+    }
+    if (captcha_user_ < 0) captcha_user_ = snapshot_.console_user;
+    // The user before this one was asked: the core is about to drop it.
+    const bool others = !captcha.empty() && snapshot_.console_user >= 0 && snapshot_.console_user != captcha_user_;
+    if (others) captcha.clear();
+    snapshot_.login_captcha = captcha;
+    snapshot_.login_qr = others ? "" : text(state, "qr");
     key_error_ = text(state, "key_error");
     const bool has_key = !hui::ps5::core_key().empty();
     snapshot_.login_key_problem = (s == "login" || snapshot_.login_link) && snapshot_.login_qr.empty() &&
@@ -2799,6 +2817,7 @@ void Client::handle(const Request &request)
     case Request::Kind::browser_login:
     case Request::Kind::link_login:
     case Request::Kind::link_browser:
+    case Request::Kind::captcha_browser:
     case Request::Kind::qr_login:
     case Request::Kind::login_keep:
     case Request::Kind::login_other:
@@ -2811,6 +2830,7 @@ void Client::handle(const Request &request)
         browser_error_.clear();
         const char *path = request.kind == Request::Kind::link_login       ? "/api/link-login"
                            : request.kind == Request::Kind::link_browser   ? "/api/link-browser"
+                           : request.kind == Request::Kind::captcha_browser ? "/api/captcha-browser"
                            : request.kind == Request::Kind::qr_login       ? "/api/qr-login"
                            : request.kind == Request::Kind::login_keep     ? "/api/login-keep"
                            : request.kind == Request::Kind::login_other    ? "/api/login-other"
@@ -2818,7 +2838,9 @@ void Client::handle(const Request &request)
                            : request.kind == Request::Kind::browser_cancel ? "/api/browser-cancel"
                                                                            : "/api/browser-login";
         const Reply reply = http(port_, "POST", path, "{}");
-        if (reply.status != 200 && reply.status != 202)
+        // 409 for the captcha page: it ended before the press arrived, the next state says so.
+        if (reply.status != 200 && reply.status != 202 &&
+            !(request.kind == Request::Kind::captcha_browser && reply.status == 409))
         {
             browser_error_ = login_failure(!hui::ps5::core_key().empty(), key_error_, reply.status, reply.body);
             if (login_key_failure(browser_error_))

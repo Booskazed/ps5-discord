@@ -661,6 +661,25 @@ int main()
         assert(login.snapshot_.login_note == "No core key: /app0/control.key missing or short");
         hui::ps5::fixture_key.assign(64, 'a');
     }
+    {
+        // The captcha page belongs to the console user it was asked for.
+        const auto asked = [&](const char *user, const char *page) {
+            const std::string more = std::string(",\"session\":1,\"captcha\":true,\"qr\":\"01\",\"qr_url\":\"") + page +
+                                     "\",\"console_user\":" + user;
+            poll("login", more.c_str());
+            return client.snapshot_.login_captcha;
+        };
+        for (const char *user : {"-1", "17", "-1"}) // unknown is no switch
+            assert(asked(user, "http://192.0.2.1:5/a") == "http://192.0.2.1:5/a" && client.snapshot_.login_qr == "01");
+        assert(asked("18", "http://192.0.2.1:5/a").empty() && client.snapshot_.login_qr.empty());
+        assert(asked("18", "http://192.0.2.1:6/b") == "http://192.0.2.1:6/b");
+        client.browser_error_ = "about the check"; // over with it: the core's reason counts
+        poll("login", ",\"session\":1,\"refused\":true,\"note\":\"refused\"");
+        assert(client.snapshot_.login_captcha.empty() && client.snapshot_.login_refused &&
+               client.snapshot_.login_note == "refused");
+        poll("login", ",\"session\":1");
+        assert(!client.snapshot_.login_refused);
+    }
     poll("starting", ",\"session\":1,\"console_user\":-1,\"console_generation\":0");
     assert(client.snapshot_.console_user == -1 && client.snapshot_.console_generation == 0);
     poll("ready", ",\"session\":1,\"console_user\":17,\"console_generation\":4");

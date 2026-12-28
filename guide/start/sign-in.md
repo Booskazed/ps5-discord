@@ -55,7 +55,13 @@ On this page, <kbd>Cross</kbd> is **Browser login**, <kbd>Square</kbd> is **New 
 <kbd>Circle</kbd> is **Back** to the two cards. Once the code is scanned, only
 <kbd>Circle</kbd> (**New QR**) remains.
 
-If Discord wants a human check, Dcord can't show it here: use **Browser login**.
+If Discord asks for a captcha after you approve the login, Dcord opens **One more check**
+over the app. Complete the check there. Sometimes it passes without a puzzle. Dcord then
+finishes signing you in.
+
+Closed the window too soon? Press <kbd>Cross</kbd> (**Open the check**). You can also scan
+the code on the TV with your phone's camera to open the check on your phone. The phone
+must be on the same network as the PS5. You have five minutes.
 
 ## After you sign in
 

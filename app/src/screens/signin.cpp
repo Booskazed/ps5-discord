@@ -165,9 +165,15 @@ void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &s, fl
     if ((s.login_browser || s.login_link) && !s.login_key_problem)
         return draw_browser_wait(list, ink, s, time);
     const float left = 104.0f;
-    const char *title = T("Sign in with your phone");
+    const bool captcha = !s.login_captcha.empty();
+    // The sign-in stopped: the reason takes the code's place.
+    const bool stopped = s.login_key_problem || s.login_refused;
+    const char *title = captcha ? T("One more check") : T("Sign in with your phone");
     ui::text(list, ink.fonts.display, title, left, 250.0f, fit_size(ink.fonts.display, title, 66.0f, 960.0f), kText);
-    const char *steps[] = {T("Open Discord on your phone"), T("Settings  ›  Scan QR Code"), T("Approve the login")};
+    const char *qr_steps[] = {T("Open Discord on your phone"), T("Settings  ›  Scan QR Code"), T("Approve the login")};
+    const char *captcha_steps[] = {T("Open the check"), T("Complete the check"),
+                                   T("Dcord signs you in automatically")};
+    const char *const *steps = captcha ? captcha_steps : qr_steps;
     for (int i = 0; i < 3; ++i)
     {
         const float cy = 370.0f + i * 128.0f;
@@ -177,14 +183,14 @@ void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &s, fl
         ui::text(list, ink.fonts.semibold, steps[i], left + 150.0f, cy + 15.0f,
                  fit_size(ink.fonts.semibold, steps[i], 42.0f, 850.0f), kText);
     }
-    if (!s.login_key_problem)
+    if (!stopped)
     {
         const Rect status{left, 742.0f, 940.0f, 108.0f};
         card(list, status, 22.0f);
         spinner(list, status.x + 66.0f, status.cy(), 26.0f, time);
         if (!s.login_note.empty() && !s.login_scanned)
             ui::paragraph(list, ink.fonts.regular, T(s.login_note), status.x + 120.0f, status.y + 34.0f, 22.0f,
-                          status.w - 150.0f, 28.0f, kAccentInk, 3, gfx::Align::left);
+                          status.w - 150.0f, 28.0f, captcha ? kDim : kAccentInk, 3, gfx::Align::left);
         else
         {
             const char *line = s.login_scanned ? T("Scanned. Approve the login on your phone.")
@@ -196,11 +202,11 @@ void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &s, fl
     if (!s.login_scanned) // mid-approval, Cross would throw the phone's login away
     {
         ui::text(list, ink.fonts.regular,
-                 T("Having trouble with the QR code?"),
+                 captcha ? T("Closed the check too soon?") : T("Having trouble with the QR code?"),
                  left, 890.0f, 25.0f, kDim);
         const Rect alternative{left, 908.0f, 940.0f, 66.0f};
         list.rounded_rect(alternative, 18.0f, kAccent);
-        ui::text(list, ink.fonts.semibold, T("Try browser login"),
+        ui::text(list, ink.fonts.semibold, captcha ? T("Open the check") : T("Try browser login"),
                  alternative.cx(), alternative.y + 44.0f, 32.0f, kOnAccent, gfx::Align::center);
     }
     ui::text(list, ink.fonts.regular, T("Unofficial client  ·  sign in directly with Discord"), left, 1000.0f,
@@ -233,7 +239,7 @@ void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &s, fl
     }
     else
     {
-        if (s.login_key_problem)
+        if (stopped)
             ui::paragraph(list, ink.fonts.regular, T(s.login_note), card.x + 70.0f, card.cy() - 60.0f,
                           30.0f, card.w - 140.0f, 40.0f, Color::rgb(0x111111), 5, gfx::Align::left);
         else
@@ -241,7 +247,7 @@ void draw_sign_in(DrawList &list, const Ink &ink, const discord::Snapshot &s, fl
     }
 
     const ui::Hint qr_hints[] = {
-        {ui::Button::cross, T("Browser login")}, {ui::Button::square, T("New QR")}, {ui::Button::triangle, T("Quit")},
+        {ui::Button::cross, captcha ? T("Open check") : T("Browser login")}, {ui::Button::square, T("New QR")}, {ui::Button::triangle, T("Quit")},
         {ui::Button::circle, T("Back")}};
     const ui::Hint scanned_hint[] = {{ui::Button::triangle, T("Quit")}, {ui::Button::circle, T("New QR")}};
     const ui::Hint *hints = s.login_scanned ? scanned_hint : qr_hints;

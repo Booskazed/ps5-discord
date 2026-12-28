@@ -53,6 +53,7 @@
 #include "rp_pair.h"
 #include "stream.h"
 #include "browser_auth.h"
+#include "captcha.h"
 #include "link_auth.h"
 #include "remote_auth.h"
 #include "notify.h"
@@ -1873,8 +1874,8 @@ static void handle(int c, int local)
             reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
         else
             reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);
-    } else if (post && strcmp(path, "/api/link-browser") == 0) {
-        if (link_auth_open() == 0)
+    } else if (post && (strcmp(path, "/api/link-browser") == 0 || strcmp(path, "/api/captcha-browser") == 0)) {
+        if ((path[5] == 'c' ? captcha_open() : link_auth_open()) == 0)
             reply(c, "202 Accepted", "application/json", "{\"ok\":true}", 11);
         else
             reply(c, "409 Conflict", "application/json", "{\"ok\":false}", 12);

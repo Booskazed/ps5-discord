@@ -3658,3 +3658,42 @@ msgstr "Discord hat die Anmeldung beendet oder abgelehnt. Probier „Anmeldung d
 
 msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
 msgstr "Discord hat die Anmeldung des Browsers abgelehnt. Melde dich im PS5-Browser neu an und kehr dann zu Dcord zurück."
+
+msgid "Closed the check too soon?"
+msgstr "Test zu früh geschlossen?"
+
+msgid "Complete the check"
+msgstr "Schließe den Test ab"
+
+msgid "Couldn't open the browser. Scan the code with your phone's camera."
+msgstr "Browser konnte nicht geöffnet werden. Scanne den Code mit der Handykamera."
+
+msgid "Couldn't show Discord's check. Try browser login instead."
+msgstr "Discord-Test konnte nicht angezeigt werden. Wähle „Browser-Anmeldung testen“."
+
+msgid "Dcord signs you in automatically"
+msgstr "Dcord meldet dich automatisch an"
+
+msgid "Discord didn't accept the check. Try browser login instead."
+msgstr "Discord hat den Test nicht akzeptiert. Wähle „Browser-Anmeldung testen“."
+
+msgid "Discord didn't accept the check. Try the new one."
+msgstr "Discord hat den Test nicht akzeptiert. Versuche es mit dem neuen."
+
+msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
+msgstr "Discord muss prüfen, ob du ein Mensch bist. Du kannst auch dein Handy mit demselben Netzwerk wie deine PS5 verbinden und den Code per Kamera scannen."
+
+msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+msgstr "Discord hat diese Anmeldung abgelehnt. Warte ein paar Stunden, bevor du es erneut versuchst. Weitere Versuche können die Anmeldung erschweren."
+
+msgid "One more check"
+msgstr "Noch eine Prüfung"
+
+msgid "Open check"
+msgstr "Test öffnen"
+
+msgid "Open the check"
+msgstr "Test öffnen"
+
+msgid "The check timed out. Scan the QR code to try again."
+msgstr "Die Zeit ist abgelaufen. Scanne den QR-Code und versuche es noch mal."

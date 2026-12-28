@@ -250,6 +250,12 @@ static void note_answer(unsigned run, const char *method, const char *path, int 
 
 http_response http_request(const char *method, const char *path, const char *json, const char *token)
 {
+    return http_request_with(method, path, json, token, "");
+}
+
+http_response http_request_with(const char *method, const char *path, const char *json, const char *token,
+                                const char *headers)
+{
     char agent[AGENT_MAX];
     if (token)
         props_agent(token, agent); // a late request of the account of before goes out under its own name
@@ -260,22 +266,29 @@ http_response http_request(const char *method, const char *path, const char *jso
     if (token)
         snprintf(auth, sizeof auth, "Authorization: %s\r\n", token);
     // ponytail: HTTP/1.0 so the reply is never chunked and ends at close; keep-alive when REST grows.
-    char head[2048], body_headers[96] = "";
+    char body_headers[96] = "";
+    const size_t head_cap = 2048 + strlen(headers); // a captcha solution is several KB
+    char *head = malloc(head_cap);
+    if (!head) {
+        free(props);
+        return (http_response){.status = -1};
+    }
     if (json)
         snprintf(body_headers, sizeof body_headers,
                  "Content-Type: application/json\r\nContent-Length: %zu\r\n", strlen(json));
     else if (strcmp(method, "GET") != 0) // PUT/DELETE without a body still need a length
         snprintf(body_headers, sizeof body_headers, "Content-Length: 0\r\n");
-    int n = snprintf(head, sizeof head,
+    int n = snprintf(head, head_cap,
                      "%s %s%s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\n%s"
                      "Origin: https://discord.com\r\nX-Discord-Locale: en-US\r\n"
-                     "X-Super-Properties: %s\r\n%s\r\n",
-                     method, API_BASE, path, API_HOST, agent, body_headers, props ? props : "", auth);
+                     "X-Super-Properties: %s\r\n%s%s\r\n",
+                     method, API_BASE, path, API_HOST, agent, body_headers, props ? props : "", auth, headers);
     free(props);
-    if (n <= 0 || (size_t)n >= sizeof head)
-        return (http_response){.status = -1};
     const unsigned run = sign_in_run;
-    http_response res = exchange(API_HOST, head, (size_t)n, json);
+    http_response res = {.status = -1};
+    if (n > 0 && (size_t)n < head_cap)
+        res = exchange(API_HOST, head, (size_t)n, json);
+    free(head);
     if (token && (res.status == 401 || (res.status >= 200 && res.status < 300)))
         note_answer(run, method, path, res.status);
     return res;

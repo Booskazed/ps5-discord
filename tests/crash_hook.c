@@ -414,7 +414,15 @@ int account_link_auth_confirm(const char *token, int32_t user, int (*stop)(void)
     assert(!strcmp(token, "a-secret"));
     return 0;
 }
-int account_remote_auth_login(char *out, size_t cap) { snprintf(out, cap, "a-secret"); return 0; }
+static int goes_back; // Back while Discord answers: the browser way is picked
+int account_remote_auth_login(char *out, size_t cap, int32_t user, int (*stop)(void))
+{
+    assert(user == session_user && !stop());
+    if (goes_back)
+        assert(browser_auth_choose(SIGN_IN_LINK) == 0 && stop());
+    snprintf(out, cap, "a-secret");
+    return 0;
+}
 int account_gateway_run(const char *token)
 {
     assert(!strcmp(token, "a-secret") && run.runs < 3 && !run.leaving);
@@ -523,6 +531,12 @@ static void name_cases(void)
         assert(ended == (way != SIGN_IN_THEIRS));
         comes = on_screen = -1;
     }
+    pick = SIGN_IN_QR, goes_back = 1, comes = -1, ended = 0, on_screen = session_user;
+    {
+        char token[256] = "";
+        assert(login(token, sizeof token) == 0 && ended == 1 && signed_in_way == SIGN_IN_LINK); // the QR one is not kept
+    }
+    goes_back = 0;
     dropped_user = INT32_MIN;
 }
 

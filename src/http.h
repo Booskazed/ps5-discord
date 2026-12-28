@@ -11,6 +11,9 @@ typedef struct {
 // Request to path under /api/v9 (e.g. "/channels/1/messages?limit=50").
 // json is the request body or NULL; token may be NULL.
 http_response http_request(const char *method, const char *path, const char *json, const char *token);
+// The same with more header lines ("Name: value\r\n" each) from a trusted or checked source.
+http_response http_request_with(const char *method, const char *path, const char *json, const char *token,
+                                const char *headers);
 #define http_post_json(path, json, token) http_request("POST", path, json, token)
 
 // For the log: how old the sign-in is that requests and the gateway use. now: made this moment, else the saved one.

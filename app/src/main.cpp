@@ -28,6 +28,7 @@
 #include "platform/ps5/display_egl.hpp"
 #include "platform/ps5/ime.hpp"
 #include "screens/draw.hpp"
+#include "platform/ps5/web_dialog.hpp"
 #include "screens/emoji_picker.hpp"
 #include "screens/style.hpp"
 #include "platform/ps5/voice_audio.hpp"
@@ -390,6 +391,10 @@ int main()
             return 0;
         }
     };
+    ps5::WebDialog web_dialog;
+    art.web_open = [&](const std::string &url) { return pad.is_open() && web_dialog.open(pad.user(), url); };
+    art.web_poll = [&] { return web_dialog.poll(); };
+    art.web_close = [&] { web_dialog.close(); };
     audio::Mixer mixer;
     // The music stream attaches to the mixer before the audio thread starts.
     audio::MusicPlayer music;
@@ -523,7 +528,10 @@ int main()
         const int previous_pad_user = pad.user();
         pad.update_user(client.console_user(), now); // tours display a synthetic snapshot
         if (pad.user() != previous_pad_user)
+        {
             ime.cancel();
+            web_dialog.close();
+        }
         const std::size_t count = pad.read(samples);
         InputFrame input = tracker.update(std::span<const PadSample>(samples, count),
                                           static_cast<std::uint64_t>(now));

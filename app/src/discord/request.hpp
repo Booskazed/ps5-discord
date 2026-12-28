@@ -18,6 +18,7 @@ struct Request
         browser_cancel,
         link_login, // back from the QR code to browser login
         link_browser, // open the browser, which brings the answer back
+        captcha_browser, // Discord's captcha page in the PS5's browser, when it cannot open over the app
         qr_login,   // sign in with the phone's Discord app
         login_keep, // login_confirm: yes, this account (content: its name)
         login_other,

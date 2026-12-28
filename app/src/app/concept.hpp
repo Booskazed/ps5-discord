@@ -90,6 +90,11 @@ struct ArtSet
     std::function<int(std::string &out)> keyboard_poll;
     // Abort and discard native input; true only after the dialog is terminated.
     std::function<bool()> keyboard_close;
+    // A web page over the app (console only; unset on the host): Discord's captcha.
+    // open() is false when the console refused; poll() is true while the page is up.
+    std::function<bool(const std::string &url)> web_open;
+    std::function<bool()> web_poll;
+    std::function<void()> web_close;
 };
 
 struct Context

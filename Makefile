@@ -34,7 +34,7 @@ OPUS_FLAGS := -DOPUS_BUILD -DFIXED_POINT=1 -DDISABLE_FLOAT_API -DVAR_ARRAYS '-DP
 OPUS_INCLUDES := -I$(OPUS)/include -I$(OPUS)/celt -I$(OPUS)/silk -I$(OPUS)/silk/fixed
 
 DS5 := tools/ds5-usb-bridge
-APP_SRC := src/main.c src/data_paths.c src/log.c src/status.c src/health.c src/web.c src/chat.c src/gateway.c src/account_status.c src/remote_auth.c src/link_auth.c src/loopback.c src/browser_auth.c src/browser_storage.c src/http.c src/props.c src/ws.c src/tls.c src/zstream.c src/ratelimit.c \
+APP_SRC := src/main.c src/data_paths.c src/log.c src/status.c src/health.c src/web.c src/chat.c src/gateway.c src/account_status.c src/remote_auth.c src/captcha.c src/link_auth.c src/loopback.c src/browser_auth.c src/browser_storage.c src/http.c src/props.c src/ws.c src/tls.c src/zstream.c src/ratelimit.c \
 	src/core_key.c src/app_path.c src/voice.c src/voice_proto.c src/voice_audio.c src/voice_jitter.c src/voice_people.c src/controller_voice.c src/broadcast.c src/encoder_check.c src/capture_bc.c src/capture_layouts.c src/golive_opus.c src/rp_pair.c src/rp_activate.c src/console_user.c src/prefs.c src/welcome.c src/notify.c src/stream.c src/playing.c src/update.c src/update_verify.c src/update_zip.c src/resample.c src/overlay.c src/overlay_paint.c src/png_circle.c $(DS5)/pcm_stream.c
 # Go Live (console only): a loopback Remote Play session (vendored chiaki-ng,
 # third_party/README.md) and the DualSense USB runtime from tools/ds5-usb-bridge.
@@ -246,7 +246,7 @@ $(HOST_BUILD)/%.o: %.c
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
 test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUILD)/console-user-test $(HOST_BUILD)/core-key-path-test $(HOST_BUILD)/app-path-test $(HOST_BUILD)/login-error-test $(HOST_BUILD)/health-model-test $(HOST_BUILD)/tls-resolver-test $(HOST_BUILD)/tls-unblock-test $(HOST_BUILD)/bt-radio-test $(HOST_BUILD)/bt-storage-test $(HOST_BUILD)/aacp-decoder-test $(HOST_BUILD)/bt-session-test $(HOST_BUILD)/overlay-launch-test $(HOST_BUILD)/app-mic-owner-test $(HOST_BUILD)/sce-module-test $(HOST_BUILD)/mic-owner-test $(HOST_BUILD)/relay-mic-test $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/overlay-account-test $(HOST_BUILD)/controller-holds-test \
-		$(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/web-lan-test $(HOST_BUILD)/health-test $(HOST_BUILD)/remote-auth-test $(HOST_BUILD)/link-auth-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/gif-frames-test \
+		$(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/web-lan-test $(HOST_BUILD)/health-test $(HOST_BUILD)/remote-auth-test $(HOST_BUILD)/captcha-test $(HOST_BUILD)/web-dialog-test $(HOST_BUILD)/link-auth-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/gif-frames-test \
 		$(HOST_BUILD)/golive-setup-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/app-voice-buffer-test $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/client-core-launch-test $(HOST_BUILD)/app-overlay-prompt-test $(HOST_BUILD)/props-test \
 		$(HOST_BUILD)/uac-review-test $(HOST_BUILD)/pcm-clients-test $(HOST_BUILD)/pcm-engine-test $(HOST_BUILD)/controller-prefs-test $(HOST_BUILD)/usb-owner-test $(HOST_BUILD)/headset-volume-test \
 		$(HOST_BUILD)/mic-agc-test $(HOST_BUILD)/bt-profile-test $(HOST_BUILD)/resample-test $(HOST_BUILD)/usb-headset-test $(HOST_BUILD)/usb-headset-driver-test $(HOST_BUILD)/call-mix-test $(HOST_BUILD)/uac-desc-test $(HOST_BUILD)/ds5-usb-test \
@@ -313,6 +313,8 @@ test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUIL
 	python3 tests/native_bootstrap.py
 	./$(HOST_BUILD)/health-test
 	./$(HOST_BUILD)/remote-auth-test
+	./$(HOST_BUILD)/captcha-test
+	./$(HOST_BUILD)/web-dialog-test
 	./$(HOST_BUILD)/link-auth-test
 	./$(HOST_BUILD)/browser-storage-test
 	./$(HOST_BUILD)/client-read-state-test
@@ -365,6 +367,10 @@ $(HOST_BUILD)/pad-user-test: tests/pad_user.cpp app/src/platform/ps5/pad.cpp app
 $(HOST_BUILD)/app-mic-owner-test: tests/app_mic_owner.cpp app/src/platform/ps5/voice_audio.cpp app/src/platform/ps5/voice_audio.hpp app/src/platform/ps5/sce_module.hpp app/src/platform/ps5/system.hpp app/src/audio/stream_ring.hpp src/voice_relay.h src/mic_owner.h
 	@mkdir -p $(@D)
 	$(CXX) $(HOST_SAN_FLAGS) -std=c++17 -Wall -Wextra -Werror -g -Iapp/src -isystem .deps/src -pthread -o $@ $< $(HOST_LDFLAGS)
+
+$(HOST_BUILD)/web-dialog-test: tests/web_dialog.cpp app/src/platform/ps5/web_dialog.cpp app/src/platform/ps5/web_dialog.hpp app/src/platform/ps5/sce_module.hpp
+	@mkdir -p $(@D)
+	$(CXX) $(HOST_CXXFLAGS) -std=c++17 -Wall -Wextra -Werror -g -Iapp/src -isystem .deps/src -o $@ $< $(HOST_LDFLAGS)
 
 $(HOST_BUILD)/sce-module-test: tests/sce_module.cpp app/src/platform/ps5/sce_module.cpp app/src/platform/ps5/sce_module.hpp
 	@mkdir -p $(@D)
@@ -617,11 +623,15 @@ $(HOST_BUILD)/dave-test: tests/dave_session.c $(HOST_BUILD)/src/voice_audio.o te
 	$(CXX) $(HOST_CXXFLAGS) -std=c++17 -Wall -I$(DAVE_HOST)/include -I$(DAVE_HOST)/include/mlspp -Itests/dave -c tests/dave/external_sender_wrapper.cpp -o $(HOST_BUILD)/external_sender_wrapper.o
 	$(CXX) $(HOST_CXXFLAGS) -o $@ $(HOST_BUILD)/dave_session.o $(HOST_BUILD)/external_sender.o $(HOST_BUILD)/external_sender_wrapper.o $(DAVE_TEST_LIB) $(HOST_DAVE_LINK) $(HOST_LDFLAGS)
 
+$(HOST_BUILD)/captcha-test: tests/captcha.c src/captcha.c src/captcha.h src/browser_auth.h src/status.h src/tls.h src/log.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ $< -lpthread $(HOST_LDFLAGS)
+
 $(HOST_BUILD)/link-auth-test: tests/link_auth.c src/link_auth.c src/link_auth.h src/loopback.c src/loopback.h src/props.c src/props.h src/browser_storage.h src/http.h src/status.h src/tls.h src/log.h $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ $< src/loopback.c src/props.c $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c)) -lpthread -lm $(HOST_LDFLAGS)
 
-$(HOST_BUILD)/remote-auth-test: tests/remote_auth.c src/props.c src/props.h src/remote_auth.c src/remote_auth.h src/json_num.h src/browser_auth.h src/gateway.h src/status.h src/http.h src/ws.h src/tls.h src/log.h $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
+$(HOST_BUILD)/remote-auth-test: tests/remote_auth.c src/props.c src/props.h src/remote_auth.c src/remote_auth.h src/captcha.h src/json_num.h src/browser_auth.h src/gateway.h src/status.h src/http.h src/ws.h src/tls.h src/log.h $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
 	@mkdir -p $(@D)
 	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ $< src/props.c $(HOST_BUILD)/$(CJSON)/cJSON.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c)) -lpthread -lm $(HOST_LDFLAGS)
 

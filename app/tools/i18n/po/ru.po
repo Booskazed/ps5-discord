@@ -3671,3 +3671,42 @@ msgstr "Discord завершил сеанс или отклонил вход. П
 
 msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
 msgstr "Discord отклонил сеанс браузера. Войди снова в браузере PS5, а затем вернись в Dcord."
+
+msgid "Closed the check too soon?"
+msgstr "Закрыл проверку слишком рано?"
+
+msgid "Complete the check"
+msgstr "Пройди проверку"
+
+msgid "Couldn't open the browser. Scan the code with your phone's camera."
+msgstr "Не удалось открыть браузер. Сканируй код камерой телефона."
+
+msgid "Couldn't show Discord's check. Try browser login instead."
+msgstr "Не удалось показать проверку Discord. Выбери «Войти через браузер»."
+
+msgid "Dcord signs you in automatically"
+msgstr "Dcord автоматически выполнит вход"
+
+msgid "Discord didn't accept the check. Try browser login instead."
+msgstr "Discord не принял результат проверки. Выбери «Войти через браузер»."
+
+msgid "Discord didn't accept the check. Try the new one."
+msgstr "Discord не принял результат проверки. Попробуй пройти новую."
+
+msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
+msgstr "Discord должен убедиться, что ты человек. Чтобы пройти проверку на телефоне, подключи его к той же сети, что и PS5, и отсканируй код камерой."
+
+msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+msgstr "Discord отклонил эту попытку входа. Подожди несколько часов, прежде чем попробовать снова. Новые попытки сейчас могут затруднить вход."
+
+msgid "One more check"
+msgstr "Ещё одна проверка"
+
+msgid "Open check"
+msgstr "Открыть"
+
+msgid "Open the check"
+msgstr "Открыть проверку"
+
+msgid "The check timed out. Scan the QR code to try again."
+msgstr "Время проверки истекло. Сканируй QR-код, чтобы попробовать ещё раз."

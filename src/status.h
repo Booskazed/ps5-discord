@@ -14,6 +14,8 @@ void status_state(const char *state); // "starting", "login", "link_wait", "link
 void status_login_theirs(int on);     // the browser sign-in that runs takes over the PS5 browser's own
 void status_login_returning(void);    // Dcord's own browser closes the app, which opens again in the middle of this sign-in
 void status_qr(const char *url);      // NULL clears
+void status_captcha(const char *url); // the QR of Discord's captcha page instead; status_qr ends it
+void status_refused(int on); // Discord refused: no new QR until the person asks for one
 void status_user(const char *name, int guilds, int dms);
 void status_event(void);              // count one gateway dispatch
 void status_log(const char *line);    // keeps the last lines for the UI

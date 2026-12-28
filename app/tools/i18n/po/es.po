@@ -3658,3 +3658,42 @@ msgstr "Discord cerró la sesión o no aceptó el inicio. Prueba \"Usar la sesi�
 
 msgid "Discord didn't accept the browser's sign-in. Sign in again in the PS5 browser, then return to Dcord."
 msgstr "Discord no aceptó la sesión del navegador. Vuelve a iniciar sesión en el navegador de la PS5 y regresa a Dcord."
+
+msgid "Closed the check too soon?"
+msgstr "¿Cerraste la verificación antes de tiempo?"
+
+msgid "Complete the check"
+msgstr "Completa la verificación"
+
+msgid "Couldn't open the browser. Scan the code with your phone's camera."
+msgstr "No se pudo abrir el navegador. Escanea el código con la cámara del móvil."
+
+msgid "Couldn't show Discord's check. Try browser login instead."
+msgstr "No se pudo mostrar la prueba de Discord. Elige «Probar con el navegador»."
+
+msgid "Dcord signs you in automatically"
+msgstr "Dcord inicia sesión por ti"
+
+msgid "Discord didn't accept the check. Try browser login instead."
+msgstr "Discord no aceptó la prueba. Elige «Probar con el navegador»."
+
+msgid "Discord didn't accept the check. Try the new one."
+msgstr "Discord no ha aceptado la verificación. Prueba con la nueva."
+
+msgid "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera."
+msgstr "Discord necesita comprobar que eres humano. Si prefieres usar el móvil, conéctalo a la misma red que tu PS5 y escanea el código con la cámara."
+
+msgid "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in."
+msgstr "Discord rechazó este inicio de sesión. Espera unas horas antes de volver a intentarlo. Insistir ahora puede dificultar el acceso."
+
+msgid "One more check"
+msgstr "Una comprobación más"
+
+msgid "Open check"
+msgstr "Abrir"
+
+msgid "Open the check"
+msgstr "Abrir la verificación"
+
+msgid "The check timed out. Scan the QR code to try again."
+msgstr "Se agotó el tiempo. Escanea el código QR para volver a intentarlo."

@@ -31,7 +31,7 @@ static uint64_t session;
 static int session_unsaved, login_returning, login_theirs;
 static char qr_url[128], note[256];
 static char qr_bits[177 * 177 + 1]; // row-major '1' = dark module
-static int qr_size;
+static int qr_size, qr_captcha, refused;
 #if CORE_LAN
 static char log_ring[LOG_LINES][160];
 static unsigned log_next;
@@ -134,7 +134,7 @@ void status_account_reset(void)
 {
     pthread_mutex_lock(&lock);
     user[0] = qr_url[0] = qr_bits[0] = note[0] = 0;
-    guilds = dms = attempt = qr_size = session_unsaved = 0;
+    guilds = dms = attempt = qr_size = qr_captcha = refused = session_unsaved = 0;
     events = 0;
 #if CORE_LAN
     memset(log_ring, 0, sizeof log_ring);
@@ -182,7 +182,7 @@ void status_state(const char *s)
     pthread_mutex_unlock(&lock);
 }
 
-void status_qr(const char *url)
+static void set_qr(const char *url, int captcha)
 {
     static uint8_t qr[qrcodegen_BUFFER_LEN_MAX], tmp[qrcodegen_BUFFER_LEN_MAX];
     int size = 0;
@@ -191,12 +191,30 @@ void status_qr(const char *url)
         size = qrcodegen_getSize(qr);
     pthread_mutex_lock(&lock);
     qr_size = size;
+    qr_captcha = size && captcha;
     snprintf(qr_url, sizeof qr_url, "%s", size ? url : "");
     for (int y = 0; y < size; y++)
         for (int x = 0; x < size; x++)
             qr_bits[y * size + x] = qrcodegen_getModule(qr, x, y) ? '1' : '0';
     qr_bits[size * size] = 0;
     pthread_mutex_unlock(&lock);
+}
+
+void status_qr(const char *url)
+{
+    set_qr(url, 0);
+}
+
+void status_refused(int on)
+{
+    pthread_mutex_lock(&lock);
+    refused = on;
+    pthread_mutex_unlock(&lock);
+}
+
+void status_captcha(const char *url)
+{
+    set_qr(url, 1);
 }
 
 void status_user(const char *name, int g, int d)
@@ -278,10 +296,14 @@ char *status_json(int with_qr, cJSON *update)
     cJSON_AddNumberToObject(j, "uptime", started ? (double)(time(NULL) - started) : 0);
     // The app asks every second: the QR (about 31 KB) only while it is shown, and only
     // with the key: /api/state is open, and the QR is a sign-in another program could relay.
+    if (refused && strcmp(state, "login") == 0)
+        cJSON_AddBoolToObject(j, "refused", 1);
     if (with_qr && strcmp(state, "login") == 0) {
         cJSON_AddStringToObject(j, "qr_url", qr_url);
         cJSON_AddNumberToObject(j, "qr_size", qr_size);
         cJSON_AddStringToObject(j, "qr", qr_bits);
+        if (qr_captcha)
+            cJSON_AddBoolToObject(j, "captcha", 1);
     }
     cJSON_AddStringToObject(j, "note", note);
     cJSON_AddNumberToObject(j, "attempt", attempt);

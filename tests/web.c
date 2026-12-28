@@ -2434,7 +2434,28 @@ int main(void)
     assert(!strstr(state, "\"qr"));
     free(state);
     state = status_json(1, NULL);
-    assert(strstr(state, "\"qr_url\":\"https://discord.com/ra/test\""));
+    assert(strstr(state, "\"qr_url\":\"https://discord.com/ra/test\"") && !strstr(state, "\"captcha\""));
+    free(state);
+    // The captcha page's code is marked, with the same key rule; a sign-in code ends it.
+    status_captcha("http://192.0.2.1:5/x");
+    state = status_json(0, NULL);
+    assert(!strstr(state, "\"qr") && !strstr(state, "\"captcha\""));
+    free(state);
+    state = status_json(1, NULL);
+    assert(strstr(state, "\"captcha\":true"));
+    free(state);
+    status_qr("https://discord.com/ra/test");
+    state = status_json(1, NULL);
+    assert(!strstr(state, "\"captcha\""));
+    free(state);
+    // Refused: the app may say so without the key; it ends with the state.
+    status_refused(1);
+    state = status_json(0, NULL);
+    assert(strstr(state, "\"refused\":true"));
+    free(state);
+    status_refused(0);
+    state = status_json(0, NULL);
+    assert(!strstr(state, "\"refused\""));
     free(state);
     // R12-3: a FIFO at param.json must not block status_reinstall_init / read_title.
     {

@@ -138,3 +138,10 @@ Wait for pairing to finish before activating the user.
 Wait for pairing to finish before turning on Remote Play.
 Wait for pairing to finish first.
 Waiting for the console user.
+Couldn't open the browser. Scan the code with your phone's camera.
+Couldn't show Discord's check. Try browser login instead.
+Discord didn't accept the check. Try the new one.
+Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in.
+Discord didn't accept the check. Try browser login instead.
+Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera.
+The check timed out. Scan the QR code to try again.

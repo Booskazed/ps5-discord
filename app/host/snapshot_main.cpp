@@ -790,6 +790,20 @@ int main(int argc, char **argv)
         snapshot.login_confirm = false;
         snapshot.login_note.clear();
         snapshot.login_link = false;
+        snapshot.login_captcha = "http://192.0.2.1:5/x";
+        snapshot.login_note = "Discord needs to check that you're human. To use your phone instead, connect it to the same network as your PS5 and scan the code with its camera.";
+        settle();
+        render("00-signin-captcha");
+        snapshot.login_captcha.clear();
+        const std::string qr = std::exchange(snapshot.login_qr, "");
+        const std::string note = std::exchange(snapshot.login_note,
+            "Discord refused this sign-in. Wait a few hours before trying again. More tries now can make it harder to sign in.");
+        snapshot.login_refused = true;
+        render("00-signin-refused");
+        snapshot.login_refused = false;
+        snapshot.login_qr = qr;
+        snapshot.login_note = note;
+        snapshot.login_note.clear();
         snapshot.login_browser = true;
         snapshot.login_qr.clear();
         snapshot.login_qr_size = 0;
