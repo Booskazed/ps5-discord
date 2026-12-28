@@ -544,9 +544,6 @@ int main(void)
         // Gateway reconnects stay inside gateway_run and keep this generation.
         status_session_begin();
         use_user(user);
-#ifdef __PROSPERO__
-        playing_sync_homebrew_db(); // runs in background; notifies only when new apps are added
-#endif
         gateway_switch(0);
         int code = GATEWAY_SWITCH;
         if (read_token(token, sizeof token) == 0 || login(token, sizeof token) == 0) {
@@ -554,6 +551,7 @@ int main(void)
             chat_set_token(token);
             pthread_mutex_unlock(&name_lock);
             code = gateway_run(token);
+            playing_forget();
         }
         if (code == GATEWAY_SWITCH) { // the user on screen changed: their account next
             // Revoke account data before controller handback can block.

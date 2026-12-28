@@ -4,21 +4,21 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdatomic.h>
 #include <time.h>
 
 #ifdef __PROSPERO__
-#include <netinet/in.h>
-#include <sys/socket.h>
 #include <sys/sysctl.h>
-#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/user.h>
 #include <ps5/kernel.h>
@@ -27,18 +27,22 @@
 #include <cJSON.h>
 #include <zlib.h>
 
+#include "capture_io.h"
 #include "http.h"
 #include "log.h"
-#include "notify.h"
 
 #ifndef APPMETA // tests/playing_cover.c has its own
 #define APPMETA "/system_data/priv/appmeta" // the console's copy of each title's param file
 #define USER_APPMETA "/user/appmeta"
 #endif
 #ifndef HOMEBREW_DB // tests/playing_cover.c has its own
-#define HOMEBREW_DB "/data/dcord/homebrew_metadata.json"
+#define HOMEBREW_DB "/data/dcord/homebrew_metadata.json"     // the user's: only ever read
+#define HOMEBREW_CATALOG "/data/dcord/homebrew_catalog.json" // ours: the downloaded list
+#define HOMEBREW_STAMP "/data/dcord/homebrew_catalog.try"    // written before each download
 #endif
 #define HOMEBREW_DB_MAX (256 * 1024)
+#define CATALOG_AGE (24 * 60 * 60) // seconds: a list we have is asked for again after a day
+#define CATALOG_WAIT (60 * 60)     // and a failed download not before an hour, restarts included
 #define HOMEBREW_CATALOG_URL "https://codeload.github.com/darkxex/ps5-homebrew-catalog/tar.gz/refs/heads/main"
 #define HOMEBREW_TAR_MAX (16ULL * 1024 * 1024)
 #define HOMEBREW_DECOMP_MAX (64ULL * 1024 * 1024)
@@ -47,26 +51,23 @@
 #define PS5SX2_TITLE "PPSA99203"
 #define PS2_COVERS "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/"
 #define PS2_STATE_MAX (96 * 1024)
+#define PS2_TRY_MS 1500 // for one of the emulator's addresses
+#define PS2_ROUND_MS 4000 // for all of them together
 
 enum { GAME_COVER_DISCORD_FIRST, GAME_COVER_PATCHES_FIRST }; // the pref game_cover_source
 
-static char *slurp_limit(const char *path, size_t max, size_t *len)
+static char *slurp(const char *path, size_t *len)
 {
     FILE *f = fopen(path, "rb");
     if (!f)
         return NULL;
-    char *buf = malloc(max + 1);
-    size_t n = buf ? fread(buf, 1, max, f) : 0;
+    char *buf = malloc(65537); // param files are a few KB
+    size_t n = buf ? fread(buf, 1, 65536, f) : 0;
     fclose(f);
     if (buf)
         buf[n] = 0;
     *len = n;
     return buf;
-}
-
-static char *slurp(const char *path, size_t *len)
-{
-    return slurp_limit(path, 65536, len); // param files are a few KB
 }
 
 // A name cut at cap bytes may end inside a UTF-8 character, and Discord drops a frame with
@@ -149,32 +150,70 @@ static int game_name(const char *title, char *name, size_t cap)
     return playing_title_name(USER_APPMETA, title, name, cap);
 }
 
-// Reads iconUrl and/or customDetails for title from HOMEBREW_DB in a single parse.
-// Returns 0 when at least one requested field was found.
-static int homebrew_lookup(const char *title, char *icon, size_t icap, char *det, size_t dcap)
+// Discord drops a frame with broken UTF-8, so text from outside is checked first.
+static int utf8_ok(const char *text)
 {
-    const int log_err = icon && !det; // icon lookup runs once per title; avoid 15 s poll spam
+    const unsigned char *s = (const unsigned char *)text;
+    while (*s) {
+        const int more = *s < 0x80 ? 0 : *s >= 0xC2 && *s < 0xE0 ? 1 : (*s & 0xF0) == 0xE0 ? 2
+                       : *s >= 0xF0 && *s < 0xF5 ? 3 : -1;
+        if (more < 0 || (*s == 0xE0 && s[1] < 0xA0) || (*s == 0xED && s[1] > 0x9F) ||
+            (*s == 0xF0 && s[1] < 0x90) || (*s == 0xF4 && s[1] > 0x8F))
+            return 0;
+        s++;
+        for (int i = 0; i < more; i++, s++)
+            if ((*s & 0xC0) != 0x80)
+                return 0;
+    }
+    return 1;
+}
+
+// A metadata file, or NULL when there is none. Nothing is used from a damaged, unreadable or too
+// large one, and it is left as it is; the log says so once per state of the file.
+static cJSON *read_metadata(const char *path)
+{
+    static _Atomic int64_t told[2]; // the user's file and our list
+    FILE *f = fopen(path, "rb");
+    if (!f && errno == ENOENT)
+        return NULL;
+    struct stat st = {0};
+    const char *wrong = NULL;
+    cJSON *j = NULL;
+    char *buf = f && fstat(fileno(f), &st) == 0 ? malloc(HOMEBREW_DB_MAX + 1) : NULL;
+    const size_t n = buf ? fread(buf, 1, HOMEBREW_DB_MAX + 1, f) : 0;
+    if (!buf || ferror(f)) {
+        wrong = "cannot be read";
+    } else if (n > HOMEBREW_DB_MAX) {
+        wrong = "is larger than 256 KiB";
+    } else {
+        buf[n] = 0;
+        if (strlen(buf) == n && utf8_ok(buf))
+            j = cJSON_ParseWithOpts(buf, NULL, 1);
+        if (!cJSON_IsObject(j)) {
+            cJSON_Delete(j);
+            j = NULL;
+            wrong = "is not a valid JSON object in UTF-8";
+        }
+    }
+    free(buf);
+    if (f)
+        fclose(f);
+    const int64_t state = (int64_t)st.st_mtime * 1000003 + (int64_t)st.st_size + 1;
+    if (wrong && atomic_exchange(&told[strcmp(path, HOMEBREW_CATALOG) == 0], state) != state)
+        LOG("playing: %s %s: nothing is used from it", path, wrong);
+    return j;
+}
+
+// Reads iconUrl and/or customDetails for title from a metadata file in a single parse.
+// Returns 0 when at least one requested field was found.
+static int homebrew_lookup(const char *path, const char *title, char *icon, size_t icap, char *det, size_t dcap)
+{
     if (icon && icap)
         icon[0] = 0;
     if (det && dcap)
         det[0] = 0;
-    if (!title[0])
-        return -1;
-    size_t len;
-    char *buf = slurp_limit(HOMEBREW_DB, HOMEBREW_DB_MAX, &len);
-    if (!buf) {
-        if (log_err)
-            LOG("playing: cannot open %s (%s)", HOMEBREW_DB, strerror(errno));
-        return -1;
-    }
-    cJSON *j = cJSON_Parse(buf);
-    free(buf);
-    if (!j) {
-        if (log_err)
-            LOG("playing: invalid JSON in %s", HOMEBREW_DB);
-        return -1;
-    }
-    cJSON *entry = cJSON_GetObjectItem(j, title);
+    cJSON *j = title[0] ? read_metadata(path) : NULL;
+    cJSON *entry = cJSON_GetObjectItemCaseSensitive(j, title);
     int found = 0;
     if (icon && icap) {
         const char *url = cJSON_GetStringValue(cJSON_GetObjectItem(entry, "iconUrl"));
@@ -191,8 +230,6 @@ static int homebrew_lookup(const char *title, char *icon, size_t icap, char *det
             found = 1;
         }
     }
-    if (log_err && !found)
-        LOG("playing: no valid iconUrl for %s in %s", title, HOMEBREW_DB);
     cJSON_Delete(j); // NULL-safe
     return found ? 0 : -1;
 }
@@ -206,7 +243,8 @@ typedef struct {
     char app[HOMEBREW_APP_MAX + 1];
     size_t app_used;
     int in_entry, capture, tar_done, gz_done, err;
-    int seen, added;
+    int seen;
+    unsigned char out[16384]; // not on the lookup thread's stack
 } homebrew_sync;
 
 static int valid_title_id(const char *s)
@@ -274,7 +312,7 @@ static int is_catalog_app_json(const char *path)
 
 static void merge_catalog_app(homebrew_sync *s, const char *json)
 {
-    cJSON *app = cJSON_Parse(json);
+    cJSON *app = utf8_ok(json) ? cJSON_Parse(json) : NULL;
     if (!cJSON_IsObject(app)) {
         cJSON_Delete(app);
         return;
@@ -284,16 +322,13 @@ static void merge_catalog_app(homebrew_sync *s, const char *json)
     const char *page = cJSON_GetStringValue(cJSON_GetObjectItem(app, "source_repo"));
     if (valid_title_id(id) && icon && strncmp(icon, "https://", 8) == 0 && strlen(icon) < 400) {
         s->seen++;
-        // Keep existing entries intact so local overrides and customDetails are never lost.
         if (!cJSON_GetObjectItemCaseSensitive(s->db, id)) {
             cJSON *entry = cJSON_CreateObject();
             if (entry) {
                 cJSON_AddStringToObject(entry, "iconUrl", icon);
                 if (page && strncmp(page, "https://", 8) == 0 && strlen(page) < 400)
                     cJSON_AddStringToObject(entry, "pageUrl", page);
-                if (cJSON_AddItemToObject(s->db, id, entry))
-                    s->added++;
-                else
+                if (!cJSON_AddItemToObject(s->db, id, entry))
                     cJSON_Delete(entry);
             }
         }
@@ -380,21 +415,20 @@ static int gzip_sink(void *user, const void *data, size_t len)
     homebrew_sync *s = user;
     if (s->err || s->gz_done)
         return !s->err;
-    unsigned char out[16384];
     s->z.next_in = (Bytef *)data;
     s->z.avail_in = (uInt)len;
     while (s->z.avail_in > 0 && !s->err && !s->gz_done) {
-        s->z.next_out = out;
-        s->z.avail_out = sizeof out;
+        s->z.next_out = s->out;
+        s->z.avail_out = sizeof s->out;
         int rc = inflate(&s->z, Z_NO_FLUSH);
-        size_t produced = sizeof out - s->z.avail_out;
+        size_t produced = sizeof s->out - s->z.avail_out;
         if (produced) {
             s->decomp_total += produced;
             if (s->decomp_total > HOMEBREW_DECOMP_MAX) {
                 s->err = 1;
                 break;
             }
-            tar_feed(s, out, produced);
+            tar_feed(s, s->out, produced);
         }
         if (rc == Z_STREAM_END) {
             s->gz_done = 1;
@@ -408,56 +442,30 @@ static int gzip_sink(void *user, const void *data, size_t len)
     return !s->err;
 }
 
-static void reset_empty_covers(void);
+static void retry_listed(const cJSON *db, const char *own);
 
-// Fetches the upstream catalog and updates dst only when new apps are found.
-// Returns 0 on success (including up-to-date), -1 on failure.
-static int sync_homebrew_now(const char *dst)
+// Downloads the community's list into dst, which is replaced only by a complete one. title is the
+// one being looked up. 0, or -1 when nothing was saved.
+static int sync_homebrew_now(const char *dst, const char *title)
 {
-    int had_file = 0;
-    cJSON *db = NULL;
-    size_t old_len = 0;
-    char *old_buf = slurp_limit(dst, HOMEBREW_DB_MAX, &old_len);
-    if (old_buf) {
-        cJSON *parsed = cJSON_Parse(old_buf);
-        free(old_buf);
-        if (cJSON_IsObject(parsed)) {
-            db = parsed;
-            had_file = 1;
-        } else {
-            LOG("playing: replacing invalid JSON in %s", dst);
-            cJSON_Delete(parsed);
-        }
-    }
-    if (!db && !(db = cJSON_CreateObject()))
-        return -1;
-
     homebrew_sync *s = calloc(1, sizeof *s);
-    if (!s) {
+    cJSON *db = s ? cJSON_CreateObject() : NULL;
+    if (!db || inflateInit2(&s->z, 16 + MAX_WBITS) != Z_OK) {
         cJSON_Delete(db);
+        free(s);
         return -1;
     }
     s->db = db;
-    if (inflateInit2(&s->z, 16 + MAX_WBITS) != Z_OK) {
-        free(s);
-        cJSON_Delete(db);
-        return -1;
-    }
     int status = http_get_url(HOMEBREW_CATALOG_URL, catalog_repo_allowed, HOMEBREW_TAR_MAX, gzip_sink, s);
     inflateEnd(&s->z);
-
-    if (status != 200 || !s->gz_done || s->err || s->seen == 0) {
-        LOG("playing: homebrew catalog sync failed (status=%d gz=%d err=%d seen=%d)",
-            status, s->gz_done, s->err, s->seen);
+    const int whole = status == 200 && s->gz_done && s->tar_done && !s->err && s->seen > 0;
+    if (!whole)
+        LOG("playing: homebrew catalog sync failed (status=%d gz=%d tar=%d err=%d seen=%d)",
+            status, s->gz_done, s->tar_done, s->err, s->seen);
+    free(s);
+    if (!whole) {
         cJSON_Delete(db);
-        free(s);
         return -1;
-    }
-    if (s->added == 0) {
-        LOG("playing: homebrew catalog up to date (%d apps)", s->seen);
-        cJSON_Delete(db);
-        free(s);
-        return 0;
     }
 
     char *text = cJSON_Print(db);
@@ -476,57 +484,45 @@ static int sync_homebrew_now(const char *dst)
             ok = fwrite(text, 1, text_len, f) == text_len && fputc('\n', f) == '\n' && fflush(f) == 0;
             if (fclose(f) != 0)
                 ok = 0;
-            if (!ok || rename(tmp, dst) != 0) {
-                LOG("playing: failed to save %s (%s)", dst, strerror(errno));
-                unlink(tmp);
+            if (ok && rename(tmp, dst) != 0)
                 ok = 0;
-            }
+        }
+        if (!ok) {
+            LOG("playing: failed to save %s (%s)", dst, strerror(errno));
+            unlink(tmp);
         }
     } else {
         LOG("playing: homebrew catalog too large (%zu bytes, max %d)", text_len, HOMEBREW_DB_MAX);
     }
-    const int added = s->added;
+    if (ok) {
+        LOG("playing: homebrew catalog saved (%d apps, %zu bytes)", cJSON_GetArraySize(db), text_len + 1);
+        retry_listed(db, title);
+    }
     free(text);
     cJSON_Delete(db);
-    free(s);
-    if (!ok)
-        return -1;
-
-    reset_empty_covers();
-    char note[128];
-    if (!had_file)
-        snprintf(note, sizeof note, "Homebrew metadata installed (%d %s).", added, added == 1 ? "app" : "apps");
-    else
-        snprintf(note, sizeof note, "Homebrew metadata updated (%d new %s).", added, added == 1 ? "app" : "apps");
-    LOG("playing: %s (%zu bytes)", note, text_len + 1);
-    notify_system("Dcord", note, NULL);
-    return 0;
+    return ok ? 0 : -1;
 }
 
-static _Atomic int sync_running, sync_done;
-
-static void *sync_thread(void *arg)
+// Is path missing, or was it written at least age seconds ago (or later than now: the clock was set)?
+static int older_than(const char *path, int64_t age)
 {
-    (void)arg;
-    if (sync_homebrew_now(HOMEBREW_DB) == 0)
-        sync_done = 1;
-    sync_running = 0;
-    return NULL;
+    struct stat st;
+    if (stat(path, &st) != 0)
+        return errno == ENOENT;
+    const int64_t since = (int64_t)time(NULL) - (int64_t)st.st_mtime;
+    return since < 0 || since >= age;
 }
 
-void playing_sync_homebrew_db(void)
+// May the list be downloaded now? The try is noted first, so that it counts however it ends.
+static int catalog_due(void)
 {
-    if (sync_done)
-        return;
-    int expected = 0;
-    if (!atomic_compare_exchange_strong(&sync_running, &expected, 1))
-        return;
-    pthread_t t;
-    if (pthread_create(&t, NULL, sync_thread, NULL) != 0) {
-        sync_running = 0;
-        return;
-    }
-    pthread_detach(t);
+    if (!older_than(HOMEBREW_CATALOG, CATALOG_AGE) || !older_than(HOMEBREW_STAMP, CATALOG_WAIT))
+        return 0;
+    FILE *f = fopen(HOMEBREW_STAMP, "wb");
+    if (!f)
+        return 0;
+    const int wrote = fputs("Dcord wrote this before its last download of the homebrew list.\n", f) >= 0;
+    return fclose(f) == 0 && wrote;
 }
 
 static int ps2_icon(const char *serial, char *out, size_t cap)
@@ -673,64 +669,75 @@ static uint32_t own_ip(void)
     return ip;
 }
 
-// Plain HTTP/1.0 GET to the console itself. The JSON body replaces buf; 0 or -1.
-static int local_get(uint32_t addr, int port, const char *path, char *buf, size_t cap)
+#else
+static uint32_t own_ip(void)
 {
+    return 0;
+}
+#endif
+
+static int go_on(void)
+{
+    return 1;
+}
+
+// Plain HTTP/1.0 GET of the emulator's state from the console itself, over by the deadline
+// (cap_clock_ms). The JSON body replaces buf; 0 or -1.
+static int local_get(uint32_t addr, int port, uint64_t deadline, char *buf, size_t cap)
+{
+    static const char ask[] = "GET /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
         return -1;
-    struct timeval tv = {2, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     struct sockaddr_in sa = {0};
     sa.sin_family = AF_INET;
     sa.sin_port = htons((uint16_t)port);
     sa.sin_addr.s_addr = addr;
-    char req[128];
-    int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", path);
-    if (n < 0 || (size_t)n >= sizeof req) {
-        close(fd);
-        return -1;
-    }
-    if (connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) {
-        LOG("playing: ps2 connect to port %d failed: %s", port, strerror(errno));
-        close(fd);
-        return -1;
-    }
-    if (send(fd, req, (size_t)n, 0) != n) {
-        LOG("playing: ps2 send to port %d failed: %s", port, strerror(errno));
-        close(fd);
-        return -1;
-    }
     size_t got = 0;
-    ssize_t r;
-    while (got < cap - 1 && (r = recv(fd, buf + got, cap - 1 - got, 0)) > 0)
-        got += (size_t)r;
+    if (cap_connect(fd, (struct sockaddr *)&sa, sizeof sa, deadline, go_on) == 0 &&
+        cap_upload(fd, (const uint8_t *)ask, sizeof ask - 1, deadline, go_on) == 0) {
+        // A server that does not hang up: what came by the deadline may be all of it.
+        for (uint64_t now; got < cap - 1 && (now = cap_clock_ms()) < deadline;) {
+            ssize_t r = recv(fd, buf + got, cap - 1 - got, 0);
+            if (r > 0) {
+                got += (size_t)r;
+                continue;
+            }
+            if (r == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK))
+                break;
+            struct pollfd p = {.fd = fd, .events = POLLIN};
+            poll(&p, 1, (int)(deadline - now));
+        }
+    }
     close(fd);
     buf[got] = 0;
     // Take the JSON itself, whatever surrounds it (headers or chunked framing).
     char *start = strchr(buf, '{'), *end = strrchr(buf, '}');
-    if (!start || !end || end < start) {
-        LOG("playing: ps2 port %d: no JSON in %zu bytes", port, got);
+    if (!start || !end || end < start)
         return -1;
-    }
     end[1] = 0;
     memmove(buf, start, strlen(start) + 1);
-    return 0;
+    return utf8_ok(buf) ? 0 : -1;
 }
 
+static int ps2_ports[] = {8844, 8845}; // tests/playing_cover.c has its own
+
 // The PS2 game PS5SX2 is running: 0 with its serial and title, 1 while browsing, -1 if unavailable.
+// Takes PS2_ROUND_MS at most.
 static int ps2_now(char *serial, size_t scap, char *name, size_t ncap)
 {
-    static const int ports[] = {8844, 8845};
-    uint32_t addrs[2] = {htonl(INADDR_LOOPBACK), own_ip()};
+    const uint32_t addrs[2] = {htonl(INADDR_LOOPBACK), own_ip()};
+    const uint64_t end = cap_clock_ms() + PS2_ROUND_MS;
     char *buf = malloc(PS2_STATE_MAX);
     if (!buf)
         return -1;
     int result = -1;
-    for (size_t i = 0; i < sizeof ports / sizeof *ports && result != 0; i++) {
+    for (size_t i = 0; i < sizeof ps2_ports / sizeof *ps2_ports && result != 0; i++) {
         for (size_t k = 0; k < 2; k++) {
-            if (!addrs[k] || local_get(addrs[k], ports[i], "/api/state", buf, PS2_STATE_MAX) != 0)
+            uint64_t until = cap_clock_ms() + PS2_TRY_MS;
+            if (until > end)
+                until = end;
+            if (!addrs[k] || local_get(addrs[k], ps2_ports[i], until, buf, PS2_STATE_MAX) != 0)
                 continue;
             cJSON *j = cJSON_Parse(buf);
             const char *app = cJSON_GetStringValue(cJSON_GetObjectItem(j, "app"));
@@ -742,12 +749,11 @@ static int ps2_now(char *serial, size_t scap, char *name, size_t ncap)
             cJSON *p = cJSON_GetObjectItem(j, "playing");
             const char *s = cJSON_GetStringValue(cJSON_GetObjectItem(p, "serial"));
             const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(p, "title"));
-            int ok = mode && strcmp(mode, "game") == 0 && cJSON_IsObject(p) && s && s[0] && t && t[0];
-            LOG("playing: ps2 state mode=%s serial=%s -> %s", mode ? mode : "?", s ? s : "?",
-                ok ? "game" : "not a game");
-            if (ok) {
+            if (mode && strcmp(mode, "game") == 0 && s && s[0] && t && t[0]) {
                 snprintf(serial, scap, "%s", s);
+                utf8_cut(serial);
                 snprintf(name, ncap, "%s", t);
+                utf8_cut(name);
                 result = 0;
             } else {
                 result = 1; // answered, but nothing is playing
@@ -759,32 +765,145 @@ static int ps2_now(char *serial, size_t scap, char *name, size_t ncap)
     free(buf);
     return result;
 }
-#endif
 
-static char detail[64];
-static int custom_activity;
-
-const char *playing_detail(void)
+static int64_t now_ms(void)
 {
-    return detail;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-int playing_custom_activity(void)
+// What the running title adds to its name: the user's own detail line, and PS5SX2's game. Files and
+// the emulator are asked on a thread of their own, one round at a time; the gateway thread starts a
+// round at each look while a title runs, and shows what the last one found.
+#define EXTRA_AGE_MS 40000 // two looks: older than that nobody asked (sharing was off)
+typedef struct {
+    char title[16];  // whose this is
+    char ps2[16];    // "PS2:<serial>" and its name, while PS5SX2 runs a game
+    char name[128], detail[64];
+    int64_t at;      // when it was found (now_ms), 0 not yet
+    int missed;      // the emulator did not answer the last round
+} extra_info;
+static pthread_mutex_t extra_lock = PTHREAD_MUTEX_INITIALIZER;
+static char extra_wanted[16]; // the title in front at the last look
+static int64_t extra_looked;  // and when that was
+static extra_info extra;
+static atomic_int extra_busy; // one thread at a time
+
+// The user's customDetails. The file is read again only for another title or after a change.
+static void own_details(const char *title, char *out, size_t cap)
 {
-    return custom_activity;
+    static char last[16], text[64]; // only the one thread is here
+    static struct stat was;
+    struct stat st = {0};
+    if (stat(HOMEBREW_DB, &st) != 0)
+        memset(&st, 0, sizeof st);
+    if (strcmp(title, last) != 0 || st.st_ctim.tv_sec != was.st_ctim.tv_sec ||
+        st.st_ctim.tv_nsec != was.st_ctim.tv_nsec || st.st_size != was.st_size || st.st_ino != was.st_ino) {
+        homebrew_lookup(HOMEBREW_DB, title, NULL, 0, text, sizeof text);
+        snprintf(last, sizeof last, "%s", title);
+        was = st;
+    }
+    snprintf(out, cap, "%s", text);
 }
 
-void playing_now(char title[16], char *name, size_t cap)
+static void *extra_round(void *arg)
 {
-    name[0] = 0;
-    detail[0] = 0;
-    custom_activity = 0;
-    playing_title(title);
-#ifdef __PROSPERO__
-    static char last_title[16], last_name[128];
-    if (!title[0])
+    extra_info *x = arg;
+    int state = 1;
+    own_details(x->title, x->detail, sizeof x->detail);
+    if (strcmp(x->title, PS5SX2_TITLE) == 0) {
+        char serial[16] = "";
+        state = ps2_now(serial, sizeof serial, x->name, sizeof x->name);
+        // In English like the game names: others read this on the profile, in any language.
+        if (state == 0) {
+            snprintf(x->ps2, sizeof x->ps2, "PS2:%.11s", serial);
+            utf8_cut(x->ps2);
+            snprintf(x->detail, sizeof x->detail, "Playing PS2 via PS5SX2");
+        } else if (state == 1) {
+            snprintf(x->detail, sizeof x->detail, "Browsing PS2 library");
+        }
+    }
+    x->at = now_ms();
+    pthread_mutex_lock(&extra_lock);
+    if (strcmp(x->title, extra_wanted) == 0) { // else another title is in front by now
+        if (state < 0 && extra.ps2[0] && !extra.missed) { // busy for once: the game goes on
+            extra.at = x->at;
+            extra.missed = 1;
+        } else {
+            if (strcmp(x->ps2, extra.ps2) != 0)
+                LOG("playing: PS5SX2 runs %s", x->ps2[0] ? x->ps2 : state < 0 ? "?" : "no game");
+            extra = *x;
+        }
+    }
+    pthread_mutex_unlock(&extra_lock);
+    free(x);
+    atomic_store(&extra_busy, 0);
+    return NULL;
+}
+
+void playing_forget(void)
+{
+    pthread_mutex_lock(&extra_lock);
+    extra_wanted[0] = 0;
+    memset(&extra, 0, sizeof extra);
+    pthread_mutex_unlock(&extra_lock);
+}
+
+// Is title still what a signed-in account shares? Else the gateway thread looks no more, or at another.
+static int still_shared(const char *title)
+{
+    pthread_mutex_lock(&extra_lock);
+    const int yes = strcmp(extra_wanted, title) == 0 && now_ms() - extra_looked < EXTRA_AGE_MS;
+    pthread_mutex_unlock(&extra_lock);
+    return yes && prefs_get("share_game");
+}
+
+// Puts the last round's findings for title in place, and starts the next round. Never waits.
+static void add_extra(char title[16], char *name, size_t cap, char *detail, size_t dcap)
+{
+    char front[16];
+    snprintf(front, sizeof front, "%s", title);
+    pthread_mutex_lock(&extra_lock);
+    extra_looked = now_ms();
+    if (strcmp(extra_wanted, front) != 0 || extra_looked - extra.at >= EXTRA_AGE_MS) {
+        memcpy(extra_wanted, front, sizeof front);
+        memset(&extra, 0, sizeof extra);
+    }
+    if (extra.at) {
+        snprintf(detail, dcap, "%s", extra.detail);
+        if (extra.ps2[0]) {
+            memcpy(title, extra.ps2, sizeof extra.ps2);
+            snprintf(name, cap, "%s", extra.name);
+        }
+    }
+    pthread_mutex_unlock(&extra_lock);
+    if (!front[0] || atomic_exchange(&extra_busy, 1))
         return;
-    if (strcmp(title, last_title) != 0) {
+    extra_info *x = calloc(1, sizeof *x);
+    pthread_attr_t attr;
+    pthread_t t;
+    int started = 0;
+    if (x && pthread_attr_init(&attr) == 0) {
+        memcpy(x->title, front, sizeof front);
+        pthread_attr_setstacksize(&attr, 256 * 1024);
+        started = pthread_create(&t, &attr, extra_round, x) == 0;
+        pthread_attr_destroy(&attr);
+    }
+    if (started) {
+        pthread_detach(t);
+    } else {
+        free(x);
+        atomic_store(&extra_busy, 0);
+    }
+}
+
+void playing_now(char title[16], char *name, size_t cap, char *detail, size_t dcap)
+{
+    static char last_title[16], last_name[128];
+    name[0] = detail[0] = 0;
+    playing_title(title);
+    if (title[0] && strcmp(title, last_title) != 0) {
         if (game_name(title, last_name, sizeof last_name) == 0) {
             snprintf(last_title, sizeof last_title, "%s", title);
         } else {
@@ -792,29 +911,11 @@ void playing_now(char title[16], char *name, size_t cap)
             last_name[0] = 0; // no "Playing PPSA01325"
         }
     }
-    snprintf(name, cap, "%s", last_name);
-
-    char homebrew[400];
-    if (homebrew_lookup(title, homebrew, sizeof homebrew, detail, sizeof detail) == 0)
-        custom_activity = 1;
-
-    if (strcmp(title, PS5SX2_TITLE) == 0) {
-        char serial[16] = "", game[128] = "";
-        int st = ps2_now(serial, sizeof serial, game, sizeof game);
-        if (st == 0) {
-            snprintf(title, 16, "PS2:%.11s", serial);
-            snprintf(name, cap, "%s", game);
-            utf8_cut(name);
-            snprintf(detail, sizeof detail, "Playing PS2 via PS5SX2");
-            custom_activity = 1;
-        } else if (st == 1) {
-            snprintf(detail, sizeof detail, "Browsing PS2 library");
-            custom_activity = 1;
-        }
-    }
-#else
-    (void)cap;
-#endif
+    if (title[0])
+        snprintf(name, cap, "%s", last_name);
+    add_extra(title, name, cap, detail, dcap);
+    if (!name[0]) // no game, no line
+        detail[0] = 0;
 }
 
 int playing_concept_id(const char *dir, const char *title, char out[16])
@@ -1035,21 +1136,16 @@ static struct {
 } covers[COVERS];
 static unsigned cover_clock;
 
-// After new homebrew metadata arrives, retry titles that previously had no cover.
-static void reset_empty_covers(void)
+// After a new list arrived: the titles in it that have no cover are looked up again. Not own, the
+// one whose lookup fetched the list.
+static void retry_listed(const cJSON *db, const char *own)
 {
     pthread_mutex_lock(&cover_lock);
     for (int i = 0; i < COVERS; i++)
-        if (covers[i].title[0] && !covers[i].cover[0])
+        if (covers[i].title[0] && !covers[i].cover[0] && strcmp(covers[i].title, own) != 0 &&
+            cJSON_GetObjectItemCaseSensitive(db, covers[i].title))
             covers[i].source = -1;
     pthread_mutex_unlock(&cover_lock);
-}
-
-static int64_t now_ms(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 static int passing(int status)
@@ -1063,12 +1159,16 @@ typedef struct {
     unsigned gen;
     int source;
     int failed;                 // a source could not be asked, but may answer later
+    int last;                   // and this is the last time they are asked
+    int left;                   // the title went before the list was asked for: look again if it returns
+    int known;                  // a source has the title, with or without a usable picture
     char icon[400], asset[512]; // the source's picture; what Discord made of it
 } lookup;
 
 // Discord's proxy turns an image URL into an asset ("mp:external/..."). 0 when it did.
 static void to_asset(lookup *l)
 {
+    l->known = 1;
     cJSON *urls = cJSON_CreateObject();
     cJSON_AddItemToArray(cJSON_AddArrayToObject(urls, "urls"), cJSON_CreateString(l->icon));
     char *body = cJSON_PrintUnformatted(urls);
@@ -1109,6 +1209,7 @@ static void ask_discord(lookup *l)
                               32ULL * 1024 * 1024, catalog_sink, c);
     if (!c->id[0]) // a match with an icon ends the list on purpose
         l->failed |= passing(status);
+    l->known |= c->bare[0] != 0;
     if (!c->id[0] && c->bare[0]) { // listed without an icon (GTA VI), but its application may have one
         char path[64];
         snprintf(path, sizeof path, "/applications/%s/rpc", c->bare);
@@ -1143,7 +1244,7 @@ static void ask_patches(lookup *l)
 }
 
 // Sony's own store: the console's param file names the game's store page (PS5). Blocked on most
-// consoles, so its failure alone is no reason to ask again.
+// consoles, so its failure alone is no reason to ask again, nor to leave the homebrew list out.
 static void ask_store(lookup *l)
 {
     char concept[16], path[64];
@@ -1159,16 +1260,30 @@ static void ask_store(lookup *l)
     free(s.body);
 }
 
+// The community's homebrew list, asked last. Downloaded only here, and only while a signed-in
+// account shares the title and every other source answered that it does not know it. 1 with l->icon.
+static int ask_homebrew_list(lookup *l)
+{
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER; // a second lookup waits for the first's list
+    pthread_mutex_lock(&one);
+    int found = homebrew_lookup(HOMEBREW_CATALOG, l->title, l->icon, sizeof l->icon, NULL, 0) == 0;
+    if (!found && !l->known && !l->failed && !(l->left = !still_shared(l->title)) && catalog_due() &&
+        sync_homebrew_now(HOMEBREW_CATALOG, l->title) == 0)
+        found = homebrew_lookup(HOMEBREW_CATALOG, l->title, l->icon, sizeof l->icon, NULL, 0) == 0;
+    pthread_mutex_unlock(&one);
+    return found;
+}
+
 static void *look_up(void *arg)
 {
     lookup *l = arg;
     const int is_ps2 = strncmp(l->title, "PS2:", 4) == 0;
 
-    // Homebrew metadata and PS2 serial covers take priority over remote game databases.
+    // What the user wrote into their own file comes first.
     if (is_ps2) {
         if (ps2_icon(l->title + 4, l->icon, sizeof l->icon) == 0)
             to_asset(l);
-    } else if (homebrew_lookup(l->title, l->icon, sizeof l->icon, NULL, 0) == 0) {
+    } else if (homebrew_lookup(HOMEBREW_DB, l->title, l->icon, sizeof l->icon, NULL, 0) == 0) {
         to_asset(l);
         if (!l->asset[0])
             LOG("playing: no asset for homebrew icon %s: %s", l->title, l->icon);
@@ -1182,6 +1297,9 @@ static void *look_up(void *arg)
         void (*const *ask)(lookup *) = l->source == GAME_COVER_PATCHES_FIRST ? patches_first : discord_first;
         for (int i = 0; i < 3 && !l->asset[0]; i++)
             ask[i](l);
+        // While a source could not be asked, it may still know the title.
+        if (!l->asset[0] && (!l->failed || l->last) && ask_homebrew_list(l))
+            to_asset(l);
     }
 
     pthread_mutex_lock(&cover_lock);
@@ -1192,6 +1310,8 @@ static void *look_up(void *arg)
             snprintf(covers[i].cover, sizeof covers[i].cover, "%s", l->asset);
         else if (l->failed && covers[i].tries < COVER_TRIES)
             covers[i].retry = now_ms() + ((int64_t)COVER_RETRY_MS << covers[i].tries++);
+        else if (l->left)
+            covers[i].retry = 1;
     }
     pthread_mutex_unlock(&cover_lock);
     free(l->token);
@@ -1231,6 +1351,7 @@ void playing_cover(const char *title, const char *token, char *out, size_t cap)
     snprintf(out, cap, "%s", covers[slot].cover);
     covers[slot].used = ++cover_clock;
     const unsigned gen = covers[slot].gen;
+    const int last = covers[slot].tries == COVER_TRIES;
     pthread_mutex_unlock(&cover_lock);
     if (!start)
         return;
@@ -1241,6 +1362,7 @@ void playing_cover(const char *title, const char *token, char *out, size_t cap)
         snprintf(l->title, sizeof l->title, "%s", title);
         l->gen = gen;
         l->source = source;
+        l->last = last;
         l->token = strdup(token);
     }
     if (!l || !l->token || pthread_create(&t, NULL, look_up, l) != 0) {
