@@ -995,6 +995,9 @@ msgstr "Sons et animations de l'application."
 msgid "How you open the overlay menu in a game: hold Options, or a combo of 2 or more buttons. Record a combo in the overlay: Settings, Overlay, Record button combo."
 msgstr "Comment ouvrir le menu de l'overlay en jeu : maintiens Options ou une combinaison de 2 touches ou plus. Enregistre une combinaison dans l'overlay : Paramètres, Overlay, Enregistrer une combinaison."
 
+msgid "If Discord asks for a captcha after you approve a QR sign-in, Dcord now shows it for you to complete."
+msgstr "Si Discord demande un captcha après que tu as validé la connexion par QR, Dcord l'affiche maintenant pour que tu le complètes."
+
 msgid "If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it."
 msgstr "Si l'overlay n'est pas chargé au démarrage de Dcord, l'écran d'accueil se recharge une fois pour le charger."
 
@@ -2617,6 +2620,9 @@ msgstr "Ton casque Bluetooth n'est pas connecté. Connecte-le ou choisis un autr
 
 msgid "Your Discord account on this console."
 msgstr "Ton compte Discord sur cette console."
+
+msgid "Your Discord status can now show covers for homebrew apps, and the name and cover of PS2 games in PS5SX2."
+msgstr "Ton statut Discord peut maintenant afficher les jaquettes des applications homebrew, et le nom et la jaquette des jeux PS2 dans PS5SX2."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Ta PS5 devra redémarrer ensuite."
