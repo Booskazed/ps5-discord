@@ -5,26 +5,42 @@ does not get your password either way: you only type it on Discord's website.
 New to Dcord? See what else happens on [First start](first-start.md).
 
 Open Dcord. On **System check**, press **Continue**. If you are a new user, you first see
-**Welcome**; press **Get started** there. Dcord then shows **Sign in to Discord** with two cards:
-**Browser login** (**Recommended**) and **Scan a QR code**. Choose with <kbd>Left</kbd> and
-<kbd>Right</kbd>, then press <kbd>Cross</kbd> (**Select**).
+**Welcome**. Press **Get started** there.
+
+**Sign in to Discord** shows two large cards: **Browser login** (**Recommended**) and
+**Scan a QR code**. Below them is a small button: **Use the PS5 browser's sign-in**.
+
+Use <kbd>Left</kbd> and <kbd>Right</kbd> to choose a card. Press <kbd>Down</kbd> to move to
+the small button or <kbd>Up</kbd> to return to the cards. Press <kbd>Cross</kbd> (**Select**).
+On any sign-in page, press <kbd>Triangle</kbd> (**Quit**) to quit.
 
 ## With the browser
 
-1. Choose **Browser login**. Dcord's own full-screen browser opens with Discord's website.
-2. Type your email and password there and complete any check Discord asks for.
-3. The browser closes by itself and Dcord comes back.
-4. Dcord asks **Is this your account?** and shows the display name and @username. Nothing is
-   saved before you answer. <kbd>Cross</kbd> (**Continue**) keeps the account.
-   <kbd>Square</kbd> (**Use another account**) refuses it, and you sign in again with the right
-   one. If you used the PS5's browser, first sign out of Discord in that browser.
+1. Choose **Browser login**. The PS5's browser opens Discord's website.
+2. Type your email and password. Complete any check Discord asks for.
+3. When the page says **Go back to Dcord**, close the browser.
+4. Dcord asks **Is this your account?** and shows the display name and @username.
+   Nothing is saved before you answer.
 
-If Dcord's own browser is not on the console or does not start, the PS5's browser opens
-instead. Close that one yourself when the page says **Go back to Dcord**.
+Press <kbd>Cross</kbd> (**Continue**) to keep the account. To use a different account, press
+<kbd>Square</kbd> (**Use another account**). Sign out of Discord in the PS5's browser before
+you try again.
 
-Closed the browser too soon? Choose **Browser login** again. If Dcord shows **Finish signing
-in**, press <kbd>Cross</kbd> (**Open again**), or <kbd>Circle</kbd> (**Back**) to return to the
-two cards.
+Closed the browser too soon? Dcord shows **Finish signing in**. Press <kbd>Cross</kbd>
+(**Open again**) to reopen the browser or <kbd>Circle</kbd> (**Back**) to return to the
+sign-in page.
+
+## With the PS5 browser's own sign-in
+
+Try this option if Discord keeps signing you out.
+
+1. Choose **Use the PS5 browser's sign-in**. The PS5's browser opens Discord.
+2. Sign in if you are not already signed in there. Then close the browser.
+3. Dcord asks **Is this your account?**. Choose **Continue** or **Use another account**
+   as described above.
+
+With this option, signing out of Discord in Dcord also signs you out in the PS5's browser.
+Signing out in the browser also signs you out in Dcord.
 
 ## With the QR code
 
