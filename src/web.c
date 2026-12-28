@@ -400,15 +400,18 @@ static void api_ack(int c, const char *body)
         reply(c, "400 Bad Request", "text/plain", "ack", 3);
         return;
     }
-    char upto[32], path[96];
-    const int unread = chat_read_upto(channel, message, upto, sizeof upto);
+    char upto[32], path[96], json[48] = "{\"token\":null}";
+    int flags;
+    const int unread = chat_read_upto(channel, message, upto, sizeof upto, &flags);
+    if (flags >= 0)
+        snprintf(json, sizeof json, "{\"token\":null,\"flags\":%d}", flags);
     snprintf(path, sizeof path, "/channels/%s/messages/%s/ack", channel, upto);
     cJSON_Delete(in);
     if (!unread) {
         reply_rest(c, (http_response){.status = 204});
         return;
     }
-    reply_rest(c, rest("POST", path, "{\"token\":null}"));
+    reply_rest(c, rest("POST", path, json));
 }
 
 static void api_send(int c, const char *body)

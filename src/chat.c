@@ -484,6 +484,24 @@ static void set_own_status(cJSON *sessions)
     LOG("chat: %d sessions, own status %c", cJSON_GetArraySize(sessions), own_status ? own_status : '-');
 }
 
+static cJSON *by_id(cJSON *list, const char *id)
+{
+    cJSON *e;
+    cJSON_ArrayForEach(e, list)
+        if (id && str(e, "id") && strcmp(str(e, "id"), id) == 0)
+            return e;
+    return NULL;
+}
+
+// Keeps the read mark's flags Discord names; without any, the ones before still count.
+static void put_flags(cJSON *r, cJSON *d)
+{
+    if (cJSON_IsNumber(cJSON_GetObjectItem(d, "flags"))) {
+        cJSON_DeleteItemFromObject(r, "flags");
+        copy(r, d, "flags");
+    }
+}
+
 static void load_ready(cJSON *d)
 {
     own_status = 0;
@@ -557,6 +575,7 @@ static void load_ready(cJSON *d)
         cJSON_DeleteItemFromObject(r, "mentions");
         const int64_t count = json_int(c, "mention_count", 0);
         cJSON_AddNumberToObject(r, "mentions", count >= 0 && count <= INT_MAX ? (double)count : 0);
+        put_flags(r, c);
     }
 }
 
@@ -1043,6 +1062,7 @@ void chat_dispatch(const char *type, cJSON *d)
         set_string(r, "last_read", str(d, "message_id"));
         cJSON_DeleteItemFromObject(r, "mentions");
         cJSON_AddNumberToObject(r, "mentions", 0);
+        put_flags(r, d);
     }
     else if (strcmp(type, "CHANNEL_CREATE") == 0 && (json_int(d, "type", 0) == 1 || json_int(d, "type", 0) == 3) &&
              !dm_listed(str(d, "id"))) // a DM (1) or group DM (3), once: Discord resends a known one
@@ -1901,14 +1921,21 @@ void chat_last_id(const char *channel_id, char *out, size_t cap)
 
 const char *chat_later_id(const char *a, const char *b) { return id_newer(a, b) ? a : b ? b : ""; }
 
-int chat_read_upto(const char *channel_id, const char *message_id, char *out, size_t cap)
+int chat_read_upto(const char *channel_id, const char *message_id, char *out, size_t cap, int *flags)
 {
     pthread_mutex_lock(&lock);
+    cJSON *g;
+    int ours = 0; // 1: a server's channel; none for a direct chat
+    cJSON_ArrayForEach(g, cJSON_GetObjectItem(tree, "guilds"))
+        if (by_id(cJSON_GetObjectItem(g, "channels"), channel_id) || by_id(cJSON_GetObjectItem(g, "rooms"), channel_id))
+            ours = 1;
     cJSON *r = tree ? cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "reads"), channel_id) : NULL;
     const char *read = r ? str(r, "last_read") : NULL;
     const int newer = !r || id_newer(message_id, read);
     snprintf(out, cap, "%s", newer ? message_id : read);
     const int unread = newer || json_int(r, "mentions", 0) > 0;
+    const int kept = (int)json_int(r, "flags", 0); // other bits stay as they are
+    *flags = (kept | ours) != kept ? kept | ours : -1;
     pthread_mutex_unlock(&lock);
     return unread;
 }

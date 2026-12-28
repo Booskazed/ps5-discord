@@ -2220,6 +2220,57 @@ static void broken_names(void)
     }
 }
 
+// What Discord gets from one of the app's or the menu's requests, and what they hear back.
+static char asked[256];
+static int asks;
+static http_response note_discord(const char *method, const char *path, const char *json, const char *token)
+{
+    snprintf(asked, sizeof asked, "%s %s %s %s", method, path, json ? json : "", token);
+    asks++;
+    return (http_response){.status = 200};
+}
+static int answer_of(void (*route)(int, const char *), const char *body)
+{
+    char out[1024];
+    int sv[2], status = 0;
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    route(sv[0], body);
+    close(sv[0]);
+    const ssize_t n = read(sv[1], out, sizeof out - 1);
+    assert(n > 0);
+    out[n] = 0;
+    close(sv[1]);
+    const char *s = strstr(out, "\"status\":");
+    assert(s && sscanf(s, "\"status\":%d", &status) == 1);
+    return status;
+}
+
+static void read_mark(void)
+{
+    chat_reset();
+    chat_set_token("first");
+    cJSON *ready = cJSON_Parse("{\"user\":{\"id\":\"1\"},\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"G\",\"owner_id\":\"1\"},"
+                               "\"channels\":[{\"id\":\"11\",\"name\":\"a\",\"type\":0}]}],"
+                               "\"read_state\":{\"entries\":[{\"id\":\"20\",\"flags\":4}]}}");
+    chat_dispatch("READY", ready);
+    cJSON_Delete(ready);
+    status_discord = note_discord;
+    assert(answer_of(api_ack, "{\"channel\":\"11\",\"message\":\"5\"}") == 200);
+    assert(!strcmp(asked, "POST /channels/11/messages/5/ack {\"token\":null,\"flags\":1} first"));
+    assert(answer_of(api_ack, "{\"channel\":\"20\",\"message\":\"5\"}") == 200);
+    assert(!strcmp(asked, "POST /channels/20/messages/5/ack {\"token\":null} first"));
+    // Discord has the flag now; an answer without flags says nothing of them.
+    for (int i = 0; i < 2; i++) {
+        cJSON *ack = cJSON_Parse(i ? "{\"channel_id\":\"11\",\"message_id\":\"6\"}" : "{\"channel_id\":\"11\",\"message_id\":\"5\",\"flags\":1}");
+        chat_dispatch("MESSAGE_ACK", ack);
+        cJSON_Delete(ack);
+    }
+    assert(answer_of(api_ack, "{\"channel\":\"11\",\"message\":\"7\"}") == 200);
+    assert(!strcmp(asked, "POST /channels/11/messages/7/ack {\"token\":null} first"));
+    status_discord = NULL;
+    chat_reset();
+}
+
 int main(void)
 {
     // Replies may land on a socketpair end the test already closed (R20-11); the core ignores SIGPIPE too.
@@ -2325,6 +2376,7 @@ int main(void)
 
     health_api(disk);
     menu_api(disk);
+    read_mark();
     rp_setup_api(disk, 0);
     rp_setup_api(disk, 1);
     qr_restart_auth(disk);
