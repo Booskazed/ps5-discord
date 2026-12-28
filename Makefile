@@ -782,6 +782,7 @@ $(HOST_BUILD)/playing-cover-test: $(HOST_BUILD)/tests/playing_cover.o $(HOST_BUI
 	@$(HOST_CC) -o $@ $^ -lpthread -lm $(HOST_LDFLAGS)
 playing-cover-test: $(HOST_BUILD)/playing-cover-test
 	./$<
+	python3 tests/homebrew_metadata.py
 .PHONY: playing-cover-test
 test: playing-cover-test
 

@@ -1,41 +1,77 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Sync homebrew_metadata.json from the community ps5-homebrew-catalog.
+"""Build homebrew_catalog.json from the community ps5-homebrew-catalog, as Dcord does itself.
 
 Existing entries are preserved so customDetails and custom iconUrl/pageUrl
 overrides are never overwritten unless --overwrite is passed.
 
 Usage:
     python3 tools/update-homebrew-metadata.py
-    python3 tools/update-homebrew-metadata.py -i existing.json -o homebrew_metadata.json
+    python3 tools/update-homebrew-metadata.py -i existing.json -o homebrew_catalog.json
     python3 tools/update-homebrew-metadata.py --local-catalog /path/to/ps5-homebrew-catalog
 """
 
 import argparse
 import io
 import json
+import os
 import re
 import sys
 import tarfile
 import urllib.request
+import zlib
 from pathlib import Path
 
 CATALOG_TARBALL = "https://codeload.github.com/darkxex/ps5-homebrew-catalog/tar.gz/refs/heads/main"
 TITLE_ID_RE = re.compile(r"^[A-Z]{4}[0-9]{5}$")
-MAX_BYTES = 256 * 1024  # HOMEBREW_DB_MAX in src/playing.c
+# The limits of src/playing.c: HOMEBREW_DB_MAX, _TAR_MAX, _DECOMP_MAX, _APP_MAX.
+MAX_BYTES = 256 * 1024
+MAX_DOWNLOAD = 16 * 1024 * 1024
+MAX_UNPACKED = 64 * 1024 * 1024
+MAX_APP = 16 * 1024
+MAX_URL = 400  # merge_catalog_app takes shorter ones only
+
+
+def parse_app(raw: bytes, name: str):
+    try:
+        if len(raw) > MAX_APP:
+            raise ValueError(f"larger than {MAX_APP} bytes")
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:  # one bad entry does not stop the others
+        print(f"warning: {name} skipped: {exc}", file=sys.stderr)
+        return None
+
+
+def usable(url) -> bool:
+    try:
+        return isinstance(url, str) and url.startswith("https://") and len(url.encode()) < MAX_URL
+    except UnicodeEncodeError:  # half a surrogate pair
+        return False
 
 
 def iter_remote_apps(url: str):
     req = urllib.request.Request(url, headers={"User-Agent": "dcord-homebrew-metadata/1"})
     with urllib.request.urlopen(req, timeout=30) as resp:
-        data = resp.read()
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
-        for member in tf.getmembers():
-            parts = member.name.split("/")
-            if member.isfile() and len(parts) == 3 and parts[1] == "apps" and parts[2].endswith(".json"):
-                f = tf.extractfile(member)
-                if f is not None:
-                    yield json.loads(f.read().decode("utf-8"))
+        data = resp.read(MAX_DOWNLOAD + 1)
+    if len(data) > MAX_DOWNLOAD:
+        raise SystemExit(f"error: the catalog download is larger than {MAX_DOWNLOAD} bytes")
+    unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        tar = unpack.decompress(data, MAX_UNPACKED + 1)
+    except zlib.error as exc:
+        raise SystemExit(f"error: the catalog download is damaged: {exc}")
+    if len(tar) > MAX_UNPACKED:
+        raise SystemExit(f"error: the unpacked catalog is larger than {MAX_UNPACKED} bytes")
+    if not unpack.eof or not tar.endswith(b"\0" * 1024):
+        raise SystemExit("error: the catalog download is incomplete")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(tar), mode="r:") as tf:
+            for member in tf:
+                parts = member.name.split("/")
+                if member.isfile() and len(parts) == 3 and parts[1] == "apps" and parts[2].endswith(".json"):
+                    yield parse_app(tf.extractfile(member).read(MAX_APP + 1), member.name)
+    except tarfile.TarError as exc:
+        raise SystemExit(f"error: the catalog download is damaged: {exc}")
 
 
 def iter_local_apps(catalog_dir: Path):
@@ -43,13 +79,14 @@ def iter_local_apps(catalog_dir: Path):
     if not apps_dir.is_dir():
         raise SystemExit(f"error: {apps_dir} does not exist")
     for path in sorted(apps_dir.glob("*.json")):
-        yield json.loads(path.read_text(encoding="utf-8"))
+        with path.open("rb") as f:
+            yield parse_app(f.read(MAX_APP + 1), path.name)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-i", "--input", type=Path, help="existing homebrew_metadata.json to merge into")
-    parser.add_argument("-o", "--output", type=Path, default=Path("homebrew_metadata.json"), help="output JSON path")
+    parser.add_argument("-i", "--input", type=Path, help="existing file to merge into")
+    parser.add_argument("-o", "--output", type=Path, default=Path("homebrew_catalog.json"), help="output JSON path")
     parser.add_argument("--local-catalog", type=Path, help="path to a local clone of ps5-homebrew-catalog")
     parser.add_argument("--catalog-url", default=CATALOG_TARBALL, help="tar.gz URL for ps5-homebrew-catalog")
     parser.add_argument("--overwrite", action="store_true", help="replace iconUrl/pageUrl on existing entries")
@@ -59,10 +96,9 @@ def main() -> int:
     existing_path = args.input or (args.output if args.output.is_file() else None)
     metadata = {}
     if existing_path:
-        raw = existing_path.read_text(encoding="utf-8")
         try:
-            loaded = json.loads(raw)
-        except json.JSONDecodeError as exc:
+            loaded = json.loads(existing_path.read_text(encoding="utf-8"))
+        except ValueError as exc:
             raise SystemExit(f"error: {existing_path} is not valid JSON (no trailing commas allowed): {exc}")
         if not isinstance(loaded, dict):
             raise SystemExit(f"error: {existing_path} must contain a top-level JSON object")
@@ -79,12 +115,14 @@ def main() -> int:
         page_url = app.get("source_repo", "")
         if not isinstance(title_id, str) or not TITLE_ID_RE.match(title_id):
             continue
-        if not isinstance(icon_url, str) or not icon_url.startswith("https://"):
+        if not usable(icon_url):
             continue
 
+        if not isinstance(metadata.get(title_id, {}), dict):
+            raise SystemExit(f"error: {title_id} in {existing_path} must be a JSON object")
         if title_id not in metadata:
             entry = {"iconUrl": icon_url}
-            if isinstance(page_url, str) and page_url.startswith("https://"):
+            if usable(page_url):
                 entry["pageUrl"] = page_url
             metadata[title_id] = entry
             added += 1
@@ -95,7 +133,7 @@ def main() -> int:
                 if entry.get("iconUrl") != icon_url:
                     entry["iconUrl"] = icon_url
                     changed = True
-            if isinstance(page_url, str) and page_url.startswith("https://"):
+            if usable(page_url):
                 if args.overwrite or not entry.get("pageUrl"):
                     if entry.get("pageUrl") != page_url:
                         entry["pageUrl"] = page_url
@@ -116,7 +154,13 @@ def main() -> int:
         )
         return 1
 
-    args.output.write_text(rendered, encoding="utf-8")
+    # Whole or not at all: the old file stays until the new one is complete.
+    part = args.output.with_name(args.output.name + ".tmp")
+    try:
+        part.write_text(rendered, encoding="utf-8")
+        os.replace(part, args.output)
+    finally:
+        part.unlink(missing_ok=True)
     print(f"wrote {len(ordered)} entries ({added} added, {updated} updated, {size} bytes) to {args.output}")
     return 0
 
