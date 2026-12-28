@@ -45,6 +45,7 @@ struct Request
         voice_answer, // join a DM's call that rings us: channel_id
         voice_decline,// stop ringing us in channel_id
         voice_leave,  // leave whatever we are in
+        voice_dismiss,// forget a failed join or call that has been told; a call or join under way goes on
         voice_set,    // self mute and deafen: content = the one to change ("mute" or "deaf"), its value there
         voice_person, // local playback: user_id, value (0..200 percent), mute
         voice_output, // the call's audio while the app is on screen: tv, or the USB controller

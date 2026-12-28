@@ -1953,6 +1953,10 @@ static void handle(int c, int local)
             api_voice_decline(c, body);
         else if (strcmp(path, "/api/voice/leave") == 0)
             api_voice_leave(c);
+        else if (strcmp(path, "/api/voice/dismiss") == 0) {
+            voice_dismiss_error();
+            reply_ok(c);
+        }
         else if (strcmp(path, "/api/voice/set") == 0)
             api_voice_set(c, body);
         else if (strcmp(path, "/api/voice/output") == 0)

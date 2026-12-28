@@ -1834,6 +1834,47 @@ int main()
         draw_app(*app);
         assert(g_confirm_titles.empty());
         assert(g_busy_titles.size() == 1 && g_busy_titles[0] == "Couldn't join raid");
+
+        // Closing the card asks the core to forget the failure, with either button, once, and
+        // without a "Leaving the call" card; not when a call or join has come up since.
+        const auto close = [&](hui::Action button, discord::VoiceState now, const char *channel) {
+            snapshot.voice.state = now;
+            snapshot.voice.channel_id = channel;
+            submitted.clear();
+            hui::InputFrame press;
+            press.pressed = hui::action_bit(button);
+            app->update(press, 0.016f, feedback);
+            draw_app(*app);
+            assert(g_busy_titles.empty());
+            return submitted;
+        };
+        const auto fail_again = [&] {
+            snapshot.voice = {};
+            g_home_next_open = screens::HomeOpen{"guild1", "raid", "", true};
+            app->update(hui::InputFrame{}, 0.016f, feedback);
+            snapshot.voice.state = discord::VoiceState::joining;
+            snapshot.voice.channel_id = "raid";
+            app->update(hui::InputFrame{}, 1.0f, feedback);
+            snapshot.voice.state = discord::VoiceState::error;
+            snapshot.voice.channel_id.clear();
+            submitted.clear();
+            app->update(hui::InputFrame{}, 1.0f, feedback);
+            draw_app(*app);
+            assert(submitted.empty() && g_busy_titles.size() == 1 && g_busy_titles[0] == "Couldn't join raid");
+        };
+        for (const hui::Action button : {hui::Action::back, hui::Action::confirm})
+        {
+            if (button == hui::Action::confirm)
+                fail_again();
+            const auto sent = close(button, discord::VoiceState::error, "");
+            assert(sent.size() == 1 && sent[0].kind == discord::Request::Kind::voice_dismiss);
+        }
+        for (const auto now : {discord::VoiceState::joining, discord::VoiceState::connecting,
+                               discord::VoiceState::connected, discord::VoiceState::idle})
+        {
+            fail_again();
+            assert(close(hui::Action::back, now, now == discord::VoiceState::idle ? "" : "other").empty());
+        }
     }
 
     // The open chat's newest message is reported once, and not while something covers the chat,

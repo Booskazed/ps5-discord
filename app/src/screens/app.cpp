@@ -1786,6 +1786,13 @@ class DiscordApp final : public app::Concept
         {
             if (input.is_pressed(Action::back) || input.is_pressed(Action::confirm))
             {
+                // The card said why: do not keep the core's failure on show as "Voice lost".
+                if (v.state == discord::VoiceState::error)
+                {
+                    discord::Request r;
+                    r.kind = discord::Request::Kind::voice_dismiss;
+                    requests.push_back(r);
+                }
                 joining_.clear();
                 join_error_.clear();
                 feedback.play(hui::audio::Cue::modal_close);

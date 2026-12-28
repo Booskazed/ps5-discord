@@ -671,6 +671,21 @@ void voice_leave_deferred(void)
     pthread_mutex_unlock(&lock);
 }
 
+// Only the failure: a join or call that came up since goes on, and so does one on another device
+// (the failure queued our leave already, a second one could end that call).
+void voice_dismiss_error(void)
+{
+    pthread_mutex_lock(&lock);
+    if (state == V_ERROR) {
+        leaving = 1; // the failed join's answer may still come, or has set the room below again
+        want_guild[0] = want_channel[0] = guild[0] = channel[0] = 0;
+        session_id[0] = token[0] = endpoint[0] = 0;
+        err_text[0] = 0;
+        set_state_locked(V_IDLE);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 int voice_wait_stopped(int timeout_ms)
 {
     struct timespec until;

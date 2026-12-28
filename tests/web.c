@@ -538,18 +538,23 @@ static void usb_prefs_api(void)
     assert(unlink(path) == 0 && rmdir(directory) == 0);
 }
 
-static void person_post(const char *key, const char *body, const char *status, const char *entry)
+static void voice_post(const char *key, const char *what, const char *body, const char *status, const char *entry)
 {
     int sv[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
     char request[512], response[1024];
     int length = snprintf(request, sizeof request,
-        "POST /api/voice/person HTTP/1.0\r\nHost: localhost\r\nX-Discord-Native: 1\r\n"
-        "X-Core-Key: %s\r\nContent-Length: %zu\r\n\r\n%s", key, strlen(body), body);
+        "POST /api/voice/%s HTTP/1.0\r\nHost: localhost\r\nX-Discord-Native: 1\r\n"
+        "X-Core-Key: %s\r\nContent-Length: %zu\r\n\r\n%s", what, key, strlen(body), body);
     assert(write(sv[1], request, (size_t)length) == length);
     handle(sv[0], 1); close(sv[0]);
     ssize_t n = recv(sv[1], response, sizeof response - 1, MSG_WAITALL); close(sv[1]);
     assert(n > 0); response[n] = 0;
     assert(strstr(response, status) && (!entry || strstr(response, entry)));
+}
+
+static void person_post(const char *key, const char *body, const char *status, const char *entry)
+{
+    voice_post(key, "person", body, status, entry);
 }
 
 static void person_api(const char *key)
@@ -572,6 +577,7 @@ static void person_api(const char *key)
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
         person_post(key, bad[i], "400 Bad Request", NULL);
+    voice_post(key, "dismiss", "{}", "202 Accepted", NULL);
     person_post("wrong", "{\"user\":\"2\",\"volume\":20}", "403 Forbidden", NULL);
     person_post(key, "{\"user\":\"2\",\"muted\":true}", "200 OK", "\"volume\":100,\"muted\":true");
     person_post(key, "{\"user\":\"2\",\"volume\":0}", "200 OK", "\"volume\":0,\"muted\":true");

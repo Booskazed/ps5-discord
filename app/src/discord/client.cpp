@@ -3065,6 +3065,7 @@ void Client::handle(const Request &request)
     case Request::Kind::voice_answer:
     case Request::Kind::voice_decline:
     case Request::Kind::voice_leave:
+    case Request::Kind::voice_dismiss:
     case Request::Kind::voice_set:
     case Request::Kind::voice_output:
     case Request::Kind::voice_broadcast: {
@@ -3089,6 +3090,9 @@ void Client::handle(const Request &request)
             // No top-level channel on a join-only request: older cores must fail closed.
             if (request.join_only)
                 body = {{"join_only", body}};
+            break;
+        case Request::Kind::voice_dismiss:
+            path = "/api/voice/dismiss";
             break;
         case Request::Kind::voice_set:
             path = "/api/voice/set";

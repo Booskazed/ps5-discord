@@ -272,6 +272,15 @@ int main()
             const auto posted = nlohmann::json::parse(request.substr(request.find("\r\n\r\n") + 4));
             assert(posted.size() == 1 && posted[which] == false);
         }
+        {
+            discord::Request r;
+            r.kind = discord::Request::Kind::voice_dismiss;
+            std::string request;
+            std::thread server([&] { serve_one("{}", 202, &request); });
+            call.handle(r);
+            server.join();
+            assert(request.starts_with("POST /api/voice/dismiss "));
+        }
         // Restart pressed twice: the refused second one does not keep the app open.
         discord::Request r;
         r.kind = discord::Request::Kind::update_apply;

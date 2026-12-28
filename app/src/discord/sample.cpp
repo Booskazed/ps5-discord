@@ -347,6 +347,10 @@ void apply_voice(Snapshot &s, const Request &r)
             drop_me(s.voice.channel_id);
         s.voice = Voice{};
         break;
+    case Request::Kind::voice_dismiss:
+        if (s.voice.state == VoiceState::error)
+            s.voice = Voice{};
+        break;
     case Request::Kind::voice_set:
         if (r.content == "mute")
             s.voice.muted = r.mute;

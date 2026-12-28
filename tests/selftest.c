@@ -682,6 +682,15 @@ void voice_test_join_timeout(void);
 static int no_call(const char *id) { (void)id; return 0; }
 static int in_call(const char *id) { (void)id; return 1; }
 
+static int voice_shows(const char *state, const char *channel)
+{
+    cJSON *j = parse_free(voice_state_json());
+    const int same = !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "state")), state) &&
+                     !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "channel")), channel);
+    cJSON_Delete(j);
+    return same;
+}
+
 static void test_voice_state(void)
 {
     voice_op4 op;
@@ -741,6 +750,24 @@ static void test_voice_state(void)
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "state")), "error"));
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(j, "channel")), ""));
     cJSON_Delete(j);
+    // Dismissed: idle, and nothing goes to Discord (a leave could end a call on the phone).
+    // The failed join's late answer brings nothing back, before or after, not even at a later READY.
+    cJSON *late = cJSON_Parse("{\"user_id\":\"1\",\"guild_id\":\"9\",\"channel_id\":\"denied\",\"session_id\":\"late\"}");
+    voice_on_state(late);
+    voice_dismiss_error();
+    assert(voice_shows("idle", "") && !voice_take_request(&op));
+    voice_on_state(late);cJSON_Delete(late);
+    assert(voice_shows("idle", "") && !voice_take_request(&op));
+    cJSON *ready_after = cJSON_Parse("{\"session_id\":\"after-dismiss\",\"guilds\":[]}");
+    voice_on_ready(ready_after);cJSON_Delete(ready_after);
+    assert(voice_shows("idle", "") && !voice_take_request(&op));
+    // A join that has started since is not touched.
+    voice_join("9", "next");assert(voice_take_request(&op) && !strcmp(op.channel, "next"));
+    voice_dismiss_error();
+    assert(voice_shows("joining", "next") && !voice_take_request(&op));
+    voice_leave();(void)voice_take_request(&op);
+    voice_join("9", "denied");assert(voice_take_request(&op));
+    voice_test_join_timeout();assert(voice_take_request(&op) && !op.channel[0]);
     cJSON *later_ready = cJSON_Parse("{\"session_id\":\"after-timeout\",\"guilds\":[]}");
     voice_on_ready(later_ready);cJSON_Delete(later_ready);
     assert(!voice_take_request(&op));voice_leave();(void)voice_take_request(&op);
