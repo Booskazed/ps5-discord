@@ -418,6 +418,8 @@ static void homebrew_list(void)
     aged(homebrew_stamp, CATALOG_WAIT + 1);
     expect("PPSA99017", 0, 0, 0, 0, "P", "");
     assert(!covers[slot_of("PPSA99017")].retry); // the list is fresh and does not know it
+    aged(homebrew_catalog, -2); // written just now, by a clock a little ahead of time()
+    expect("PPSA99020", 0, 0, 0, 0, "P", "");
     catalog_gz_len = make_tar_gz(v2, sizeof v2 / sizeof *v2, 0, gz, sizeof gz);
     aged(homebrew_catalog, CATALOG_AGE + 1);
     expect("PPSA99303", 0, 0, 0, 0, "PC", "mp:list");

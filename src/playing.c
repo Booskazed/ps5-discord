@@ -504,13 +504,14 @@ static int sync_homebrew_now(const char *dst, const char *title)
 }
 
 // Is path missing, or was it written at least age seconds ago (or later than now: the clock was set)?
+// Up to two seconds later is a file just written: time() can be behind the clock that stamps files.
 static int older_than(const char *path, int64_t age)
 {
     struct stat st;
     if (stat(path, &st) != 0)
         return errno == ENOENT;
     const int64_t since = (int64_t)time(NULL) - (int64_t)st.st_mtime;
-    return since < 0 || since >= age;
+    return since < -2 || since >= age;
 }
 
 // May the list be downloaded now? The try is noted first, so that it counts however it ends.

@@ -1043,6 +1043,9 @@ msgstr "Jak otwierasz menu nakładki w grze: przytrzymując Options lub kombinac
 msgid "I choose"
 msgstr "Mój wybór"
 
+msgid "If Discord asks for a captcha after you approve a QR sign-in, Dcord now shows it for you to complete."
+msgstr "Jeśli po zatwierdzeniu logowania kodem QR Discord poprosi o captchę, Dcord teraz ją pokaże, żeby można było ją rozwiązać."
+
 msgid "If the overlay isn't loaded when Dcord starts, the home screen reloads once to load it."
 msgstr "Jeśli nakładka nie jest załadowana przy starcie Dcord, ekran główny przeładuje się raz, aby ją załadować."
 
@@ -2749,6 +2752,9 @@ msgstr "Słuchawki Bluetooth nie są połączone. Połącz je lub wybierz inne u
 
 msgid "Your Discord account on this console."
 msgstr "Twoje konto Discord na tej konsoli."
+
+msgid "Your Discord status can now show covers for homebrew apps, and the name and cover of PS2 games in PS5SX2."
+msgstr "Twój status Discord może teraz pokazywać okładki aplikacji homebrew oraz nazwę i okładkę gier PS2 w PS5SX2."
 
 msgid "Your PS5 needs a restart afterwards."
 msgstr "Potem trzeba uruchomić PS5 ponownie."
