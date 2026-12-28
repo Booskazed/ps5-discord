@@ -347,6 +347,9 @@ msgstr "Chat"
 msgid "Chat audio to headphones"
 msgstr "Chat-Audio im Headset"
 
+msgid "Chats"
+msgstr "Chats"
+
 msgid "Check"
 msgstr "Prüfen"
 
@@ -962,6 +965,12 @@ msgstr "Wenn das Overlay beim Start von Dcord nicht geladen ist, wird der Startb
 msgid "If the search for a game's icon fails because of the connection, Dcord tries again a few times during the next half hour."
 msgstr "Scheitert die Suche nach einem Spielsymbol an der Verbindung, versucht Dcord es in der nächsten halben Stunde noch ein paar Mal."
 
+msgid "If you signed in with the browser before and Dcord keeps signing you out, sign out once in Dcord and sign in again."
+msgstr "Hast du dich früher mit dem Browser angemeldet und Dcord meldet dich immer wieder ab? Melde dich einmal in Dcord ab und dann wieder an."
+
+msgid "If you switch Discord accounts just as you send, edit, delete or react, it no longer happens from the other account."
+msgstr "Wechselst du genau beim Senden, Bearbeiten, Löschen oder Reagieren das Discord-Konto, passiert das nicht mehr vom anderen Konto aus."
+
 msgid "If your controller stops responding, press the PS button and choose your account."
 msgstr "Wenn dein Controller nicht mehr reagiert, drücke die PS-Taste und wähle dein Konto."
 
@@ -1169,6 +1178,9 @@ msgstr "Nachrichten"
 msgid "Messages in servers that don't mention you. Follow Discord uses each server's setting from your account. All messages notifies for every one."
 msgstr "Nachrichten auf Servern, die dich nicht erwähnen. Wie in Discord nutzt die Einstellung jedes Servers aus deinem Konto. Alle Nachrichten benachrichtigt bei jeder."
 
+msgid "Messages that arrive while their chat is open are now marked as read."
+msgstr "Nachrichten, die bei geöffnetem Chat ankommen, werden jetzt als gelesen markiert."
+
 msgid "Messages that mention you show up here."
 msgstr "Nachrichten, die dich erwähnen, erscheinen hier."
 
@@ -1213,6 +1225,9 @@ msgstr "Für mich stummschalten"
 
 msgid "Muted"
 msgstr "Stummgeschaltet"
+
+msgid "Muted direct chats no longer count in the red number in the Control Center menu."
+msgstr "Stummgeschaltete Direktchats zählen nicht mehr zur roten Zahl im Menü im Control Center."
 
 msgid "Navigation sounds"
 msgstr "Navigationstöne"
@@ -1955,6 +1970,9 @@ msgstr "Manche Funktionen gehen vielleicht nicht."
 msgid "Someone"
 msgstr "Jemand"
 
+msgid "Someone who joins a Go Live that others already watch now gets the picture sooner."
+msgstr "Wer einem Stream beitritt, den andere schon sehen, bekommt jetzt schneller das Bild."
+
 msgid "Something may not work right."
 msgstr "Etwas funktioniert vielleicht nicht richtig."
 
@@ -2104,6 +2122,9 @@ msgstr "Textgröße"
 
 msgid "Text size: {0}"
 msgstr "Textgröße: {0}"
+
+msgid "The \"Voice lost\" message now goes away when you close the card about a failed join."
+msgstr "Die Meldung „Sprachverbindung verloren“ verschwindet jetzt, wenn du den Hinweis zum fehlgeschlagenen Beitritt schließt."
 
 msgid "The Discord account signed in for this PS5 user. Each PS5 user signs in separately."
 msgstr "Das Discord-Konto, das für diesen PS5-Benutzer angemeldet ist. Jeder PS5-Benutzer meldet sich separat an."

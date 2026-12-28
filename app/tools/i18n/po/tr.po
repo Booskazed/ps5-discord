@@ -347,6 +347,9 @@ msgstr "Sohbet"
 msgid "Chat audio to headphones"
 msgstr "Sohbet sesi kulaklıkta"
 
+msgid "Chats"
+msgstr "Sohbetler"
+
 msgid "Check"
 msgstr "Denetle"
 
@@ -962,6 +965,12 @@ msgstr "Dcord başladığında kaplama yüklü değilse, yüklemek için ana ekr
 msgid "If the search for a game's icon fails because of the connection, Dcord tries again a few times during the next half hour."
 msgstr "Bir oyunun simgesi bağlantı sorunu yüzünden bulunamazsa Dcord sonraki yarım saat içinde birkaç kez daha dener."
 
+msgid "If you signed in with the browser before and Dcord keeps signing you out, sign out once in Dcord and sign in again."
+msgstr "Daha önce tarayıcıyla giriş yaptıysan ve Dcord sürekli çıkış yaptırıyorsa, Dcord'da bir kez çıkış yap ve yeniden giriş yap."
+
+msgid "If you switch Discord accounts just as you send, edit, delete or react, it no longer happens from the other account."
+msgstr "Gönderirken, düzenlerken, silerken veya tepki verirken Discord hesabını değiştirirsen işlem artık diğer hesaptan yapılmıyor."
+
 msgid "If your controller stops responding, press the PS button and choose your account."
 msgstr "Oyun kumandan yanıt vermeyi bırakırsa PS tuşuna bas ve hesabını seç."
 
@@ -1169,6 +1178,9 @@ msgstr "Mesajlar"
 msgid "Messages in servers that don't mention you. Follow Discord uses each server's setting from your account. All messages notifies for every one."
 msgstr "Sunucularda senden bahsetmeyen mesajlar. Discord'u izle, hesabındaki her sunucunun ayarını kullanır. Tüm mesajlar hepsi için bildirim gönderir."
 
+msgid "Messages that arrive while their chat is open are now marked as read."
+msgstr "Sohbeti açıkken gelen mesajlar artık okundu olarak işaretleniyor."
+
 msgid "Messages that mention you show up here."
 msgstr "Senden bahseden mesajlar burada görünür."
 
@@ -1213,6 +1225,9 @@ msgstr "Benim için sustur"
 
 msgid "Muted"
 msgstr "Susturuldu"
+
+msgid "Muted direct chats no longer count in the red number in the Control Center menu."
+msgstr "Sessize alınan özel sohbetler artık Kontrol Merkezi menüsündeki kırmızı sayıya dahil edilmiyor."
 
 msgid "Navigation sounds"
 msgstr "Gezinme sesleri"
@@ -1955,6 +1970,9 @@ msgstr "Bazı özellikler çalışmayabilir."
 msgid "Someone"
 msgstr "Biri"
 
+msgid "Someone who joins a Go Live that others already watch now gets the picture sooner."
+msgstr "Başkalarının zaten izlediği bir yayına katılan kişiye görüntü artık daha çabuk geliyor."
+
 msgid "Something may not work right."
 msgstr "Bir şeyler düzgün çalışmayabilir."
 
@@ -2104,6 +2122,9 @@ msgstr "Metin boyutu"
 
 msgid "Text size: {0}"
 msgstr "Metin boyutu: {0}"
+
+msgid "The \"Voice lost\" message now goes away when you close the card about a failed join."
+msgstr "Başarısız katılma kartını kapattığında “Ses koptu” mesajı da artık kayboluyor."
 
 msgid "The Discord account signed in for this PS5 user. Each PS5 user signs in separately."
 msgstr "Bu PS5 kullanıcısı için giriş yapılan Discord hesabı. Her PS5 kullanıcısı ayrı giriş yapar."

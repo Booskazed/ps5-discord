@@ -20,14 +20,23 @@ struct ReleaseNote
 inline constexpr const char *kReleaseNotesVersion = "0.9.2";
 
 inline constexpr ReleaseNote kReleaseNotes[] = {
+    {TN("Sign-in"), true},
+    {TN("Browser login now gets Dcord its own sign-in from Discord, instead of using the sign-in of the PS5's web browser.")},
+    {TN("If you signed in with the browser before and Dcord keeps signing you out, sign out once in Dcord and sign in again.")},
     {TN("Profile"), true},
     {TN("Games that Discord lists without an icon, such as GTA VI, show their icon again in your Discord status.")},
     {TN("If the search for a game's icon fails because of the connection, Dcord tries again a few times during the next half hour.")},
     {TN("In Settings, under Privacy, you can choose where Dcord looks for your game's cover first.")},
+    {TN("Chats"), true},
+    {TN("Messages that arrive while their chat is open are now marked as read.")},
+    {TN("If you switch Discord accounts just as you send, edit, delete or react, it no longer happens from the other account.")},
+    {TN("Muted direct chats no longer count in the red number in the Control Center menu.")},
     {TN("Calls"), true},
+    {TN("The \"Voice lost\" message now goes away when you close the card about a failed join.")},
     {TN("Updated Discord's encryption library to 1.2.2.")},
     {TN("Go Live"), true},
     {TN("The first person who starts watching your Go Live no longer waits about 3 seconds for the picture, as could happen before.")},
+    {TN("Someone who joins a Go Live that others already watch now gets the picture sooner.")},
     {TN("Updates"), true},
     {TN("The USB installer now sorts out an unfinished earlier install by itself.")},
 };

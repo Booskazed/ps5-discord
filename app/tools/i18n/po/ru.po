@@ -347,6 +347,9 @@ msgstr "Чат"
 msgid "Chat audio to headphones"
 msgstr "Звук чата в гарнитуре"
 
+msgid "Chats"
+msgstr "Чаты"
+
 msgid "Check"
 msgstr "Проверить"
 
@@ -962,6 +965,12 @@ msgstr "Если оверлей не загружен при запуске Dcor
 msgid "If the search for a game's icon fails because of the connection, Dcord tries again a few times during the next half hour."
 msgstr "Если найти значок игры не удаётся из-за проблем с соединением, Dcord пробует ещё несколько раз в течение получаса."
 
+msgid "If you signed in with the browser before and Dcord keeps signing you out, sign out once in Dcord and sign in again."
+msgstr "Если раньше вход был через браузер, а Dcord постоянно завершает сеанс, один раз выйди в Dcord и войди снова."
+
+msgid "If you switch Discord accounts just as you send, edit, delete or react, it no longer happens from the other account."
+msgstr "Если сменить аккаунт Discord прямо при отправке, правке, удалении или реакции, это больше не произойдёт от имени другого аккаунта."
+
 msgid "If your controller stops responding, press the PS button and choose your account."
 msgstr "Если контроллер перестал отвечать, нажми кнопку PS и выбери свою учётную запись."
 
@@ -1169,6 +1178,9 @@ msgstr "Сообщения"
 msgid "Messages in servers that don't mention you. Follow Discord uses each server's setting from your account. All messages notifies for every one."
 msgstr "Сообщения на серверах без твоего упоминания. Как в Discord берёт настройку каждого сервера из учётной записи. Все сообщения уведомляет о каждом."
 
+msgid "Messages that arrive while their chat is open are now marked as read."
+msgstr "Сообщения, которые приходят в открытый чат, теперь отмечаются как прочитанные."
+
 msgid "Messages that mention you show up here."
 msgstr "Здесь появятся сообщения, где тебя упомянули."
 
@@ -1213,6 +1225,9 @@ msgstr "Заглушить для меня"
 
 msgid "Muted"
 msgstr "Микрофон отключён"
+
+msgid "Muted direct chats no longer count in the red number in the Control Center menu."
+msgstr "Личные чаты с выключенным звуком больше не учитываются в красном числе в меню в центре управления."
 
 msgid "Navigation sounds"
 msgstr "Звуки навигации"
@@ -1955,6 +1970,9 @@ msgstr "Некоторые функции могут не работать."
 msgid "Someone"
 msgstr "Кто-то"
 
+msgid "Someone who joins a Go Live that others already watch now gets the picture sooner."
+msgstr "Если зайти в эфир, который уже смотрят другие, картинка теперь появляется быстрее."
+
 msgid "Something may not work right."
 msgstr "Что-то может работать неправильно."
 
@@ -2104,6 +2122,9 @@ msgstr "Размер текста"
 
 msgid "Text size: {0}"
 msgstr "Размер текста: {0}"
+
+msgid "The \"Voice lost\" message now goes away when you close the card about a failed join."
+msgstr "Сообщение «Голосовая связь потеряна» теперь исчезает, когда ты закрываешь карточку о том, что подключиться не удалось."
 
 msgid "The Discord account signed in for this PS5 user. Each PS5 user signs in separately."
 msgstr "Учётная запись Discord этого пользователя PS5. Каждый пользователь PS5 входит отдельно."
