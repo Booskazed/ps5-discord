@@ -1,40 +1,52 @@
 # Homebrew metadata
 
-Dcord reads optional homebrew icons and detail lines from `/data/dcord/homebrew_metadata.json` on the PS5.
-PS2 games launched through **PS5SX2** (`PPSA99203`) are detected automatically through its local HTTP API
-(`127.0.0.1` / console LAN IP, ports `8844` and `8845`, path `/api/state`) and use cover art from
-`https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/<SERIAL>.jpg`.
+While **Share game activity** is on (**Settings → Privacy**), your Discord profile shows the PS5 or
+PS4 game, homebrew app or PS2 game you are running, with its cover. Turn the switch off to stop this.
 
-## Automatic updates
+## PS2 games
 
-On startup, Dcord fetches the upstream
-[`ps5-homebrew-catalog`](https://github.com/darkxex/ps5-homebrew-catalog) tarball
-(`https://codeload.github.com/darkxex/ps5-homebrew-catalog/tar.gz/refs/heads/main`) in a background
-thread and writes `/data/dcord/homebrew_metadata.json`:
+PS2 games are shown when they run in the **PS5SX2** emulator (`PPSA99203`). Your profile then also
+shows the line `Playing PS2 via PS5SX2` or `Browsing PS2 library`. This line is always
+in English, because other people read it on your profile.
 
-- **First run (no local file yet):** creates `/data/dcord/homebrew_metadata.json` and sends a PS5
-  notification (`Homebrew metadata installed (N apps).`).
-- **Subsequent runs:** only writes the file and notifies (`Homebrew metadata updated (N new apps).`)
-  when **new apps** are found upstream. Existing entries are left untouched, so your `customDetails`
-  and custom `iconUrl` / `pageUrl` overrides are preserved.
-- **Invalid local JSON:** if the existing file cannot be parsed (for example due to a trailing comma),
-  it is replaced on the next successful sync.
-- **Limits:** maximum file size is **256 KiB** (`262144` bytes); format is strict UTF-8 JSON (no
-  comments and **no trailing commas**).
+Only while PS5SX2 is the running app, Dcord asks PS5SX2's own state page on the console every
+15 seconds (`127.0.0.1` and the console's own LAN address, ports `8844` and `8845`, path
+`/api/state`). The cover's address is
+`https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/<SERIAL>.jpg`. Dcord gives
+that address to Discord, which loads the picture.
 
-You can also generate a local copy offline or manually using `tools/update-homebrew-metadata.py`:
+## Where homebrew covers come from
 
-```sh
-python3 tools/update-homebrew-metadata.py -i homebrew_metadata.json -o homebrew_metadata.json
-```
+Dcord looks in this order:
 
-Useful flags:
+1. Your own file, `/data/dcord/homebrew_metadata.json`.
+2. The usual sources: Discord's game list, prosperopatches.com or orbispatches.com, and the
+   PlayStation Store.
+3. The public homebrew list
+   [`ps5-homebrew-catalog`](https://github.com/darkxex/ps5-homebrew-catalog) by darkxex.
 
-- `--local-catalog /path/to/ps5-homebrew-catalog`: read from a local clone instead of downloading.
-- `--overwrite`: replace existing `iconUrl` and `pageUrl` values with the catalog's values (still keeps `customDetails`).
-- `--compact`: minify output if the file approaches the 256 KiB limit.
+## The homebrew list
 
-## Updating manually
+Dcord does not download the list at start. It downloads it only when all of this is true:
+
+- **Share game activity** is on.
+- You are signed in to Discord.
+- An app is running.
+- None of the other sources knows the app.
+- The app is not in the list Dcord already has.
+
+This happens at most once a day. After a failed download, Dcord waits an hour before it tries again.
+The list is one file from `https://codeload.github.com` (about 1 MB now). The download does not name
+the app you run, and there is no notification about it.
+
+Dcord saves the list as `/data/dcord/homebrew_catalog.json`, plus a small file
+`homebrew_catalog.try` that only notes the time of the last download. Every download replaces
+`homebrew_catalog.json`, so do not put your own changes there.
+
+## Your own file
+
+`/data/dcord/homebrew_metadata.json` belongs to you. Dcord only reads it and never changes, replaces
+or deletes it.
 
 Each top-level key is the app's PlayStation title ID (for example `PPSA99000`).
 
@@ -43,6 +55,8 @@ Each top-level key is the app's PlayStation title ID (for example `PPSA99000`).
 | `iconUrl`       | No       | Direct `https://` URL to the app icon (often `sce_sys/icon0.png` on GitHub). `http://` URLs are ignored. |
 | `pageUrl`       | No       | Project page URL kept for reference.                                                                     |
 | `customDetails` | No       | Optional short detail line (truncated cleanly on a UTF-8 boundary at 63 bytes).                          |
+
+`customDetails` is only read from this file.
 
 Example:
 
@@ -60,10 +74,34 @@ Example:
 }
 ```
 
-Before copying the file to `/data/dcord/homebrew_metadata.json`, validate the JSON locally:
+The file must be strict JSON in UTF-8, at most **256 KiB** (`262144` bytes), with no comments and no
+comma after the last entry. Check it before you copy it to the console:
 
 ```sh
 python3 -m json.tool homebrew_metadata.json > /dev/null
 ```
 
-Make sure there is no comma after the last entry's closing brace `}`.
+If the file is damaged (for example a comma too many), too large or cannot be read, Dcord leaves it
+as it is, uses nothing from it and writes one line into the log in `/data/dcord/logs`.
+
+A changed `customDetails` line shows after about half a minute. A changed `iconUrl` shows after you
+start Dcord again.
+
+## Making the list by hand
+
+If your console cannot reach GitHub, make the list on a computer:
+
+```sh
+python3 tools/update-homebrew-metadata.py
+```
+
+This writes `homebrew_catalog.json`. Copy it to `/data/dcord/homebrew_catalog.json`. The tool has the
+same limits as Dcord and replaces a file only when the new one is complete.
+
+Flags:
+
+- `--local-catalog /path/to/ps5-homebrew-catalog`: read from a local clone instead of downloading.
+- `--overwrite`: replace existing `iconUrl` and `pageUrl` values with the catalog's values (still keeps `customDetails`).
+- `--compact`: minify output if the file approaches the 256 KiB limit.
+- `-i`: existing file to merge into.
+- `-o`: where to write the result.
