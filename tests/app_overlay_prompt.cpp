@@ -312,6 +312,31 @@ int main()
         assert(tracker.update({&stick, 1}, 1000000).nav == hui::Direction::none);
         assert(tracker.update({}, 2000000).nav == hui::Direction::none);
     }
+    {
+        // Triangle is Reload in the PS5's browser and Quit on the page behind it: pressed there, or still held
+        // when the browser closes, it is no press here. The next one is.
+        hui::InputTracker tracker;
+        hui::PadSample pad;
+        pad.connected = true;
+        assert(!tracker.update({&pad, 1}, 0).pressed);
+        for (const std::uint32_t button : {hui::pad_bits::kTriangle, hui::pad_bits::kCross, hui::pad_bits::kCircle})
+        {
+            pad.buttons = button | hui::pad_bits::kIntercepted;
+            assert(!tracker.update({&pad, 1}, 16000).pressed);
+            pad.buttons = button;
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto frame = tracker.update({&pad, 1}, 32000);
+                assert(!frame.pressed && !frame.held);
+            }
+            pad.buttons = 0;
+            assert(!tracker.update({&pad, 1}, 48000).pressed);
+            pad.buttons = button;
+            assert(tracker.update({&pad, 1}, 64000).pressed);
+            pad.buttons = 0;
+            assert(!tracker.update({&pad, 1}, 80000).pressed);
+        }
+    }
     hui::ui::Fonts fonts;
     fonts.regular.font = fonts.semibold.font = fonts.display.font = &dummy_font;
     hui::app::ArtSet art;
@@ -2490,6 +2515,37 @@ int main()
         app->update(back, 0.016f, feedback);
         app->update(confirm, 0.016f, feedback);
         assert(submitted.size() == 1 && submitted[0].kind == discord::Request::Kind::quit);
+    }
+
+    {
+        // Signed out, Triangle asks as well: Circle leads back to the same page, Cross quits.
+        const auto saved = snapshot;
+        snapshot = discord::Snapshot{};
+        snapshot.connection = discord::Connection::signing_in;
+        snapshot.health = all_ok;
+        auto app = make_app();
+        app->update({}, 1.0f, feedback);
+        draw_app(*app);
+        if (!g_sign_in_drawn)
+            app->update(confirm, 0.016f, feedback);
+        app->update({}, 1.0f, feedback);
+        draw_app(*app);
+        assert(g_sign_in_drawn == 1 && g_confirm_titles.empty());
+        const auto asked = [&] {
+            draw_app(*app);
+            return std::count(g_confirm_titles.begin(), g_confirm_titles.end(), "Quit Dcord?") == 1;
+        };
+        hui::InputFrame triangle;
+        triangle.pressed = hui::action_bit(hui::Action::north);
+        submitted.clear();
+        app->update(triangle, 0.016f, feedback);
+        assert(asked() && submitted.empty());
+        app->update(back, 0.016f, feedback);
+        assert(!asked() && g_sign_in_drawn == 1 && submitted.empty());
+        app->update(triangle, 0.016f, feedback);
+        app->update(confirm, 0.016f, feedback);
+        assert(submitted.size() == 1 && submitted[0].kind == discord::Request::Kind::quit);
+        snapshot = saved;
     }
 
     {
