@@ -20,9 +20,14 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   internet. Use FTP if you can't use an installer. New users do the same. Get it from the [release
   page](https://github.com/abhi245y/dcord/releases/tag/v0.9.2). Your sign-in and settings stay.
 - If Dcord is on USB or extended storage, update by FTP there.
+- If you sign in with 0.9.2 and later go back to 0.9.1, you may have to sign in again. If you only
+  update and go back without signing in again, this does not affect you.
 
 ### Added
 
+- **Use the PS5 browser's sign-in**: If Discord keeps signing you out, you can try this new button
+  on the sign-in page. If you use it, signing out of Discord in Dcord also signs you out in the
+  PS5's browser, and the other way round.
 - **Game cover source**: In **Settings → Privacy** you can now choose whether Dcord looks for your
   game's cover in Discord's list or on the patch sites first. A change also applies to the game
   you're playing. Thanks to [Saanicc](https://github.com/Saanicc) (#169).
@@ -34,8 +39,14 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   browser's. Before it is saved, Dcord asks **Is this your account?**
   If you signed in with the browser before 0.9.2 and Dcord keeps signing you out, sign out once in
   Dcord and sign in again. The browser then asks for your password again.
+- **New sign-ins**: Dcord now uses the same browser name as the PS5's own browser from start to
+  finish when it talks to Discord. Before, Dcord used a sign-in from the PS5's browser under a
+  different browser name, and Discord could end it. Dcord leaves saved sign-ins that still work
+  alone. Thanks to [skrimming](https://github.com/skrimming) for finding this and sending a change
+  for it (#185).
 - **New sign-in page**: When you're signed out, the sign-in page now shows two large choices,
-  **Browser login** and **Scan a QR code**.
+  **Browser login** and **Scan a QR code**, with a small button below them, **Use the PS5 browser's
+  sign-in**.
 - **Quit on the sign-in pages**: You could not quit Dcord while you were signed out. Every sign-in
   page now shows **Quit**: press Triangle and confirm.
 - **Two internet connections**: If Discord refuses a browser login because your network uses two
@@ -59,6 +70,10 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   home screen to load or update its overlay or Control Center menu. This closed the browser in the
   middle of a sign-in. Dcord now leaves the home screen alone while you're signed out. If a reload
   is needed after the sign-in, it waits until any game or call has ended.
+- **Empty chats**: If Discord has ended your saved sign-in, Dcord now shows the sign-in page instead
+  of opening with empty chats. If you're in a call or using Go Live, Dcord waits until you're done.
+- **Unfinished sign-ins**: If you quit at **Is this your account?**, Dcord first ends that sign-in
+  at Discord. If a sign-in finishes just as another PS5 user takes over, Dcord does not save it.
 - **Refused new sign-ins**: If Discord refuses a sign-in you just made, Dcord now waits a few seconds
   and tries once more, and the sign-in page tells you if it is refused again. Dcord's log now also says
   when and why you have to sign in again.
