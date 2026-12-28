@@ -84,14 +84,14 @@ pt_clear_regs_dirty(void) {
 
 /* Signals that reached the target while it was traced. */
 static struct { pid_t lwp; int sig; } g_kept[8];
-static unsigned g_kept_count, g_signals;
+static unsigned g_kept_count, g_signals, g_old_steps;
 static int g_last_signal, g_fail_errno, g_fail_signal;
 static pid_t g_last_lwp;
 static const char* g_fail_step = "none";
 
 static void
 pt_forget_signals(void) {
-  g_kept_count = g_signals = 0;
+  g_kept_count = g_signals = g_old_steps = 0;
   g_last_signal = g_fail_errno = g_fail_signal = 0;
   g_last_lwp = 0;
   g_fail_step = "none";
@@ -108,8 +108,9 @@ pt_failed(const char* step, int sig) {
 const char*
 pt_trouble(void) {
   static char text[128];
-  snprintf(text, sizeof(text), "signals=%u last=%d lwp=%d failed=%s errno=%d signal=%d",
-           g_signals, g_last_signal, (int)g_last_lwp, g_fail_step, g_fail_errno, g_fail_signal);
+  snprintf(text, sizeof(text), "signals=%u last=%d lwp=%d failed=%s errno=%d signal=%d%s",
+           g_signals, g_last_signal, (int)g_last_lwp, g_fail_step, g_fail_errno, g_fail_signal,
+           g_old_steps ? " step=old" : "");
   return text;
 }
 
@@ -139,6 +140,18 @@ pt_take_kept(pid_t pid) {
 static int
 pt_is_crash(int sig) {
   return sig == SIGILL || sig == SIGBUS || sig == SIGSEGV || sig == SIGFPE || sig == SIGSYS;
+}
+
+/* One instruction of the borrowed thread, while all others run. Should a firmware refuse to arm one
+ * thread, nothing ran yet: step the way it was done before 28 December 2026, which reaches the
+ * thread that stopped last, so only when that is ours. */
+static int
+pt_start_step(pid_t pid, pid_t lwp) {
+  pid_t at = 0;
+  if(!pt_setstep(lwp)) return pt_continue(pid, 0);
+  if(pt_lwpid(pid, &at) || at != lwp) return -1;
+  g_old_steps++;
+  return pt_step_process(pid);
 }
 
 int
@@ -411,7 +424,7 @@ pt_await_exec(pid_t pid) {
 int
 pt_step_timeout(pid_t pid, pid_t lwp, unsigned timeout_ms) {
   if(overlay_cancelled()) return -1;
-  if(pt_setstep(lwp) || pt_continue(pid, 0)) {
+  if(pt_start_step(pid, lwp)) {
     return pt_failed("step", 0);
   }
 
@@ -426,6 +439,12 @@ pt_setstep(pid_t lwp) {
 
 
 int
+pt_step_process(pid_t pid) {
+  return sys_ptrace(PT_STEP, pid, (caddr_t)1, 0);
+}
+
+
+int
 pt_thr_kill(pid_t pid, pid_t lwp, int sig) {
   return (int)syscall(SYS_thr_kill2, pid, lwp, sig);
 }
@@ -435,7 +454,7 @@ pt_thr_kill(pid_t pid, pid_t lwp, int sig) {
  * released, but stops on the call's own short deadline instead. */
 int
 pt_cleanup_step_timeout(pid_t pid, pid_t lwp, unsigned timeout_ms) {
-  if(pt_setstep(lwp) || pt_continue(pid, 0)) {
+  if(pt_start_step(pid, lwp)) {
     return pt_failed("step", 0);
   }
 

@@ -139,7 +139,7 @@ struct Kernel {
     bool drifts = false; // another thread reports its stop later: requests for the process then reach that one
     bool stepping = false; // the borrowed thread stops after its instruction
     bool setstep_refused = false, step_refused = false, step_lost = false, mute = false, stager = false;
-    int setsteps = 0;
+    int setsteps = 0, old_steps = 0;
 } k;
 
 void reset_fake() {
@@ -193,6 +193,15 @@ int pt_setstep(pid_t lwp) {
     return 0;
 }
 
+int pt_step_process(pid_t pid) {
+    assert(k.on && k.stopped && pid == kPid && k.current == kLwp1);
+    if (k.step_refused) { errno = EBUSY; return -1; }
+    ++k.old_steps;
+    k.stepping = true;
+    k.stopped = false;
+    return 0;
+}
+
 int pt_thr_kill(pid_t pid, pid_t lwp, int sig) {
     assert(pid == kPid);
     k.resent.push_back({lwp, sig});
@@ -202,11 +211,10 @@ int pt_thr_kill(pid_t pid, pid_t lwp, int sig) {
 // The real function's order: arm the thread, let all run, then the real wait.
 static int kernel_step(pid_t pid, pid_t lwp, unsigned timeout_ms, int flags) {
     assert(k.stopped && lwp == kLwp1);
-    if (k.step_refused) { errno = EBUSY; return pt_failed("step", 0); }
     k.waiting.insert(k.waiting.end(), k.during_step.begin(), k.during_step.end());
     k.during_step.clear();
-    k.stepping = !k.step_lost;
-    k.stopped = false;
+    if (pt_start_step(pid, lwp)) return pt_failed("step", 0);
+    if (k.step_lost) k.stepping = false;
     return pt_wait_trap(pid, lwp, timeout_ms, flags);
 }
 
@@ -813,7 +821,7 @@ int main() {
         pt_call_result res{0, -1};
         assert(map(&res) == 0 && res.completed && res.value == kFakeStack);
         assert(k.passed.size() == 2 && k.passed[0].sig == SIGUSR1 && k.passed[1].sig == SIGSEGV && k.passed[0].lwp == kLwp2);
-        assert(k.setsteps == 2 && fake_kill_calls == 0 && fake_time_ms == 0 && put_back() && !pt_regs_dirty());
+        assert(k.setsteps == 3 && fake_kill_calls == 0 && fake_time_ms == 0 && put_back() && !pt_regs_dirty());
         assert(pt_take_kept(kPid) == 0 && std::strstr(pt_trouble(), "signals=2 last=11 lwp=100002 failed=none"));
     }
     // One for the borrowed thread waits until its registers are back, then it gets it; a second
@@ -858,7 +866,7 @@ int main() {
     // So is an earlier call's trap, on the thread that was borrowed then: it is not this step's.
     {
         kernel({{kLwp2, SIGTRAP}});
-        assert(map(nullptr) == 0 && k.passed.empty() && k.setsteps == 1 && put_back());
+        assert(map(nullptr) == 0 && k.passed.empty() && k.setsteps == 2 && put_back());
     }
     // Should the kernel refuse to arm the step again, the call fails, and the signal still arrives.
     {
@@ -866,6 +874,19 @@ int main() {
         k.setstep_refused = true;
         assert(map(nullptr) == -1 && put_back() && !pt_regs_dirty() && fake_kill_calls == 0);
         assert(k.passed.empty() && pt_take_kept(kPid) == SIGUSR1 && std::strstr(pt_trouble(), "failed=setstep errno=22"));
+    }
+    // A firmware that never arms a single thread: stepped the old way, and the log says so.
+    // Not when another thread stopped last, since that one would make the step.
+    {
+        kernel({});
+        assert(map(nullptr) == 0 && k.old_steps == 0 && !std::strstr(pt_trouble(), "step=old"));
+        kernel({});
+        k.setstep_refused = true;
+        assert(map(nullptr) == 0 && k.old_steps == 1 && k.setsteps == 0 && put_back() && !pt_regs_dirty());
+        assert(std::strstr(pt_trouble(), "failed=none errno=0 signal=0 step=old"));
+        kernel({});
+        k.setstep_refused = k.drifts = true;
+        assert(map(nullptr) == -1 && k.old_steps == 0 && put_back() && !pt_regs_dirty() && fake_kill_calls == 0);
     }
     // Our call crashed on the borrowed thread: a failure of ours. Registers back, nothing handed on.
     {
@@ -876,7 +897,7 @@ int main() {
     // The step was refused: the target is still stopped, and no second stop is asked for.
     {
         kernel({});
-        k.step_refused = true;
+        k.setstep_refused = k.step_refused = true;
         assert(map(nullptr) == -1 && put_back() && !pt_regs_dirty() && fake_kill_calls == 0 && fake_time_ms == 0);
         assert(std::strstr(pt_trouble(), "failed=step"));
     }

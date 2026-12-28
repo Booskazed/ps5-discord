@@ -118,6 +118,7 @@ int pt_confirm_stop(pid_t pid, pid_t lwp);
 // Hands the kept signals back; the result belongs in the next pt_continue or pt_detach (0: none).
 int pt_take_kept(pid_t pid);
 int pt_setstep(pid_t lwp);
+int pt_step_process(pid_t pid); // the thread that stopped last
 int pt_thr_kill(pid_t pid, pid_t lwp, int sig);
 // For the loader's log: how many signals came in between, the last one, and why a call failed.
 const char* pt_trouble(void);
