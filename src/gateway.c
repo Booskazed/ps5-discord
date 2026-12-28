@@ -268,17 +268,24 @@ int gateway_switching(void)
     return switching;
 }
 
+static int stop_opening(void *unused)
+{
+    (void)unused;
+    return switching;
+}
+
 // One connection. Returns the server close code, 0 for a client-side reconnect, -1 on error.
 static int run_connection(gateway *g)
 {
     char url[320];
     snprintf(url, sizeof url, "%s%s", g->resume_url[0] ? g->resume_url : GATEWAY_URL, GATEWAY_QUERY);
     status_state("connecting");
-    if (ws_open(&g->ws, url) != 0) {
+    if (ws_open_cancel(&g->ws, url, stop_opening, NULL) != 0) {
         tls_close(&g->ws.tls);
         g->bad_date = g->ws.tls.cert_date_invalid;
         return -1;
     }
+    g->ws.tls.cancel = NULL; // open: a switch of users ends it with a close message
     if (zstream_init(&g->z) != 0) {
         ws_close(&g->ws, 1000);
         return -1;

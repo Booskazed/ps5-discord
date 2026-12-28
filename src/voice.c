@@ -1053,20 +1053,6 @@ static int udp_open(vthread *t, const char *ip, int port)
     return 0;
 }
 
-static int discover(vthread *t, char address[64], uint16_t *port)
-{
-    uint8_t req[74], rep[74];
-    voice_ip_discovery_request(req, t->ssrc);
-    for (int i = 0; i < 5 && !t->stop; i++) {
-        if (send(t->udp, req, sizeof req, 0) != (ssize_t)sizeof req)
-            return -1;
-        ssize_t n = recv(t->udp, rep, sizeof rep, 0);
-        if (n == (ssize_t)sizeof rep && voice_ip_discovery_parse(rep, sizeof rep, address, port) == 0)
-            return 0;
-    }
-    return -1;
-}
-
 // libdave's own reasons (a bad welcome, an unrecognized member, ...).
 static void dave_failed(const char *source, const char *reason, void *user)
 {
@@ -1143,7 +1129,7 @@ static int on_ready(vthread *t, cJSON *d)
     const char *ip = str(d, "ip");
     char address[64];
     uint16_t port = 0;
-    if (!ip || udp_open(t, ip, (int)num(d, "port")) != 0 || discover(t, address, &port) != 0)
+    if (!ip || udp_open(t, ip, (int)num(d, "port")) != 0 || voice_discover(t->udp, t->ssrc, &t->stop, address, &port) != 0)
         return -1; // transport trouble: the caller retries
     LOG("voice: discovered our address, selecting %s", VOICE_MODE_GCM);
     return send_json(t, voice_json_select_udp(address, port, t->mode)) == 0 ? 0 : -1;

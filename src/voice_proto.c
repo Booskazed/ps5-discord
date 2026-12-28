@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "voice_proto.h"
 
+#include <stdatomic.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
 
 #include <cJSON.h>
 #include <mbedtls/gcm.h>
@@ -423,4 +427,58 @@ void h265_packetize(const uint8_t *au, size_t n, size_t mtu,
         }
         nal = next;
     }
+}
+
+// Some internet providers drop Discord's voice packets: they know the first packet of a call. After an address
+// search without an answer, the next try of that call starts with other packets, on a new socket: one that looks
+// like the start of a web connection (QUIC version 1), then two of one byte. Discord ignores them. Only that one.
+static _Atomic int64_t knock_until;
+
+static int64_t knock_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void knock(int fd, uint32_t x) // its own errors do not matter: the search follows
+{
+    uint8_t web[1200] = {0xc3, 0, 0, 0, 1, 8}; // 1200 bytes: the least such a connection starts with
+    for (size_t i = 6; i < sizeof web; i++)
+        web[i] = (uint8_t)((x = x * 1664525 + 1013904223) >> 24); // only has to look random, other in each call
+    web[14] = web[15] = 0; // after the 8 byte number: no second one, no token
+    web[16] = 0x40 | (sizeof web - 18) >> 8;
+    web[17] = (sizeof web - 18) & 0xff;
+    ssize_t r = send(fd, web, sizeof web, 0);
+    for (uint8_t b = 0; b < 2; b++)
+        r = send(fd, &b, 1, 0);
+    (void)r;
+    usleep(50000);
+}
+
+int voice_discover(int fd, uint32_t ssrc, const _Atomic int *stop, char address[64], uint16_t *port)
+{
+    uint8_t req[74], rep[74];
+    const int knocked = atomic_exchange(&knock_until, 0) > knock_now();
+    int sent = 0;
+    if (knocked && !(stop && *stop))
+        knock(fd, ssrc);
+    voice_ip_discovery_request(req, ssrc);
+    for (int i = 0; i < 5; i++) {
+        if (stop && *stop)
+            return -1;
+        if (send(fd, req, sizeof req, 0) != (ssize_t)sizeof req) {
+            if (!knocked)
+                return -1;
+            usleep(200000); // may be the answer to one of the other packets
+            continue;
+        }
+        sent = 1;
+        ssize_t n = recv(fd, rep, sizeof rep, 0);
+        if (n == (ssize_t)sizeof rep && voice_ip_discovery_parse(rep, sizeof rep, address, port) == 0)
+            return 0;
+    }
+    if (sent && !knocked && !(stop && *stop))
+        knock_until = knock_now() + 60000;
+    return -1;
 }

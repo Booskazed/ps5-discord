@@ -44,6 +44,9 @@ Dcord is unofficial and is not affiliated with Discord or Sony.
   may have gone wrong and suggests **Scan a QR code**.
 - **Sign-in notices**: Dcord now tells you when Discord ended your saved sign-in, when Discord refuses
   everything Dcord asks for, and when the PS5's clock is off by more than five minutes.
+- **Blocked networks**: If a network blocks Discord, Dcord now tries a second way to connect, but only
+  after the usual one failed. For this it asks Cloudflare or Google for Discord's address, and keeps
+  doing so for up to ten minutes if it works. This does not change the PS5's own web browser.
 - Update libdave to 1.2.2.
 
 ### Fixed

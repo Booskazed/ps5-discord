@@ -621,6 +621,40 @@ static void test_ip_discovery(void)
     assert(voice_ip_discovery_parse(rep, 73, addr, &port) != 0);
 }
 
+// Nobody answers the first try; the second one starts with the other packets and gets its address, the third is as usual.
+static void test_voice_discover(void)
+{
+    char addr[64];
+    uint16_t port = 0;
+    uint8_t in[1300], rep[74] = {0, 2, 0, 70};
+    memcpy(rep + 8, "203.0.113.7", 11);
+    rep[73] = 80;
+    for (int call = 0; call < 3; call++) {
+        int s[2];
+        struct timeval tv = {.tv_usec = 1000};
+        assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, s) == 0);
+        assert(setsockopt(s[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) == 0);
+        if (call)
+            assert(send(s[1], rep, sizeof rep, 0) == sizeof rep);
+        assert(voice_discover(s[0], 1, NULL, addr, &port) == (call ? 0 : -1));
+        if (call == 1) // 1182 bytes follow its header
+            assert(recv(s[1], in, sizeof in, MSG_DONTWAIT) == 1200 && in[0] == 0xc3 && in[4] == 1 && in[16] == 0x44 && in[17] == 0x9e);
+        for (int b = 0; call == 1 && b < 2; b++)
+            assert(recv(s[1], in, sizeof in, MSG_DONTWAIT) == 1 && in[0] == b);
+        for (int i = 0; i < (call ? 1 : 5); i++)
+            assert(recv(s[1], in, sizeof in, MSG_DONTWAIT) == 74 && in[1] == 1);
+        assert(recv(s[1], in, sizeof in, MSG_DONTWAIT) == -1);
+        close(s[0]);
+        close(s[1]);
+    }
+    assert(port == 80 && strcmp(addr, "203.0.113.7") == 0);
+    int s[2]; // nothing can be sent: given up at once
+    assert(socketpair(AF_UNIX, SOCK_DGRAM, 0, s) == 0 && close(s[1]) == 0);
+    const int64_t from = tls_now_ms();
+    assert(voice_discover(s[0], 1, NULL, addr, &port) == -1 && tls_now_ms() - from < 150);
+    close(s[0]);
+}
+
 static void test_voice_json(void)
 {
     cJSON *j = parse_free(voice_json_identify("41", "2", "sess", "tok", 1));
@@ -2569,6 +2603,7 @@ int main(void)
     test_rtcp();
     test_rtx();
     test_ip_discovery();
+    test_voice_discover();
     test_voice_json();
     test_bin_frame();
     test_voice_state();

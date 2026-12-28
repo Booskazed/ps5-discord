@@ -35,6 +35,12 @@ int ws_open(ws_conn *ws, const char *url)
     if (opens == 1 && cancel_on_open) remote_auth_restart();
     return 0;
 }
+int ws_open_cancel(ws_conn *ws, const char *url, tls_cancel_fn cancel, void *ctx)
+{
+    int r = ws_open(ws, url);
+    assert(!(opens == 1 && cancel_on_open) || cancel(ctx)); // a new QR code was asked for meanwhile
+    return r;
+}
 int ws_recv(ws_conn *ws, int timeout_ms)
 {
     assert(timeout_ms <= 1000);

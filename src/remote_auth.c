@@ -133,6 +133,11 @@ static int redeem_ticket(mbedtls_pk_context *pk, const char *ticket, char *out, 
     return r;
 }
 
+static int stop_opening(void *generation)
+{
+    return atomic_load(&cancel_generation) != *(unsigned *)generation || browser_auth_pending() || gateway_switching();
+}
+
 static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
 {
     mbedtls_pk_context pk;
@@ -158,7 +163,7 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
     b64(fingerprint, sizeof fingerprint, hash, sizeof hash, 1);
 
     ws_conn ws;
-    if (ws_open(&ws, REMOTE_AUTH_URL) != 0) {
+    if (ws_open_cancel(&ws, REMOTE_AUTH_URL, stop_opening, &generation) != 0) {
         if (atomic_load(&cancel_generation) == generation && !browser_auth_pending() && !gateway_switching())
             note_failure(ws.tls.dns_failed ? "No internet connection." :
                          ws.tls.cert_date_invalid ? "Check the console's date and time." :
@@ -167,6 +172,7 @@ static int remote_auth_attempt(char *out, size_t cap, unsigned generation)
         mbedtls_pk_free(&pk);
         return -1;
     }
+    ws.tls.cancel = NULL; // open: from here the loop below looks, and ends it with a close message
     int64_t next_beat = 0, deadline = now_ms() + 30000; // until HELLO sets the real one
     char qr_url[128] = "";
     bool qr_shown = false;

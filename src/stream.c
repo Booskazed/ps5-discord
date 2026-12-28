@@ -931,20 +931,6 @@ static int udp_open(conn *c, const char *ip, int port)
     return 0;
 }
 
-static int discover(conn *c, char address[64], uint16_t *port)
-{
-    uint8_t req[74], rep[74];
-    voice_ip_discovery_request(req, c->audio_ssrc);
-    for (int i = 0; i < 5; i++) {
-        if (send(c->udp, req, sizeof req, 0) != (ssize_t)sizeof req)
-            return -1;
-        ssize_t n = recv(c->udp, rep, sizeof rep, 0);
-        if (n == (ssize_t)sizeof rep && voice_ip_discovery_parse(rep, sizeof rep, address, port) == 0)
-            return 0;
-    }
-    return -1;
-}
-
 static int fatal(conn *c, const char *msg)
 {
     copy(c->err, sizeof c->err, msg);
@@ -1027,7 +1013,7 @@ static int on_ready(conn *c, cJSON *d)
     uint16_t port = 0;
     if (video_attributes(c, 0) != 0)
         return -1;
-    if (!ip || udp_open(c, ip, (int)num(d, "port")) != 0 || discover(c, address, &port) != 0)
+    if (!ip || udp_open(c, ip, (int)num(d, "port")) != 0 || voice_discover(c->udp, c->audio_ssrc, NULL, address, &port) != 0)
         return fatal(c, "Could not reach Discord's stream server.");
     return select_protocol(c, address, port) == 0 ? 0 : -1;
 }

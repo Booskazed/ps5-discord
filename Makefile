@@ -245,7 +245,7 @@ $(HOST_BUILD)/%.o: %.c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(if $(filter .deps/%,$<),-w) $(HOST_CFLAGS) $(if $(filter src/% tests/%,$<),-Werror) -MMD -MP -c $< -o $@
 
-test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUILD)/console-user-test $(HOST_BUILD)/core-key-path-test $(HOST_BUILD)/app-path-test $(HOST_BUILD)/login-error-test $(HOST_BUILD)/health-model-test $(HOST_BUILD)/tls-resolver-test $(HOST_BUILD)/bt-radio-test $(HOST_BUILD)/bt-storage-test $(HOST_BUILD)/aacp-decoder-test $(HOST_BUILD)/bt-session-test $(HOST_BUILD)/overlay-launch-test $(HOST_BUILD)/app-mic-owner-test $(HOST_BUILD)/sce-module-test $(HOST_BUILD)/mic-owner-test $(HOST_BUILD)/relay-mic-test $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/overlay-account-test $(HOST_BUILD)/controller-holds-test \
+test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUILD)/console-user-test $(HOST_BUILD)/core-key-path-test $(HOST_BUILD)/app-path-test $(HOST_BUILD)/login-error-test $(HOST_BUILD)/health-model-test $(HOST_BUILD)/tls-resolver-test $(HOST_BUILD)/tls-unblock-test $(HOST_BUILD)/bt-radio-test $(HOST_BUILD)/bt-storage-test $(HOST_BUILD)/aacp-decoder-test $(HOST_BUILD)/bt-session-test $(HOST_BUILD)/overlay-launch-test $(HOST_BUILD)/app-mic-owner-test $(HOST_BUILD)/sce-module-test $(HOST_BUILD)/mic-owner-test $(HOST_BUILD)/relay-mic-test $(HOST_BUILD)/png-decode-test $(HOST_BUILD)/sdp-server-test $(HOST_BUILD)/data-logs-test $(HOST_BUILD)/aacp-control-test $(HOST_BUILD)/selftest $(HOST_BUILD)/overlay-account-test $(HOST_BUILD)/controller-holds-test \
 		$(HOST_BUILD)/browser-storage-test $(HOST_BUILD)/web-lan-test $(HOST_BUILD)/health-test $(HOST_BUILD)/remote-auth-test $(HOST_BUILD)/link-auth-test $(HOST_BUILD)/client-read-state-test $(HOST_BUILD)/client-core-connection-test $(HOST_BUILD)/client-num-test $(HOST_BUILD)/gif-frames-test \
 		$(HOST_BUILD)/golive-setup-test $(HOST_BUILD)/audio-settings-test $(HOST_BUILD)/call-audio-test $(HOST_BUILD)/app-voice-buffer-test $(HOST_BUILD)/bt-bounds-test $(HOST_BUILD)/crash-hook-test $(HOST_BUILD)/release-test $(HOST_BUILD)/usb-headset-rescue-test $(HOST_BUILD)/client-core-launch-test $(HOST_BUILD)/app-overlay-prompt-test \
 		$(HOST_BUILD)/uac-review-test $(HOST_BUILD)/pcm-clients-test $(HOST_BUILD)/pcm-engine-test $(HOST_BUILD)/controller-prefs-test $(HOST_BUILD)/usb-owner-test $(HOST_BUILD)/headset-volume-test \
@@ -256,6 +256,7 @@ test: $(HOST_BUILD)/text-picture-test $(HOST_BUILD)/rp-activate-test $(HOST_BUIL
 	./$(HOST_BUILD)/rp-activate-test
 	./$(HOST_BUILD)/pad-user-test
 	./$(HOST_BUILD)/tls-resolver-test
+	./$(HOST_BUILD)/tls-unblock-test
 	./$(HOST_BUILD)/controller-holds-test
 	./$(HOST_BUILD)/app-mic-owner-test
 	./$(HOST_BUILD)/sce-module-test
@@ -379,6 +380,12 @@ $(HOST_BUILD)/mic-owner-test: tests/mic_owner.c src/mic_owner.h
 $(HOST_BUILD)/relay-mic-test: overlay/tests/relay.cpp overlay/src/core/relay_worker.inc overlay/src/core/relay_audio.hpp overlay/src/core/hook_diagnostics.hpp overlay/src/core/protocol.hpp src/voice_relay.h
 	@mkdir -p $(@D)
 	$(CXX) $(HOST_SAN_FLAGS) -std=c++20 -Wall -Wextra -Werror -Wno-misleading-indentation -g -o $@ $< $(HOST_LDFLAGS)
+
+TLS_TEST_OBJ = $(HOST_BUILD)/build/ca_bundle.o $(patsubst %.c,$(HOST_BUILD)/%.o,$(wildcard $(MBED)/library/*.c))
+# "live" as an argument asks the real Discord through an imitated block.
+$(HOST_BUILD)/tls-unblock-test: tests/tls_unblock.c tests/blocked_network.h src/tls.c src/tls.h src/tls_unblock.h src/tls_resolver.h $(TLS_TEST_OBJ)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(HOST_CFLAGS) -Werror -o $@ $< $(TLS_TEST_OBJ) -lpthread $(HOST_LDFLAGS)
 
 $(HOST_BUILD)/tls-resolver-test: tests/tls_resolver.c src/tls_resolver.h
 	@mkdir -p $(@D)

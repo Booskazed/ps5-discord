@@ -70,6 +70,8 @@ size_t voice_rtx_build(const voice_rtx_packet *packet, uint8_t pt, uint32_t ssrc
 // (type 2) for our external address and port. Returns 0 on success.
 size_t voice_ip_discovery_request(uint8_t out[74], uint32_t ssrc);
 int voice_ip_discovery_parse(const uint8_t *in, size_t len, char address[64], uint16_t *port);
+// Both, on a new connected UDP socket with a receive timeout. stop (may be NULL) ends it early.
+int voice_discover(int fd, uint32_t ssrc, const _Atomic int *stop, char address[64], uint16_t *port);
 
 // Text opcodes, each a {"op":N,"d":...} JSON string the caller frees.
 char *voice_json_identify(const char *server_id, const char *user_id, const char *session_id,

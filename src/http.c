@@ -131,12 +131,14 @@ static http_response exchange_once(const char *host, const char *head, size_t he
                                    int *cut)
 {
     http_response res = {.status = -1};
-    const int64_t deadline = tls_now_ms() + http_exchange_timeout_ms;
+    int64_t deadline = tls_now_ms() + http_exchange_timeout_ms;
     tls_conn c;
     if (tls_connect_deadline(&c, host, "443", deadline) != 0) {
         tls_close(&c);
         return res;
     }
+    if (c.deadline_ms > deadline)
+        deadline = c.deadline_ms; // the second way to connect has time of its own (tls_unblock.h)
     if (tls_write_all(&c, head, head_len) != 0 || (body && tls_write_all(&c, body, strlen(body)) != 0)) {
         tls_close(&c);
         return res;
@@ -317,6 +319,8 @@ static int get_once(const char *host, const char *path, unsigned long long limit
         tls_close(&c);
         return -1;
     }
+    if (c.deadline_ms > deadline)
+        deadline = c.deadline_ms; // as above
     char buf[16384];
     size_t len = 0;
     char *end = NULL;
