@@ -600,6 +600,7 @@ static int run_helper(const struct start_req *req, struct seen *s, int *rc_out, 
             if (s->videos >= 2 && !keyed) { send_simple(fd, CAP_KEYFRAME); keyed = 1; }
             const int need_post_recover = (scenario == REVOKE_STREAM || scenario == REVOKE_MODE || scenario == REVOKE_KEY) || scenario == RECOVER_OK || scenario == RECOVER_ZERO_MODE || scenario == RECOVER_NOTHING || scenario == RECOVER_120HZ || scenario == MODE_CHANGED || scenario == MODE_CHANGED_ZERO_PAUSE || scenario == MODE_ZERO;
             if (!stopped && s->videos >= want_videos && (!need_post_recover || s->frames_after_recovering >= 3) &&
+                (scenario != OK || calls[KEYFRAME] >= 2 || s->videos >= 200) && // a stop right behind the request wins
                 s->last_state == CAP_LIVE) {
                 stopped = 1;
                 if (scenario == CORE_CLOSES) { close(fd); fd = -1; break; }
