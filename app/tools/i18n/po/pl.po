@@ -1931,8 +1931,8 @@ msgstr "Pokazuj na profilu Discord, w co grasz na PS5."
 msgid "Show the page about what's new again."
 msgstr "Pokaż ponownie stronę o nowościach."
 
-msgid "Shows the PS5 or PS4 game you're playing on your Discord profile, with its cover. Covers come from Discord's game list, prosperopatches.com, orbispatches.com or the PlayStation Store."
-msgstr "Pokazuje na twoim profilu Discord grę z PS5 lub PS4, w którą grasz, razem z okładką. Okładki pochodzą z listy gier Discord, z prosperopatches.com, orbispatches.com lub z PlayStation Store."
+msgid "Shows the PS5 or PS4 game, homebrew app or PS2 game (in the PS5SX2 emulator) you're playing on your Discord profile, with its cover. Covers come from Discord's game list, prosperopatches.com, orbispatches.com, the PlayStation Store or GitHub (only homebrew and PS2). If no source knows an app, Dcord downloads a public homebrew list from GitHub, at most once a day."
+msgstr "Pokazuje na twoim profilu Discord grę z PS5 lub PS4, aplikację homebrew lub grę z PS2 (w emulatorze PS5SX2), w którą grasz, razem z okładką. Okładki pochodzą z listy gier Discord, z prosperopatches.com, orbispatches.com, z PlayStation Store lub z GitHuba (tylko homebrew i PS2). Jeśli żadne źródło nie zna aplikacji, Dcord pobiera z GitHuba publiczną listę homebrew, najwyżej raz dziennie."
 
 msgid "Shows the smaller changes and fixes in this version."
 msgstr "Pokazuje mniejsze zmiany i poprawki w tej wersji."

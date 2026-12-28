@@ -40,6 +40,7 @@
 #include "game_audio.h"
 #include "usb_headset.h"
 #include "overlay.h"
+#include "playing.h"
 #include "prefs.h"
 #include "rp_pair.h"
 #include "stream.h"
@@ -550,6 +551,7 @@ int main(void)
             chat_set_token(token);
             pthread_mutex_unlock(&name_lock);
             code = gateway_run(token);
+            playing_forget();
         }
         if (code == GATEWAY_SWITCH) { // the user on screen changed: their account next
             // Revoke account data before controller handback can block.
