@@ -852,10 +852,14 @@ static void api_voice_watch(int c, const char *body)
         !camera ? watch_stop() : cJSON_IsTrue(camera) ? watch_stop_camera(user) : watch_stop_stream(user);
     if (ok && start && cJSON_IsTrue(camera)) {
         const char *no = "";
-        if (watch_camera(user, &no) != 0)
+        const int slot = watch_camera(user, &no);
+        if (slot < 0) {
             refuse(c, "409 Conflict", no);
-        else
-            reply_ok(c);
+        } else {
+            char where[32]; // the app's player for it
+            voice_refuse("");
+            reply(c, "202 Accepted", "application/json", where, (size_t)snprintf(where, sizeof where, "{\"ok\":true,\"slot\":%d}", slot));
+        }
         cJSON_Delete(in);
         return;
     }
@@ -1483,7 +1487,9 @@ static char *voice_json(void)
     console_effective_snapshot(&console_user, &generation);
     cJSON_AddNumberToObject(o, "console_user", console_user);
     cJSON_AddItemToObject(o, "watch", watch_json(0));
-    cJSON_AddItemToObject(o, "watch_camera", watch_json(1));
+    cJSON *watched = cJSON_AddArrayToObject(o, "watch_cameras");
+    for (int i = 1; i <= CAMERAS; i++)
+        cJSON_AddItemToArray(watched, watch_json(i));
     cJSON_AddBoolToObject(o, "cameras", voice_cameras());
     cJSON_AddNumberToObject(o, "console_generation", generation);
     int loaded = prefs_loaded(); // before the routes and prefs: never vouches for defaults

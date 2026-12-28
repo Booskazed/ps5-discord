@@ -2335,8 +2335,10 @@ void Client::poll_voice()
                                                  flag(d, "active_out", false), flag(d, "active_in", false)});
         if (v.contains("watch") && v["watch"].is_object())
             voice.watch = {text(v["watch"], "state"), text(v["watch"], "user"), hui::i18n::tr(text(v["watch"], "error"))};
-        if (v.contains("watch_camera") && v["watch_camera"].is_object())
-            voice.watch_camera = {text(v["watch_camera"], "state"), text(v["watch_camera"], "user"), hui::i18n::tr(text(v["watch_camera"], "error"))};
+        if (v.contains("watch_cameras") && v["watch_cameras"].is_array())
+            for (std::size_t i = 0; i < std::min(std::size(voice.watch_cameras), v["watch_cameras"].size()); ++i)
+                if (const json &c = v["watch_cameras"][i]; c.is_object())
+                    voice.watch_cameras[i] = {text(c, "state"), text(c, "user"), hui::i18n::tr(text(c, "error"))};
         voice.cameras = flag(v, "cameras", false);
         if (v.contains("broadcast") && v["broadcast"].is_object())
         {
@@ -3190,9 +3192,22 @@ void Client::handle(const Request &request)
             ++snapshot_.watch_refusals;
             snapshot_.watch_refused = reply.status == 409 && !reply.body.empty() ? hui::i18n::tr(reply.body) : T("Dcord core is not responding.");
         }
-        auto &shown = camera ? snapshot_.voice.watch_camera : snapshot_.voice.watch;
-        if (taken && (on || request.user_id.empty() || shown.user == request.user_id)) // the last poll is older than this; a late close is not for the next one
-            shown = {on ? "starting" : "off", on ? request.user_id : "", ""};
+        const Voice::Watch now{on ? "starting" : "off", on ? request.user_id : "", ""};
+        const auto set = [&](Voice::Watch &shown) { // the last poll is older than this; a late close is not for the next one
+            if (on || request.user_id.empty() || shown.user == request.user_id)
+                shown = now;
+        };
+        auto &cameras = snapshot_.voice.watch_cameras;
+        if (taken && !camera)
+            set(snapshot_.voice.watch);
+        else if (taken && !on)
+            std::for_each(std::begin(cameras), std::end(cameras), set);
+        else if (taken)
+        {
+            const json where = json::parse(reply.body, nullptr, false);
+            if (const auto at = where.is_object() ? where.find("slot") : where.end(); at != where.end() && at->is_number_unsigned() && at->get<std::size_t>() < std::size(cameras))
+                set(cameras[at->get<std::size_t>()]);
+        }
         publish();
         break;
     }

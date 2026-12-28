@@ -3697,28 +3697,32 @@ static void one_tick(void)
 static unsigned taken;
 static void take_count(const uint8_t *p, size_t n) { assert(n > 12 && (p[1] & 0x7f) != VAU_RTP_PT); taken++; }
 
-static struct { unsigned pictures, keys, ends; int turn; size_t last_n; uint8_t last[8]; } seen_camera;
+static struct { unsigned pictures, keys, ends; int turn; size_t last_n; uint8_t last[8]; } seen_cameras[CAMERAS];
+#define seen_camera seen_cameras[0]
 static int close_after; // a sink that has seen enough
-static int camera_seen(const uint8_t *p, size_t n, uint32_t ts, int key_picture, int turn)
+static int camera_seen(int slot, const uint8_t *p, size_t n, uint32_t ts, int key_picture, int turn)
 {
     (void)ts;
-    if (!p) { assert(!key_picture && !turn); __atomic_add_fetch(&seen_camera.ends, 1, __ATOMIC_SEQ_CST); return 0; }
-    assert(!seen_camera.ends && n >= 8);
-    seen_camera.keys += (unsigned)key_picture, seen_camera.last_n = n;
-    memcpy(seen_camera.last, p, 8);
-    seen_camera.turn = turn;
-    return __atomic_add_fetch(&seen_camera.pictures, 1, __ATOMIC_SEQ_CST) != (unsigned)close_after; // last: the test reads the rest after it
+    assert(slot >= 0 && slot < CAMERAS);
+    if (!p) { assert(!key_picture && !turn); __atomic_add_fetch(&seen_cameras[slot].ends, 1, __ATOMIC_SEQ_CST); return 0; }
+    assert(!seen_cameras[slot].ends && n >= 8);
+    seen_cameras[slot].keys += (unsigned)key_picture, seen_cameras[slot].last_n = n;
+    memcpy(seen_cameras[slot].last, p, 8);
+    seen_cameras[slot].turn = turn;
+    return __atomic_add_fetch(&seen_cameras[slot].pictures, 1, __ATOMIC_SEQ_CST) != (unsigned)close_after; // last: the test reads the rest after it
 }
 
-static int camera_within(int ms, unsigned pictures, unsigned ends)
+static int slot_within(int slot, int ms, unsigned pictures, unsigned ends)
 {
     for (; ms > 0; ms -= 5, usleep(5000)) {
         one_tick();
-        if (__atomic_load_n(&seen_camera.pictures, __ATOMIC_SEQ_CST) >= pictures && __atomic_load_n(&seen_camera.ends, __ATOMIC_SEQ_CST) >= ends)
+        if (__atomic_load_n(&seen_cameras[slot].pictures, __ATOMIC_SEQ_CST) >= pictures &&
+            __atomic_load_n(&seen_cameras[slot].ends, __ATOMIC_SEQ_CST) >= ends)
             return 1;
     }
     return 0;
 }
+static int camera_within(int ms, unsigned pictures, unsigned ends) { return slot_within(0, ms, pictures, ends); }
 
 static void cameras(void)
 {
@@ -3839,18 +3843,23 @@ static void cameras(void)
     assert(!camera_stuck(&size, 200000, 210000));
     size.wish = 100;
     assert(!camera_stuck(&size, 200000, 203900) && camera_stuck(&size, 200000, 204000) && size.wish == CAMERA_WISH);
+    // The largest is for one camera alone: a second one takes it back, and that was its one try.
+    size = (camera_size){.wish = 100};
+    assert(camera_shared(&size) && size.wish == CAMERA_WISH && size.tried && !camera_larger(&size, 1) && !camera_larger(&size, 90000));
+    size = (camera_size){.wish = CAMERA_WISH};
+    assert(!camera_shared(&size) && !size.tried); // one that was not large keeps its try
     camera_numbers("123", 0, 0);
-    assert(!camera_on("123") && !camera_watch("123", camera_seen) && !camera_watch("", camera_seen) && !camera_watch(NULL, camera_seen));
+    assert(!camera_on("123") && !camera_watch(0, "123", camera_seen) && !camera_watch(0, "", camera_seen) && !camera_watch(0, NULL, camera_seen));
     vau_attach(fds[0], transport_key, 42, "self", 0);
     camera_numbers("123", 555, 556);
     camera_numbers("456", 557, 558);
     assert(camera_on("123") && camera_on("456"));
     if (!daveMaxSupportedProtocolVersion()) { // built without libdave: no camera can be opened
-        assert(!camera_watch("123", camera_seen) && !camera_watched(NULL) && !video_take);
+        assert(!camera_watch(0, "123", camera_seen) && !camera_watched(0, NULL) && !video_take);
         goto done;
     }
-    assert(camera_watch("123", camera_seen));
-    assert(camera_watched(user) == 555 && !strcmp(user, "123"));
+    assert(camera_watch(0, "123", camera_seen));
+    assert(camera_watched(0, user) == 555 && !strcmp(user, "123"));
     #define PICTURE(number, data) arrives(101 | 0x80, 555, (uint16_t)(number), (uint32_t)(number) * 3000, data, sizeof data)
     wire_by_hand.reports = 0, wire_by_hand.wanted = -1;
     arrives(101 | 0x80, 557, 1, 3000, whole, sizeof whole); // somebody else's
@@ -3871,55 +3880,93 @@ static void cameras(void)
     memcpy(turned + 8, next, sizeof next);
     arrives(0x1000 | 101 | 0x80, 555, 3, 65539u * 3000, turned, sizeof turned);
     assert(camera_within(3000, 5, 0) && seen_camera.turn == 1 && seen_camera.last_n == 4 + sizeof next);
-    camera_stop();
-    assert(seen_camera.ends == 1 && !camera_watched(user) && !user[0]);
-    camera_stop(); // nothing left to close
+    camera_stop(0);
+    assert(seen_camera.ends == 1 && !camera_watched(0, user) && !user[0]);
+    camera_stop(0); // nothing left to close
     assert(seen_camera.ends == 1);
 
     // Off, other numbers, the call's end: closed at once, and it does not open again by itself.
     for (int how = 0; how < 3; how++) {
         memset(&seen_camera, 0, sizeof seen_camera);
         camera_numbers("123", 555, 556);
-        assert(camera_watch("123", camera_seen));
+        assert(camera_watch(0, "123", camera_seen));
         PICTURE(1, whole);
         assert(camera_within(3000, 1, 0));
         if (how == 0) camera_numbers("123", 0, 0);
         if (how == 1) camera_numbers("123", 655, 656);
         if (how == 2) camera_forget_all();
-        assert(!camera_watched(NULL) && camera_within(1000, 0, 1) && !video_take); // its packets are no longer kept
+        assert(!camera_watched(0, NULL) && camera_within(1000, 0, 1) && !video_take); // its packets are no longer kept
         camera_numbers("123", 555, 556);
         const unsigned shown = seen_camera.pictures;
         PICTURE(2, whole);
         camera_within(50, 99, 0);
-        assert(seen_camera.pictures == shown && seen_camera.ends == 1 && !camera_watched(NULL));
+        assert(seen_camera.pictures == shown && seen_camera.ends == 1 && !camera_watched(0, NULL));
     }
     // The sink has seen enough: closed the same way.
     memset(&seen_camera, 0, sizeof seen_camera);
     close_after = 1;
-    assert(camera_watch("123", camera_seen));
+    assert(camera_watch(0, "123", camera_seen));
     PICTURE(1, whole);
     PICTURE(2, next);
-    assert(camera_within(3000, 1, 1) && seen_camera.pictures == 1 && !camera_watched(NULL));
+    assert(camera_within(3000, 1, 1) && seen_camera.pictures == 1 && !camera_watched(0, NULL));
     close_after = 0;
     // The other person's camera replaces the first; a repeated op 12 with the same numbers changes nothing.
     memset(&seen_camera, 0, sizeof seen_camera);
     camera_numbers("456", 557, 558);
-    assert(camera_watch("123", camera_seen));
+    assert(camera_watch(0, "123", camera_seen));
     camera_numbers("123", 555, 556);
     camera_within(50, 99, 0);
-    assert(camera_watched(user) == 555 && !seen_camera.ends);
-    assert(camera_watch("456", camera_seen) && seen_camera.ends == 1);
+    assert(camera_watched(0, user) == 555 && !seen_camera.ends);
+    assert(camera_watch(0, "456", camera_seen) && seen_camera.ends == 1);
     seen_camera.ends = 0;
-    assert(camera_watched(user) == 557 && !strcmp(user, "456"));
+    assert(camera_watched(0, user) == 557 && !strcmp(user, "456"));
     vau_detach(); // the connection drops and is taken up again: the camera waits
     camera_within(50, 99, 0);
     vau_attach(fds[0], transport_key, 42, "self", 0);
     arrives(101 | 0x80, 557, 1, 3000, whole, sizeof whole);
     assert(camera_within(3000, 1, 0));
     assert(!seen_camera.ends);
-    camera_stop();
+    camera_stop(0);
     assert(seen_camera.ends == 1 && !video_take);
     #undef PICTURE
+
+    // Two at once, each in its own slot: every packet reaches its own camera only, and nobody is open twice.
+    #define OF(number_of, number, data) arrives(101 | 0x80, number_of, (uint16_t)(number), (uint32_t)(number) * 3000, data, sizeof data)
+    camera_want wants[CAMERAS];
+    memset(seen_cameras, 0, sizeof seen_cameras);
+    assert(camera_watch(0, "123", camera_seen));
+    assert(!camera_watch(1, "123", camera_seen) && !camera_watched(1, NULL) && camera_watched(0, NULL) == 555);
+    assert(camera_watch(1, "456", camera_seen) && video_take);
+    assert(camera_wanted(wants) == 2 && wants[0].ssrc == 555 && wants[0].wish == CAMERA_WISH && wants[1].ssrc == 557 && wants[1].wish == CAMERA_WISH);
+    OF(555, 1, whole);
+    OF(557, 1, whole);
+    OF(555, 2, next);
+    OF(555, 3, next);
+    assert(slot_within(0, 3000, 3, 0) && slot_within(1, 3000, 1, 0));
+    camera_within(50, 99, 0);
+    assert(seen_cameras[0].pictures == 3 && seen_cameras[1].pictures == 1);
+    // One closed while the other goes on: the engine keeps feeding it, and it misses no picture.
+    OF(557, 2, next);
+    camera_stop(0);
+    assert(video_take && seen_cameras[0].ends == 1 && camera_wanted(wants) == 1 && wants[0].ssrc == 557);
+    OF(557, 3, next);
+    assert(slot_within(1, 3000, 3, 0) && !seen_cameras[1].ends);
+    // One ends by itself while the other is opened anew.
+    memset(seen_cameras, 0, sizeof seen_cameras);
+    assert(camera_watch(0, "123", camera_seen));
+    camera_numbers("123", 0, 0);
+    assert(camera_watch(1, "456", camera_seen) && seen_cameras[1].ends == 1); // the one there was before it
+    seen_cameras[1].ends = 0;
+    OF(557, 1, whole);
+    assert(slot_within(1, 3000, 1, 0) && slot_within(0, 1000, 0, 1) && video_take && !seen_cameras[1].ends);
+    // Both end in the same moment: nothing is fed any more, and both are given back.
+    camera_numbers("123", 555, 556);
+    memset(seen_cameras, 0, sizeof seen_cameras);
+    assert(camera_watch(0, "123", camera_seen));
+    camera_forget_all();
+    assert(!camera_wanted(wants) && slot_within(0, 1000, 0, 1) && slot_within(1, 1000, 0, 1) && !video_take);
+    camera_tidy();
+    #undef OF
 done:
     camera_forget_all();
     vau_detach();

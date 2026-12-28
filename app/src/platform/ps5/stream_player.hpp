@@ -13,7 +13,7 @@ namespace hui::ps5
 class StreamPlayer
 {
   public:
-    explicit StreamPlayer(bool camera); // which of the core's two links
+    explicit StreamPlayer(int link); // which of the core's links: 0 the stream's, 1 and 2 the cameras'
     ~StreamPlayer();
     // Once a frame. wanted: somebody watches. Nothing is loaded before the first time. in_background: another program
     // has the screen; what arrives meanwhile is thrown away.

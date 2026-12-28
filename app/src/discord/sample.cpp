@@ -347,7 +347,8 @@ void apply_voice(Snapshot &s, const Request &r)
     {
         const bool camera = r.content == "camera";
         const bool first = std::none_of(s.watching.begin(), s.watching.end(), [](const WatchPicture &p) { return !p.camera; });
-        if (static_cast<int>(s.watching.size()) >= s.watch_limit ||
+        const auto of_kind = std::count_if(s.watching.begin(), s.watching.end(), [&](const WatchPicture &p) { return p.camera == camera; });
+        if (static_cast<int>(s.watching.size()) >= s.watch_limit || (s.watch_each[camera] && of_kind >= s.watch_each[camera]) ||
             std::any_of(s.watching.begin(), s.watching.end(), [&](const WatchPicture &p) { return p.user_id == r.user_id && p.camera == camera; }))
             break;
         WatchPicture picture;

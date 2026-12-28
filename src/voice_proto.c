@@ -369,14 +369,18 @@ char *voice_json_select_video(const char *address, uint16_t port, const char *mo
     return op_json(1, d);
 }
 
-char *voice_json_want(const uint32_t *pictures, int n, uint32_t want, int size)
+char *voice_json_want(const uint32_t *pictures, int n, const camera_want *wants, int n_wants)
 {
     cJSON *d = cJSON_CreateObject();
     cJSON_AddNumberToObject(d, "any", 100);
     for (int i = 0; i < n; i++) {
         char id[12];
         snprintf(id, sizeof id, "%u", pictures[i]);
-        cJSON_AddNumberToObject(d, id, pictures[i] == want ? size : 0);
+        int size = 0;
+        for (int k = 0; k < n_wants; k++)
+            if (wants[k].ssrc == pictures[i])
+                size = wants[k].wish;
+        cJSON_AddNumberToObject(d, id, size);
     }
     return op_json(15, d);
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// camera.h. Locks: `life` (open and close, held while a thread is joined), `lock` (who has a camera, what is watched).
-// The camera's thread takes `lock` and the sound engine's lock, never both, and never `life`.
+// camera.h. Locks, in this order: `life` (open and close, held while a thread is joined), `gate` (which rooms the sound
+// engine feeds, together with the vau_video call that goes with it), the engine's own lock. `lock` (who has a camera, what
+// is watched) may be taken under `life`, and nothing is taken while it is held. take() runs under the engine's lock and
+// takes none of these. A camera's thread never takes `life`.
 #include "camera.h"
 #include "h264_order.h"
 
@@ -29,8 +31,9 @@ typedef struct {
     struct { uint16_t n; uint8_t b[VAU_MAX_PKT]; } q[QUEUE];
     video_in in;
     uint8_t sealed[CAMERA_FRAME_MAX], plain[CAMERA_FRAME_MAX];
+    int slot;
     char user[VAU_ID];
-    uint32_t ssrc, rtx;
+    uint32_t ssrc, rtx; // as long as the room lives
     camera_sink sink;
     DAVEDecryptorHandle dec;
     int shut; // the last one could not be opened
@@ -48,14 +51,15 @@ typedef struct {
     unsigned opened, bad_seal, refused, unkeyed, frames, asked;
 } room;
 
-static pthread_mutex_t life = PTHREAD_MUTEX_INITIALIZER, lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t life = PTHREAD_MUTEX_INITIALIZER, gate = PTHREAD_MUTEX_INITIALIZER, lock = PTHREAD_MUTEX_INITIALIZER;
 static struct { char user[VAU_ID]; uint32_t ssrc, rtx; } people[PEOPLE];
-static room *open_;       // life; the engine reaches it only between vau_video(take) and vau_video(NULL)
-static pthread_t thread_; // life
-static char watched[VAU_ID]; // lock; "" when nothing is watched any more
-static uint32_t watched_ssrc;
-static int wish; // lock
-static _Atomic int ask_key;
+static room *open_[CAMERAS];         // life
+static pthread_t thread_[CAMERAS];   // life
+static _Atomic(room *) fed[CAMERAS]; // what take() reads; written under `gate`
+static char watched[CAMERAS][VAU_ID]; // lock; "" when nothing is watched any more
+static uint32_t watched_ssrc[CAMERAS];
+static int wish[CAMERAS]; // lock
+static _Atomic int ask_key[CAMERAS];
 
 static int64_t mono_ms(void)
 {
@@ -66,10 +70,23 @@ static int64_t mono_ms(void)
 
 // ---- who has a camera ---------------------------------------------------------------
 
-static void unwatch_locked(void)
+static void unwatch_locked(int slot)
 {
-    watched[0] = 0;
-    watched_ssrc = 0;
+    watched[slot][0] = 0;
+    watched_ssrc[slot] = 0;
+}
+
+static int watched_locked(const room *r) // this room's picture is still asked for
+{
+    return watched_ssrc[r->slot] == r->ssrc && !strcmp(watched[r->slot], r->user);
+}
+
+static int alone_locked(int slot) // no other camera is watched
+{
+    for (int i = 0; i < CAMERAS; i++)
+        if (i != slot && watched_ssrc[i])
+            return 0;
+    return 1;
 }
 
 void camera_numbers(const char *user, uint32_t ssrc, uint32_t rtx)
@@ -87,8 +104,9 @@ void camera_numbers(const char *user, uint32_t ssrc, uint32_t rtx)
         at = empty;
     if (at >= 0) {
         // The same person with other numbers is another picture too: what is open ends.
-        if (!strcmp(watched, user) && watched_ssrc != ssrc)
-            unwatch_locked();
+        for (int i = 0; i < CAMERAS; i++)
+            if (!strcmp(watched[i], user) && watched_ssrc[i] != ssrc)
+                unwatch_locked(i);
         memset(&people[at], 0, sizeof people[at]);
         if (ssrc) {
             snprintf(people[at].user, VAU_ID, "%s", user);
@@ -103,7 +121,8 @@ void camera_forget_all(void)
 {
     pthread_mutex_lock(&lock);
     memset(people, 0, sizeof people);
-    unwatch_locked();
+    for (int i = 0; i < CAMERAS; i++)
+        unwatch_locked(i);
     pthread_mutex_unlock(&lock);
 }
 
@@ -123,23 +142,29 @@ int camera_on(const char *user)
     return on;
 }
 
-uint32_t camera_watched(char user[VAU_ID])
+uint32_t camera_watched(int slot, char user[VAU_ID])
 {
     pthread_mutex_lock(&lock);
     if (user)
-        memcpy(user, watched, VAU_ID);
-    const uint32_t ssrc = watched_ssrc;
+        memcpy(user, watched[slot], VAU_ID);
+    const uint32_t ssrc = watched_ssrc[slot];
     pthread_mutex_unlock(&lock);
     return ssrc;
 }
 
-uint32_t camera_wanted(int *size)
+int camera_wanted(camera_want out[CAMERAS])
 {
+    int n = 0;
     pthread_mutex_lock(&lock);
-    const uint32_t ssrc = watched_ssrc;
-    *size = ssrc ? wish : 0;
+    for (int i = 0; i < CAMERAS; i++)
+        if (watched_ssrc[i])
+            out[n++] = (camera_want){watched_ssrc[i], wish[i]};
+    if (n == 2 && out[0].ssrc > out[1].ssrc) { // by number: the same two in other places are nothing new to say
+        const camera_want first = out[0];
+        out[0] = out[1], out[1] = first;
+    }
     pthread_mutex_unlock(&lock);
-    return ssrc;
+    return n;
 }
 
 int camera_smaller(camera_size *s, int opened, int64_t now)
@@ -178,13 +203,27 @@ int camera_stuck(camera_size *s, int64_t seen, int64_t now)
     return 1;
 }
 
-void camera_ask(void) { atomic_store(&ask_key, 1); }
+int camera_shared(camera_size *s)
+{
+    if (s->wish <= CAMERA_WISH)
+        return 0;
+    s->wish = CAMERA_WISH;
+    s->refused = 0;
+    s->tried = 1;
+    return 1;
+}
+
+void camera_ask(int slot) { atomic_store(&ask_key[slot], 1); }
 
 // ---- its packets -----------------------------------------------------------------------
 
-static void take(const uint8_t *pkt, size_t n) // the engine's thread, its lock held
+static uint32_t ssrc_of(const uint8_t *rtp)
 {
-    room *r = open_;
+    return (uint32_t)rtp[8] << 24 | (uint32_t)rtp[9] << 16 | (uint32_t)rtp[10] << 8 | rtp[11];
+}
+
+static void queue(room *r, const uint8_t *pkt, size_t n)
+{
     const unsigned put = atomic_load_explicit(&r->put, memory_order_relaxed);
     if (n > sizeof r->q[0].b || put - atomic_load_explicit(&r->got, memory_order_acquire) == QUEUE) {
         atomic_fetch_add_explicit(&r->dropped, 1, memory_order_relaxed);
@@ -195,10 +234,35 @@ static void take(const uint8_t *pkt, size_t n) // the engine's thread, its lock 
     atomic_store_explicit(&r->put, put + 1, memory_order_release);
 }
 
+// The engine's thread, its lock held. The number stands in the clear part (rx() hands on no shorter packet): each goes to
+// the camera it is of and nowhere else, so a burst for one cannot fill the other's queue.
+static void take(const uint8_t *pkt, size_t n)
+{
+    const uint32_t ssrc = ssrc_of(pkt);
+    for (int i = 0; i < CAMERAS; i++) {
+        room *r = atomic_load_explicit(&fed[i], memory_order_acquire);
+        if (r && (ssrc == r->ssrc || (r->rtx && ssrc == r->rtx)))
+            queue(r, pkt, n);
+    }
+}
+
+// The room the engine feeds in this slot from here on, NULL: none. vau_video takes the engine's lock: when it returns,
+// nobody is in take() with the room that was there. take() stays in place while another camera is open, which so misses
+// nothing.
+static void feed(int slot, room *r)
+{
+    pthread_mutex_lock(&gate);
+    atomic_store_explicit(&fed[slot], r, memory_order_release);
+    int any = 0;
+    for (int i = 0; i < CAMERAS; i++)
+        any |= atomic_load_explicit(&fed[i], memory_order_relaxed) != NULL;
+    vau_video(any ? take : NULL);
+    pthread_mutex_unlock(&gate);
+}
+
 static void packet(room *r, const vau_line *line, const uint8_t *in, size_t n, int64_t now)
 {
-    // The number stands in the clear part: other people's cameras cost nothing.
-    const uint32_t ssrc = (uint32_t)in[8] << 24 | (uint32_t)in[9] << 16 | (uint32_t)in[10] << 8 | in[11];
+    const uint32_t ssrc = ssrc_of(in);
     const int pt = in[1] & 0x7f, rtx = r->rtx && ssrc == r->rtx && pt == PT_H264_RTX;
     if (!rtx && (ssrc != r->ssrc || pt != PT_H264))
         return;
@@ -227,43 +291,43 @@ static uint32_t uleb(const uint8_t *p, size_t n, size_t *at)
 
 // How we put a picture together, its parameter sets, and what the seal at its end says: the sender's counter and the ranges left
 // readable. Nothing else of it: some senders do not encrypt, and then every other byte is the picture itself.
-static void describe(const char *what, const uint8_t *p, size_t n)
+static void describe(const room *r, const char *what, const uint8_t *p, size_t n)
 {
     char line[400];
     size_t at = 0, pos = 0, len;
     const uint8_t *nal;
     for (int i = 0; i < 12 && at < sizeof line - 24 && (nal = h264_next_nal(p, n, &pos, &len)) && len; i++)
         at += (size_t)snprintf(line + at, sizeof line - at, " %d@%zu+%zu", nal[0] & 31, (size_t)(nal - p), len);
-    LOG("camera: %s, %zu bytes:%s", what, n, at ? line : " no parts");
+    LOG("camera %d: %s, %zu bytes:%s", r->slot + 1, what, n, at ? line : " no parts");
     pos = at = 0;
     for (int i = 0; i < 4 && (nal = h264_next_nal(p, n, &pos, &len)) && len; i++) {
         for (size_t k = 0; ((nal[0] & 31) == 7 || (nal[0] & 31) == 8) && k < len && k < 48; k++)
             at += (size_t)snprintf(line + at, sizeof line - at, "%s%02x", k ? "" : " ", nal[k]);
     }
-    LOG("camera: %s, parameters%s", what, at ? line : " none");
+    LOG("camera %d: %s, parameters%s", r->slot + 1, what, at ? line : " none");
     // tag (8), counter, ranges (start and length), the size of all this, 0xfafa
     const size_t tail = n > 11 && p[n - 1] == 0xfa && p[n - 2] == 0xfa ? p[n - 3] : 0, end = n - 3;
     if (tail < 12 || tail > n) {
-        LOG("camera: %s, no seal", what);
+        LOG("camera %d: %s, no seal", r->slot + 1, what);
         return;
     }
     pos = n - tail + 8;
     const uint32_t counter = uleb(p, end, &pos);
     if (pos > end) {
-        LOG("camera: %s, no seal", what);
+        LOG("camera %d: %s, no seal", r->slot + 1, what);
         return;
     }
     uint32_t last = 0;
     for (at = 0, line[0] = 0; pos < end && at < sizeof line - 24;) {
         const uint32_t from = uleb(p, end, &pos), size = uleb(p, end, &pos);
         if (pos > end || from < last || size > n || from > n - size) {
-            LOG("camera: %s, no seal", what);
+            LOG("camera %d: %s, no seal", r->slot + 1, what);
             return;
         }
         last = from + size;
         at += (size_t)snprintf(line + at, sizeof line - at, " %u+%u", from, size);
     }
-    LOG("camera: %s, counter %u, readable%s", what, counter, line);
+    LOG("camera %d: %s, counter %u, readable%s", r->slot + 1, what, counter, line);
 }
 
 static size_t unseal(room *r, size_t n)
@@ -307,7 +371,7 @@ static int is_new(room *r, size_t n, int opened)
 
 static void step_done(const room *r)
 {
-    LOG("camera: with %d asked for: %u shown, %u refused", r->size.wish, r->step_shown, r->step_refused);
+    LOG("camera %d: with %d asked for: %u shown, %u refused", r->slot + 1, r->size.wish, r->step_shown, r->step_refused);
 }
 
 static void take_size(room *r, camera_size next)
@@ -315,22 +379,23 @@ static void take_size(room *r, camera_size next)
     step_done(r);
     r->step_shown = r->step_refused = r->told = 0; // each size is described anew; there are at most four steps
     pthread_mutex_lock(&lock);
-    if (watched_ssrc == r->ssrc && !strcmp(watched, r->user))
-        wish = next.wish; // the voice thread says it
+    if (watched_locked(r)) // the voice thread says it; the largest not if a second camera came just now
+        wish[r->slot] = next.wish > CAMERA_WISH && !alone_locked(r->slot) ? CAMERA_WISH : next.wish;
     pthread_mutex_unlock(&lock);
-    LOG("camera: a %s picture is asked for, %d", next.wish < r->size.wish ? "smaller" : "larger", next.wish);
+    LOG("camera %d: a %s picture is asked for, %d", r->slot + 1, next.wish < r->size.wish ? "smaller" : "larger", next.wish);
 }
 
-static void log_notes(const uint16_t notes[VRX_NOTES])
+static void log_notes(const room *r)
 {
+    const uint16_t *notes = r->in.rx.notes;
     char line[VRX_NOTES * 8 + 1] = "";
     for (size_t i = 0, at = 0; i < VRX_NOTES && notes[i]; i++)
         at += (size_t)snprintf(line + at, sizeof line - at, " %d+%d", notes[i] >> 8, notes[i] & 255);
-    LOG("camera: header notes%s", line[0] ? line : " none");
+    LOG("camera %d: header notes%s", r->slot + 1, line[0] ? line : " none");
 }
 
 // 0 when nobody wants them any more. fresh: the key belongs to the group as it is now.
-static int pictures(room *r, const vau_line *line, int keyed, int fresh, int64_t now)
+static int pictures(room *r, const vau_line *line, int keyed, int fresh, int alone, int64_t now)
 {
     uint32_t ts;
     int key;
@@ -338,7 +403,7 @@ static int pictures(room *r, const vau_line *line, int keyed, int fresh, int64_t
         size_t got = 0;
         int counts = 1; // as opened or refused
         if (key && !r->noted++)
-            log_notes(r->in.rx.notes);
+            log_notes(r);
         // Also without DAVE (version 0): during the change both kinds arrive, and the decryptor tells them apart.
         if (!keyed && line->dave_version > 0)
             r->unkeyed++, counts = 0;
@@ -346,14 +411,14 @@ static int pictures(room *r, const vau_line *line, int keyed, int fresh, int64_t
             const int tell = (key && is_new(r, n, 0)) | (r->refused < 6);
             r->refused++;
             if (tell) {
-                describe("refused", r->sealed, n);
-                LOG("camera: refused: %d asked for, %d packets, reason %d", r->size.wish, r->in.rx.last_packets, r->why);
+                describe(r, "refused", r->sealed, n);
+                LOG("camera %d: refused: %d asked for, %d packets, reason %d", r->slot + 1, r->size.wish, r->in.rx.last_packets, r->why);
             }
             if (key && (got = unseal_with_zero(r, n)) && tell)
-                LOG("camera: opens with a zero after the parameter set");
+                LOG("camera %d: opens with a zero after the parameter set", r->slot + 1);
         } else if (key && is_new(r, n, 1)) {
-            describe("opened", r->sealed, n);
-            LOG("camera: opened: %d asked for, %d packets", r->size.wish, r->in.rx.last_packets);
+            describe(r, "opened", r->sealed, n);
+            LOG("camera %d: opened: %d asked for, %d packets", r->slot + 1, r->size.wish, r->in.rx.last_packets);
         }
         r->shut = !got;
         if (counts)
@@ -361,7 +426,7 @@ static int pictures(room *r, const vau_line *line, int keyed, int fresh, int64_t
         camera_size next = r->size;
         if (!got)
             next.steady = 0; // also one that does not count as too large
-        if ((counts && (fresh || got) && camera_smaller(&next, got > 0, now)) || (got && camera_larger(&next, now)))
+        if ((counts && (fresh || got) && camera_smaller(&next, got > 0, now)) || (got && alone && camera_larger(&next, now)))
             take_size(r, next);
         r->size = next;
         if (!got || got > sizeof r->plain) {
@@ -369,7 +434,7 @@ static int pictures(room *r, const vau_line *line, int keyed, int fresh, int64_t
             continue;
         }
         if (!r->frames++)
-            LOG("camera: first picture");
+            LOG("camera %d: first picture", r->slot + 1);
         r->step_frames++;
         r->step_bytes += n;
         size_t pos = 0, len;
@@ -379,9 +444,9 @@ static int pictures(room *r, const vau_line *line, int keyed, int fresh, int64_t
         video_in_good(&r->in, now);
         if (r->turn != r->in.rx.turn) {
             r->turn = r->in.rx.turn;
-            LOG("camera: the picture is to be turned by %d degrees", r->turn * 90);
+            LOG("camera %d: the picture is to be turned by %d degrees", r->slot + 1, r->turn * 90);
         }
-        if (!r->sink(r->plain, got, ts, key, r->turn))
+        if (!r->sink(r->slot, r->plain, got, ts, key, r->turn))
             return 0;
     }
     return 1;
@@ -397,7 +462,7 @@ static void *camera_main(void *arg)
     for (;;) {
         const int64_t now = mono_ms();
         pthread_mutex_lock(&lock);
-        const int on = watched_ssrc == r->ssrc && !strcmp(watched, r->user);
+        const int on = watched_locked(r), alone = alone_locked(r->slot), large = wish[r->slot] > CAMERA_WISH;
         pthread_mutex_unlock(&lock);
         blind = on && now - r->in.seen_ms > CAMERA_LOST_MS;
         if (!on || blind)
@@ -428,13 +493,18 @@ static void *camera_main(void *arg)
                 packet(r, &line, r->q[got % QUEUE].b, r->q[got % QUEUE].n, now);
             atomic_store_explicit(&r->got, got + 1, memory_order_release);
         }
-        if (!pictures(r, &line, keyed, fresh, now))
-            break;
         camera_size next = r->size;
+        if (!large && camera_shared(&next)) { // a second camera was opened meanwhile
+            take_size(r, next);
+            r->size = next;
+        }
+        if (!pictures(r, &line, keyed, fresh, alone, now))
+            break;
+        next = r->size;
         if (camera_stuck(&next, r->in.seen_ms, now))
             take_size(r, next);
         r->size = next;
-        if (atomic_exchange(&ask_key, 0))
+        if (atomic_exchange(&ask_key[r->slot], 0))
             video_rx_broken(&r->in.rx);
         uint8_t rtcp[VIN_ASK_MAX];
         const size_t m = line.number ? video_in_ask(&r->in, line.ssrc, rtcp, sizeof rtcp, now) : 0;
@@ -443,96 +513,103 @@ static void *camera_main(void *arg)
         if (now >= next_log) {
             const vrx_counts *v = &r->in.rx.n;
             const int64_t ms = now - next_log + 5000; // a small picture made large, or few bits for it?
-            LOG("camera: %ux%u, %u kbit/s, %.1f pictures/s, %d asked for", r->dims[0], r->dims[1], (unsigned)(r->step_bytes * 8 / (size_t)ms),
+            LOG("camera %d: %ux%u, %u kbit/s, %.1f pictures/s, %d asked for", r->slot + 1, r->dims[0], r->dims[1], (unsigned)(r->step_bytes * 8 / (size_t)ms),
                 r->step_frames * 1000.0 / (double)ms, r->size.wish);
             r->step_frames = 0, r->step_bytes = 0;
-            LOG("camera: %u pictures, %u keyframes; packets %u opened, %u twice, %u not ours, %u had no room; asked again %u, repaired %u, too late %u, "
+            LOG("camera %d: %u pictures, %u keyframes; packets %u opened, %u twice, %u not ours, %u had no room; asked again %u, repaired %u, too late %u, "
                 "given up %u, broken %u; DAVE refused %u, no key yet %u; sent %u reports, %u keyframe requests",
-                r->frames, v->keyframes, r->opened, v->twice, r->bad_seal, atomic_load(&r->dropped), v->asked, v->repaired, v->repaired_late, v->given_up,
+                r->slot + 1, r->frames, v->keyframes, r->opened, v->twice, r->bad_seal, atomic_load(&r->dropped), v->asked, v->repaired, v->repaired_late, v->given_up,
                 v->bad_frames, r->refused, r->unkeyed, r->asked, r->in.plis);
             next_log = now + 5000;
         }
         usleep(5000);
     }
     pthread_mutex_lock(&lock);
-    if (watched_ssrc == r->ssrc && !strcmp(watched, r->user)) // it ended here, not by anybody's word
-        unwatch_locked();
+    if (watched_locked(r)) // it ended here, not by anybody's word
+        unwatch_locked(r->slot);
     pthread_mutex_unlock(&lock);
-    vau_video(NULL); // the memory waits for the next open or close, the packets need not
-    r->sink(NULL, 0, 0, blind && r->shut ? CAMERA_SEALED : blind, 0);
+    feed(r->slot, NULL); // the memory waits for the next open or close, the packets need not
+    r->sink(r->slot, NULL, 0, 0, blind && r->shut ? CAMERA_SEALED : blind, 0);
     step_done(r);
-    LOG("camera: closed after %u pictures", r->frames);
+    LOG("camera %d: closed after %u pictures", r->slot + 1, r->frames);
     return NULL;
 }
 
 // ---- open and close ------------------------------------------------------------------
 
 // life held.
-static void close_locked(void)
+static void close_locked(int slot)
 {
-    if (!open_)
+    if (!open_[slot])
         return;
     pthread_mutex_lock(&lock);
-    unwatch_locked();
+    unwatch_locked(slot);
     pthread_mutex_unlock(&lock);
-    vau_video(NULL); // the engine's thread is out of take() now
-    pthread_join(thread_, NULL);
-    daveDecryptorDestroy(open_->dec);
-    free(open_);
-    open_ = NULL;
+    feed(slot, NULL); // the engine's thread is out of take() with this room now
+    pthread_join(thread_[slot], NULL);
+    daveDecryptorDestroy(open_[slot]->dec);
+    free(open_[slot]);
+    open_[slot] = NULL;
 }
 
-void camera_stop(void)
+void camera_stop(int slot)
 {
     pthread_mutex_lock(&life);
-    close_locked();
+    close_locked(slot);
     pthread_mutex_unlock(&life);
 }
 
 void camera_tidy(void)
 {
     pthread_mutex_lock(&life);
-    if (!camera_watched(NULL))
-        close_locked();
+    for (int i = 0; i < CAMERAS; i++)
+        if (!camera_watched(i, NULL))
+            close_locked(i);
     pthread_mutex_unlock(&life);
 }
 
-int camera_watch(const char *user, camera_sink sink)
+int camera_watch(int slot, const char *user, camera_sink sink)
 {
     pthread_mutex_lock(&life);
-    close_locked();
+    close_locked(slot);
     room *r = camera_on(user) ? calloc(1, sizeof *r) : NULL;
     int ok = r && (r->dec = daveDecryptorCreate()) != NULL;
     if (ok) {
+        r->slot = slot;
         r->sink = sink;
         snprintf(r->user, sizeof r->user, "%s", user);
         r->size.wish = CAMERA_WISH;
-        atomic_store(&ask_key, 0);
+        atomic_store(&ask_key[slot], 0);
         pthread_mutex_lock(&lock);
         const int at = find_locked(user); // it may have gone off meanwhile
-        if ((ok = at >= 0)) {
-            r->ssrc = watched_ssrc = people[at].ssrc;
-            wish = CAMERA_WISH;
+        ok = at >= 0;
+        for (int i = 0; i < CAMERAS; i++)
+            ok = ok && strcmp(watched[i], user); // never the same person twice
+        if (ok) {
+            r->ssrc = watched_ssrc[slot] = people[at].ssrc;
             r->rtx = people[at].rtx;
-            snprintf(watched, sizeof watched, "%s", user);
+            snprintf(watched[slot], VAU_ID, "%s", user);
+            wish[slot] = CAMERA_WISH;
+            for (int i = 0; i < CAMERAS; i++) // the largest is for one alone: both said in one go, its thread does the rest
+                if (wish[i] > CAMERA_WISH)
+                    wish[i] = CAMERA_WISH;
         }
         pthread_mutex_unlock(&lock);
     }
     if (ok) {
-        open_ = r;
         pthread_attr_t a;
         pthread_attr_init(&a);
         pthread_attr_setstacksize(&a, 256 * 1024);
-        vau_video(take); // before the thread, which may end at once and take it back
-        ok = pthread_create(&thread_, &a, camera_main, r) == 0;
+        feed(slot, r); // before the thread, which may end at once and take it back
+        ok = pthread_create(&thread_[slot], &a, camera_main, r) == 0;
         pthread_attr_destroy(&a);
         if (ok) {
-            LOG("camera: opened");
+            open_[slot] = r;
+            LOG("camera %d: opened", slot + 1);
         } else {
-            vau_video(NULL);
-            open_ = NULL;
+            feed(slot, NULL);
             pthread_mutex_lock(&lock);
-            unwatch_locked();
+            unwatch_locked(slot);
             pthread_mutex_unlock(&lock);
         }
     }

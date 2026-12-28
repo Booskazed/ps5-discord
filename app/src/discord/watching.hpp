@@ -8,13 +8,14 @@
 #include "discord/request.hpp"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
 namespace discord
 {
 
-// What one player has: main fills it, [0] the stream's, [1] the camera's.
+// What one player has: main fills it, [0] the stream's, then the cameras' in the core's order (Voice::watch_cameras).
 struct WatchFeed
 {
     std::uint32_t texture = 0; // 0: no picture now
@@ -27,39 +28,52 @@ class Watching
   public:
     static constexpr float kStays = 3.0f, kAsksAgain = 3.0f, kReasonStays = 10.0f; // seconds a picture that is over keeps its place
 
-    // Its player is to run.
-    bool wanted(bool camera) const
+    static constexpr int kPlayers = 3; // the stream's and two cameras'
+
+    // Player `at` is to run.
+    bool wanted(int at) const
     {
-        return slots_[camera].on && slots_[camera].picture.state != WatchPicture::State::ended;
+        return slots_[at].on && slots_[at].picture.state != WatchPicture::State::ended;
     }
-    // The user closed it: gone at once, without a word.
-    void closed(bool camera)
+    // The user closed it: gone at once, without a word. No person: whoever it is.
+    void closed(bool camera, const std::string &user)
     {
-        Slot &slot = slots_[camera];
-        if (slot.on)
-            gone_[camera] = {slot.picture.user_id, kAsksAgain};
-        slot.on = false;
+        for (int i = camera ? 1 : 0; i < (camera ? kPlayers : 1); ++i)
+        {
+            Slot &slot = slots_[i];
+            if (!slot.on || (!user.empty() && slot.picture.user_id != user))
+                continue;
+            gone_[i] = {slot.picture.user_id, kAsksAgain};
+            slot.on = false;
+        }
     }
     // The user asked for this person again: they may come back at once. Another one's old picture still may not.
     void opened(bool camera, const std::string &user)
     {
-        if (gone_[camera].user == user)
-            gone_[camera] = {};
-        if (slots_[camera].on && slots_[camera].picture.state == WatchPicture::State::ended)
-            slots_[camera] = {}; // the reason why it ended has been read
+        for (int i = camera ? 1 : 0; i < (camera ? kPlayers : 1); ++i)
+        {
+            if (gone_[i].user == user)
+                gone_[i] = {};
+            Slot &slot = slots_[i];
+            // The reason why it ended has been read. A camera's stays beside another person's.
+            if (slot.on && slot.picture.state == WatchPicture::State::ended && (!camera || slot.picture.user_id == user))
+                slot = {};
+        }
     }
     // Once a frame, after the snapshot was taken over: fills Snapshot::watching. A picture that cannot be shown is closed
     // in the core too.
-    void step(Snapshot &s, const WatchFeed (&feeds)[2], float dt, std::vector<Request> &requests)
+    void step(Snapshot &s, const WatchFeed (&feeds)[kPlayers], float dt, std::vector<Request> &requests)
     {
         using State = WatchPicture::State;
-        s.watch_limit = s.voice.cameras ? 2 : 1;
-        s.watch_each = 1;
-        for (const bool camera : {false, true})
+        s.watch_limit = s.voice.cameras ? kPlayers : 1;
+        s.watch_each[0] = 1;
+        s.watch_each[1] = kPlayers - 1;
+        for (int i = 0; i < kPlayers; ++i)
         {
-            Slot &slot = slots_[camera];
-            const Voice::Watch &core = camera ? s.voice.watch_camera : s.voice.watch;
-            const WatchFeed &feed = feeds[camera];
+            const bool camera = i > 0;
+            Slot &slot = slots_[i];
+            const Voice::Watch &core = camera ? s.voice.watch_cameras[i - 1] : s.voice.watch;
+            const WatchFeed &feed = feeds[i];
             const auto close = [&] {
                 Request r;
                 r.kind = Request::Kind::watch_close;
@@ -70,7 +84,7 @@ class Watching
             };
             // Until the core has heard of a close it still says "live": that must not bring the picture back. If the
             // close got lost, it is asked again.
-            Gone &gone = gone_[camera];
+            Gone &gone = gone_[i];
             const bool runs = core.state == "starting" || core.state == "live";
             if (!runs || core.user != gone.user)
                 gone = {};
@@ -119,12 +133,12 @@ class Watching
             slot.picture.heard = !camera; // the core plays the one stream there is
             slot.picture.volume = s.prefs.stream_volume;
         }
+        std::array<const Slot *, kPlayers> first{&slots_[0], &slots_[1], &slots_[2]};
+        std::sort(first.begin(), first.end(), [](const Slot *a, const Slot *b) { return a->order < b->order; });
         s.watching.clear();
-        for (const Slot &slot : slots_)
-            if (slot.on)
-                s.watching.push_back(slot.picture);
-        if (s.watching.size() == 2 && slots_[1].order < slots_[0].order)
-            std::swap(s.watching[0], s.watching[1]);
+        for (const Slot *slot : first)
+            if (slot->on)
+                s.watching.push_back(slot->picture);
     }
 
   private:
@@ -134,12 +148,12 @@ class Watching
         unsigned order = 0;              // the one opened first comes first
         float left = 0.0f;
         WatchPicture picture;
-    } slots_[2];
+    } slots_[kPlayers];
     struct Gone
     {
         std::string user;
         float left = 0.0f;
-    } gone_[2];
+    } gone_[kPlayers];
     unsigned order_ = 0;
 
     static void over(Slot &slot, const std::string &why)

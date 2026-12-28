@@ -110,7 +110,7 @@ static int told(const char *text)
 #define THAT_ONE "{\"op\":15,\"d\":{\"any\":100,\"555\":70,\"560\":0}}"
 
 static int ends;
-static int seen(const uint8_t *p, size_t n, uint32_t ts, int key_picture, int turn) { (void)n, (void)ts, (void)key_picture, (void)turn; ends += !p; return 1; }
+static int seen(int slot, const uint8_t *p, size_t n, uint32_t ts, int key_picture, int turn) { (void)slot, (void)n, (void)ts, (void)key_picture, (void)turn; ends += !p; return 1; }
 static int opens; // without libdave no camera can be opened
 
 static void with_friend(int i)
@@ -118,29 +118,64 @@ static void with_friend(int i)
     if (i == 5) {
         assert(!camera_on("2") && camera_on("123")); // our own is none of our business
         assert(told(NOTHING) == 1 && !told(THAT_ONE)); // nobody opened it: no picture is asked for
-        opens = camera_watch("123", seen);
+        opens = camera_watch(0, "123", seen);
     }
     if (i == 7) {
         assert(told(THAT_ONE) == opens);
-        camera_stop();
+        camera_stop(0);
     }
     if (i == 8)
-        assert(told(NOTHING) == 1 + opens && ends == opens), opens = camera_watch("123", seen);
+        assert(told(NOTHING) == 1 + opens && ends == opens), opens = camera_watch(0, "123", seen);
     if (i == 11) { // it went off
-        assert(!camera_on("123") && !camera_watched(NULL) && told(NOTHING) == 1 + opens && told(NOBODY) == 1);
-        camera_stop(); // its last word is in
+        assert(!camera_on("123") && !camera_watched(0, NULL) && told(NOTHING) == 1 + opens && told(NOBODY) == 1);
+        camera_stop(0); // its last word is in
         ends = 0;
     }
     if (i == 12) { // on again: it stays closed
-        assert(camera_on("123") && !camera_watched(NULL) && told(THAT_ONE) == 2 * opens && told(NOTHING) == 2 + opens);
-        opens = camera_watch("123", seen);
+        assert(camera_on("123") && !camera_watched(0, NULL) && told(THAT_ONE) == 2 * opens && told(NOTHING) == 2 + opens);
+        opens = camera_watch(0, "123", seen);
     }
     if (i == 13)
-        assert(!camera_on("123") && !camera_watched(NULL)); // the person left
+        assert(!camera_on("123") && !camera_watched(0, NULL)); // the person left
+}
+
+#define SECOND "{\"op\":12,\"d\":{\"user_id\":\"456\",\"video_ssrc\":600,\"rtx_ssrc\":601}}"
+#define BOTH_OFF "{\"op\":15,\"d\":{\"any\":100,\"555\":0,\"560\":0,\"600\":0}}"
+#define BOTH_ON "{\"op\":15,\"d\":{\"any\":100,\"555\":70,\"560\":0,\"600\":70}}"
+#define SECOND_ON "{\"op\":15,\"d\":{\"any\":100,\"555\":0,\"560\":0,\"600\":70}}"
+
+static void with_two(int i)
+{
+    if (i == 5)
+        assert(told(BOTH_OFF) == 1), opens = camera_watch(0, "123", seen) && camera_watch(1, "456", seen);
+    if (i == 6) { // the same two in other places: nothing new to say
+        assert(told(BOTH_ON) == opens);
+        camera_stop(0), camera_stop(1);
+        assert((camera_watch(0, "456", seen) && camera_watch(1, "123", seen)) == opens);
+    }
+    if (i == 7)
+        assert(told(BOTH_ON) == opens), camera_stop(1);
+    if (i == 8)
+        assert(told(SECOND_ON) == opens), camera_stop(0);
+    if (i == 9)
+        assert(told(BOTH_OFF) == 1 + opens);
 }
 
 int main(void)
 {
+    // Op 15 itself: none, one (letter for letter what it was), two, and one that is wanted but not in the list.
+    static const uint32_t list[] = {555, 560, 600};
+    static const camera_want two_wants[] = {{555, 70}, {600, 50}}, not_listed[] = {{9, 70}};
+    const struct { const camera_want *wants; int n; const char *says; } op15[] = {
+        {NULL, 0, BOTH_OFF},
+        {two_wants, 1, "{\"op\":15,\"d\":{\"any\":100,\"555\":70,\"560\":0,\"600\":0}}"},
+        {two_wants, 2, "{\"op\":15,\"d\":{\"any\":100,\"555\":70,\"560\":0,\"600\":50}}"},
+        {not_listed, 1, BOTH_OFF}};
+    for (size_t i = 0; i < sizeof op15 / sizeof *op15; i++) {
+        char *m = voice_json_want(list, 3, op15[i].wants, op15[i].n);
+        assert(!strcmp(m, op15[i].says));
+        free(m);
+    }
     const int dave = (int)daveMaxSupportedProtocolVersion();
     char plain[200], video[400];
     snprintf(plain, sizeof plain, "{\"op\":0,\"d\":{\"server_id\":\"41\",\"user_id\":\"2\",\"session_id\":\"sess\",\"token\":\"tok\","
@@ -176,6 +211,11 @@ int main(void)
     free(s);
 
     free(t);
+    // A picture that claims the number of somebody who has not spoken yet: it is never named (fake_send looks).
+    static const char *const early[] = {HELLO, SESSION, NULL, CAMERA("123", "true"), "{\"op\":12,\"d\":{\"user_id\":\"456\",\"video_ssrc\":9,\"streams\":[{\"ssrc\":9},{\"ssrc\":21}]}}", NULL, ""};
+    t = call();
+    assert(run(t, early, NULL) == -1 && told("{\"op\":15,\"d\":{\"any\":100,\"21\":0,\"555\":0,\"560\":0}}") == 1);
+    free(t);
     // The line drops and is taken up again: resumed as always, the same session, no second word about pictures.
     static const char *const one[] = {HELLO, SESSION, NULL, CAMERA("123", "true"), CAMERA("123", "true"), NULL, ""};
     t = call();
@@ -195,9 +235,18 @@ int main(void)
         CAMERA("123", "false"), NULL, CAMERA("123", "true"), "{\"op\":13,\"d\":{\"user_id\":\"123\"}}", NULL, ""};
     t = call();
     assert(run(t, friend, with_friend) == -1);
-    camera_stop();
+    camera_stop(0);
 
     free(t);
+    // Two friends, both opened, then closed one after the other.
+    static const char *const pair[] = {HELLO, SESSION, CAMERA("123", "true"), SECOND, NULL, NULL, NULL, NULL, NULL, NULL, ""};
+    camera_forget_all();
+    t = call();
+    assert(run(t, pair, with_two) == -1);
+    camera_forget_all();
+    camera_tidy();
+    free(t);
+
     // Odd lists: the order changes, a number comes five times, a camera claims the number of a voice, more than there is room for.
     static const char *const strange[] = {HELLO, SESSION, "{\"op\":5,\"d\":{\"user_id\":\"123\",\"ssrc\":9,\"speaking\":1}}", CAMERA("123", "true"), NULL,
         "{\"op\":12,\"d\":{\"user_id\":\"123\",\"video_ssrc\":555,\"streams\":[{\"ssrc\":555},{\"ssrc\":560}]}}", NULL,
@@ -228,14 +277,14 @@ int main(void)
     cJSON *d = cJSON_Parse("{\"video_ssrc\":700,\"rtx_ssrc\":701}");
     on_camera(t, "456", d);
     assert(camera_on("456"));
-    opens = camera_watch("456", seen);
+    opens = camera_watch(0, "456", seen);
     pthread_mutex_lock(&lock);
     stop_locked();
     pthread_mutex_unlock(&lock);
-    assert(!camera_on("456") && !camera_watched(NULL));
+    assert(!camera_on("456") && !camera_watched(0, NULL));
     on_camera(t, "456", d);
     assert(!camera_on("456"));
-    camera_stop();
+    camera_stop(0);
     cJSON_Delete(d);
     free(t);
 

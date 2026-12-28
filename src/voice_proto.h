@@ -4,6 +4,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "camera.h" // camera_want
 
 #define VOICE_MODE_GCM "aead_aes256_gcm_rtpsize"
 #ifndef HELLO_TIMEOUT_MS // a test takes less
@@ -89,8 +90,8 @@ char *voice_json_identify_video(const char *server_id, const char *channel_id, c
                                 const char *token, int dave_max_version, const char *type);
 char *voice_json_select_video(const char *address, uint16_t port, const char *mode);
 // Op 15 in a call. "any" also covers the voices: at 0 nobody is heard any more. So it stays at 100, as in Discord's app,
-// and every picture somebody sends is named: `size` (1 to 100, camera_wanted) for the one we want (0: none), 0 for the others.
-char *voice_json_want(const uint32_t *pictures, int n, uint32_t want, int size);
+// and every picture somebody sends is named: its size (1 to 100, camera_wanted) for each we want, 0 for the others.
+char *voice_json_want(const uint32_t *pictures, int n, const camera_want *wants, int n_wants);
 struct cJSON;
 // Op 12: the numbers of a person's picture, the best layer. 1 when it is on.
 int voice_video_numbers(const struct cJSON *d, uint32_t *ssrc, uint32_t *rtx_ssrc);

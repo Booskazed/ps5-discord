@@ -330,7 +330,7 @@ struct Voice
     {
         std::string state = "off"; // "off", "starting", "live", "error"
         std::string user, error;   // whose, and why it stopped
-    } watch, watch_camera;        // and somebody's camera
+    } watch, watch_cameras[2];    // and people's cameras, in the core's order
     bool cameras = false;         // the core can show friends' cameras
     std::string broadcast;        // Go Live: "off", "starting", "live", "error"
     std::string broadcast_error;  // why it stopped, when it did
@@ -641,7 +641,7 @@ struct Snapshot
 {
     std::vector<WatchPicture> watching; // in the order they were opened
     int watch_limit = 0;                // how many at once; 0: this core cannot show any, so nothing offers it
-    int watch_each = 0;                 // how many streams, and how many cameras; 0: only the limit counts
+    int watch_each[2] = {0, 0};         // how many streams, and how many cameras; 0: only the limit counts
     unsigned account = 0; // client generation, changes whenever account data is reset
     std::int32_t console_user = -1; // core's effective console owner; never the managed dummy
     std::uint32_t console_generation = 0;

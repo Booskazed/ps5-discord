@@ -71,9 +71,9 @@ typedef struct {
     int n_pictures;
     uint32_t voices[PICTURES];   // numbers known as voices, also after a resume, when the engine has to learn them again
     unsigned n_voices;
-    uint32_t said[PICTURES], wanted; // what op 15 said last: the pictures' numbers, and which one is wanted, 0 none
-    int size; // and how large
-    int n_said;
+    uint32_t said[PICTURES]; // what op 15 said last: the pictures' numbers,
+    camera_want wants[CAMERAS]; // and which of them are wanted, how large
+    int n_said, n_wants;
     int64_t want_ms;             // and when, 0 never
     int logged12, logged15;      // lines written about them
     char err[256];
@@ -1402,12 +1402,24 @@ static void cameras_gone(vthread *t)
     pthread_mutex_unlock(&lock);
 }
 
+static void know_voice(vthread *t, uint32_t ssrc)
+{
+    for (unsigned i = 0; i < t->n_voices && i < PICTURES; i++)
+        if (t->voices[i] == ssrc)
+            return;
+    // ponytail: PICTURES voices in one connection, then in place of the oldest; by person, forgotten when they leave,
+    // if calls ever see more
+    t->voices[t->n_voices++ % PICTURES] = ssrc;
+}
+
 // d: op 12, NULL when the person left.
 static void on_camera(vthread *t, const char *user, cJSON *d)
 {
     uint32_t ssrc = 0, rtx = 0;
     if (!user || strcmp(user, t->user_id) == 0)
         return;
+    if (d && num(d, "audio_ssrc")) // known before they speak, so nobody else's picture can claim it
+        know_voice(t, (uint32_t)num(d, "audio_ssrc"));
     if (d && !voice_video_numbers(d, &ssrc, &rtx))
         ssrc = 0;
     uint32_t all[8];
@@ -1444,16 +1456,6 @@ static void on_camera(vthread *t, const char *user, cJSON *d)
     pthread_mutex_unlock(&lock);
 }
 
-static void know_voice(vthread *t, uint32_t ssrc)
-{
-    for (unsigned i = 0; i < t->n_voices && i < PICTURES; i++)
-        if (t->voices[i] == ssrc)
-            return;
-    // ponytail: PICTURES voices in one connection, then in place of the oldest; by person, forgotten when they leave,
-    // if calls ever see more
-    t->voices[t->n_voices++ % PICTURES] = ssrc;
-}
-
 static int is_voice(vthread *t, uint32_t ssrc)
 {
     if (vau_is_voice(ssrc))
@@ -1470,12 +1472,19 @@ static int want_camera(vthread *t)
 {
     if (!t->video || !t->healthy)
         return 0;
+    camera_want wants[CAMERAS];
     pthread_mutex_lock(&lock);
-    int size = 0;
-    const uint32_t want = cur == t ? camera_wanted(&size) : 0;
+    const int n_wants = cur == t ? camera_wanted(wants) : 0;
     pthread_mutex_unlock(&lock);
-    if (!want && t->wanted)
-        camera_tidy();
+    for (int i = 0; i < t->n_wants; i++) { // one that was wanted is not any more: its memory may be waiting
+        int k = 0;
+        while (k < n_wants && wants[k].ssrc != t->wants[i].ssrc)
+            k++;
+        if (k == n_wants) {
+            camera_tidy();
+            break;
+        }
+    }
     uint32_t all[PICTURES];
     int n = 0;
     for (int i = 0; i < t->n_pictures; i++) { // in order, each once; a voice's number is never touched, whoever claims it
@@ -1488,15 +1497,18 @@ static int want_camera(vthread *t)
         memmove(all + at + 1, all + at, (size_t)(n++ - at) * sizeof *all);
         all[at] = one;
     }
-    if (t->wanted == want && t->size == size && t->n_said == n && memcmp(t->said, all, (size_t)n * sizeof *all) == 0)
+    if (t->n_wants == n_wants && memcmp(t->wants, wants, (size_t)n_wants * sizeof *wants) == 0 && t->n_said == n &&
+        memcmp(t->said, all, (size_t)n * sizeof *all) == 0)
         return 0;
-    if (send_json(t, voice_json_want(all, n, want, size)) != 0)
+    if (send_json(t, voice_json_want(all, n, wants, n_wants)) != 0)
         return -1; // said again once the line is back
-    LOG("voice: op 15 sent, any 100, %d pictures 0, one %d", n - (want != 0), size);
+    LOG("voice: op 15 sent, any 100, %d pictures 0, one %d", n - n_wants, n_wants ? wants[0].wish : 0);
+    if (n_wants > 1)
+        LOG("voice: op 15 asks for a second picture, %d", wants[1].wish);
     memcpy(t->said, all, (size_t)n * sizeof *all);
     t->n_said = n;
-    t->wanted = want;
-    t->size = size;
+    memcpy(t->wants, wants, (size_t)n_wants * sizeof *wants);
+    t->n_wants = n_wants;
     t->want_ms = mono_ms();
     t->logged15 = 0;
     return 0;
@@ -1594,11 +1606,12 @@ static int run_session(vthread *t)
         first = voice_json_resume(t->server_id, t->session_id, t->token, t->seq_ack);
     } else {
         cameras_gone(t); // a new session has other numbers, and says them
+        if (t->video)
+            camera_tidy(); // n_wants is forgotten here, so want_camera() would not see that they ended
         t->video = cameras;
         t->n_pictures = t->n_said = 0;
         t->n_voices = 0;
-        t->wanted = 0;
-        t->size = 0;
+        t->n_wants = 0;
         t->want_ms = 0;
         if (t->video)
             LOG("voice: identifying with video");

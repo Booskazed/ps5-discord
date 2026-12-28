@@ -578,7 +578,7 @@ int main(int argc, char **argv)
         snapshot.voice.state = discord::VoiceState::connected;
         for (discord::VoiceSeat &seat : snapshot.seats[snapshot.voice.channel_id])
             seat.streaming = true;
-        snapshot.watch_limit = 2, snapshot.watch_each = 1;
+        snapshot.watch_limit = 3, snapshot.watch_each[0] = 1, snapshot.watch_each[1] = 2;
         step(hui::Direction::none, hui::action_bit(hui::Action::west));
         step(hui::Direction::up);
         step(hui::Direction::none, hui::action_bit(hui::Action::menu));

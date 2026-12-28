@@ -406,7 +406,8 @@ int main()
     // Voice audio: the mic and the core's audio socket. Its playback is a
     // voice ring on the mixer, attached before the audio thread starts.
     ps5::VoiceAudio voice_audio;
-    ps5::StreamPlayer players[2]{ps5::StreamPlayer(false), ps5::StreamPlayer(true)}; // the stream, the camera
+    ps5::StreamPlayer players[discord::Watching::kPlayers]{ps5::StreamPlayer(0), ps5::StreamPlayer(1),
+                                                           ps5::StreamPlayer(2)}; // the stream, the cameras
     discord::Watching watching;
     voice_audio.start();
     mixer.attach_voice(&voice_audio.playback());
@@ -422,7 +423,7 @@ int main()
 
     const std::function<void(const discord::Request &)> submit = [&client, &watching](const discord::Request &r) {
         if (r.kind == discord::Request::Kind::watch_close)
-            watching.closed(r.content == "camera");
+            watching.closed(r.content == "camera", r.user_id);
         else if (r.kind == discord::Request::Kind::watch_open)
             watching.opened(r.content == "camera", r.user_id);
         client.submit(r);
@@ -610,11 +611,11 @@ int main()
             snapshot.voice.mic_level = voice_audio.mic_level();
         }
         snapshot.utc_offset_minutes = utc_offset;
-        discord::WatchFeed feeds[2];
+        discord::WatchFeed feeds[discord::Watching::kPlayers];
         std::vector<discord::Request> watch_requests;
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < discord::Watching::kPlayers; ++i)
         {
-            players[i].update(watching.wanted(i == 1), in_background);
+            players[i].update(watching.wanted(i), in_background);
             feeds[i] = {players[i].texture(), players[i].aspect(), players[i].problem()};
         }
         watching.step(snapshot, feeds, dt, watch_requests);

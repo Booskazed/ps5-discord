@@ -212,6 +212,63 @@ int main()
     const screens::Ink ink{fonts, art};
     ui::Feedback feedback;
 
+    // Three places, one for a stream and two for cameras: the third camera asks and lists the cameras only, the stream is
+    // not touched; a camera that shows only why it ended makes room without a word.
+    {
+        discord::Snapshot s = call_of({"me", "a", "b", "c", "d"});
+        s.voice.cameras = true;
+        s.watch_limit = 3, s.watch_each[0] = 1, s.watch_each[1] = 2;
+        for (std::size_t i = 1; i < 5; ++i)
+            s.seats["raid"][i].camera = s.seats["raid"][i].streaming = true;
+        s.watching = {{"a"}, {"a", true}, {"b", true}};
+        s.watching[0].heard = true;
+        screens::VoiceRoom room(ink);
+        room.open("raid");
+        const auto &stage = Room::stage(room);
+        Driver d{room, s, feedback};
+        std::vector<discord::Request> more;
+        const auto watch = [&](const char *user, bool camera) {
+            more.clear();
+            Room::watch(room, s, user, camera, more);
+            for (const discord::Request &r : more) discord::apply_sample(s, r);
+            d.run({});
+        };
+        d.run({});
+        watch("c", true);
+        assert(Look::asks(stage) && more.empty() && Look::pointed(stage) == "b/camera");
+        d.move(Direction::right);
+        assert(Look::pointed(stage) == "b/camera");
+        d.move(Direction::left), d.move(Direction::left);
+        assert(Look::pointed(stage) == "a/camera"); // the stream is not among them
+        d.press(Action::confirm);
+        assert(d.asked.size() == 2 && d.asked[0].kind == Kind::watch_close && d.asked[0].user_id == "a" && d.asked[0].content == "camera" &&
+               d.asked[1].user_id == "c" && !Look::asks(stage));
+        assert(s.watching.size() == 3 && !s.watching[0].camera && s.watching[0].user_id == "a");
+        watch("d", false); // a stream has one place: nothing to ask
+        assert(more.size() == 2 && more[0].user_id == "a" && more[0].content == "stream" && more[1].user_id == "d" && !Look::asks(stage));
+        // The stream going away is no place for a camera; a camera going away is.
+        watch("a", true);
+        assert(Look::asks(stage));
+        std::erase_if(s.watching, [](const auto &p) { return !p.camera; });
+        d.run({});
+        assert(Look::asks(stage) && d.asked.empty());
+        std::erase_if(s.watching, [](const auto &p) { return p.user_id == "b"; });
+        d.run({});
+        assert(!Look::asks(stage) && s.watching.size() == 2);
+        s.watching[0].state = discord::WatchPicture::State::ended;
+        const std::string old = s.watching[0].user_id;
+        watch("b", true);
+        assert(!Look::asks(stage) && more.size() == 2 && more[0].user_id == old && more[1].user_id == "b" && s.watching.size() == 2);
+        // One of them ends while the question is open: that one makes room, the other stays.
+        const std::string stays = s.watching[0].user_id, over = s.watching[1].user_id;
+        watch("d", true);
+        assert(Look::asks(stage));
+        s.watching[1].state = discord::WatchPicture::State::ended;
+        d.run({});
+        assert(!Look::asks(stage) && d.asked.size() == 2 && d.asked[0].kind == Kind::watch_close && d.asked[0].user_id == over &&
+               d.asked[1].user_id == "d" && s.watching.size() == 2 && s.watching[0].user_id == stays);
+    }
+
     // Cross, Options, Circle and L2 over streams.
     {
         discord::Snapshot s = call_of({"me", "mira", "theo", "ana", "jo"});
@@ -498,10 +555,14 @@ int main()
         assert(Look::tiles(stage, s) == 2 && !stage.active());
     }
 
-    // A long walk: any press at any time while people, streams and pictures come and go.
+    // A long walk: any press at any time while people, streams and pictures come and go. Once with any number of places,
+    // once with three, as a call with cameras has them.
+    for (const bool three : {false, true})
     {
         discord::Snapshot s = call_of({"me", "mira", "theo", "ana", "jo"});
         s.voice.cameras = true;
+        if (three)
+            s.watch_limit = 3, s.watch_each[0] = 1, s.watch_each[1] = 2;
         screens::VoiceRoom room(ink);
         room.open("raid");
         const auto &stage = Room::stage(room);
@@ -527,11 +588,22 @@ int main()
                 case 1: all[who].camera = !all[who].camera; break;
                 case 2: if (!s.watching.empty()) s.watching.erase(s.watching.begin() + static_cast<long>(dice() % s.watching.size())); break;
                 case 3: if (all.size() > 1 && all[who].user_id != "me") all.erase(all.begin() + static_cast<long>(who)); break;
-                case 4: s.watch_limit = 1 + static_cast<int>(dice() % 4); while (static_cast<int>(s.watching.size()) > s.watch_limit) s.watching.pop_back(); break;
+                case 4:
+                    if (three) // one shows only why it ended
+                    {
+                        if (!s.watching.empty()) s.watching[dice() % s.watching.size()].state = discord::WatchPicture::State::ended;
+                        break;
+                    }
+                    s.watch_limit = 1 + static_cast<int>(dice() % 4);
+                    while (static_cast<int>(s.watching.size()) > s.watch_limit) s.watching.pop_back();
+                    break;
                 default: if (all.size() < 12) all.push_back({"p" + std::to_string(joined++)}), all.back().streaming = true;
                 }
             }
             const bool stays = d.run(in);
+            if (three) // only a camera is ever asked about, and only cameras are offered
+                assert(!Look::asks(stage) || Look::pointed(stage).ends_with("/camera"));
+            assert(!three || std::count_if(s.watching.begin(), s.watching.end(), [](const auto &p) { return p.camera; }) <= 2);
             const int control = Room::control(room);
             if (!stays) room.open("raid");
             for (const auto &r : d.asked) assert(r.kind != Kind::voice_leave || control == 4), opened += r.kind == Kind::watch_open;
@@ -548,7 +620,7 @@ int main()
             assert(!s.watching.empty() || !d.asked.empty() || (!stage.covers() && !Look::one(stage)));
             assert(!stage.active() || Look::asks(stage) || !d.asked.empty() || !stays || Look::focus_ok(stage, s));
         }
-        assert(opened > 50 && fulls > 50 && questions > 20 && menus > 50 && panels > 50);
+        assert(opened > 50 && fulls > 50 && questions > (three ? 0u : 20u) && menus > 50 && panels > 50);
         // Another room: no picture comes along.
         s.watch_limit = 2, s.watching = {{"mira"}};
         discord::Request leave_room;

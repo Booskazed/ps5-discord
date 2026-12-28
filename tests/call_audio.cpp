@@ -570,12 +570,12 @@ int main()
         };
         person();
         assert(face.row == Row::volume && face.at == 0); // this core shows nothing: volume and mute only
-        s.watch_limit = s.watch_each = 1;
+        s.watch_limit = 1, s.watch_each[0] = 1, s.watch_each[1] = 2;
         person();
         assert(face.row == Row::watch);
         move(Direction::down);
         assert(face.row == Row::volume); // streams, but no cameras
-        s.voice.cameras = true, s.watch_limit = 2;
+        s.voice.cameras = true, s.watch_limit = 3;
         person();
         move(Direction::down);
         assert(face.row == Row::camera && press(Action::confirm) && requests.size() == 1 && requests[0].kind == Kind::watch_open &&
@@ -591,12 +591,16 @@ int main()
         seats[2].streaming = false;
         move(Direction::right);
         assert(face.row == Row::volume && requests.empty()); // nor does Left or Right change the volume
-        // Another camera takes the place of the one there is.
+        // Another stream takes the place of the one there is; a second camera has a place of its own.
+        s.watching = {{"2"}};
+        Relay::watch(room, s, "3", false, requests);
+        assert(requests.size() == 2 && requests[0].kind == Kind::watch_close && requests[0].user_id == "2" && requests[0].content == "stream" &&
+               requests[1].kind == Kind::watch_open && requests[1].user_id == "3");
+        requests.clear();
         s.watching = {{"2", true}};
         seats[1].camera = true;
         Relay::watch(room, s, "3", true, requests);
-        assert(requests.size() == 2 && requests[0].kind == Kind::watch_close && requests[0].user_id == "2" && requests[0].content == "camera" &&
-               requests[1].kind == Kind::watch_open && requests[1].user_id == "3");
+        assert(requests.size() == 1 && requests[0].kind == Kind::watch_open && requests[0].user_id == "3");
         requests.clear();
         Relay::watch(room, s, "3", false, requests); // a stream has a place of its own
         assert(requests.size() == 1 && requests[0].kind == Kind::watch_open && requests[0].content == "stream");

@@ -46,8 +46,8 @@ extern "C"
     std::int64_t sceKernelGetDirectMemorySize();
 }
 
-#ifndef STREAM_CORE_PORT // the laptop's check has its own two
-#define STREAM_CORE_PORT 9043 // and the next one for a camera
+#ifndef STREAM_CORE_PORTS // the laptop's check has its own
+#define STREAM_CORE_PORTS 9043, 9044, 9047 // the core's links (src/watch.h): the stream, the two cameras
 #define STREAM_CORE_KEY core_key()
 #endif
 
@@ -439,9 +439,11 @@ int connect_core(int port)
     return -1;
 }
 
+constexpr int kCorePorts[] = {STREAM_CORE_PORTS};
+
 struct Link
 {
-    int port = STREAM_CORE_PORT;
+    int port = kCorePorts[0];
     std::mutex lock;
     std::deque<Frame> queue; // lock; an end mark is only ever first
     bool need_key = true;    // lock: only a keyframe goes in
@@ -612,7 +614,7 @@ struct Link
                 asked_at = 0;
                 if (send_all(fd, key.data(), key.size(), began + 1000000))
                 {
-                    sys::log("[STREAM] connected to the core, %s", port == STREAM_CORE_PORT ? "stream" : "camera");
+                    sys::log("[STREAM] connected to the core, %s", port == kCorePorts[0] ? "stream" : "camera");
                     read(fd);
                     over(); // a stream does not outlive its link
                 }
@@ -834,10 +836,10 @@ struct StreamPlayer::State
     }
 };
 
-StreamPlayer::StreamPlayer(bool camera) : s_(std::make_unique<State>())
+StreamPlayer::StreamPlayer(int link) : s_(std::make_unique<State>())
 {
-    s_->camera = camera;
-    s_->link.port = STREAM_CORE_PORT + camera;
+    s_->camera = link > 0;
+    s_->link.port = kCorePorts[link];
 }
 StreamPlayer::~StreamPlayer()
 {

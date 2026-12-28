@@ -61,6 +61,25 @@ bool ended(const discord::WatchPicture *p) // only the reason why it ended stand
     return p && p->state == discord::WatchPicture::State::ended;
 }
 
+// The pictures one of which has to make room for another stream or camera; none: there is a place. A kind with places of
+// its own is asked about its own pictures only.
+std::vector<const discord::WatchPicture *> in_the_way(const discord::Snapshot &s, bool camera)
+{
+    const int each = s.watch_each[camera];
+    std::vector<const discord::WatchPicture *> all, kind;
+    for (const discord::WatchPicture &p : s.watching)
+    {
+        all.push_back(&p);
+        if (p.camera == camera)
+            kind.push_back(&p);
+    }
+    if (each && static_cast<int>(kind.size()) >= each)
+        return kind;
+    if (static_cast<int>(all.size()) < s.watch_limit)
+        return {};
+    return each && !kind.empty() ? kind : all;
+}
+
 BigPicture rule_of(const discord::Snapshot &s)
 {
     return static_cast<BigPicture>(std::clamp(s.prefs.call_big_picture, 0, 2));
@@ -157,7 +176,7 @@ std::vector<WatchStage::Row> WatchStage::rows(const discord::Snapshot &s, const 
     std::vector<Row> out;
     if (!item.picture->camera)
         out = {Row::volume};
-    if (!item.picture->camera && s.watch_each != 1) // which one of several is heard
+    if (!item.picture->camera && s.watch_each[0] != 1) // which one of several is heard
         out.insert(out.begin(), Row::listen);
     if (!one_ || key_of(*item.picture) != big_)
     {
@@ -346,24 +365,29 @@ void WatchStage::watch(const discord::Snapshot &s, const std::string &user, bool
         return; // the next tick goes there
     if (here != s.watching.end()) // only the reason why it ended stands there: its place is free
         return requests.push_back(ask(discord::Request::Kind::watch_open, user, camera));
-    // One of a kind only: the new one takes its place, there is nothing to ask.
-    if (const auto same = std::find_if(s.watching.begin(), s.watching.end(), [&](const discord::WatchPicture &p) { return p.camera == camera; });
-        s.watch_each == 1 && same != s.watching.end())
+    const std::vector<const discord::WatchPicture *> way = in_the_way(s, camera);
+    if (way.empty())
     {
-        requests.push_back(ask(discord::Request::Kind::watch_close, same->user_id, camera));
-        return requests.push_back(ask(discord::Request::Kind::watch_open, user, camera));
+        if (s.watch_limit > 0) // 0: no place at all
+            requests.push_back(ask(discord::Request::Kind::watch_open, user, camera));
+        return;
     }
-    if (static_cast<int>(s.watching.size()) < s.watch_limit)
-        return requests.push_back(ask(discord::Request::Kind::watch_open, user, camera));
-    if (s.watching.empty())
-        return; // no place at all
+    // A kind with one place, or a picture that shows only why it ended: the new one takes it, there is nothing to ask.
+    if (const int each = s.watch_each[camera]; each)
+        if (const auto over = std::find_if(way.begin(), way.end(), [](const discord::WatchPicture *p) { return ended(p); });
+            each == 1 || over != way.end())
+        {
+            const discord::WatchPicture &old = **(over != way.end() ? over : way.begin());
+            requests.push_back(ask(discord::Request::Kind::watch_close, old.user_id, old.camera));
+            return requests.push_back(ask(discord::Request::Kind::watch_open, user, camera));
+        }
     ask_user_ = user;
     ask_camera_ = camera;
     // Points at the one that costs least to lose: the newest that is not heard.
-    ask_at_ = key_of(s.watching.front());
-    for (const discord::WatchPicture &p : s.watching)
-        if (!p.heard)
-            ask_at_ = key_of(p);
+    ask_at_ = key_of(*way.front());
+    for (const discord::WatchPicture *p : way)
+        if (!p->heard)
+            ask_at_ = key_of(*p);
 }
 
 void WatchStage::follow(const discord::Snapshot &s, bool hold, float dt)
@@ -495,9 +519,10 @@ WatchStage::Result WatchStage::update(const discord::Snapshot &s, const hui::Inp
 
     if (!ask_at_.empty()) // which one makes room?
     {
-        const int n = static_cast<int>(s.watching.size());
+        const std::vector<const discord::WatchPicture *> way = in_the_way(s, ask_camera_);
+        const int n = static_cast<int>(way.size());
         int here = 0;
-        while (here < n && key_of(s.watching[static_cast<std::size_t>(here)]) != ask_at_)
+        while (here < n && key_of(*way[static_cast<std::size_t>(here)]) != ask_at_)
             ++here;
         const discord::VoiceSeat *seat = seat_of(s, ask_user_);
         if (!seat || !(ask_camera_ ? seat->camera : seat->streaming) || s.watch_limit <= 0) // gone while the question was open
@@ -506,22 +531,22 @@ WatchStage::Result WatchStage::update(const discord::Snapshot &s, const hui::Inp
             ask_at_.clear();
             want_.clear();
         }
-        else if (n < s.watch_limit) // one ended meanwhile
-        {
-            requests.push_back(ask(Kind::watch_open, ask_user_, ask_camera_));
+        else if (!n || (s.watch_each[ask_camera_] && std::any_of(way.begin(), way.end(), [](const discord::WatchPicture *p) { return ended(p); })))
+        { // one ended meanwhile: nothing has to make room any more
             ask_at_.clear();
+            watch(s, std::string(ask_user_), ask_camera_, requests);
         }
         else if (here == n) // the one pointed at is gone: the press was for it, so only the choice moves
-            ask_at_ = key_of(s.watching.front());
+            ask_at_ = key_of(*way.front());
         else if (dx)
         {
             const int next = std::clamp(here + dx, 0, n - 1);
             feedback.play(next == here ? Cue::error : Cue::focus);
-            ask_at_ = key_of(s.watching[static_cast<std::size_t>(next)]);
+            ask_at_ = key_of(*way[static_cast<std::size_t>(next)]);
         }
         else if (input.is_pressed(Action::confirm))
         {
-            const discord::WatchPicture &p = s.watching[static_cast<std::size_t>(here)];
+            const discord::WatchPicture &p = *way[static_cast<std::size_t>(here)];
             requests.push_back(ask(Kind::watch_close, p.user_id, p.camera));
             requests.push_back(ask(Kind::watch_open, ask_user_, ask_camera_));
             feedback.play(Cue::toggle);
@@ -975,7 +1000,8 @@ void WatchStage::draw_over(const discord::Snapshot &s, DrawList &list) const
         }
     if (!ask_at_.empty())
     {
-        const std::size_t n = s.watching.size();
+        const std::vector<const discord::WatchPicture *> way = in_the_way(s, ask_camera_);
+        const std::size_t n = way.size();
         const float w = n > 2 ? 300.0f : 368.0f, h = w * 9.0f / 16.0f;
         const float wide = std::max(820.0f, static_cast<float>(n) * (w + 20.0f) + 60.0f);
         const Rect panel{960.0f - wide * 0.5f, 300.0f, wide, h + 210.0f};
@@ -983,14 +1009,14 @@ void WatchStage::draw_over(const discord::Snapshot &s, DrawList &list) const
         list.shadow(panel, 24.0f, 50.0f, Color::rgb(0, 0.5f));
         list.rounded_rect(panel, 24.0f, kRaised);
         const float room = panel.w - 80.0f;
-        const std::string title = Tn("{0} picture is the limit", "{0} pictures are the limit", s.watch_limit);
+        const std::string title = Tn("{0} picture is the limit", "{0} pictures are the limit", static_cast<int>(n));
         ui::text(list, ink_.fonts.semibold, title, panel.x + 40.0f, panel.y + 64.0f, fit_size(ink_.fonts.semibold, title, 34.0f, room), kText);
         const std::string line = Tf("Which one should make room for {0}?", {name_of(s, ask_user_)});
         const float small = fit_size(ink_.fonts.regular, line, 25.0f, room);
         ui::text(list, ink_.fonts.regular, fit(ink_.fonts.regular, line, small, room), panel.x + 40.0f, panel.y + 106.0f, small, kDim);
         for (std::size_t i = 0; i < n; ++i)
         {
-            const discord::WatchPicture &p = s.watching[i];
+            const discord::WatchPicture &p = *way[i];
             const Item item{p.user_id, p.user_id, seat_of(s, p.user_id), &p};
             const Rect r{960.0f + (static_cast<float>(i) - static_cast<float>(n) * 0.5f) * (w + 20.0f) + 10.0f, panel.y + 144.0f, w, h};
             picture(list, s, item, r, 14.0f, false);
