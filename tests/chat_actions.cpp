@@ -91,6 +91,15 @@ int main()
         move(hui::Direction::down); // the message's reactions
     };
 
+    // Whichever row has the focus, Cross stands there and nowhere else.
+    {
+        const std::vector<screens::Action_> rows = screens::actions_for(m, true);
+        assert(rows.size() == 4 && rows[0].act == screens::Act::reply);
+        for (std::size_t focus = 0; focus <= rows.size(); ++focus) // the last: in the reactions below
+            for (std::size_t i = 0; i < rows.size(); ++i)
+                assert((screens::row_button(rows[i], i == focus) == hui::ui::Button::cross) == (i == focus));
+    }
+
     // The focused (last) of two reactions goes: the focus falls back onto the remaining one.
     m.reactions = {{kHeart, "", 1, false}, {kThumbs, "", 2, true}};
     to_first_reaction();

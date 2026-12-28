@@ -1542,7 +1542,7 @@ static void stats(int64_t now)
         return;
     if (st_at)
         LOG("voice audio: 5 s rx %u (no peer %u, no key %u, open failed %u) decoded %u mixed %u to app %u B, "
-            "mic %u B, sent %u (seal failed %u)", st_rx, st_nopeer, st_nokey, st_open_fail, st_decoded, st_mixed,
+            "mic %u B, sent %u (not sealed %u)", st_rx, st_nopeer, st_nokey, st_open_fail, st_decoded, st_mixed,
             st_out_bytes, st_mic_bytes, st_sent, st_seal_fail);
     unsigned refused = 0;
     for (int i = 0; i < VAU_REFUSALS; i++)
