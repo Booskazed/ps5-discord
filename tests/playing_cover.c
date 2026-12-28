@@ -386,6 +386,12 @@ static void homebrew_list(void)
     expect("PPSA99015", 0, 0, 0, 0, "P", "");
     aged(homebrew_stamp, CATALOG_WAIT - 60);
     expect("PPSA99016", 0, 0, 0, 0, "P", "");
+    // All three are looked up again when the next try is allowed.
+    for (int i = 0; i < 3; i++) {
+        const char *const waiting[] = {"PPSA99014", "PPSA99015", "PPSA99016"};
+        const int64_t wait = covers[slot_of(waiting[i])].retry - now_ms();
+        assert(wait > (CATALOG_WAIT - 60) * 1000LL && wait <= CATALOG_WAIT * 1000LL);
+    }
     static const size_t cuts[] = {1024, 1024 + 512, 1024 + 512 + 300}; // the end mark, an entry's text, half its header too
     for (size_t i = 0; i < sizeof cuts / sizeof *cuts; i++) {
         catalog_gz_len = make_tar_gz(v1, sizeof v1 / sizeof *v1, cuts[i], gz, sizeof gz);
@@ -411,6 +417,7 @@ static void homebrew_list(void)
     // Not again for a day, whatever is asked; then once. A clock set back does not block it.
     aged(homebrew_stamp, CATALOG_WAIT + 1);
     expect("PPSA99017", 0, 0, 0, 0, "P", "");
+    assert(!covers[slot_of("PPSA99017")].retry); // the list is fresh and does not know it
     catalog_gz_len = make_tar_gz(v2, sizeof v2 / sizeof *v2, 0, gz, sizeof gz);
     aged(homebrew_catalog, CATALOG_AGE + 1);
     expect("PPSA99303", 0, 0, 0, 0, "PC", "mp:list");
@@ -457,7 +464,7 @@ static void homebrew_list(void)
 }
 
 // PS5SX2's state from a made-up emulator on this machine.
-static atomic_int ps2_mode, ps2_asked; // 0 a game, 1 browsing, 2 never answers, 3 a letter now and then
+static atomic_int ps2_mode, ps2_asked; // 0 a game, 1 browsing, 2 never answers, 3 a letter now and then, 4 a game, but late
 static int ps2_socket;
 
 static void *ps2_server(void *arg)
@@ -473,10 +480,12 @@ static void *ps2_server(void *arg)
             break;
         }
         assert(recv(fd, req, sizeof req, 0) > 0 && strncmp(req, "GET /api/state ", 15) == 0);
-        const char *body = mode == 0 ? "HTTP/1.0 200 OK\r\n\r\n{\"app\":\"PS5SX2\",\"mode\":\"game\",\"playing\":"
+        if (mode == 4)
+            usleep(400000);
+        const char *body = mode == 0 || mode == 4 ? "HTTP/1.0 200 OK\r\n\r\n{\"app\":\"PS5SX2\",\"mode\":\"game\",\"playing\":"
                                        "{\"serial\":\"SLUS-20312\",\"title\":\"Final Fantasy X\"}}"
                                      : "HTTP/1.0 200 OK\r\n\r\n{\"app\":\"PS5SX2\",\"mode\":\"menu\"}";
-        if (mode < 2 && send(fd, body, strlen(body), MSG_NOSIGNAL) != (ssize_t)strlen(body))
+        if ((mode < 2 || mode == 4) && send(fd, body, strlen(body), MSG_NOSIGNAL) != (ssize_t)strlen(body))
             perror("ps2 server"); // the look that waited is over
         for (int i = 0; mode == 3 && i < 100 && send(fd, "x", 1, MSG_NOSIGNAL) == 1; i++)
             usleep(100000);
@@ -555,6 +564,29 @@ static void ps2_state(void)
     usleep(300000);
     look(PS5SX2_TITLE, PS5SX2_TITLE, "PS5SX2", "");
     playing_forget(); // another account starts without it
+    look(PS5SX2_TITLE, PS5SX2_TITLE, "PS5SX2", "");
+    // Another look meanwhile does not make a slow round useless.
+    playing_forget();
+    atomic_store(&ps2_mode, 4);
+    for (int i = 0; i < 2; i++) {
+        char t[16] = PS5SX2_TITLE, n[128] = "PS5SX2", d[64] = "";
+        add_extra(t, n, sizeof n, d, sizeof d);
+    }
+    finish();
+    look(PS5SX2_TITLE, "PS2:SLUS-20312", "Final Fantasy X", playing);
+    // Nor does a round that began before, though the same title is looked at again meanwhile.
+    playing_forget();
+    atomic_store(&ps2_mode, 4);
+    for (int i = 0; i < 2; i++) {
+        char t[16] = PS5SX2_TITLE, n[128] = "PS5SX2", d[64] = "";
+        add_extra(t, n, sizeof n, d, sizeof d);
+        assert(thread_count == 1);
+        if (i == 0)
+            playing_forget();
+    }
+    finish();
+    assert(!extra.at);
+    atomic_store(&ps2_mode, 0);
     look(PS5SX2_TITLE, PS5SX2_TITLE, "PS5SX2", "");
     // While a round runs no second one starts, and a round for a title that left changes nothing.
     atomic_store(&ps2_mode, 2);

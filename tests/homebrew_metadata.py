@@ -48,7 +48,8 @@ with tempfile.TemporaryDirectory() as name:
     out = folder / "out.json"
     whole = packed({"a": app("PPSA99000"), "bad": b"{", "latin": b'"\xe9"', "big": b" " * (tool.MAX_APP + 1),
                     "deep": b"[" * tool.MAX_APP, "long": app("PPSA99003").replace(b".png", b"x" * tool.MAX_URL),
-                    "half": app("PPSA99004").replace(b".png", b"\\ud800"), "b": app("PPSA99001")})
+                    "half": app("PPSA99004").replace(b".png", b"\\ud800"), "b": app("PPSA99001"),
+                    "line": app("PPSA99005\n")})
     # One bad entry does not stop the others.
     assert run(folder, gzip.compress(whole)) == 0
     first = out.read_text()
@@ -69,11 +70,12 @@ with tempfile.TemporaryDirectory() as name:
     assert out.read_text() == first
 
     # A write that fails half way leaves the old file, and nothing beside it.
-    def half(self, text, encoding):
-        self.write_bytes(text.encode(encoding)[:10])
+    def half(self, data):
+        with self.open("wb") as f:
+            f.write(data[:10])
         raise OSError("disk full")
 
-    with mock.patch.object(tool.Path, "write_text", half):
+    with mock.patch.object(tool.Path, "write_bytes", half):
         try:
             run(folder, gzip.compress(more))
             raise AssertionError("no error")

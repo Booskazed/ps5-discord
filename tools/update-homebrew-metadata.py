@@ -113,7 +113,7 @@ def main() -> int:
         title_id = app.get("titleid", "")
         icon_url = app.get("icon_url", "")
         page_url = app.get("source_repo", "")
-        if not isinstance(title_id, str) or not TITLE_ID_RE.match(title_id):
+        if not isinstance(title_id, str) or not TITLE_ID_RE.fullmatch(title_id):
             continue
         if not usable(icon_url):
             continue
@@ -157,7 +157,7 @@ def main() -> int:
     # Whole or not at all: the old file stays until the new one is complete.
     part = args.output.with_name(args.output.name + ".tmp")
     try:
-        part.write_text(rendered, encoding="utf-8")
+        part.write_bytes(rendered.encode("utf-8"))
         os.replace(part, args.output)
     finally:
         part.unlink(missing_ok=True)

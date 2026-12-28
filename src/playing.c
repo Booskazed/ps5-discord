@@ -783,10 +783,12 @@ typedef struct {
     char name[128], detail[64];
     int64_t at;      // when it was found (now_ms), 0 not yet
     int missed;      // the emulator did not answer the last round
+    unsigned gen;    // extra_gen when its round began
 } extra_info;
 static pthread_mutex_t extra_lock = PTHREAD_MUTEX_INITIALIZER;
 static char extra_wanted[16]; // the title in front at the last look
 static int64_t extra_looked;  // and when that was
+static unsigned extra_gen;    // counts the times that began anew: an older round's finding is dropped
 static extra_info extra;
 static atomic_int extra_busy; // one thread at a time
 
@@ -826,7 +828,7 @@ static void *extra_round(void *arg)
     }
     x->at = now_ms();
     pthread_mutex_lock(&extra_lock);
-    if (strcmp(x->title, extra_wanted) == 0) { // else another title is in front by now
+    if (x->gen == extra_gen) { // else another title is in front by now, or sharing was off
         if (state < 0 && extra.ps2[0] && !extra.missed) { // busy for once: the game goes on
             extra.at = x->at;
             extra.missed = 1;
@@ -845,7 +847,7 @@ static void *extra_round(void *arg)
 void playing_forget(void)
 {
     pthread_mutex_lock(&extra_lock);
-    extra_wanted[0] = 0;
+    extra_wanted[0] = 0; // so the next look begins anew
     memset(&extra, 0, sizeof extra);
     pthread_mutex_unlock(&extra_lock);
 }
@@ -867,6 +869,7 @@ static void add_extra(char title[16], char *name, size_t cap, char *detail, size
     pthread_mutex_lock(&extra_lock);
     extra_looked = now_ms();
     if (strcmp(extra_wanted, front) != 0 || extra_looked - extra.at >= EXTRA_AGE_MS) {
+        extra_gen += strcmp(extra_wanted, front) != 0;
         memcpy(extra_wanted, front, sizeof front);
         memset(&extra, 0, sizeof extra);
     }
@@ -877,6 +880,7 @@ static void add_extra(char title[16], char *name, size_t cap, char *detail, size
             snprintf(name, cap, "%s", extra.name);
         }
     }
+    const unsigned gen = extra_gen;
     pthread_mutex_unlock(&extra_lock);
     if (!front[0] || atomic_exchange(&extra_busy, 1))
         return;
@@ -886,6 +890,7 @@ static void add_extra(char title[16], char *name, size_t cap, char *detail, size
     int started = 0;
     if (x && pthread_attr_init(&attr) == 0) {
         memcpy(x->title, front, sizeof front);
+        x->gen = gen;
         pthread_attr_setstacksize(&attr, 256 * 1024);
         started = pthread_create(&t, &attr, extra_round, x) == 0;
         pthread_attr_destroy(&attr);
@@ -1161,6 +1166,7 @@ typedef struct {
     int failed;                 // a source could not be asked, but may answer later
     int last;                   // and this is the last time they are asked
     int left;                   // the title went before the list was asked for: look again if it returns
+    int later;                  // the list could not be downloaded: look again in an hour
     int known;                  // a source has the title, with or without a usable picture
     char icon[400], asset[512]; // the source's picture; what Discord made of it
 } lookup;
@@ -1270,6 +1276,8 @@ static int ask_homebrew_list(lookup *l)
     if (!found && !l->known && !l->failed && !(l->left = !still_shared(l->title)) && catalog_due() &&
         sync_homebrew_now(HOMEBREW_CATALOG, l->title) == 0)
         found = homebrew_lookup(HOMEBREW_CATALOG, l->title, l->icon, sizeof l->icon, NULL, 0) == 0;
+    // No fresh list yet, its download failed: once more when the next try is allowed.
+    l->later = !found && !l->known && !l->failed && !l->left && older_than(HOMEBREW_CATALOG, CATALOG_AGE);
     pthread_mutex_unlock(&one);
     return found;
 }
@@ -1312,6 +1320,8 @@ static void *look_up(void *arg)
             covers[i].retry = now_ms() + ((int64_t)COVER_RETRY_MS << covers[i].tries++);
         else if (l->left)
             covers[i].retry = 1;
+        else if (l->later)
+            covers[i].retry = now_ms() + CATALOG_WAIT * 1000LL;
     }
     pthread_mutex_unlock(&cover_lock);
     free(l->token);
