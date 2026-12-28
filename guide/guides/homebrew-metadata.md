@@ -95,9 +95,10 @@ If your console cannot reach GitHub, make the list on a computer:
 python3 tools/update-homebrew-metadata.py
 ```
 
-This writes `homebrew_catalog.json`. Copy it to `/data/dcord/homebrew_catalog.json` and start Dcord
-again. The tool has the
-same limits as Dcord and replaces a file only when the new one is complete.
+This writes `homebrew_catalog.json`. Copy it to `/data/dcord/homebrew_catalog.json`, then
+[quit Dcord](running-and-quitting.md#quit-dcord-stops-everything) and open it again. Closing the app
+is not enough. The tool has the same limits as Dcord and replaces a file only when the new one is
+complete.
 
 Flags:
 
