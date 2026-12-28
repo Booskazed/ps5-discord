@@ -486,6 +486,7 @@ struct seen {
     size_t headers_len;
     uint32_t profile_w, profile_h, profile_fps, profile_mode;
     unsigned frames_after_recovering;
+    int key_base; // keyframe calls beyond one a session, before the core asked for its own
 };
 
 static int read_exact(int fd, void *p, size_t n, int timeout_ms)
@@ -598,11 +599,15 @@ static int run_helper(const struct start_req *req, struct seen *s, int *rc_out, 
                 break;
             default: assert(0);
             }
-            if (s->videos >= 2 && !keyed) { send_simple(fd, CAP_KEYFRAME); keyed = 1; }
+            if (s->videos >= 2 && !keyed) {
+                // The helper repeats its own request only before the first picture, so none of those comes later.
+                s->key_base = atomic_load(&keyframes) - (int)s->headers;
+                send_simple(fd, CAP_KEYFRAME); keyed = 1;
+            }
             const int need_post_recover = (scenario == REVOKE_STREAM || scenario == REVOKE_MODE || scenario == REVOKE_KEY) || scenario == RECOVER_OK || scenario == RECOVER_ZERO_MODE || scenario == RECOVER_NOTHING || scenario == RECOVER_120HZ || scenario == MODE_CHANGED || scenario == MODE_CHANGED_ZERO_PAUSE || scenario == MODE_ZERO;
             // A lagging core can queue KEYFRAME and STOP together, and STOP wins: wait for the request to be
-            // served (one call beyond each session's own). The frame cap keeps a helper that ignores it from hanging the test.
-            if (!stopped && s->videos >= want_videos && (!keyed || (unsigned)atomic_load(&keyframes) > s->headers || s->videos >= 1000) && (!need_post_recover || s->frames_after_recovering >= 3) &&
+            // served (one call more than before it, beyond each new session's own). The frame cap keeps a helper that ignores it from hanging the test.
+            if (!stopped && s->videos >= want_videos && (!keyed || atomic_load(&keyframes) > s->key_base + (int)s->headers || s->videos >= 1000) && (!need_post_recover || s->frames_after_recovering >= 3) &&
                 s->last_state == CAP_LIVE) {
                 stopped = 1;
                 if (scenario == CORE_CLOSES) { close(fd); fd = -1; break; }
@@ -1529,7 +1534,7 @@ int main(void)
         assert(s.headers == 1 && s.headers_len == expected_len && !memcmp(s.headers_bytes, expected, expected_len));
         assert(s.states[CAP_STARTING] == 1 && s.states[CAP_LIVE] == 1 && !s.states[CAP_ERROR] && !s.states[CAP_RECOVERING]);
         assert(s.videos >= 8 && s.keys == s.videos);
-        assert(calls[KEYFRAME] >= 2); // once at setup, once for the core's request
+        assert(atomic_load(&keyframes) > s.key_base + (int)s.headers); // the core's own request was served
         FILE *evidence = fopen(LOG_PATH, "r"); assert(evidence);
         char line[600]; int idr_log = 0, warning = 0;
         while (fgets(line, sizeof line, evidence)) {
