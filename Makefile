@@ -8,7 +8,7 @@
 #   make host                     build/host/ps5-discord (runs on Linux, token in ./token)
 #   make test                     host self-checks
 #   make test HOST_SAN=1          ASan/UBSan/LSan (HOST_SAN=thread for TSan)
-#   make dave                     build libdave (DAVE E2EE) into .deps/dave with tools/dave/build.sh (run on arlp-pc)
+#   make dave                     build libdave (DAVE E2EE) into .deps/dave with tools/dave/build.sh (run on a Linux build machine)
 #   make ffmpeg                   build FFmpeg's AAC decoder (AirPods mic) into .deps/ffmpeg with tools/ffmpeg/build.sh
 
 PS5_HOST ?=

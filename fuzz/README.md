@@ -123,7 +123,7 @@ No production code or existing tests changed; no behavior-neutral exports added.
 
 All 12 harnesses passed Clang `-fsyntax-only` with their C11/C++20 modes and
 sanitizer flags. Dependency headers were read from the existing main checkout's
-`.deps/src` (`/home/arl/Documents/code/ps5-discord/.deps/src`); no dependencies were
+`.deps/src`; no dependencies were
 downloaded locally. The initial AVDTP check found a missing `<initializer_list>`
 include, corrected before the final syntax pass. The USB follow-up parser gate
 accepts both successful parser return values (0 and 1). Separately linked BlueV
