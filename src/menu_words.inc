@@ -457,11 +457,12 @@ static const char *const kMenuWords[8] = {
     "vi\\u00f3 una respuesta inesperada. Vuelve a intentarlo.\",\"No picture came from the stream.\":\"No lleg"
     "\\u00f3 ninguna imagen de la transmisi\\u00f3n.\",\"Nobody in the call is live.\":\"Nadie en la llamada es"
     "t\\u00e1 en vivo.\",\"Not enough memory.\":\"No hay suficiente memoria.\",\"Stop Go Live first.\":\"Det\\u00e9"
-    "n primero En vivo.\",\"Stop the other stream first.\":\"Det\\u00e9n primero la otra transmisi\\u00f3n.\",\"C"
-    "lose the other camera first.\":\"Primero cierra la otra c\\u00e1mara.\",\"The connection to Discord was l"
-    "ost.\":\"Se perdi\\u00f3 la conexi\\u00f3n con Discord.\",\"This camera sends no picture.\":\"Esta c\\u00e1ma"
-    "ra no env\\u00eda imagen.\",\"This person isn't live.\":\"Esta persona no est\\u00e1 en vivo.\",\"This perso"
-    "n's camera is off.\":\"La c\\u00e1mara de esta persona est\\u00e1 apagada.\"}",
+    "n primero En vivo.\",\"Stop watching first.\":\"Primero deja de ver.\",\"Stop the other stream first.\":\"De"
+    "t\\u00e9n primero la otra transmisi\\u00f3n.\",\"Close the other camera first.\":\"Primero cierra la otra "
+    "c\\u00e1mara.\",\"The connection to Discord was lost.\":\"Se perdi\\u00f3 la conexi\\u00f3n con Discord.\",\""
+    "This camera sends no picture.\":\"Esta c\\u00e1mara no env\\u00eda imagen.\",\"This person isn't live.\":\"E"
+    "sta persona no est\\u00e1 en vivo.\",\"This person's camera is off.\":\"La c\\u00e1mara de esta persona es"
+    "t\\u00e1 apagada.\"}",
     // fr
     "{\"Couldn't save your status. Your previous status is still active.\":\"Impossible d\\u2019enregistrer t"
     "on statut. Ton ancien statut est toujours actif.\",\"Couldn't confirm your status. Check it in Discord"
@@ -926,12 +927,12 @@ static const char *const kMenuWords[8] = {
     "pected reply. Try again.\":\"Le serveur de stream de Discord a envoy\\u00e9 une r\\u00e9ponse inattendue"
     ". R\\u00e9essaie.\",\"No picture came from the stream.\":\"Aucune image n'est arriv\\u00e9e du stream.\",\"N"
     "obody in the call is live.\":\"Personne dans l'appel n'est en direct.\",\"Not enough memory.\":\"M\\u00e9mo"
-    "ire insuffisante.\",\"Stop Go Live first.\":\"Arr\\u00eate d'abord Go Live.\",\"Stop the other stream first"
-    ".\":\"Arr\\u00eate d'abord l'autre stream.\",\"Close the other camera first.\":\"Ferme d'abord l'autre cam\\"
-    "u00e9ra.\",\"The connection to Discord was lost.\":\"Connexion \\u00e0 Discord perdue.\",\"This camera send"
-    "s no picture.\":\"Cette cam\\u00e9ra n'envoie aucune image.\",\"This person isn't live.\":\"Cette personne "
-    "n'est pas en direct.\",\"This person's camera is off.\":\"La cam\\u00e9ra de cette personne est d\\u00e9sa"
-    "ctiv\\u00e9e.\"}",
+    "ire insuffisante.\",\"Stop Go Live first.\":\"Arr\\u00eate d'abord Go Live.\",\"Stop watching first.\":\"Arr\\"
+    "u00eate d'abord de regarder.\",\"Stop the other stream first.\":\"Arr\\u00eate d'abord l'autre stream.\",\""
+    "Close the other camera first.\":\"Ferme d'abord l'autre cam\\u00e9ra.\",\"The connection to Discord was l"
+    "ost.\":\"Connexion \\u00e0 Discord perdue.\",\"This camera sends no picture.\":\"Cette cam\\u00e9ra n'envoie"
+    " aucune image.\",\"This person isn't live.\":\"Cette personne n'est pas en direct.\",\"This person's camer"
+    "a is off.\":\"La cam\\u00e9ra de cette personne est d\\u00e9sactiv\\u00e9e.\"}",
     // de
     "{\"Couldn't save your status. Your previous status is still active.\":\"Dein Status konnte nicht gespei"
     "chert werden. Dein bisheriger Status bleibt aktiv.\",\"Couldn't confirm your status. Check it in Disco"
@@ -1381,11 +1382,12 @@ static const char *const kMenuWords[8] = {
     "m server sent an unexpected reply. Try again.\":\"Der Stream-Server von Discord hat unerwartet geantwo"
     "rtet. Versuche es erneut.\",\"No picture came from the stream.\":\"Vom Stream kam kein Bild.\",\"Nobody in"
     " the call is live.\":\"Niemand im Anruf ist live.\",\"Not enough memory.\":\"Nicht genug Arbeitsspeicher.\""
-    ",\"Stop Go Live first.\":\"Beende zuerst Live gehen.\",\"Stop the other stream first.\":\"Beende zuerst den"
-    " anderen Stream.\",\"Close the other camera first.\":\"Schlie\\u00dfe zuerst die andere Kamera.\",\"The con"
-    "nection to Discord was lost.\":\"Verbindung zu Discord verloren.\",\"This camera sends no picture.\":\"Die"
-    "se Kamera sendet kein Bild.\",\"This person isn't live.\":\"Diese Person ist nicht live.\",\"This person's"
-    " camera is off.\":\"Die Kamera dieser Person ist aus.\"}",
+    ",\"Stop Go Live first.\":\"Beende zuerst Live gehen.\",\"Stop watching first.\":\"Beende zuerst das Zuschau"
+    "en.\",\"Stop the other stream first.\":\"Beende zuerst den anderen Stream.\",\"Close the other camera firs"
+    "t.\":\"Schlie\\u00dfe zuerst die andere Kamera.\",\"The connection to Discord was lost.\":\"Verbindung zu D"
+    "iscord verloren.\",\"This camera sends no picture.\":\"Diese Kamera sendet kein Bild.\",\"This person isn'"
+    "t live.\":\"Diese Person ist nicht live.\",\"This person's camera is off.\":\"Die Kamera dieser Person ist"
+    " aus.\"}",
     // it
     "{\"Couldn't save your status. Your previous status is still active.\":\"Impossibile salvare il tuo stat"
     "o. Il tuo stato precedente \\u00e8 ancora attivo.\",\"Couldn't confirm your status. Check it in Discord"
@@ -1816,11 +1818,12 @@ static const char *const kMenuWords[8] = {
     "ly. Try again.\":\"Il server di streaming di Discord ha inviato una risposta inattesa. Riprova.\",\"No p"
     "icture came from the stream.\":\"Nessuna immagine ricevuta dalla diretta.\",\"Nobody in the call is live"
     ".\":\"Nessuno nella chiamata \\u00e8 in diretta.\",\"Not enough memory.\":\"Memoria insufficiente.\",\"Stop G"
-    "o Live first.\":\"Prima interrompi la diretta.\",\"Stop the other stream first.\":\"Prima interrompi l'alt"
-    "ra diretta.\",\"Close the other camera first.\":\"Prima chiudi l'altra videocamera.\",\"The connection to "
-    "Discord was lost.\":\"Connessione a Discord persa.\",\"This camera sends no picture.\":\"Questa videocamer"
-    "a non invia immagini.\",\"This person isn't live.\":\"Questa persona non \\u00e8 in diretta.\",\"This perso"
-    "n's camera is off.\":\"La videocamera di questa persona \\u00e8 disattivata.\"}",
+    "o Live first.\":\"Prima interrompi la diretta.\",\"Stop watching first.\":\"Prima smetti di guardare.\",\"St"
+    "op the other stream first.\":\"Prima interrompi l'altra diretta.\",\"Close the other camera first.\":\"Pri"
+    "ma chiudi l'altra videocamera.\",\"The connection to Discord was lost.\":\"Connessione a Discord persa.\""
+    ",\"This camera sends no picture.\":\"Questa videocamera non invia immagini.\",\"This person isn't live.\":"
+    "\"Questa persona non \\u00e8 in diretta.\",\"This person's camera is off.\":\"La videocamera di questa per"
+    "sona \\u00e8 disattivata.\"}",
     // pt_BR
     "{\"Couldn't save your status. Your previous status is still active.\":\"N\\u00e3o foi poss\\u00edvel salv"
     "ar seu status. Seu status anterior continua ativo.\",\"Couldn't confirm your status. Check it in Disco"
@@ -2280,11 +2283,12 @@ static const char *const kMenuWords[8] = {
     " do Discord enviou uma resposta inesperada. Tente de novo.\",\"No picture came from the stream.\":\"Nenh"
     "uma imagem chegou da transmiss\\u00e3o.\",\"Nobody in the call is live.\":\"Ningu\\u00e9m na chamada est\\u"
     "00e1 ao vivo.\",\"Not enough memory.\":\"Mem\\u00f3ria insuficiente.\",\"Stop Go Live first.\":\"Primeiro enc"
-    "erre a Transmiss\\u00e3o ao vivo.\",\"Stop the other stream first.\":\"Primeiro pare a outra transmiss\\u0"
-    "0e3o.\",\"Close the other camera first.\":\"Primeiro feche a outra c\\u00e2mera.\",\"The connection to Disc"
-    "ord was lost.\":\"A conex\\u00e3o com o Discord foi perdida.\",\"This camera sends no picture.\":\"Esta c\\u"
-    "00e2mera n\\u00e3o est\\u00e1 enviando imagem.\",\"This person isn't live.\":\"Essa pessoa n\\u00e3o est\\u0"
-    "0e1 ao vivo.\",\"This person's camera is off.\":\"A c\\u00e2mera desta pessoa est\\u00e1 desligada.\"}",
+    "erre a Transmiss\\u00e3o ao vivo.\",\"Stop watching first.\":\"Primeiro pare de assistir.\",\"Stop the othe"
+    "r stream first.\":\"Primeiro pare a outra transmiss\\u00e3o.\",\"Close the other camera first.\":\"Primeiro"
+    " feche a outra c\\u00e2mera.\",\"The connection to Discord was lost.\":\"A conex\\u00e3o com o Discord foi"
+    " perdida.\",\"This camera sends no picture.\":\"Esta c\\u00e2mera n\\u00e3o est\\u00e1 enviando imagem.\",\"T"
+    "his person isn't live.\":\"Essa pessoa n\\u00e3o est\\u00e1 ao vivo.\",\"This person's camera is off.\":\"A "
+    "c\\u00e2mera desta pessoa est\\u00e1 desligada.\"}",
     // pl
     "{\"Couldn't save your status. Your previous status is still active.\":\"Nie uda\\u0142o si\\u0119 zapisa\\"
     "u0107 statusu. Nadal masz poprzedni status.\",\"Couldn't confirm your status. Check it in Discord on a"
@@ -2771,11 +2775,12 @@ static const char *const kMenuWords[8] = {
     "d\\u017a. Spr\\u00f3buj ponownie.\",\"No picture came from the stream.\":\"Z transmisji nie dotar\\u0142 \\u"
     "017caden obraz.\",\"Nobody in the call is live.\":\"Nikt w rozmowie nie nadaje na \\u017cywo.\",\"Not enoug"
     "h memory.\":\"Za ma\\u0142o pami\\u0119ci.\",\"Stop Go Live first.\":\"Najpierw zako\\u0144cz transmisj\\u0119"
-    " na \\u017cywo.\",\"Stop the other stream first.\":\"Najpierw zatrzymaj drug\\u0105 transmisj\\u0119.\",\"Clo"
-    "se the other camera first.\":\"Najpierw zamknij drug\\u0105 kamer\\u0119.\",\"The connection to Discord wa"
-    "s lost.\":\"Utracono po\\u0142\\u0105czenie z Discordem.\",\"This camera sends no picture.\":\"Ta kamera nie"
-    " przesy\\u0142a obrazu.\",\"This person isn't live.\":\"Ta osoba nie nadaje na \\u017cywo.\",\"This person's"
-    " camera is off.\":\"Kamera tej osoby jest wy\\u0142\\u0105czona.\"}",
+    " na \\u017cywo.\",\"Stop watching first.\":\"Najpierw przesta\\u0144 ogl\\u0105da\\u0107.\",\"Stop the other s"
+    "tream first.\":\"Najpierw zatrzymaj drug\\u0105 transmisj\\u0119.\",\"Close the other camera first.\":\"Najp"
+    "ierw zamknij drug\\u0105 kamer\\u0119.\",\"The connection to Discord was lost.\":\"Utracono po\\u0142\\u0105"
+    "czenie z Discordem.\",\"This camera sends no picture.\":\"Ta kamera nie przesy\\u0142a obrazu.\",\"This per"
+    "son isn't live.\":\"Ta osoba nie nadaje na \\u017cywo.\",\"This person's camera is off.\":\"Kamera tej osob"
+    "y jest wy\\u0142\\u0105czona.\"}",
     // ru
     "{\"Couldn't save your status. Your previous status is still active.\":\"\\u041d\\u0435 \\u0443\\u0434\\u0430"
     "\\u043b\\u043e\\u0441\\u044c \\u0441\\u043e\\u0445\\u0440\\u0430\\u043d\\u0438\\u0442\\u044c \\u0441\\u0442\\u0430\\u"
@@ -3984,19 +3989,21 @@ static const char *const kMenuWords[8] = {
     "2 \\u044d\\u0444\\u0438\\u0440.\",\"Not enough memory.\":\"\\u041d\\u0435\\u0434\\u043e\\u0441\\u0442\\u0430\\u0442\\"
     "u043e\\u0447\\u043d\\u043e \\u043f\\u0430\\u043c\\u044f\\u0442\\u0438.\",\"Stop Go Live first.\":\"\\u0421\\u043d\\u"
     "0430\\u0447\\u0430\\u043b\\u0430 \\u043e\\u0441\\u0442\\u0430\\u043d\\u043e\\u0432\\u0438 \\u043f\\u0440\\u044f\\u04"
-    "3c\\u043e\\u0439 \\u044d\\u0444\\u0438\\u0440.\",\"Stop the other stream first.\":\"\\u0421\\u043d\\u0430\\u0447\\u"
-    "0430\\u043b\\u0430 \\u043e\\u0441\\u0442\\u0430\\u043d\\u043e\\u0432\\u0438 \\u0434\\u0440\\u0443\\u0433\\u0443\\u04"
-    "4e \\u0442\\u0440\\u0430\\u043d\\u0441\\u043b\\u044f\\u0446\\u0438\\u044e.\",\"Close the other camera first.\":\"\\"
-    "u0421\\u043d\\u0430\\u0447\\u0430\\u043b\\u0430 \\u0437\\u0430\\u043a\\u0440\\u043e\\u0439 \\u0434\\u0440\\u0443\\u0"
-    "433\\u0443\\u044e \\u043a\\u0430\\u043c\\u0435\\u0440\\u0443.\",\"The connection to Discord was lost.\":\"\\u0421"
-    "\\u043e\\u0435\\u0434\\u0438\\u043d\\u0435\\u043d\\u0438\\u0435 \\u0441 Discord \\u043f\\u043e\\u0442\\u0435\\u0440"
-    "\\u044f\\u043d\\u043e.\",\"This camera sends no picture.\":\"\\u042d\\u0442\\u0430 \\u043a\\u0430\\u043c\\u0435\\u0"
-    "440\\u0430 \\u043d\\u0435 \\u043f\\u0435\\u0440\\u0435\\u0434\\u0430\\u0451\\u0442 \\u0438\\u0437\\u043e\\u0431\\u04"
-    "40\\u0430\\u0436\\u0435\\u043d\\u0438\\u0435.\",\"This person isn't live.\":\"\\u042d\\u0442\\u043e\\u0442 \\u0447\\"
-    "u0435\\u043b\\u043e\\u0432\\u0435\\u043a \\u043d\\u0435 \\u0432\\u0435\\u0434\\u0451\\u0442 \\u044d\\u0444\\u0438\\u"
-    "0440.\",\"This person's camera is off.\":\"\\u041a\\u0430\\u043c\\u0435\\u0440\\u0430 \\u044d\\u0442\\u043e\\u0433"
-    "\\u043e \\u043f\\u043e\\u043b\\u044c\\u0437\\u043e\\u0432\\u0430\\u0442\\u0435\\u043b\\u044f \\u0432\\u044b\\u043a\\u"
-    "043b\\u044e\\u0447\\u0435\\u043d\\u0430.\"}",
+    "3c\\u043e\\u0439 \\u044d\\u0444\\u0438\\u0440.\",\"Stop watching first.\":\"\\u0421\\u043d\\u0430\\u0447\\u0430\\u04"
+    "3b\\u0430 \\u043f\\u0435\\u0440\\u0435\\u0441\\u0442\\u0430\\u043d\\u044c \\u0441\\u043c\\u043e\\u0442\\u0440\\u0435"
+    "\\u0442\\u044c.\",\"Stop the other stream first.\":\"\\u0421\\u043d\\u0430\\u0447\\u0430\\u043b\\u0430 \\u043e\\u04"
+    "41\\u0442\\u0430\\u043d\\u043e\\u0432\\u0438 \\u0434\\u0440\\u0443\\u0433\\u0443\\u044e \\u0442\\u0440\\u0430\\u043d"
+    "\\u0441\\u043b\\u044f\\u0446\\u0438\\u044e.\",\"Close the other camera first.\":\"\\u0421\\u043d\\u0430\\u0447\\u04"
+    "30\\u043b\\u0430 \\u0437\\u0430\\u043a\\u0440\\u043e\\u0439 \\u0434\\u0440\\u0443\\u0433\\u0443\\u044e \\u043a\\u043"
+    "0\\u043c\\u0435\\u0440\\u0443.\",\"The connection to Discord was lost.\":\"\\u0421\\u043e\\u0435\\u0434\\u0438\\u0"
+    "43d\\u0435\\u043d\\u0438\\u0435 \\u0441 Discord \\u043f\\u043e\\u0442\\u0435\\u0440\\u044f\\u043d\\u043e.\",\"This "
+    "camera sends no picture.\":\"\\u042d\\u0442\\u0430 \\u043a\\u0430\\u043c\\u0435\\u0440\\u0430 \\u043d\\u0435 \\u04"
+    "3f\\u0435\\u0440\\u0435\\u0434\\u0430\\u0451\\u0442 \\u0438\\u0437\\u043e\\u0431\\u0440\\u0430\\u0436\\u0435\\u043d\\"
+    "u0438\\u0435.\",\"This person isn't live.\":\"\\u042d\\u0442\\u043e\\u0442 \\u0447\\u0435\\u043b\\u043e\\u0432\\u04"
+    "35\\u043a \\u043d\\u0435 \\u0432\\u0435\\u0434\\u0451\\u0442 \\u044d\\u0444\\u0438\\u0440.\",\"This person's camer"
+    "a is off.\":\"\\u041a\\u0430\\u043c\\u0435\\u0440\\u0430 \\u044d\\u0442\\u043e\\u0433\\u043e \\u043f\\u043e\\u043b\\u"
+    "044c\\u0437\\u043e\\u0432\\u0430\\u0442\\u0435\\u043b\\u044f \\u0432\\u044b\\u043a\\u043b\\u044e\\u0447\\u0435\\u043"
+    "d\\u0430.\"}",
     // tr
     "{\"Couldn't save your status. Your previous status is still active.\":\"Durumun kaydedilemedi. \\u00d6nc"
     "eki durumun h\\u00e2l\\u00e2 ge\\u00e7erli.\",\"Couldn't confirm your status. Check it in Discord on anot"
@@ -4499,10 +4506,10 @@ static const char *const kMenuWords[8] = {
     "Discord'un yay\\u0131n sunucusu beklenmeyen bir yan\\u0131t g\\u00f6nderdi. Tekrar dene.\",\"No picture c"
     "ame from the stream.\":\"Yay\\u0131ndan g\\u00f6r\\u00fcnt\\u00fc gelmedi.\",\"Nobody in the call is live.\":"
     "\"Aramada kimse yay\\u0131nda de\\u011fil.\",\"Not enough memory.\":\"Yeterli bellek yok.\",\"Stop Go Live fi"
-    "rst.\":\"\\u00d6nce Yay\\u0131n A\\u00e7'\\u0131 durdur.\",\"Stop the other stream first.\":\"\\u00d6nce di\\u01"
-    "1fer yay\\u0131n\\u0131 durdur.\",\"Close the other camera first.\":\"\\u00d6nce di\\u011fer kameray\\u0131 k"
-    "apat.\",\"The connection to Discord was lost.\":\"Discord ba\\u011flant\\u0131s\\u0131 koptu.\",\"This camera"
-    " sends no picture.\":\"Bu kamera g\\u00f6r\\u00fcnt\\u00fc g\\u00f6ndermiyor.\",\"This person isn't live.\":\""
-    "Bu ki\\u015fi yay\\u0131nda de\\u011fil.\",\"This person's camera is off.\":\"Bu ki\\u015finin kameras\\u0131"
-    " kapal\\u0131.\"}",
+    "rst.\":\"\\u00d6nce Yay\\u0131n A\\u00e7'\\u0131 durdur.\",\"Stop watching first.\":\"\\u00d6nce izlemeyi b\\u01"
+    "31rak.\",\"Stop the other stream first.\":\"\\u00d6nce di\\u011fer yay\\u0131n\\u0131 durdur.\",\"Close the ot"
+    "her camera first.\":\"\\u00d6nce di\\u011fer kameray\\u0131 kapat.\",\"The connection to Discord was lost.\""
+    ":\"Discord ba\\u011flant\\u0131s\\u0131 koptu.\",\"This camera sends no picture.\":\"Bu kamera g\\u00f6r\\u00f"
+    "cnt\\u00fc g\\u00f6ndermiyor.\",\"This person isn't live.\":\"Bu ki\\u015fi yay\\u0131nda de\\u011fil.\",\"This"
+    " person's camera is off.\":\"Bu ki\\u015finin kameras\\u0131 kapal\\u0131.\"}",
 };

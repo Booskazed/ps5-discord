@@ -1417,6 +1417,8 @@ void Client::submit(const Request &incoming)
         volume.user_id.clear(); // a setting belongs to who plays here, not to whose stream it is
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (incoming.account != account_) // the one who set it is gone
+                return;
             if (snapshot_.prefs.user >= -1)
                 volume.user_id = std::to_string(snapshot_.prefs.user);
         }

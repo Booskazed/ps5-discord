@@ -505,6 +505,13 @@ static void test_r1_4_golive_and_getters(void)
     pthread_mutex_unlock(&lock);
     drain_gw_ops(ops);
 
+    // Somebody is watched: refused, and the reason goes with the last picture.
+    fake_bc_mode = BC_START_OK;
+    assert(stream_hold(1) == 0 && stream_hold(1) == 0 && stream_golive(1, &why) == -1);
+    assert(!strcmp(stream_state(), "error") && !strcmp(stream_error(), WATCHING_FIRST));
+    assert(stream_hold(0) == 0 && !strcmp(stream_state(), "error"));
+    assert(stream_hold(0) == 0 && !strcmp(stream_state(), "off") && !stream_error()[0]);
+
     // 5. Not in a call fails before starting broadcast.
     fake_bc_mode = BC_START_OK;
     fake_voice_in_call = fake_voice_wanted = 0;

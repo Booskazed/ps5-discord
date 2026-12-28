@@ -156,6 +156,7 @@ No picture came from the stream.
 Nobody in the call is live.
 Not enough memory.
 Stop Go Live first.
+Stop watching first.
 Stop the other stream first.
 Close the other camera first.
 The connection to Discord was lost.

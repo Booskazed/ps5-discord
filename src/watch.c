@@ -89,6 +89,7 @@ static pthread_once_t once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t mlock = PTHREAD_MUTEX_INITIALIZER;
 static char state[16] = "off", error[200];
 static int want, running;
+static _Atomic int given_up; // set with `want` going, for a wait that cannot take the lock
 // A camera of the call (camera.c) beside it, with a state of its own under `lock`:
 static char cam_state[16] = "off", cam_error[200], cam_owner[IDS];
 static int cam_want, cam_running;
@@ -639,8 +640,10 @@ static int on_ready(conn *c, cJSON *d)
     const char *ip = str(d, "ip");
     char address[64];
     uint16_t port = 0;
-    if (!ip || udp_open(c, ip, (int)num(d, "port", 65535)) != 0 || voice_discover(c->udp, c->self_ssrc, NULL, address, &port) != 0)
+    if (!ip || udp_open(c, ip, (int)num(d, "port", 65535)) != 0 || voice_discover(c->udp, c->self_ssrc, &given_up, address, &port) != 0)
         return fatal(c, "Could not reach Discord's stream server.");
+    if (!still_wanted(c))
+        return -1;
     return select_protocol(c, address, port) == 0 ? 0 : -1;
 }
 
@@ -1087,6 +1090,7 @@ int watch_start(const char *owner, const char **why)
     if (!no && (running || gw_count || sending)) // also while the last one's end is still on its way
         no = "Stop the other stream first.";
     else if (!no) {
+        given_up = 0;
         running = want = 1; // nobody else starts one from here on; a stop from here on counts, if it is for this person
         copy(owner_, sizeof owner_, owner);
         c->number = ++stream_number;
@@ -1238,7 +1242,7 @@ static void stop_stream(const char *whose, unsigned number)
     }
     if (want) // at once, not when the thread is through: the app must not take it for a new one
         copy(state, sizeof state, "off");
-    want = 0;
+    want = 0, given_up = 1;
     vau_show_end();
     pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&lock);
@@ -1309,7 +1313,7 @@ cJSON *watch_take_gateway(void)
     pthread_mutex_lock(&lock);
     if (gw_count && num(gw_queue[0], "op", 100) == 20 && (!want || now != want_call)) { // that call is over
         gw_clear();
-        want = 0;
+        want = 0, given_up = 1;
         pthread_cond_broadcast(&changed);
     }
     if (gw_count) {
@@ -1347,7 +1351,7 @@ void watch_return_gateway(cJSON *m)
         if (want) {
             copy(error, sizeof error, "The connection to Discord was lost.");
             copy(state, sizeof state, "error");
-            want = 0;
+            want = 0, given_up = 1;
             pthread_cond_broadcast(&changed);
         }
     }
@@ -1399,7 +1403,7 @@ void watch_on_dispatch(const char *type, cJSON *d)
                 snprintf(error, sizeof error, "Discord did not open the stream (%.60s).", reason ? reason : "no reason");
             if (want)
                 copy(state, sizeof state, created ? "off" : "error");
-            want = asked = 0; // Discord knows that it is over
+            want = asked = 0, given_up = 1; // Discord knows that it is over
             vau_show_end();
             gw_clear();
         }

@@ -2192,6 +2192,9 @@ msgstr "Önce diğer yayını durdur."
 msgid "Stop watching"
 msgstr "İzlemeyi bırak"
 
+msgid "Stop watching first."
+msgstr "Önce izlemeyi bırak."
+
 msgid "Stops calls and alerts. To keep them on, start a game or press PS, then Close app on Dcord in the console menu."
 msgstr "Aramaları ve uyarıları durdurur. Açık tutmak için bir oyun başlat veya PS'ye, sonra konsol menüsünde Dcord için Uygulamayı Kapat'a bas."
 

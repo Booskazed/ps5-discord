@@ -2192,6 +2192,9 @@ msgstr "Arrête d'abord l'autre stream."
 msgid "Stop watching"
 msgstr "Arrêter de regarder"
 
+msgid "Stop watching first."
+msgstr "Arrête d'abord de regarder."
+
 msgid "Stops calls and alerts. To keep them on, start a game or press PS, then Close app on Dcord in the console menu."
 msgstr "Arrête les appels et les alertes. Pour les garder actifs, lance un jeu ou appuie sur PS, puis sélectionne Fermer l'application sur Dcord dans le menu de la console."
 

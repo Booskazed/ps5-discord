@@ -786,6 +786,10 @@ int main()
         volume.user_id = "987654321012345678";
         volume.value = 70;
         client.snapshot_.prefs.user = 3;
+        ++volume.account; // from a screen of another sign-in
+        client.submit(volume);
+        assert(client.queue_.empty());
+        --volume.account;
         client.submit(volume);
         assert(client.queue_.size() == 1 && client.queue_.front().kind == discord::Request::Kind::set_pref);
         assert(client.queue_.front().content == "stream_volume" && client.queue_.front().user_id == "3" && client.queue_.front().value == 70);
