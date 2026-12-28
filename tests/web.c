@@ -1679,6 +1679,7 @@ static void menu_text(void)
 }
 
 // Messages: the lists, their order and unread marks, and one chat's messages as text.
+// Names and text in styled letters arrive as plain ones: the menu's font would show empty boxes.
 static void menu_chats(const char *key)
 {
     const char *menu = "x-dcord-menu: 1\r\n";
@@ -1690,12 +1691,12 @@ static void menu_chats(const char *key)
         "{\"user\":{\"id\":\"1\",\"username\":\"me\"},\"users\":[{\"id\":\"2\",\"username\":\"bob\",\"avatar\":\"b0b\"},"
         "{\"id\":\"3\",\"username\":\"Al\"},{\"id\":\"4\",\"username\":\"zoe\"}],"
         "\"relationships\":[{\"id\":\"3\",\"type\":1},{\"id\":\"4\",\"type\":1},{\"id\":\"2\",\"type\":1},{\"id\":\"9\",\"type\":2}],"
-        "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"Alpha\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"10\",\"permissions\":\"3072\"}],"
+        "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"𝗔lpha\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"10\",\"permissions\":\"3072\"}],"
         "\"channels\":[{\"id\":\"11\",\"name\":\"later\",\"type\":0,\"position\":1,\"parent_id\":\"15\",\"last_message_id\":\"900\"},"
         "{\"id\":\"12\",\"name\":\"top\",\"type\":0,\"position\":7},{\"id\":\"13\",\"name\":\"Voice\",\"type\":2},"
-        "{\"id\":\"14\",\"name\":\"news\",\"type\":5,\"position\":0,\"parent_id\":\"15\",\"last_message_id\":\"800\","
+        "{\"id\":\"14\",\"name\":\"𝗻ews\",\"type\":5,\"position\":0,\"parent_id\":\"15\",\"last_message_id\":\"800\","
         "\"permission_overwrites\":[{\"id\":\"10\",\"type\":0,\"allow\":\"0\",\"deny\":\"2048\"}]},"
-        "{\"id\":\"15\",\"name\":\"Chat\",\"type\":4,\"position\":0}]},"
+        "{\"id\":\"15\",\"name\":\"𝗖𝗵𝗮𝘁\",\"type\":4,\"position\":0}]},"
         "{\"id\":\"30\",\"properties\":{\"name\":\"Mine\",\"owner_id\":\"1\"},\"roles\":[{\"id\":\"30\",\"permissions\":\"3072\"}],"
         "\"channels\":[{\"id\":\"31\",\"name\":\"dev\",\"type\":0,\"last_message_id\":\"700\"}]}],"
         "\"merged_members\":[[{\"user_id\":\"1\",\"roles\":[]}],[{\"user_id\":\"1\",\"roles\":[]}]],\"private_channels\":["
@@ -1709,7 +1710,7 @@ static void menu_chats(const char *key)
     assert(ready);
     chat_dispatch("READY", ready);
     cJSON_Delete(ready);
-    cJSON *p = cJSON_Parse("{\"user\":{\"id\":\"4\"},\"status\":\"idle\",\"activities\":[]}");
+    cJSON *p = cJSON_Parse("{\"user\":{\"id\":\"4\"},\"status\":\"idle\",\"activities\":[{\"type\":0,\"name\":\"𝗗oom\"}]}");
     chat_dispatch("PRESENCE_UPDATE", p);
     cJSON_Delete(p);
     assert(!cJSON_GetObjectItem((o = menu_get(key, "?rooms=1", menu)), "audio")); // only for the page that shows it
@@ -1730,7 +1731,7 @@ static void menu_chats(const char *key)
     assert(!strcmp(text_of(r, "name"), "bob, Al") && !strcmp(text_of(r, "server"), "Group") && !*text_of(r, "icon"));
     list = cJSON_GetObjectItem(chats, "friends"); // online first, then by name
     assert(cJSON_GetArraySize(list) == 3 && !strcmp(text_of(cJSON_GetArrayItem(list, 0), "name"), "zoe"));
-    assert(!strcmp(text_of(cJSON_GetArrayItem(list, 0), "status"), "idle") && !*text_of(cJSON_GetArrayItem(list, 0), "chat"));
+    assert(!strcmp(text_of(cJSON_GetArrayItem(list, 0), "status"), "idle") && !strcmp(text_of(cJSON_GetArrayItem(list, 0), "game"), "Doom") && !*text_of(cJSON_GetArrayItem(list, 0), "chat"));
     assert(!strcmp(text_of(cJSON_GetArrayItem(list, 1), "name"), "Al") && !strcmp(text_of(cJSON_GetArrayItem(list, 1), "chat"), "22"));
     list = cJSON_GetObjectItem(chats, "servers");
     r = cJSON_GetArrayItem(list, 0);
@@ -1755,7 +1756,7 @@ static void menu_chats(const char *key)
 
     menu_status = 200;
     menu_body = "[{\"id\":\"503\",\"channel_id\":\"20\",\"type\":6,\"author\":{\"id\":\"2\"}},"
-                "{\"id\":\"502\",\"channel_id\":\"20\",\"type\":0,\"content\":\"hi <@2> <@77> <@!78> <#79>\",\"mentions\":[{\"id\":\"77\",\"username\":\"new\"}],\"timestamp\":\"2026-11-06T18:14:03\",\"author\":{\"id\":\"1\",\"username\":\"me\"}},"
+                "{\"id\":\"502\",\"channel_id\":\"20\",\"type\":0,\"content\":\"𝗵𝗶 <@2> <@77> <@!78> <#79>\",\"mentions\":[{\"id\":\"77\",\"username\":\"new\"}],\"timestamp\":\"2026-11-06T18:14:03\",\"author\":{\"id\":\"1\",\"username\":\"me\"}},"
                 "{\"id\":\"501\",\"channel_id\":\"20\",\"type\":0,\"content\":\"\",\"attachments\":[{}],\"author\":{\"id\":\"2\",\"username\":\"bob\",\"avatar\":\"b0b\"}}]";
     o = menu_messages("channel=20&before=777");
     assert(!strcmp(menu_path, "/channels/20/messages?limit=30&before=777"));

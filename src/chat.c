@@ -836,7 +836,7 @@ static void plain_text(const char *in, cJSON *guild, cJSON *mentions, char *out,
     size_t n = 0;
     while (in && *in && n + 1 < cap) {
         const char *end = *in == '<' ? strchr(in, '>') : NULL;
-        char tok[96], name[160] = ""; // a name has up to 32 letters of 4 bytes
+        char tok[96], name[404] = ""; // a channel's name has up to 100 letters of 4 bytes
         if (end && end - in - 1 < (long)sizeof tok) {
             memcpy(tok, in + 1, (size_t)(end - in - 1));
             tok[end - in - 1] = 0;
@@ -1687,11 +1687,19 @@ static int unread_chat(cJSON *c, int *mentions)
     return r && str(c, "last_message_id") && id_newer(str(c, "last_message_id"), str(r, "last_read"));
 }
 
+// A name for the Control Center menu, whose font has no styled letters either.
+static void add_plain(cJSON *o, const char *key, const char *name)
+{
+    char plain[512]; // a channel's 100 characters of up to 4 bytes
+    plain_letters(name ? name : "", plain, sizeof plain);
+    cJSON_AddStringToObject(o, key, plain);
+}
+
 static cJSON *menu_row(const char *id, const char *name, const char *kind, const char *art, const char *icon)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "id", id ? id : "");
-    cJSON_AddStringToObject(o, "name", name ? name : "");
+    add_plain(o, "name", name);
     cJSON_AddStringToObject(o, "kind", kind);
     cJSON_AddStringToObject(o, "art", art ? art : "");
     cJSON_AddStringToObject(o, "icon", icon ? icon : "");
@@ -1725,7 +1733,7 @@ static cJSON *menu_chat(cJSON *guild, cJSON *c)
         o = menu_row(str(c, "id"), title, "avatars", friend,
                      str(cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), friend ? friend : ""), "avatar"));
     cJSON_AddStringToObject(o, "guild", guild && str(guild, "id") ? str(guild, "id") : "");
-    cJSON_AddStringToObject(o, "server", guild ? room_title(guild, "Server") : group ? "Group" : "");
+    add_plain(o, "server", guild ? room_title(guild, "Server") : group ? "Group" : "");
     cJSON_AddStringToObject(o, "user", !guild && !group && friend ? friend : "");
     cJSON_AddBoolToObject(o, "can_send", !guild || cJSON_IsTrue(cJSON_GetObjectItem(c, "can_send")));
     int mentions;
@@ -1827,7 +1835,7 @@ cJSON *chat_menu_chats(void)
                             str(cJSON_GetObjectItem(cJSON_GetObjectItem(tree, "users"), id), "avatar"));
         cJSON_AddStringToObject(f, "chat", dm); // "" until the first message
         cJSON_AddStringToObject(f, "status", online ? status : "offline");
-        cJSON_AddStringToObject(f, "game", online && game ? game : "");
+        add_plain(f, "game", online ? game : NULL);
         cJSON_AddNumberToObject(f, "rank", online);
         cJSON_AddItemToArray(list, f);
     }
@@ -1883,7 +1891,7 @@ cJSON *chat_menu_channels(const char *guild_id)
         cJSON_ArrayForEach(k, all)
             if (json_int(k, "type", 0) == 4 && str(k, "id") && str(c, "parent_id") && !strcmp(str(k, "id"), str(c, "parent_id")))
                 category = k;
-        cJSON_AddStringToObject(o, "category", category && str(category, "name") ? str(category, "name") : "");
+        add_plain(o, "category", str(category, "name"));
         cJSON_AddNumberToObject(o, "group", category ? (double)json_int(category, "position", 0) : -1);
         cJSON_AddNumberToObject(o, "place", (double)json_int(c, "position", 0));
         cJSON_AddItemToArray(list, o);
@@ -2002,6 +2010,7 @@ int chat_msg_read(cJSON *m, chat_msg *out)
     } else
         snprintf(out->text, sizeof out->text, "%s", str(m, "content") ? str(m, "content") : "");
     pthread_mutex_unlock(&lock);
+    plain_letters(out->text, out->text, sizeof out->text);
     if (!out->text[0])
         snprintf(out->text, sizeof out->text, "%s",
                  cJSON_GetArraySize(cJSON_GetObjectItem(m, "sticker_items")) > 0 ? "Sticker"
