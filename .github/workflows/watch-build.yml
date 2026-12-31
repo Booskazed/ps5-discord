@@ -23,7 +23,8 @@ jobs:
           python3 tools/side-by-side.py
           make -C app init TITLE_ID=PPSA99073 APP_NAME="Dcord Watch"
           git diff --stat | tail -1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: libs
         with:
           path: |
             .deps/dave
@@ -44,6 +45,13 @@ jobs:
           [[ -s .deps/ffmpeg/install/ps5/lib/libavcodec.a ]] || { run ffmpeg make ffmpeg & pids+=($!); }
           run app-deps make -C app deps & pids+=($!)
           for p in "${pids[@]}"; do wait "$p"; done
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: steps.libs.outputs.cache-hit != 'true'
+        with:
+          path: |
+            .deps/dave
+            .deps/ffmpeg
+          key: ${{ steps.libs.outputs.cache-primary-key }}
       - name: Core and capture helper, as a release has them
         run: |
           set -o pipefail

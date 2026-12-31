@@ -25,6 +25,9 @@ NAMES = [("PPSA99072", "PPSA99073"),
          ("/data/ps5-discord", "/data/ps5-dviewold"),
          ("/data/discord-overlay-poc", "/data/dview-overlay-poc"),
          ("/data/dcord", "/data/dview")]
+# A generated file (src/menu_words.inc) breaks its strings anywhere, also inside a name.
+BREAK = re.compile(r'"\r?\n\s*"')
+SPLIT = {old: re.compile(rf"(?:{BREAK.pattern})?".join(map(re.escape, old))) for old, _ in NAMES}
 PORT = re.compile(r"(?<![0-9A-Za-z_.])904([1-7])(?![0-9A-Za-z_])")
 
 # (file, text that is there exactly once, its replacement)
@@ -68,6 +71,8 @@ def convert():
             for old, new in NAMES:
                 names += text.count(old)
                 text = text.replace(old, new)
+                text, n = SPLIT[old].subn(lambda m: new + BREAK.search(m[0])[0], text)
+                names += n
             text, n = PORT.subn(r"914\1", text)
             ports += n
             if text != was:
@@ -98,8 +103,7 @@ def check(folder):
             continue
         data = path.read_bytes()
         for name in GONE:
-            if name in data:
-                at = data.index(name)
+            for at in [m.start() for m in re.finditer(re.escape(name), data)]:
                 print(f"::error::{path}: still names {name.decode()}: {data[max(0, at - 40):at + 60]!r}")
                 bad += 1
     sys.exit(1 if bad else print("side by side: nothing names the installed Dcord"))
