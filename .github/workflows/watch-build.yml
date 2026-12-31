@@ -1,0 +1,78 @@
+name: watch-build
+# Fork only: abhi245y/dcord#187 (watch friends' Go Live streams) as a test app that installs beside
+# the released Dcord, for a console test. tools/side-by-side.py says what differs.
+on:
+  push:
+    branches: ['ci/watch-**']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
+      BUILD_LABEL: "Side by side, PR 187 8fb3b5b"
+      APP: app/dist/PPSA99073
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Its own title, data folder and ports
+        run: |
+          python3 tools/side-by-side.py
+          make -C app init TITLE_ID=PPSA99073 APP_NAME="Dcord Watch"
+          git diff --stat | tail -1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            .deps/dave
+            .deps/ffmpeg
+          key: watch-libs-${{ hashFiles('tools/dave/**', 'tools/ffmpeg/**', 'tools/deps.sh') }}
+      - name: Install cross-build host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-18 lld-18 llvm-18 llvm-18-dev clang lld llvm cmake ninja-build perl nasm pkg-config unzip curl wget xz-utils
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - run: make deps
+      - name: libdave, FFmpeg and the app's libraries, side by side
+        run: |
+          mkdir -p out
+          run() { local name=$1; shift; "$@" > "out/$name.log" 2>&1 || { echo "::error::$name failed"; tail -60 "out/$name.log"; return 1; }; echo "$name done"; }
+          pids=()
+          [[ -s .deps/dave/install/ps5/lib/libdave.a ]] || { run dave make dave & pids+=($!); }
+          [[ -s .deps/ffmpeg/install/ps5/lib/libavcodec.a ]] || { run ffmpeg make ffmpeg & pids+=($!); }
+          run app-deps make -C app deps & pids+=($!)
+          for p in "${pids[@]}"; do wait "$p"; done
+      - name: Core and capture helper, as a release has them
+        run: |
+          set -o pipefail
+          make RELEASE=1 CORE_LAN=0 -j4 all 2>&1 | tee out/core.log | grep -v '^clang' | tail -40
+          ! grep -qE 'no-DAVE stub|FFmpeg for the PS5 is missing' out/core.log || { echo "::error::the core lacks libdave or FFmpeg"; exit 1; }
+      - name: App package
+        run: |
+          set -o pipefail
+          cd app && RELEASE=1 make 2>&1 | tee ../out/app.log | tail -40
+      - name: Nothing for the system UI, nothing of the installed Dcord
+        run: |
+          # The core of this edition never sends these; without them it could not.
+          rm -f "$APP"/assets/dcord-overlay.elf "$APP"/assets/dcord-overlay-restart.elf "$APP"/assets/dcord-control-center.elf
+          python3 tools/side-by-side.py check "$APP"
+          grep -F '"titleId": "PPSA99073"' "$APP/sce_sys/param.json"
+          cmp build/dcord.elf "$APP/assets/dcord.elf"
+          for f in eboot.bin sce_module/libc.prx assets/dcord-capture.elf voice-model/echo.bin; do test -s "$APP/$f"; done
+          grep -aq 'watch: op' "$APP/assets/dcord.elf"
+          grep -aq 'sceVideodec2Decode' "$APP/eboot.bin"
+          (cd "$APP" && find . -type f | LC_ALL=C sort | sed 's|^\./||' | xargs -d '\n' sha256sum) > out/SHA256SUMS
+          wc -l out/SHA256SUMS; du -sh "$APP"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PPSA99073
+          if-no-files-found: error
+          path: app/dist/PPSA99073
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: logs
+          path: out/
+          if-no-files-found: ignore
